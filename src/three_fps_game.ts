@@ -1,6 +1,8 @@
 import { createDamageIndicators } from "./modules/damage_indicators";
 import { createWeaponMaterials } from "./modules/weapon_materials";
-import { showShadowPerformancePrompt } from "./modules/shadow_performance_prompt";
+import { readPlayerAnimationBank } from "./modules/player_animation_bank";
+import { acceptPosition } from "./modules/network_position";
+import { createSoundscape } from "./modules/soundscape";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
@@ -12,6 +14,7 @@ import { AIM_PROFILES, getWeaponAdsFov, createAimSight } from "./modules/weapon_
   ANGEL_DRONE_TEXTURE_PATHS,
   EXTERIOR_CITY_MODEL_PATH,
   PLAYER_ANIMATION_GLTF_PATHS,
+  PLAYER_ANIMATION_BANK_PATH,
   PLAYER_ANIMATION_PATHS,
   PLAYER_MODEL_GLTF_PATH,
   PLAYER_MODEL_PATH,
@@ -34,13 +37,16 @@ import { initPhysics, buildStaticWallColliders, buildExteriorColliders, physicsB
          initDebrisPool, spawnDebrisBurst, spawnCasing, updateDebris, forEachDebris, DEBRIS_POOL_SIZE,
          initGrenadePool, throwGrenade, grenadeTranslation, grenadeRotation, despawnGrenade, GRENADE_POOL_SIZE } from "./modules/physics";
 import { createParticleFX, type ParticleFX } from "./modules/particle_fx";
+import { SURFACE_IMPACTS, getImpactSurface, normalizeImpactSurface, drawImpactDecal, type ImpactSurface } from "./modules/surface_impacts";
 import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
 import { createZombieCharacter } from "./modules/zombie_character.js";
+import { createBlendLayer, measureGait } from "./modules/anim_blend";
+import { groundClip, measureFootRest } from "./modules/anim_grounding";
 import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ONCE_ANIMATIONS } from "./modules/zombie_assets.js";
 import { LANDMARKS } from "./modules/landmarks.js";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
 import { installIntelGallery } from "./modules/intel_gallery";
-import { createWeaponHandFitter, WEAPON_HAND_FITS } from "./modules/weapon_hand_fit";
+import { createWeaponHandFitter, WEAPON_HAND_FITS, supportContact, RELOAD_PITCH_RELIEF } from "./modules/weapon_hand_fit";
 import { SFX_MANIFEST, VO_MANIFEST, HOWLER_MANIFEST } from "./modules/audio_assets.js";
 import { audioEngine } from "./modules/audio_engine.js";
 import { loadSettings, saveSettings } from "./modules/settings.js";
@@ -145,7 +151,7 @@ declare module "three" {
       // the rendering budget is trimmed so it holds a smooth frame rate.
       return { tier: "low", mobile: true, antialias: false, maxDpr: 0.92, startScale: 0.82, minScale: 0.6, maxScale: 1.0, cinematic: false };
     }
-    if (cores <= 2 || (memoryKnown && memory <= 2)) {
+    if (cores <= 4 || (memoryKnown && memory <= 4)) {
       return { tier: "low", mobile: false, antialias: false, maxDpr: 0.95, startScale: 0.66, minScale: 0.36, maxScale: 0.82, cinematic: true };
     }
     if (cores >= 8 && memory >= 8) {
@@ -156,6 +162,7 @@ declare module "three" {
 
   const deviceProfile = getDevicePerformanceProfile();
   const lowEndMode = deviceProfile.tier === "low";
+  let performanceModeEnabled = lowEndMode;
   const mobileMode = !!deviceProfile.mobile;
   // Diagnostic/perf override: force the cheap procedural enemy instead of the
   // ~580k-tri angel FBX. Set localStorage.rb_force_lowpoly_enemies = 1.
@@ -519,7 +526,7 @@ declare module "three" {
       // Shadows stay enabled unless explicitly switched off in settings or
       // accepted in the performance prompt, including on mobile devices.
       const devShadows = devVal("quality", "shadows", "auto");
-      renderer.shadowMap.enabled = devShadows !== "off";
+      renderer.shadowMap.enabled = devShadows === "on" || (devShadows !== "off" && (loadSettings()?.shadows ?? !(loadSettings()?.performanceMode ?? lowEndMode)));
       if ('type' in renderer.shadowMap) renderer.shadowMap.type = lowEndMode ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
       // Shadow update policy: low-end keeps the static one-shot bake (no per-frame
       // shadow draws; characters simply don't cast there). Everything else updates
@@ -979,7 +986,9 @@ declare module "three" {
     const cx = 0, cz = 40; // world centre
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + rnd() * 0.08;
-      const rad = 150 + rnd() * 190;
+      // The southern skyline used to overlap the playable street with enormous,
+      // non-colliding towers. Keep it behind the authored district's buildings.
+      const rad = Math.sin(ang) > 0.15 ? 360 + rnd() * 50 : 150 + rnd() * 190;
       const w = 12 + rnd() * 26, h = 24 + rnd() * 90, d = 12 + rnd() * 26;
       p.set(cx + Math.cos(ang) * rad, h * 0.5 - 1, cz + Math.sin(ang) * rad);
       s.set(w, h, d);
@@ -1257,8 +1266,6 @@ declare module "three" {
   const enemyHitPointTmp = new THREE.Vector3();
   const tracerFallbackEndTmp = new THREE.Vector3();
   const shotEnemyImpactTmp = new THREE.Vector3();
-  const shotWallImpactTmp = new THREE.Vector3();
-  const shotWallNormalTmp = new THREE.Vector3();
   const bulletHoleNormalTmp = new THREE.Vector3();
   const bulletHoleUp = new THREE.Vector3(0, 0, 1);
   const enemyShotOriginTmp = new THREE.Vector3();
@@ -1327,14 +1334,33 @@ declare module "three" {
   const PLAYER_FOOT_CLEARANCE = 0.08;
   const PROP_WEAPON_CLIP_MIN_Y = 0.42;
   // `let` so live dev re-apply can retune jump feel without a reload.
-  let JUMP_VELOCITY = devVal("player", "jumpVelocity", 5.85);
-  let JUMP_GRAVITY = devVal("player", "jumpGravity", 13.6);
+  // 17.5 m/s² (~1.8 g) with a launch that peaks exactly at the 1.12 m cap: ~0.72 s
+  // of air, enough to vault the 1.0–1.05 m crates/barriers without the moon-float
+  // the old 13.6 m/s² gave a 1.65 m operator.
+  let JUMP_VELOCITY = devVal("player", "jumpVelocity", 6.26);
+  const JUMP_BUFFER_S = 0.12;
+  const COYOTE_S = 0.1;
+  let JUMP_GRAVITY = devVal("player", "jumpGravity", 17.5);
   let MAX_JUMP_OFFSET = devVal("player", "maxJumpOffset", 1.12);
+
+  // Launch speed, capped so the ballistic apex v²/2g never exceeds MAX_JUMP_OFFSET.
+  // Previously an over-strong launch hit the height clamp with speed to spare, and
+  // the body pinned against that invisible ceiling until gravity bled it off.
+  function jumpLaunchVelocity() {
+    const g = Math.max(0.1, JUMP_GRAVITY);
+    const capV = MAX_JUMP_OFFSET > 0 ? Math.sqrt(2 * g * MAX_JUMP_OFFSET) : Infinity;
+    return Math.max(0, Math.min(JUMP_VELOCITY, capV));
+  }
+  // Flat-ground air time of a full jump; the jump clip's airborne span is warped to it.
+  function jumpAirTime() {
+    return (2 * jumpLaunchVelocity()) / Math.max(0.1, JUMP_GRAVITY);
+  }
+  const CLONE_HOP_HEIGHT = 0.46; // clone obstacle hop apex (m)
 
   // Reassign the jump + third-person camera `let`s from the (live) snapshot.
   function refreshDevCameraConsts() {
-    JUMP_VELOCITY = devVal("player", "jumpVelocity", 5.85);
-    JUMP_GRAVITY = devVal("player", "jumpGravity", 13.6);
+    JUMP_VELOCITY = devVal("player", "jumpVelocity", 6.26);
+    JUMP_GRAVITY = devVal("player", "jumpGravity", 17.5);
     MAX_JUMP_OFFSET = devVal("player", "maxJumpOffset", 1.12);
     THIRD_PERSON_DISTANCE = devVal("camera", "tpDistance", 1.34);
     THIRD_PERSON_SHOULDER_X = devVal("camera", "tpShoulderX", 0.36);
@@ -1428,8 +1454,16 @@ declare module "three" {
     // separate from the developer unlimited-health flag so the HUD/test harness
     // can report the real timed rule without changing cheats or saved settings.
     waveInvulnerabilityTimer: 0,
-    speed: 5.8,
-    sprintSpeed: 9.2,
+    // Human scale for a 1.65 m operator in kit: 3.5 m/s is a combat jog
+    // (12.6 km/h), 6.3 m/s a hard sprint with a rifle (22.7 km/h). Was 5.8 / 9.2 —
+    // a flat-out run as the walk and a world-record sprint, which every Mixamo
+    // clip had to be played at 2–5× to keep up with. Enemies were scaled with it.
+    speed: 3.5,
+    sprintSpeed: 6.3,
+    // Direction penalties: people backpedal and side-step slower than they run
+    // forwards (and can't sprint backwards — see updateMovement).
+    backpedalMul: 0.75,
+    strafeMul: 0.9,
     stamina: 100,
     maxStamina: 100,
     staminaDrain: 36,
@@ -1442,6 +1476,9 @@ declare module "three" {
     jumpVel: 0,
     grounded: true,
     jumpCooldown: 0,
+    jumpBuffer: 0,      // seconds a pre-landing Space press stays armed
+    coyote: 0,          // seconds after leaving a ledge that a jump is still allowed
+    spaceWasDown: false,
     impactVelX: 0,
     impactVelZ: 0,
     hurtTimer: 0,
@@ -1499,6 +1536,9 @@ declare module "three" {
   const PVP_RESPAWN_SECONDS = 4;
   const COOP_RESPAWN_SECONDS = 8;
 
+  // Grounded in-place clips of the shared humanoid rig, keyed by source clip —
+  // filled by the player at boot, reused by clones and remote avatars.
+  const humanoidClipCache = new Map();
   const thirdPerson: any = {
     enabled: true, // FP removed — third-person only from the first frame
     ready: false,
@@ -1638,6 +1678,40 @@ declare module "three" {
   };
 
   const savedSettings = loadSettings();
+  performanceModeEnabled = savedSettings?.performanceMode ?? lowEndMode;
+  let subtitlesEnabled = savedSettings?.subtitles !== false;
+  let cameraMotionScale = Math.max(0, Math.min(1, savedSettings?.cameraMotionScale ?? 1));
+  let invertY = savedSettings?.invertY === true;
+  let toggleAds = savedSettings?.toggleAds === true;
+  const inputBindings: Record<string, string> = { ...(savedSettings?.keybindings || {}) };
+  const inputCode = (code: string) => Object.keys(inputBindings).find(key => inputBindings[key] === code)
+    || (inputBindings[code] && inputBindings[code] !== code ? "" : code);
+  let onboardingSeen = savedSettings?.onboardingSeen === true;
+  let introPlayedThisSession = false;
+  let hostCoopPaused = false;
+  let soundscape: ReturnType<typeof createSoundscape> | null = null;
+  let footstepDistance = 0;
+  let footstepSide = false;
+  function betaNotice(id: string, text: string, duration = 0) {
+    let el = document.getElementById(id);
+    if (!el) {
+      el = document.createElement("div"); el.id = id; el.className = "beta-notice";
+      el.setAttribute("role", "status");
+      el.style.cssText = "position:fixed;left:50%;bottom:125px;transform:translateX(-50%);z-index:65;width:max-content;max-width:min(650px,calc(100vw - 32px));box-sizing:border-box;padding:12px 18px;border:1px solid #63ccd180;background:#071921e8;color:#d6f9fa;font:12px/1.7 ui-monospace,monospace;text-align:center;pointer-events:none;white-space:pre-line";
+      el.style.bottom = id === "cutscene-skip-hint" ? "26px" : id === "announcer-subtitle" ? "95px" : "180px";
+      document.body.append(el);
+    }
+    el.textContent = text; el.hidden = !text;
+    clearTimeout((el as any)._timer);
+    if (duration) (el as any)._timer = setTimeout(() => { el.hidden = true; }, duration);
+  }
+  function showFirstMissionHelp() {
+    if (net?.active || onboardingSeen) return;
+    const label = (key: string) => (inputBindings[key] || key).replace(/Key|Digit/g, "").replace("ShiftLeft", "Shift");
+    betaNotice("mission-help", `HOLD THE RELAY FOR ${RELAY_UPLOAD_SECONDS} SECONDS — clear hostiles within 5 m.\n${label("KeyW")}${label("KeyA")}${label("KeyS")}${label("KeyD")} Move · ${label("ShiftLeft")} Sprint · ${label("Space")} Jump · LMB Fire · RMB Aim\n${label("KeyR")} Reload · ${label("KeyE")} Interact · ${label("KeyG")} Grenade · ${label("KeyV")} Melee · Esc Pause`, 10000);
+    onboardingSeen = true;
+    saveSettings({ onboardingSeen: true });
+  }
   // Resolve the video settings declared up by the renderer (they had to be
   // hoisted there for the initial exposure write, before localStorage was read).
   if (typeof savedSettings?.brightness === "number") {
@@ -1672,15 +1746,15 @@ declare module "three" {
       resolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
       intensity: { value: 1 },
       // Dev-tunable grade params (see the "cinematic" dev-console category).
-      uContrast:   { value: 1.05 },
-      uDesat:      { value: 0.35 },
-      uDarken:     { value: 0.86 },
-      uBlackCrush: { value: 0.045 },
-      uGloss:      { value: 1 },
+      uContrast:   { value: 1.03 },
+      uDesat:      { value: 0.05 },
+      uDarken:     { value: 0.98 },
+      uBlackCrush: { value: 0.008 },
+      uGloss:      { value: 0.12 },
       uVignette:   { value: 0 },
-      uGrain:      { value: 0.01 },
-      uShadowTint: { value: new THREE.Vector3(-0.068, 0.02, -0.02) },
-      uHighTint:   { value: new THREE.Vector3(0.2, 0.018, 0.106) },
+      uGrain:      { value: 0.004 },
+      uShadowTint: { value: new THREE.Vector3(-0.005, 0.002, 0.008) },
+      uHighTint:   { value: new THREE.Vector3(0.025, 0.012, 0) },
       // Chromatic aberration, folded in from the old standalone ChromaticAberrationShader
       // pass — same math, but one fewer full-screen shader pass (a real GPU-fill win;
       // beta feedback was that cinematic shouldn't cost resolution, so it should at
@@ -1738,7 +1812,7 @@ declare module "three" {
       }
 
       void main() {
-        // CINEMATIC GRADE (Snyder-style bleach-bypass by default). Every strength is a
+        // CINEMATIC GRADE (neutral photographic response by default). Every strength is a
         // uniform driven by the "cinematic" dev-console category, so devs retune the
         // whole look live. Only the CINEMATIC path uses this; the default grade is
         // a separate CSS filter and is never touched here.
@@ -1782,28 +1856,28 @@ declare module "three" {
     // (persisted as savedSettings.cinematic = false) and that choice is respected
     // on the next load. See applyRenderScale / updateAdaptiveQuality: cinematic no
     // longer forces a resolution cut — its GPU cost is paid in framerate instead.
-    enabled: savedSettings?.cinematic !== false,
+    enabled: savedSettings?.cinematic ?? !performanceModeEnabled,
   };
   // FXAA (cheap post-process AA, ~0.1ms) is independent of cinematic FX — it
   // needs the composer too, so ensureCinematicComposer() is shared by both and
   // builds itself whenever either is enabled. WebGPU has no composer here, so
   // this only ever applies on the WebGL path (native MSAA covers WebGPU).
   const antialiasState: any = {
-    enabled: savedSettings?.antialiasing !== false,
+    enabled: savedSettings?.antialiasing ?? !performanceModeEnabled,
   };
   // Resolved cinematic tuning (the non-shader bits: exposure, chroma, bloom, motion
   // blur, CSS companion). Defaults mirror the built-in grade; applyDevCinematic()
   // overlays the "cinematic" dev-console category on top. Referenced by
   // getBaseExposure / applyCinematicSettings / updateMotionBlurDamp.
   const cinematicCfg: any = {
-    exposureMul: 0.66, chromaIntensity: 0.1, chromaOffset: 0.0016,
-    bloomStrength: 0.22, bloomThreshold: 0.9, bloomRadius: 1,
+    exposureMul: 0.95, chromaIntensity: 0, chromaOffset: 0.0016,
+    bloomStrength: 0.12, bloomThreshold: 0.9, bloomRadius: 1,
     motionBlurMax: 0.6, motionBlurTurn: 1.1, motionBlurMove: 1,
-    cssContrast: 1.2, cssSaturate: 1.14, cssBrightness: 0.74,
+    cssContrast: 1.04, cssSaturate: 1.02, cssBrightness: 1.0,
     // Shader-side tonal curve. Kept here (not only on the uniforms) so the blackout
     // grade can swap them out and restore them — see applyCinematicSettings.
-    gradeContrast: 1.05, gradeDarken: 0.86, gradeBlackCrush: 0.045,
-    shadowTint: [-0.068, 0.02, -0.02],
+    gradeContrast: 1.03, gradeDarken: 0.98, gradeBlackCrush: 0.008,
+    shadowTint: [-0.005, 0.002, 0.008],
   };
   // Blackout waves (wave%10) render almost the whole frame at ~0.1–0.2 luminance.
   // The daytime cinematic curve darkens in four stacked steps (black crush, contrast
@@ -1811,7 +1885,7 @@ declare module "three" {
   // takes a 0.15 pixel to 0 — cinematic mode went pitch black while the plain
   // grade stayed readable. During a blackout the tonal steps go neutral and only
   // the look (desat, split-tone, grain, bloom, motion blur, chroma) remains.
-  // The shadow split-tone is cut too: it pulls 0.068 of red out of shadows, and
+  // The shadow split-tone is cut too: it pulls 0.035 of red out of shadows, and
   // when the whole frame is shadow that strips an orange vest down to green.
   const CINEMATIC_BLACKOUT_GRADE = {
     contrast: 1.0, darken: 1.0, blackCrush: 0.0, shadowTintMul: 0.2,
@@ -2066,6 +2140,7 @@ declare module "three" {
 
   let lookSens = { x: 0.0022, y: 0.0020 };
   let lookSensMul = 1.0;
+  let adsLookScale = 1.0; // <1 while zoomed; set each frame from the FOV blend
   if (typeof savedSettings?.sensitivity === "number") {
     lookSensMul = Math.max(0.3, Math.min(3.0, savedSettings.sensitivity));
   }
@@ -2111,13 +2186,17 @@ declare module "three" {
   // (approximately) jsUpdateMs; "other" catches everything not individually
   // wrapped below (small per-frame housekeeping calls). EMA-smoothed like
   // quality.jsUpdateMs so single-frame noise doesn't dominate the reading.
-  const frameProfile = { ai: 0, particles: 0, movement: 0, netcode: 0, fx: 0, weaponHud: 0 };
-  const frameProfileAccum = { ai: 0, particles: 0, movement: 0, netcode: 0, fx: 0, weaponHud: 0 };
+  const frameProfile = { pre: 0, stepHead: 0, ai: 0, particles: 0, movement: 0, tpChar: 0, netcode: 0, fx: 0, hazardAudio: 0, weapon: 0, camFx: 0, hud: 0, minimap: 0, stepTail: 0 };
+  const frameProfileAccum = { pre: 0, stepHead: 0, ai: 0, particles: 0, movement: 0, tpChar: 0, netcode: 0, fx: 0, hazardAudio: 0, weapon: 0, camFx: 0, hud: 0, minimap: 0, stepTail: 0 };
+  let lastSimSteps = 1;
   window.__rbProfile = function () {
     const out: any = {};
     let sum = 0;
     for (const k of Object.keys(frameProfile)) { out[k] = +frameProfile[k].toFixed(3); sum += frameProfile[k]; }
     out.sumBuckets = +sum.toFixed(3);
+    // Buckets SUM over simulation steps: a slow frame runs several catch-up steps, so
+    // divide by `steps` for the per-step cost (a real 60 fps frame is 1 step).
+    out.steps = lastSimSteps;
     out.jsUpdateMs = +quality.jsUpdateMs.toFixed(3);
     // Unwrapped: substep loop housekeeping (cutscene camera, remote-player interp,
     // collision/physics queries embedded inside movement+ai above, etc.) not
@@ -2268,12 +2347,11 @@ declare module "three" {
     renderer.toneMappingExposure = getBaseExposure();
     // Keep the default material colours readable on both renderer backends.
     canvas.style.filter = cinematicState.enabled
-      // Cinematic = glossy early-2000s music video: punchy contrast, saturated, a touch
-      // bright. On WebGL the shader owns the cross-process grade so CSS is a light
-      // companion; on WebGPU (no shader) CSS emulates the whole look on its own.
+      // Keep the scan albedos and shadow detail readable. WebGL grades in the
+      // composer; WebGPU uses the same restrained colour balance through CSS.
       ? (cinematicPass
           ? ("contrast(" + cssContrast + ") saturate(" + cinematicCfg.cssSaturate + ") brightness(" + cssBrightness + ")")
-          : ("contrast(" + (cssContrast * 1.07).toFixed(3) + ") saturate(" + (cinematicCfg.cssSaturate * 0.88).toFixed(3) + ") brightness(" + (cssBrightness * 0.98).toFixed(3) + ") hue-rotate(4deg)"))
+          : ("contrast(" + cssContrast + ") saturate(" + cinematicCfg.cssSaturate + ") brightness(" + cssBrightness + ")"))
       // A light neutral grade preserves concrete, sky and enemy colour separation.
       : "contrast(1.03) saturate(1.08) brightness(1.0)";
     // Player contrast/saturation stack as additional chained filter functions;
@@ -2291,31 +2369,31 @@ declare module "three" {
   // dev-console change (devReapply). Safe before the passes exist (guards nulls).
   function applyDevCinematic() {
     const cv = (k, d) => devVal("cinematic", k, d);
-    cinematicCfg.exposureMul    = cv("exposureMul", 0.66);
-    cinematicCfg.chromaIntensity= cv("chromaIntensity", 0.1);
+    cinematicCfg.exposureMul    = cv("exposureMul", 0.95);
+    cinematicCfg.chromaIntensity= cv("chromaIntensity", 0);
     cinematicCfg.chromaOffset   = cv("chromaOffset", 0.0016);
-    cinematicCfg.bloomStrength  = cv("bloomStrength", 0.22);
+    cinematicCfg.bloomStrength  = cv("bloomStrength", 0.12);
     cinematicCfg.bloomThreshold = cv("bloomThreshold", 0.9);
     cinematicCfg.bloomRadius    = cv("bloomRadius", 1);
     cinematicCfg.motionBlurMax  = cv("motionBlurMax", 0.6);
     cinematicCfg.motionBlurTurn = cv("motionBlurTurn", 1.1);
     cinematicCfg.motionBlurMove = cv("motionBlurMove", 1);
-    cinematicCfg.cssContrast    = cv("cssContrast", 1.2);
-    cinematicCfg.cssSaturate    = cv("cssSaturate", 1.14);
-    cinematicCfg.cssBrightness  = cv("cssBrightness", 0.74);
+    cinematicCfg.cssContrast    = cv("cssContrast", 1.04);
+    cinematicCfg.cssSaturate    = cv("cssSaturate", 1.02);
+    cinematicCfg.cssBrightness  = cv("cssBrightness", 1.0);
     // Contrast / darken / black crush reach the shader via applyCinematicSettings,
     // which swaps in the blackout grade while a blackout wave is running.
-    cinematicCfg.gradeContrast   = cv("contrast", 1.05);
-    cinematicCfg.gradeDarken     = cv("darken", 0.86);
-    cinematicCfg.gradeBlackCrush = cv("blackCrush", 0.045);
+    cinematicCfg.gradeContrast   = cv("contrast", 1.03);
+    cinematicCfg.gradeDarken     = cv("darken", 0.98);
+    cinematicCfg.gradeBlackCrush = cv("blackCrush", 0.008);
     if (cinematicPass) {
       const u = cinematicPass.uniforms;
-      u.uDesat.value      = cv("desaturate", 0.35);
-      u.uGloss.value      = cv("gloss", 1);
+      u.uDesat.value      = cv("desaturate", 0.05);
+      u.uGloss.value      = cv("gloss", 0.12);
       u.uVignette.value   = 0;
-      u.uGrain.value      = cv("grain", 0.01);
-      cinematicCfg.shadowTint = [cv("shadowR", -0.068), cv("shadowG", 0.02), cv("shadowB", -0.02)];
-      u.uHighTint.value.set(cv("highR", 0.2), cv("highG", 0.018), cv("highB", 0.106));
+      u.uGrain.value      = cv("grain", 0.004);
+      cinematicCfg.shadowTint = [cv("shadowR", -0.005), cv("shadowG", 0.002), cv("shadowB", 0.008)];
+      u.uHighTint.value.set(cv("highR", 0.025), cv("highG", 0.012), cv("highB", 0));
     }
     applyCinematicSettings(); // pushes chroma/bloom/css/exposure through
   }
@@ -2640,32 +2718,22 @@ declare module "three" {
 
   // Resolution is player-controlled, so sustained low FPS must be handled at
   // the selected scale rather than waiting for a floor we no longer approach.
-  // Offer a shadow-cost reduction after several slow samples, once per session.
-  // Only the player can accept it; a reload restores. Respects the dev override:
+  // Offer a non-blocking Settings hint after several slow samples, once per player.
+  // Respects the dev override:
   // quality.shadows "on"/"off" pins shadows and disables the governor for them.
   let _governorStrikes = 0;
-  let _shadowsDroppedByGovernor = false;
   let _shadowPerformanceAsked = false;
   function maybePerfGovernor() {
     if (!devVal("quality", "autoPerfGovernor", true)) return;
     if (devVal("quality", "shadows", "auto") !== "auto") return; // explicit on/off wins
     if (game.state !== "playing") { _governorStrikes = 0; return; }
-    if (_shadowPerformanceAsked || _shadowsDroppedByGovernor || !renderer.shadowMap?.enabled || cutscene.active) return;
+    if (savedSettings?.performanceHintSeen || _shadowPerformanceAsked || !renderer.shadowMap?.enabled || cutscene.active) return;
     if (quality.lastFps < 48) _governorStrikes++;
     else _governorStrikes = Math.max(0, _governorStrikes - 1);
     if (_governorStrikes >= 4) {
       _shadowPerformanceAsked = true;
-      keys.clear();
-      pauseGame();
-      showShadowPerformancePrompt(disable => {
-        if (disable) {
-          setShadowsEnabled(false);
-          _shadowsDroppedByGovernor = true;
-          flashPerfNotice("Shadows disabled for this session");
-        }
-        keys.clear();
-        resumeGame();
-      });
+      flashPerfNotice("Low frame rate — enable Performance Mode in Settings to reduce shadows and animation cost");
+      saveSettings({ performanceHintSeen: true });
     }
   }
 
@@ -2932,47 +3000,21 @@ declare module "three" {
   const megaBlastShellGeometry = new THREE.CylinderGeometry(1, 1, 1, 28, 1, true);
   const megaBlastSphereGeometry = new THREE.SphereGeometry(1, 22, 14);
   const megaBlastRingGeometry = new THREE.TorusGeometry(1, 0.045, 8, 40);
-  const bulletHoleTexture = (() => {
+  const bulletHoleTextures = Object.fromEntries(["chip", "dent", "splinter", "crack"].map(style => {
     const size = 64;
     const canvas = document.createElement("canvas");
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext("2d");
-    const cx = size * 0.5;
-    const cy = size * 0.5;
-    const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, size * 0.46);
-    grad.addColorStop(0, "rgba(8,6,6,0.96)");
-    grad.addColorStop(0.22, "rgba(18,12,12,0.92)");
-    grad.addColorStop(0.55, "rgba(44,30,26,0.72)");
-    grad.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
-    ctx.strokeStyle = "rgba(0,0,0,0.72)";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 11, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = "rgba(116,76,60,0.35)";
-    ctx.lineWidth = 1;
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + (Math.random() - 0.5) * 0.18;
-      const r1 = 7 + Math.random() * 2;
-      const r2 = 15 + Math.random() * 5;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-      ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
-      ctx.stroke();
-    }
-    ctx.fillStyle = "rgba(255,230,200,0.18)";
-    ctx.fillRect(cx - 2, cy - 2, 4, 4);
+    drawImpactDecal(ctx, style, size);
     const tex = new THREE.CanvasTexture(canvas);
     tex.needsUpdate = true;
     tex.anisotropy = 1;
-    return tex;
-  })();
+    return [style, tex];
+  }));
   const bulletHoleGeometry = new THREE.PlaneGeometry(0.42, 0.42);
   const bulletHoleMaterial = new THREE.MeshBasicMaterial({
-    map: bulletHoleTexture,
+    map: bulletHoleTextures.chip,
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -4162,7 +4204,7 @@ function createLightningEffect() {
   function getShotSurfaceHit(floorMesh) {
     raycastHitsTmp.length = 0;
     raycastFloorHitsTmp.length = 0;
-    raycaster.intersectObjects(wallMeshes, false, raycastHitsTmp);
+    raycaster.intersectObjects(wallMeshes, true, raycastHitsTmp);
     if (floorMesh) raycaster.intersectObject(floorMesh, false, raycastFloorHitsTmp);
     const wallHit = raycastHitsTmp[0] || null;
     const floorHit = raycastFloorHitsTmp[0] || null;
@@ -4281,7 +4323,9 @@ function createLightningEffect() {
     return target.set(Math.cos(theta) * radius, Math.sin(theta) * radius);
   }
 
-  function spawnBulletHole(pos, normal, gunType: GunType = GUNS.RIFLE) {
+  function spawnBulletHole(pos, normal, gunType: GunType = GUNS.RIFLE, surface: ImpactSurface = "concrete") {
+    const profile = SURFACE_IMPACTS[surface];
+    if (!profile.decal) return;
     if (activeBulletHoles.length >= MAX_ACTIVE_BULLET_HOLES) {
       recycleBulletHole(activeBulletHoles.shift());
     }
@@ -4292,12 +4336,15 @@ function createLightningEffect() {
     hole.mesh.position.copy(pos).addScaledVector(normalDir, 0.016);
     hole.mesh.quaternion.setFromUnitVectors(bulletHoleUp, normalDir);
     hole.mesh.rotateZ(Math.random() * Math.PI * 2);
-    hole.baseScale = size * (0.9 + Math.random() * 0.22);
+    hole.baseScale = size * profile.size * (0.9 + Math.random() * 0.22);
     hole.mesh.scale.setScalar(hole.baseScale);
+    hole.mesh.material.map = bulletHoleTextures[profile.decal];
+    hole.mesh.material.color.setHex(profile.tint);
     hole.mesh.material.opacity = 0.95;
     hole.life = 18;
     hole.maxLife = 18;
     hole.surface = Math.abs(normalDir.y) > 0.7 ? "floor" : "wall";
+    hole.impactSurface = surface;
     activeBulletHoles.push(hole);
   }
 
@@ -4433,7 +4480,7 @@ function createLightningEffect() {
 
   let abilityImpacts: ReturnType<typeof createAbilityImpacts> | null = null;
   function prewarmEffectPools() {
-    abilityImpacts ??= createAbilityImpacts(THREE, scene, lowEndMode ? 6 : 12);
+    abilityImpacts ??= createAbilityImpacts(THREE, scene, lowEndMode ? 6 : 12, rendererBackend);
     // The two Points layers are permanent scene members and always visible (an
     // empty layer draws zero pixels because dead slots are parked off-screen),
     // so their programs link once here and never relink.
@@ -4791,8 +4838,8 @@ function createLightningEffect() {
         left: { pos: { x: 0.45, y: -0.01, z: 0.0 }, rot: { x: -0.15, y: 0.25, z: 0.5 } },
       },
       [GUNS.AKIMBO]: {
-        right: { pos: { x: -0.08, y: -0.2, z: 0.02 }, rot: { x: 0.15, y: -0.25, z: 0.55 } },
-        left: { pos: { x: -0.02, y: -0.16, z: -0.02 }, rot: { x: -0.15, y: 0.25, z: 0.5 } },
+        right: { pos: { x: -0.055, y: -0.2, z: 0.125 }, rot: { x: 0.15, y: -0.25, z: 0.55 } },
+        left: { pos: { x: -0.055, y: -0.2, z: -0.125 }, rot: { x: -0.15, y: 0.25, z: 0.5 } },
       },
       [GUNS.FLAK]: {
         right: { pos: { x: 0.25, y: -0.1, z: 0.02 }, rot: { x: 0.15, y: -0.25, z: 0.55 } },
@@ -4811,7 +4858,9 @@ function createLightningEffect() {
     left.rotation.set(cfg.left.rot.x, cfg.left.rot.y, cfg.left.rot.z);
     gun.add(left);
 
-    gun.userData.fpHands = { left, right };
+    gun.userData.fpHands = { left, right, gunType, rest: left.position.clone(),
+      restQ: left.quaternion.clone(), target: new THREE.Vector3(),
+      reachQ: new THREE.Quaternion().setFromEuler(new THREE.Euler(-.22,.48,.92)) };
   }
 
   // Procedural weapon surface textures (brushed gunmetal / wood grain / stippled
@@ -4897,6 +4946,79 @@ function createLightningEffect() {
   function updateWeaponSkinShader(dt) { weaponSkinUniforms.uTime.value += dt; }
   window.__rbWeaponSkin = { uniforms: weaponSkinUniforms }; // dev diagnostic
 
+  const blenderWeaponAssets = new Map<GunType, Promise<any>>();
+  function installBlenderWeapon(gun: any, gunType: GunType, muzzle: any) {
+    const hands = gun.userData.fpHands;
+    const originalParts = gun.children.filter(child => child !== muzzle && child !== hands?.left && child !== hands?.right);
+    if (!blenderWeaponAssets.has(gunType)) blenderWeaponAssets.set(gunType,
+      createGLTFLoader().loadAsync(new URL(`../assets/models/weapons/${gunType}-reload.glb`, import.meta.url).href));
+    blenderWeaponAssets.get(gunType)!.then(gltf => {
+      if (!gun.parent) return;
+      const authored = gltf.scene.clone(true);
+      gun.add(authored);
+      // Keep the original rig as a fallback until the authored asset has loaded.
+      originalParts.forEach(part => { part.visible = false; });
+      // Hand-fit measurements taken while the fallback mesh was visible are
+      // stale once the authored Blender geometry replaces it.
+      delete gun.userData.handFitLength;
+      // Viewmodels can have different pack-a-punch states; share geometry but
+      // never share mutable material instances between the cached gun rigs.
+      authored.traverse((part: any) => {
+        if (!part.isMesh || !part.material) return;
+        part.material = part.material.clone();
+        if (part.material.isMeshStandardMaterial) {
+          part.material.userData.baseEmissive = part.material.emissive.getHex();
+          part.material.userData.baseEmissiveIntensity = part.material.emissiveIntensity;
+          part.material.userData.baseMetalness = part.material.metalness;
+          part.material.userData.baseRoughness = part.material.roughness;
+          gun.userData.packMats?.push(part.material);
+        }
+      });
+      if (gltf.animations.length) {
+        const mixer = new THREE.AnimationMixer(authored);
+        // Blender exports an Action for each mechanical pivot. Both must play
+        // against the same clock or the handle moves while the magazine stays put.
+        gltf.animations.forEach(clip => mixer.clipAction(clip).play());
+        const magazine = authored.getObjectByName('ReloadMagazine') || authored.getObjectByName('ReloadMagazineLeft');
+        if (magazine) magazine.userData.restPosition = magazine.position.clone();
+        gun.userData.blenderReload = {
+          mixer, duration: Math.max(...gltf.animations.map(clip => clip.duration)),
+          magazine,
+          leftGrip: authored.getObjectByName('AkimboLeftGrip'),
+          rightGrip: authored.getObjectByName('AkimboRightGrip'),
+          rightMagazine: authored.getObjectByName('ReloadMagazineRight'),
+        };
+        if (gunType === GUNS.AKIMBO && hands?.left && hands?.right) {
+          const { leftGrip, rightGrip } = gun.userData.blenderReload;
+          if (leftGrip && rightGrip) {
+            leftGrip.add(hands.left);
+            rightGrip.add(hands.right);
+            hands.left.position.set(0, 0, 0);
+            hands.right.position.set(0, 0, 0);
+          }
+        }
+      }
+    }).catch(error => console.warn(`Blender ${gunType} unavailable; using original rig`, error));
+  }
+
+  function seekBlenderWeaponReload(gun: any, normalized: number) {
+    const reload = gun?.userData.blenderReload;
+    if (!reload) return;
+    const t = clamp01(normalized);
+    reload.mixer.setTime(t * reload.duration);
+    const hands = gun.userData.fpHands;
+    if (!hands || hands.left.parent !== gun || !reload.magazine) return;
+    const contact = supportContact(t,hands.gunType);
+    hands.left.position.copy(hands.rest);
+    hands.left.quaternion.copy(hands.restQ);
+    if (!contact) return;
+    gun.worldToLocal(reload.magazine.getWorldPosition(hands.target));
+    hands.target.z -= hands.gunType === GUNS.SHOTGUN ? .025 : .055;
+    hands.left.position.lerp(hands.target,contact);
+    hands.left.position.y -= .045 * Math.sin(Math.PI * contact);
+    hands.left.quaternion.slerp(hands.reachQ,contact);
+  }
+
   function createWeaponViewModel(gunType: GunType = GUNS.RIFLE, parent: any = camera) {
     const gun = new THREE.Group();
     parent.add(gun);
@@ -4971,6 +5093,7 @@ function createLightningEffect() {
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.PISTOL);
       const { muzzle, flash } = buildMuzzleRig(0.36, 0.045, 0xffcf7a, 0.3, 0.05, 0.16, 0.034);
+      installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
 
@@ -4997,6 +5120,7 @@ function createLightningEffect() {
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.SMG);
       const { muzzle, flash } = buildMuzzleRig(0.66, 0.02, 0xffc86a, 0.3, 0.05, 0.18, 0.036);
+      installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
 
@@ -5026,6 +5150,7 @@ function createLightningEffect() {
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.LMG);
       const { muzzle, flash } = buildMuzzleRig(1.13, 0.02, 0xffc06a, 0.4, 0.07, 0.22, 0.05);
+      installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
 
@@ -5057,6 +5182,7 @@ function createLightningEffect() {
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.DMR);
       const { muzzle, flash } = buildMuzzleRig(1.17, 0.03, 0xffd97a, 0.3, 0.05, 0.22, 0.038);
+      installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
 
@@ -5082,6 +5208,7 @@ function createLightningEffect() {
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.AKIMBO);
       const { muzzle, flash } = buildMuzzleRig(0.4, 0.05, 0xffc86a, 0.32, 0.052, 0.16, 0.036);
+      installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
 
@@ -5109,6 +5236,7 @@ function createLightningEffect() {
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.FLAK);
       const { muzzle, flash } = buildMuzzleRig(0.72, 0.03, 0xffbf5a, 0.46, 0.08, 0.24, 0.055);
+      installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
 
@@ -5126,8 +5254,9 @@ function createLightningEffect() {
       // Handguard rails (side)
       addBox(gun, { x: 0.38, y: 0.022, z: 0.032 }, { x: 0.37, y: 0.005, z: 0.088 }, accentMat);
       addBox(gun, { x: 0.38, y: 0.022, z: 0.032 }, { x: 0.37, y: 0.005, z: -0.088 }, accentMat);
-      addAccentGlow(gun, 0.31, { x: 0.39, y: 0.048, z: 0.107 }, accentMat);
-      addAccentGlow(gun, 0.31, { x: 0.39, y: 0.048, z: -0.107 }, accentMat);
+      // Matte side panels keep the handguard readable without luminous strips.
+      addBox(gun, { x: 0.29, y: 0.035, z: 0.008 }, { x: 0.39, y: -0.025, z: 0.108 }, rubberMat);
+      addBox(gun, { x: 0.29, y: 0.035, z: 0.008 }, { x: 0.39, y: -0.025, z: -0.108 }, rubberMat);
       for (let i = 0; i < 5; i++) {
         addBox(gun, { x: 0.026, y: 0.062, z: 0.012 }, { x: 0.24 + i * 0.07, y: 0.03, z: 0.112 }, edgeMat, { x: 0.32 });
         addBox(gun, { x: 0.026, y: 0.062, z: 0.012 }, { x: 0.24 + i * 0.07, y: 0.03, z: -0.112 }, edgeMat, { x: -0.32 });
@@ -5145,9 +5274,15 @@ function createLightningEffect() {
       addBox(gun, { x: 0.085, y: 0.28, z: 0.14 }, { x: -0.1, y: -0.22, z: 0 }, rubberMat, { z: -0.2 });
       addBox(gun, { x: 0.055, y: 0.1, z: 0.12 }, { x: -0.18, y: -0.36, z: 0 }, rubberMat);
       // Magazine (slightly curved)
-      const mag = addBox(gun, { x: 0.095, y: 0.26, z: 0.072 }, { x: 0.09, y: -0.21, z: 0 }, darkMat, { z: -0.11 });
-      addBox(gun, { x: 0.095, y: 0.028, z: 0.08 }, { x: 0.09, y: -0.345, z: 0 }, rubberMat, { z: -0.11 });
-      for (let i = 0; i < 3; i++) addBox(gun, { x: 0.008, y: 0.19, z: 0.08 }, { x: 0.062 + i * 0.028, y: -0.215, z: 0 }, edgeMat, { z: -0.11 });
+      // All magazine details belong to the detachable assembly. A single pivot
+      // moves the body, base plate and ribs together during both reload and holster.
+      const mag = new THREE.Group();
+      mag.position.set(0.09, -0.21, 0);
+      mag.rotation.z = -0.11;
+      gun.add(mag);
+      addBox(mag, { x: 0.095, y: 0.26, z: 0.072 }, { x: 0, y: 0, z: 0 }, darkMat);
+      addBox(mag, { x: 0.105, y: 0.028, z: 0.082 }, { x: 0, y: -0.133, z: 0 }, rubberMat);
+      for (let i = 0; i < 3; i++) addBox(mag, { x: 0.008, y: 0.19, z: 0.078 }, { x: -0.028 + i * 0.028, y: 0, z: 0 }, edgeMat);
       // Magwell
       addBox(gun, { x: 0.11, y: 0.06, z: 0.092 }, { x: 0.09, y: -0.06, z: 0 }, bodyMat);
       // Trigger guard + trigger
@@ -5200,6 +5335,7 @@ function createLightningEffect() {
       muzzle.userData.flashGlow = glow;
       muzzle.userData.flash3d = flash3d;
       muzzle.userData.barrelTips = [new THREE.Vector3(0.14, 0.0, 0.0)];
+      installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
 
@@ -5284,6 +5420,7 @@ function createLightningEffect() {
         new THREE.Vector3(0.15, 0.0, 0.06),
         new THREE.Vector3(0.15, 0.0, -0.06),
       ];
+      installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide: pump, mag, animParts: { trigger, chamberGlow } };
     }
 
@@ -5372,6 +5509,7 @@ function createLightningEffect() {
     muzzle.userData.flashGlow = glow;
     muzzle.userData.flash3d = flash3d;
     muzzle.userData.barrelTips = [new THREE.Vector3(0.16, 0.0, 0.0)];
+    installBlenderWeapon(gun, gunType, muzzle);
     return { gun, muzzle, flash, slide: boltHandle, mag, barrel, animParts: { trigger, boltKnob, chamberGlow } };
   }
 
@@ -5970,39 +6108,198 @@ function createLightningEffect() {
   // hands stay on the gun (walk-gun-pose spec: span > 0.2) but arms look alive.
   const TP_ARM_SWING_BLEND = 0.18;
 
-  function setThirdPersonAction(name, fade = 0.14) {
-    const action = thirdPerson.actions[name] || thirdPerson.actions.idle;
-    // Rifle-carry upper-body layer engages only while an arm-stripped clip drives
-    // the body (weight is smoothed per-frame in updateThirdPersonAnimation).
-    thirdPerson.carryTarget = (TP_UNARMED_ACTIONS.has(name) && thirdPerson.actions[name]) ? 1 : 0;
-    // Matching arms-only swing layer for the active locomotion clip (blended under
-    // the carry layer at TP_ARM_SWING_BLEND so the arms keep organic motion).
-    const nextSwing = (thirdPerson.carryTarget && thirdPerson.armSwingActions?.[name]) || null;
-    if (nextSwing !== thirdPerson.armSwingActive) {
-      if (thirdPerson.armSwingActive) thirdPerson.armSwingActive.setEffectiveWeight(0);
-      if (nextSwing) { nextSwing.reset(); nextSwing.play(); nextSwing.setEffectiveWeight(0); }
-      thirdPerson.armSwingActive = nextSwing;
-    }
-    if (!action || action === thirdPerson.activeAction) return;
-    action.enabled = true;
-    action.reset();
-    action.fadeIn(fade);
-    action.play();
-    if (thirdPerson.activeAction) thirdPerson.activeAction.fadeOut(fade);
+  // Looping locomotion clips that hand their stride phase to each other on a swap
+  // (strafe → run lands mid-step instead of snapping both feet back to frame 0).
+  const TP_LOCO_SYNC = new Set([
+    "walk", "walkBack", "strafe", "strafeAlt", "sprint", "sprintLeft", "sprintRight",
+    "runBack", "rifleRun", "pistolRun", "pistolStrafe",
+  ]);
+  const TP_JUMP_ACTIONS = new Set(["jump", "jumpRifle", "jumpNeutral", "jumpForward", "jumpBack", "pistolJump"]);
+  // Clips that keep their own vertical handling: death retargets the source hips
+  // height itself; the intro's fallen idle / floor grab are staged by the cutscene.
+  const TP_UNGROUNDED = new Set(["death", "fallenIdle", "grabPistol"]);
+
+  // Bones + bind-pose ankle height for anim_grounding. Must run before any mixer
+  // has posed the model. Measured relative to the model's parent (the rig root).
+  function makeGroundRig(model) {
+    const b = findArmBones(model);
+    const frame = model.parent || model;
+    if (!b.hips || !b.leftFoot || !b.rightFoot) return null;
+    return { model, frame, hips: b.hips, leftFoot: b.leftFoot, rightFoot: b.rightFoot,
+      footRestY: measureFootRest(THREE, frame, b.leftFoot, b.rightFoot) };
+  }
+
+  // Pick the base-layer clip. Weights live in thirdPerson.baseLayer (always summing
+  // to 1) and are written once per frame by stepThirdPersonMixer — the rifle-carry
+  // and arm-swing layers derive their weights from it, so upper-body tracks sum to
+  // 1 through every transition too.
+  function setThirdPersonAction(name, fade = 0.14, opts: any = {}) {
+    const resolved = thirdPerson.actions[name] ? name : "idle";
+    const action = thirdPerson.actions[resolved];
+    if (!action || !thirdPerson.baseLayer) return;
+    thirdPerson.baseLayer.play(action, { fade, sync: TP_LOCO_SYNC.has(resolved), ...opts });
     thirdPerson.activeAction = action;
-    thirdPerson.activeActionName = name;
+    thirdPerson.activeActionName = resolved;
+  }
+
+  // Advance every player layer, then the mixer. Upper-body tracks are owned by
+  // full-body clips (their base weight) + carry + arm swing (the base weight of
+  // the arm-stripped clips); lower-body tracks by the base clips + reload legs
+  // (scaled by the reload clip's weight). Both therefore always sum to 1, so the
+  // T-pose binding never bleeds through a transition.
+  function stepThirdPersonMixer(dt) {
+    const layer = thirdPerson.baseLayer;
+    if (!layer || !thirdPerson.mixer) return;
+    layer.update(dt);
+    const reloadW = thirdPerson.actions.reload ? layer.weightOf(thirdPerson.actions.reload) : 0;
+    if (reloadW > 0) tpReloadLegLayer.update(dt, reloadW);
+    else if (tpReloadLegLayer.target) tpReloadLegLayer.clear();
+    const swingMix = TP_ARM_SWING_BLEND * (1 - (thirdPerson.aimBlend || 0));
+    let carry = 0;
+    for (const [action, w] of layer.entries()) {
+      if (!thirdPerson.unarmedActions.has(action)) continue;
+      carry += w;
+    }
+    for (const [action, swing] of thirdPerson.armSwingByAction) {
+      const w = layer.weightOf(action) * swingMix;
+      if (w > 0.001) {
+        if (!swing.isRunning()) { swing.reset(); swing.play(); }
+        swing.time = action.time;          // arms stay in phase with their legs
+        swing.timeScale = 0;               // driven by the legs' clock above
+        swing.setEffectiveWeight(w);
+      } else if (swing.isRunning()) swing.stop();
+    }
+    thirdPerson.carryWeight = carry;
+    if (thirdPerson.carryAction) thirdPerson.carryAction.setEffectiveWeight(carry * (1 - swingMix));
+    thirdPerson.mixer.update(dt);
+  }
+
+  function tpActionName(action) {
+    return thirdPerson.actionNames?.get(action) || "";
+  }
+
+  // Playback rate that makes a locomotion clip's planted foot stand still on the
+  // ground at `speed` m/s. Falls back to the old sprint-referenced cadence for a
+  // clip whose stance could not be measured.
+  function tpLocoRate(name, speed) {
+    const info = thirdPerson.clipInfo?.[name];
+    if (info?.nativeSpeed > 0.3) return clamp(speed / info.nativeSpeed, 0.5, tpMaxRate(name));
+    return clamp(speed / Math.max(0.1, player.sprintSpeed || 9.2), 0.35, 1.25);
+  }
+
+  // A real run tops out around 4 steps/s; past that legs read as a cartoon
+  // scramble (6.5 was the old cap and a pistol sprint sat right on it). A clip is
+  // never sped up beyond this cadence (a loop is two steps); beyond it the
+  // selector below switches to a longer-stride clip instead.
+  const TP_MAX_STEPS_PER_SEC = 4.2;
+  function tpMaxRate(name) {
+    const dur = thirdPerson.actions[name]?.getClip().duration || 1;
+    return clamp((TP_MAX_STEPS_PER_SEC * dur) / 2, 1, 3);
+  }
+
+  // Foot slide (m/s) left over when `name` plays as close to `speed` as its rate
+  // limits allow. Unmeasured clips score as a poor fit rather than disappearing.
+  function tpSkate(name, speed) {
+    const native = thirdPerson.clipInfo?.[name]?.nativeSpeed;
+    if (!(native > 0.3)) return speed * 0.5 + 1;
+    return Math.abs(speed - native * clamp(speed / native, 0.5, tpMaxRate(name)));
+  }
+
+  // Of the clips that move in this direction family, the one whose measured
+  // stride fits the ground speed best. Earlier entries win ties (the preferred
+  // look, e.g. the aiming rifle run), and the current clip is kept unless another
+  // is clearly better, so a speed hovering at a boundary can't flicker.
+  // Score = foot slide (m/s) + a penalty for playing far from the authored rate
+  // (a 2.3× rifle run at full sprint reads frantic next to the sprint clip at
+  // 0.9×, even though both keep the feet planted), minus a small preference bonus
+  // for earlier candidates.
+  function tpPickBySpeed(candidates, speed) {
+    const list = candidates.filter(n => thirdPerson.actions[n]);
+    if (!list.length) return null;
+    const score = (n) => {
+      const i = list.indexOf(n);
+      const native = thirdPerson.clipInfo?.[n]?.nativeSpeed;
+      const rate = native > 0.3 ? clamp(speed / native, 0.5, tpMaxRate(n)) : 1;
+      return tpSkate(n, speed) + 0.4 * Math.abs(Math.log(rate)) - 0.15 * (list.length - i);
+    };
+    let best = list[0], bestScore = score(best);
+    for (const n of list) { const sc = score(n); if (sc < bestScore) { best = n; bestScore = sc; } }
+    const cur = thirdPerson.activeActionName;
+    if (cur !== best && list.includes(cur) && score(cur) <= bestScore + 0.15) return cur;
+    return best;
+  }
+
+  function tpPickLocomotion(f, s, speed, pistol) {
+    const lateral = Math.abs(s) > Math.abs(f) * 1.2;
+    // One-handed set: full-body pistol clips; direction comes from playback sign.
+    // Full-body pistol clips first, the long-stride sprint clip once pistolRun
+    // would have to scramble to keep up (its stride is only ~0.9 m per step).
+    if (pistol) {
+      if (lateral && thirdPerson.actions.pistolStrafe) return tpPickBySpeed(["pistolStrafe", s < 0 ? "sprintLeft" : "sprintRight"], speed) || "pistolStrafe";
+      if (f < -0.1) return "pistolRun";
+      return tpPickBySpeed(["pistolRun", "sprint"], speed) || "pistolRun";
+    }
+    if (lateral) return tpPickBySpeed(["strafe", "strafeAlt", s < 0 ? "sprintLeft" : "sprintRight"], speed) || "strafe";
+    if (f < -0.1) return tpPickBySpeed(["walkBack", "runBack"], speed) || "walk";
+    // Forward: the aiming rifle run while its stride keeps up, then the sprint
+    // clip (gun held by the carry layer) once the body outruns it.
+    return tpPickBySpeed(["rifleRun", "sprint", "walk"], speed) || "walk";
+  }
+
+  // +1 when the body moves along the clip's measured travel direction, -1 when
+  // against it (the clip is played in reverse). Mixamo's "Strafe" steps LEFT and
+  // "Pistol Strafe" RIGHT; each used to be played forwards for both directions,
+  // so half of all strafing had the legs walking the opposite way to the body.
+  function tpLocoSign(name, moveX, moveZ) {
+    const dir = thirdPerson.clipInfo?.[name]?.nativeDir;
+    if (!dir) return 1;
+    const dot = dir[0] * moveX + dir[1] * moveZ;
+    return dot < -0.2 ? -1 : 1;
+  }
+
+  // Cross-fade length per transition. One fixed 0.14 s made a shot or a jump feel
+  // late and a stop feel abrupt; each edge now gets the length its motion needs.
+  function tpTransitionFade(from, to) {
+    if (to === "death") return 0.1;
+    if (TP_JUMP_ACTIONS.has(to)) return 0.07;        // lift-off is instant in the physics
+    if (TP_JUMP_ACTIONS.has(from)) return 0.2;       // landing: authored absorb plays out
+    if (to === "fire") return 0.06;
+    if (from === "fire") return 0.16;
+    if (to === "reload" || from === "reload") return 0.16;
+    const fromLoco = TP_LOCO_SYNC.has(from), toLoco = TP_LOCO_SYNC.has(to);
+    if (fromLoco && toLoco) return 0.2;              // direction change mid-stride (phase-synced)
+    if (toLoco) return 0.12;                          // starting: legs must catch the body up
+    if (fromLoco) return 0.22;                        // stopping: settle into the stance
+    return 0.14;
+  }
+
+  // Normalised gait phase of the dominant locomotion clip, 0 at the left-foot
+  // plant (0.5 ≈ right foot). Feeds the camera bob and the carry sway.
+  function updateThirdPersonStride() {
+    let best = null, bestW = 0, bestName = "";
+    for (const [action, w] of thirdPerson.baseLayer.entries()) {
+      const name = tpActionName(action);
+      if (w <= bestW || action.timeScale === 0 || !Number.isFinite(thirdPerson.clipInfo[name]?.contactPhase)) continue;
+      best = action; bestW = w; bestName = name;
+    }
+    if (!best) return; // standing: keep the last phase; the bob amplitude is ~0 anyway
+    const d = best.getClip().duration || 1;
+    thirdPerson.strideCycle = ((best.time / d - thirdPerson.clipInfo[bestName].contactPhase) % 1 + 1) % 1;
   }
 
   const reloadLegActions: Record<string, any> = {};
-  let activeReloadLegs: any = null;
+  const tpReloadLegLayer = createBlendLayer(THREE);
   const isLegTrack = (track) => /(?:Hips|UpLeg|Leg|Foot|Toe\w*)\./i.test(track.name);
 
   function prepareThirdPersonActions(model) {
     for (const key of Object.keys(reloadLegActions)) delete reloadLegActions[key];
-    activeReloadLegs = null;
+    tpReloadLegLayer.clear();
+    thirdPerson.baseLayer?.clear();
+    thirdPerson.baseLayer = createBlendLayer(THREE);
     thirdPerson.actions = {};
-    thirdPerson.armSwingActions = {};
-    thirdPerson.armSwingActive = null;
+    thirdPerson.unarmedActions = new Set();
+    thirdPerson.armSwingByAction = new Map();
+    thirdPerson.clipInfo = {};
     thirdPerson.mixer = new THREE.AnimationMixer(model);
 
     const ONCE = new Set(["fire", "reload", "jump", "jumpRifle", "jumpNeutral", "jumpForward", "jumpBack", "startWalk", "stopWalk", "startWalkBack", "stopWalkBack", "death", "pistolJump", "grabPistol"]);
@@ -6039,13 +6336,44 @@ function createLightningEffect() {
       fallenIdle:   PLAYER_CHARACTER_ANIMS.fallenIdle,
     };
 
+    const groundRig = makeGroundRig(model);
     for (const [name, rawClip] of Object.entries(source)) {
       if (!rawClip) continue;
       let clip = makeInPlaceClipForModel(rawClip, model, { preserveHipsHeight: name === 'death' });
       if (!clip.tracks.length) continue;
+      // Put the pelvis height back so feet touch the floor (anim_grounding.ts).
+      // Before the reload/unarmed splits below: the hips track is a leg track, so
+      // the leg layers inherit it.
+      if (groundRig && !TP_UNGROUNDED.has(name)) {
+        const cached = humanoidClipCache.get(rawClip);
+        if (cached) clip = cached;
+        else {
+          const jump = TP_JUMP_ACTIONS.has(name) ? analyzeJumpClip(rawClip) : null;
+          clip = groundClip(THREE, clip, rawClip, groundRig, jump ? "jump" : "loop", jump ? { from: jump.takeoff, to: jump.land } : undefined);
+          // Clones and remote avatars wear the same rig: hand them this measured
+          // copy so their first spawn doesn't pay for grounding mid-fight.
+          humanoidClipCache.set(rawClip, clip);
+        }
+      }
       if (name === "reload") {
-        clip = new THREE.AnimationClip("reloadUpper", clip.duration, clip.tracks.filter(t => !isLegTrack(t)));
-      } else if (["idle", "rifleRun", "pistolRun", "strafe", "walkBack"].includes(name)) {
+        // The source reload counter-rotates the chest against its own hips.
+        // We replace those hips with locomotion, so retain only part of that
+        // twist relative to the ready stance. Never edit the shared clip.
+        const ready = thirdPerson.actions.idle?.getClip();
+        const upper = clip.tracks.filter(t => !isLegTrack(t)).map(track => {
+          if (!/spine\d*\.quaternion$/i.test(track.name)) return track;
+          const reference = ready?.tracks.find(t => t.name === track.name);
+          if (!reference) return track;
+          const copy = track.clone();
+          const base = new THREE.Quaternion().fromArray(reference.values);
+          const q = new THREE.Quaternion();
+          for (let i = 0; i < copy.values.length; i += 4) {
+            q.fromArray(copy.values,i).slerp(base,.65).normalize().toArray(copy.values,i);
+          }
+          return copy;
+        });
+        clip = new THREE.AnimationClip("reloadUpper", clip.duration, upper);
+      } else if (name === "idle" || TP_LOCO_SYNC.has(name)) {
         const legs = new THREE.AnimationClip(`${name}_reloadLegs`, clip.duration, clip.tracks.filter(isLegTrack));
         if (legs.tracks.length) reloadLegActions[name] = thirdPerson.mixer.clipAction(legs);
       }
@@ -6056,6 +6384,7 @@ function createLightningEffect() {
       // Unarmed locomotion: drop the swinging arm/hand/shoulder tracks — the
       // upper-body rifle-carry layer below poses the arms instead, so the gun
       // (anchored to the hand midpoint) stays held while walking/sprinting.
+      let swing = null;
       if (TP_UNARMED_ACTIONS.has(name)) {
         const legTracks = clip.tracks.filter(t => !isUpperBodyTrack(t));
         const armTracks = clip.tracks.filter(isUpperBodyTrack);
@@ -6064,12 +6393,10 @@ function createLightningEffect() {
           // of it can be blended back under the carry layer (organic motion).
           if (armTracks.length) {
             const swingClip = new THREE.AnimationClip(`${clip.name}_armswing`, clip.duration, armTracks);
-            const swing = thirdPerson.mixer.clipAction(swingClip);
+            swing = thirdPerson.mixer.clipAction(swingClip);
             swing.loop = ONCE.has(name) ? THREE.LoopOnce : THREE.LoopRepeat;
-            swing.clampWhenFinished = ONCE.has(name);
+            swing.clampWhenFinished = true;
             swing.enabled = true;
-            swing.setEffectiveWeight(0);
-            thirdPerson.armSwingActions[name] = swing;
           }
           clip = new THREE.AnimationClip(`${clip.name}_legs`, clip.duration, legTracks);
         }
@@ -6079,15 +6406,24 @@ function createLightningEffect() {
       action.clampWhenFinished = ONCE.has(name);
       action.enabled = true;
       thirdPerson.actions[name] = action;
+      // Arm-stripped clips: the carry layer owns their upper body (see stepThirdPersonMixer).
+      if (TP_UNARMED_ACTIONS.has(name) && clip.name.endsWith("_legs")) thirdPerson.unarmedActions.add(action);
+      if (swing) thirdPerson.armSwingByAction.set(action, swing);
+      // Jump clips: find the airborne span from the SOURCE hips height (the in-place
+      // copy has no hips translation) so the clip can be entered at lift-off and its
+      // air phase time-warped to the real physics air time.
+      if (TP_JUMP_ACTIONS.has(name)) thirdPerson.clipInfo[name] = analyzeJumpClip(rawClip);
     }
 
     // A frozen run frame leaves one foot lifted at rest. Combine the actual idle
     // hips/legs with the original animated aiming-idle arms for each grip style.
-    const standingLegs = source.idle && makeInPlaceClipForModel(source.idle, model).tracks.filter(isLegTrack);
+    // (From the grounded idle clip, so these stand on the floor too.)
+    const groundedIdle = thirdPerson.actions.idle?.getClip();
+    const standingLegs = groundedIdle && groundedIdle.tracks.filter(isLegTrack);
     if (standingLegs?.length) for (const [name, raw] of [['idlePistol', source.idle], ['idleRifle', source.idle]] as const) {
       if (!raw) continue;
       const duration = source.idle.duration;
-      const upper = makeInPlaceClipForModel(raw, model).tracks.filter(t => !isLegTrack(t));
+      const upper = groundedIdle.tracks.filter(t => !isLegTrack(t));
       const clip = new THREE.AnimationClip(name, duration, [...standingLegs.map(t => t.clone()), ...upper]);
       thirdPerson.actions[name] = thirdPerson.mixer.clipAction(clip);
     }
@@ -6113,6 +6449,7 @@ function createLightningEffect() {
         thirdPerson.carryAction = carry;
       }
     }
+    thirdPerson.actionNames = new Map(Object.entries(thirdPerson.actions).map(([n, a]) => [a, n]));
   }
 
   function createThirdPersonCharacter() {
@@ -6165,10 +6502,39 @@ function createLightningEffect() {
     thirdPerson.aimOffsets = [];
     thirdPerson.firePunch = 0;
     thirdPerson.firePunchVel = 0;
+    thirdPerson.strideCycle = undefined;
+    measureThirdPersonClips(model);
     thirdPerson.ready = true;
     createThirdPersonWeapon(currentGun);
     setThirdPersonAction("idle", 0);
     applyViewModeVisibility();
+  }
+
+  // Bind-pose ankle height (the __rbAnim ground-clearance reference) and, per
+  // looping locomotion clip, the loop phase at which the LEFT foot is planted.
+  // strideCycle is measured from that contact, so the camera bob and the carry
+  // sway hit the real footfalls of whichever clip plays — Mixamo loops start at
+  // arbitrary points in the gait. Sampled on a scratch mixer; bones restored.
+  function measureThirdPersonClips(model) {
+    const b = thirdPerson.aimBones;
+    if (!b?.leftFoot || !b?.rightFoot || !thirdPerson.root) return;
+    const wp = new THREE.Vector3();
+    thirdPerson.root.updateMatrixWorld(true);
+    const rootY = thirdPerson.root.position.y;
+    thirdPerson.footRestY = Math.min(b.leftFoot.getWorldPosition(wp).y, b.rightFoot.getWorldPosition(wp).y) - rootY;
+    const saved = [];
+    model.traverse(o => { if (o.isBone) saved.push([o, o.position.clone(), o.quaternion.clone()]); });
+    const scratch = new THREE.AnimationMixer(model);
+    for (const name of TP_LOCO_SYNC) {
+      const action = thirdPerson.actions[name];
+      if (!action) continue;
+      const gait = measureGait(THREE, scratch, action.getClip(), thirdPerson.root, b.leftFoot, b.rightFoot);
+      thirdPerson.clipInfo[name] = { ...(thirdPerson.clipInfo[name] || {}), ...gait };
+    }
+    scratch.stopAllAction();
+    scratch.uncacheRoot(model);
+    for (const [bone, p, q] of saved) { bone.position.copy(p); bone.quaternion.copy(q); }
+    model.updateMatrixWorld(true);
   }
 
   function createHumanoidEnemyActions(model) {
@@ -6199,17 +6565,36 @@ function createLightningEffect() {
       death:        PLAYER_CHARACTER_ANIMS.death,
     };
     const actions = {};
+    const jumpInfo = {};
+    const groundRig = makeGroundRig(model);
     for (const [name, rawClip] of Object.entries(source)) {
       if (!rawClip) continue;
-      const clip = makeInPlaceClipForModel(rawClip, model, { preserveHipsHeight: name === 'death' });
+      // Grounded exactly like the player's (same rig and scale); cached per source
+      // clip so pooled clones and remote avatars share one measured copy.
+      let clip = humanoidClipCache.get(rawClip);
+      if (!clip) {
+        clip = makeInPlaceClipForModel(rawClip, model, { preserveHipsHeight: name === 'death' });
+        if (clip.tracks.length && groundRig && !TP_UNGROUNDED.has(name)) {
+          const jump = TP_JUMP_ACTIONS.has(name) ? analyzeJumpClip(rawClip) : null;
+          clip = groundClip(THREE, clip, rawClip, groundRig, jump ? "jump" : "loop", jump ? { from: jump.takeoff, to: jump.land } : undefined);
+        }
+        humanoidClipCache.set(rawClip, clip);
+      }
       if (!clip.tracks.length) continue;
       const action = mixer.clipAction(clip);
       action.loop = ONCE.has(name) ? THREE.LoopOnce : THREE.LoopRepeat;
       action.clampWhenFinished = ONCE.has(name);
       action.enabled = true;
       actions[name] = action;
+      if (TP_JUMP_ACTIONS.has(name)) jumpInfo[name] = analyzeJumpClip(rawClip);
     }
-    return { mixer, actions, activeAction: null, activeActionName: "" };
+    // Same weight-normalised blending as the local player. Every caller of
+    // mixer.update (AI clones, co-op proxies, PvP avatars, death review) gets it
+    // for free: the layer writes its weights right before the mixer samples.
+    const layer = createBlendLayer(THREE);
+    const rawUpdate = mixer.update.bind(mixer);
+    mixer.update = (dt) => { layer.update(dt); return rawUpdate(dt); };
+    return { mixer, actions, layer, jumpInfo, activeAction: null, activeActionName: "" };
   }
 
   function setHumanoidEnemyAction(enemy, name, fade = 0.14) {
@@ -6232,15 +6617,23 @@ function createLightningEffect() {
         }
       }
     }
-    const action = ghost.actions[name] || ghost.actions.idle;
+    const resolved = ghost.actions[name] ? name : "idle";
+    const action = ghost.actions[resolved];
     if (!action || action === ghost.activeAction) return;
-    action.enabled = true;
-    action.reset();
-    action.fadeIn(fade);
-    action.play();
-    if (ghost.activeAction) ghost.activeAction.fadeOut(fade);
+    if (ghost.layer) {
+      // Jumps enter at lift-off (the arc starts immediately); loops keep stride phase.
+      const jump = ghost.jumpInfo?.[resolved];
+      ghost.layer.play(action, { fade, sync: TP_LOCO_SYNC.has(resolved), restart: !!jump,
+        startAt: jump ? Math.max(0, jump.takeoff - 0.03) : undefined });
+    } else {
+      action.enabled = true;
+      action.reset();
+      action.fadeIn(fade);
+      action.play();
+      if (ghost.activeAction) ghost.activeAction.fadeOut(fade);
+    }
     ghost.activeAction = action;
-    ghost.activeActionName = name;
+    ghost.activeActionName = resolved;
   }
 
   function setThirdPersonEnabled(nextEnabled, announce = true) {
@@ -6321,13 +6714,13 @@ function createLightningEffect() {
   const MAX_ARM_AIM_ANGLE = 0.95; // rad — soften instead of going vertical at extremes
 
   // Rotate `bone` by a WORLD-space quaternion delta (about its own origin).
-  function applyWorldQuatToBone(bone, worldDelta) {
+  function applyWorldQuatToBone(bone, worldDelta, trackPlayer = true) {
     if (!bone || !bone.parent) return;
     bone.parent.getWorldQuaternion(_aimParentQuat);
     _aimParentInvQuat.copy(_aimParentQuat).invert();
     _aimOffsetQuat.copy(_aimParentInvQuat).multiply(worldDelta).multiply(_aimParentQuat);
     bone.quaternion.premultiply(_aimOffsetQuat);
-    recordAimOffset(bone, _aimOffsetQuat);
+    if (trackPlayer) recordAimOffset(bone, _aimOffsetQuat);
   }
 
   // Point the upper arm (shoulder→hand direction) at `point`, scaled by `weight`
@@ -6389,7 +6782,7 @@ function createLightningEffect() {
     hand.getWorldPosition(_ikC);
     const lab = _ikB.distanceTo(_ikA);
     const lcb = _ikC.distanceTo(_ikB);
-    if (lab < 1e-4 || lcb < 1e-4) return;
+    if (lab < 1e-4 || lcb < 1e-4 || target.distanceToSquared(_ikA) < 1e-10 || _ikA.distanceToSquared(_ikC) < 1e-10) return;
     let lat = target.distanceTo(_ikA);
     lat = clamp(lat, Math.abs(lab - lcb) + 1e-3, lab + lcb - 1e-3);
 
@@ -6411,7 +6804,7 @@ function createLightningEffect() {
 
     // Upper arm: bend (about the joint plane) then swing (align a→c onto a→t).
     _ikQBend.setFromAxisAngle(_ikAxis0, acAb1 - acAb0);
-    _ikQSwing.setFromUnitVectors(_ikAC.clone().normalize(), _ikAT.clone().normalize());
+    _ikQSwing.setFromUnitVectors(_ikAC.normalize(), _ikAT.normalize());
     _ikQUpper.copy(_ikQSwing).multiply(_ikQBend);
     if (weight < 0.999) _ikQUpper.slerp(_ikQId, 1 - weight);
     applyWorldQuatToBone(upper, _ikQUpper);
@@ -6420,6 +6813,8 @@ function createLightningEffect() {
     upper.updateMatrixWorld(true);
 
     // Forearm: correct the elbow interior angle about the same plane axis.
+    // The hinge plane followed the upper limb through its weighted swing.
+    _ikAxis0.applyQuaternion(_ikQUpper);
     _ikQFore.setFromAxisAngle(_ikAxis0, baBc1 - baBc0);
     if (weight < 0.999) _ikQFore.slerp(_ikQId, 1 - weight);
     applyWorldQuatToBone(fore, _ikQFore);
@@ -6453,6 +6848,7 @@ function createLightningEffect() {
   const FOOT_IK_BLEND = 12;         // weight ramp rate (in/out), per second
   const _footL = new THREE.Vector3(), _footR = new THREE.Vector3();
   const _footTarget = new THREE.Vector3(), _hipWorld = new THREE.Vector3();
+  const plantRotation = new THREE.Quaternion(), afterPlant = new THREE.Quaternion();
   let footLockYaw = 0;
   let footLockTurnHold = 0;
 
@@ -6478,12 +6874,20 @@ function createLightningEffect() {
     }
 
     const targetW = st.locked ? FOOT_IK_MAX_WEIGHT : 0;
-    st.weight += (targetW - st.weight) * Math.min(1, dt * FOOT_IK_BLEND);
+    st.weight += (targetW - st.weight) * (-Math.expm1(-dt * FOOT_IK_BLEND * (st.locked ? 1 : 2)));
     if (st.weight <= 0.01) { st.weight = 0; return; }
 
     // Hold the locked XZ, keep the animated height (no vertical fight → no pop).
     _footTarget.set(st.wx, footW.y, st.wz);
+    if (footW.distanceToSquared(_footTarget) > FOOT_MAX_SLIDE ** 2) {
+      st.weight = 0;
+      return;
+    }
+    foot.getWorldQuaternion(plantRotation);
     solveTwoBoneIK(upLeg, leg, foot, _footTarget, st.weight);
+    foot.getWorldQuaternion(afterPlant);
+    applyWorldQuatToBone(foot, plantRotation.multiply(afterPlant.invert()));
+    foot.updateMatrixWorld(true);
   }
 
   function applyThirdPersonFootIK(dt) {
@@ -6495,7 +6899,7 @@ function createLightningEffect() {
       ? 0.12 : Math.max(0, footLockTurnHold - dt);
     // World-space plants only belong to locomotion. Idle mouse turns rotate the
     // entire rig; pinning its feet forces alternating knee corrections and snaps.
-    const moving = Math.hypot(thirdPerson.lastMove?.f || 0, thirdPerson.lastMove?.s || 0) > 0.05;
+    const moving = thirdPerson._wasMoving && player.grounded && !thirdPerson.lastMove?.jumping;
     if (!moving || footLockTurnHold > 0) {
       for (const foot of [thirdPerson.footIK.left, thirdPerson.footIK.right]) {
         foot.locked = false;
@@ -6506,7 +6910,7 @@ function createLightningEffect() {
     if (!FOOT_IK || !thirdPerson.aimBones) return;
     const b = thirdPerson.aimBones;
     if (!b.leftFoot || !b.rightFoot) return;   // rig without resolved legs → skip
-    const grounded = player.grounded && (player.jumpOffset || 0) <= 0.05 &&
+    const grounded = player.grounded &&
       !thirdPerson.lastMove?.jumping && !thirdPerson.cutsceneAction && !player.pvpDead;
     // Read BOTH feet first (before solving either changes the skeleton), so stance
     // detection compares a consistent frame.
@@ -6598,9 +7002,10 @@ function createLightningEffect() {
     const carryW = thirdPerson.carryWeight || 0;
     const act = thirdPerson.activeAction;
     if (!unifiedFp && carryW > 0.02 && act) {
+      // Measured gait phase (0 = left-foot plant) so the pump lands on footfalls.
       const clip = act.getClip?.();
-      const dur = clip?.duration || 1;
-      const phase = (act.time / dur) * Math.PI * 2 * 2; // 2 steps per locomotion loop
+      const cycle = Number.isFinite(thirdPerson.strideCycle) ? thirdPerson.strideCycle : act.time / (clip?.duration || 1);
+      const phase = cycle * Math.PI * 2 * 2; // 2 steps per locomotion loop
       const amp = thirdPerson.lastMove?.sprinting ? 0.06 : 0.035;
       const gain = carryW * (1 - blend * 0.75);
       swayUpper = Math.sin(phase) * amp * gain;
@@ -6823,6 +7228,14 @@ function createLightningEffect() {
     const clip = ensureReloadClip();
     const mag = thirdPerson.weapon?.mag;
     if (!clip || !mag) return;
+    if (thirdPerson.weapon?.gun.userData.blenderReload) {
+      // The authored asset owns its magazine and its entire reload trajectory.
+      // The old procedural clip and magazine otherwise render over it and make
+      // a second magazine appear to float independently of the support hand.
+      clip.visible = false;
+      mag.visible = false;
+      return;
+    }
     const st = RELOAD_CLIP_STYLES[GUN_SPECS[currentGun]?.reloadStyle] || RELOAD_CLIP_STYLES.mag;
 
     // Gun's own mag/drum: visible while ejecting (dropping out), hidden mid-transit,
@@ -6866,6 +7279,8 @@ function createLightningEffect() {
   }
 
   const weaponHandFitter = createWeaponHandFitter();
+  const cloneFitter = createWeaponHandFitter();
+  let sprintCarry = 0;
   function updateThirdPersonWeaponPose() {
     if (!thirdPerson.weapon?.gun || !thirdPerson.root) return;
 
@@ -6908,6 +7323,12 @@ function createLightningEffect() {
     const reloadActive = thirdPerson.reloadTimer > 0;
     const reloadDuration = weaponAnim.animSpec.reloadDuration || 1;
     const reloadT = reloadActive ? 1 - thirdPerson.reloadTimer / reloadDuration : 0;
+    seekBlenderWeaponReload(thirdPerson.weapon?.gun, reloadT);
+    // The Blender track already carries the magazine out and back. Hiding it
+    // mid-swap made the support hand reach for an invisible part, then caused
+    // the magazine to pop back into view at an intermediate pose.
+    const authoredMagazine = thirdPerson.weapon?.gun.userData.blenderReload?.magazine;
+    if (authoredMagazine) authoredMagazine.visible = true;
     const easeReload = v => {
       const t = Math.max(0, Math.min(1, v));
       return t * t * (3 - 2 * t);
@@ -7292,14 +7713,16 @@ function createLightningEffect() {
     }
 
     if (!unifiedFpActive && rightReady && leftReady) {
+      const carry = sprintCarry * (1 - reloadPresent);
+      const compact = GUN_SPECS[currentGun]?.gripStyle === "oneHand";
       weaponHandFitter.update({ rig: thirdPerson.weapon, root: thirdPerson.root, bones: thirdPerson.aimBones,
         rightHand: thirdPerson.rightHand, leftHand: thirdPerson.leftHand, gunType: currentGun,
-        yaw: yaw.rotation.y, pitch: pitch.rotation.x, reload: reloadPresent,
+        yaw: yaw.rotation.y, pitch: pitch.rotation.x, reload: reloadPresent, reloadPhase: reloadT,
         dead: player.pvpDead || player.hp <= 0, applyRotation: applyWorldQuatToBone,
-        support: player.meleeTimer <= 0,
+        support: player.meleeTimer <= 0, solveCarry: solveTwoBoneIK,
         yawOffset: thirdPerson.gunLag + inspectSpin * .6,
-        pitchOffset: -thirdPerson.equip * thirdPerson.equip * .55 - inspectEnv * .2 - tpPackBump * .22,
-        bank: thirdPerson.gunLag * .35 + thirdPerson.equip * thirdPerson.equip * .3 + tpPackBump * .55 });
+        pitchOffset: -carry * (compact ? .32 : .15) - thirdPerson.equip * thirdPerson.equip * .55 - inspectEnv * .2 - tpPackBump * .22,
+        bank: -carry * (compact ? .18 : .10) + thirdPerson.gunLag * .35 + thirdPerson.equip * thirdPerson.equip * .3 + tpPackBump * .55 });
     }
     const tpMats = thirdPerson.weapon.gun.userData.packMats;
     const tpGlowBase = thirdPerson.weapon.gun.userData.packGlowBase || 0;
@@ -7331,7 +7754,7 @@ function createLightningEffect() {
     const previousHp = thirdPerson.previousHp ?? player.hp;
     if (player.hp < previousHp && player.hp > 0) thirdPerson.damageFlinch = 0.12;
     thirdPerson.previousHp = player.hp;
-    if (thirdPerson.lastMove?.jumping && !moveState?.jumping) thirdPerson.landAbsorb = 0.07;
+    // landAbsorb is set on touch-down below, scaled by the landing speed.
     thirdPerson.damageFlinch = THREE.MathUtils.damp(thirdPerson.damageFlinch || 0, 0, 12, dt);
     thirdPerson.landAbsorb = THREE.MathUtils.damp(thirdPerson.landAbsorb || 0, 0, 10, dt);
 
@@ -7396,14 +7819,34 @@ function createLightningEffect() {
       thirdPerson.model.rotation.z = bodyRecoilRoll;
     }
     thirdPerson.lastMove = moveState || thirdPerson.lastMove;
+    const carryTarget = moveState?.sprinting && player.grounded && !mouse.aiming &&
+      gunState.reloadTimer <= 0 && gunState.fireCooldown <= 0
+      ? THREE.MathUtils.smoothstep(Math.hypot(player.velX || 0,player.velZ || 0), .2, player.sprintSpeed) : 0;
+    sprintCarry = dampValue(sprintCarry, carryTarget, carryTarget ? 9 : 19, dt);
     thirdPerson.fireTimer = Math.max(0, thirdPerson.fireTimer - dt);
     thirdPerson.reloadTimer = Math.max(0, thirdPerson.reloadTimer - dt);
 
-    const f = thirdPerson.lastMove.f || 0;
-    const s = thirdPerson.lastMove.s || 0;
-    const movingNow = Math.abs(f) > 0.05 || Math.abs(s) > 0.05;
+    // Locomotion follows the BODY, not the keys. Held input picks the direction
+    // family; real ground speed decides whether the legs step at all — pinned on a
+    // wall the operator stands instead of running in place, and after the keys are
+    // released the legs keep stepping (in the coast direction) until momentum is
+    // gone instead of snapping to idle and sliding ~0.4 m. Hysteresis stops a
+    // near-threshold speed from flickering idle↔walk.
+    const inF = thirdPerson.lastMove.f || 0;
+    const inS = thirdPerson.lastMove.s || 0;
+    const hasInput = Math.abs(inF) > 0.05 || Math.abs(inS) > 0.05;
+    const groundSpeed = Math.hypot(player.velX || 0, player.velZ || 0);
     const wasMoving = thirdPerson._wasMoving || false;
+    const movingNow = groundSpeed > (wasMoving ? 0.3 : 0.55);
     thirdPerson._wasMoving = movingNow;
+    let f = inF, s = inS;
+    if (!hasInput && groundSpeed > 0.05) {
+      const sy = Math.sin(yaw.rotation.y), cy = Math.cos(yaw.rotation.y);
+      f = (-(player.velX || 0) * sy - (player.velZ || 0) * cy) / groundSpeed;
+      s = ((player.velX || 0) * cy - (player.velZ || 0) * sy) / groundSpeed;
+    }
+    const airborneNow = !!thirdPerson.lastMove.jumping;
+    if (!airborneNow) thirdPerson.airAction = null;
 
     // One-handed sidearm (Service Pistol / Gemini): real Mixamo pistol clips
     // drive the whole body — the arms genuinely hold the sidearm instead of the
@@ -7417,69 +7860,45 @@ function createLightningEffect() {
       targetAction = "death";
     } else if (thirdPerson.reloadTimer > 0) {
       targetAction = "reload";
-    } else if (thirdPerson.lastMove.jumping) {
-      if (pistolMoveSet && thirdPerson.actions.pistolJump) targetAction = "pistolJump";
-      else if (f > 0.1 && thirdPerson.actions.jumpForward) targetAction = "jumpForward";
-      else if (f < -0.1 && thirdPerson.actions.jumpBack) targetAction = "jumpBack";
-      else if (mouse.aiming && thirdPerson.actions.jumpRifle) targetAction = "jumpRifle";
-      else if (thirdPerson.actions.jumpForward) targetAction = "jumpForward";
-      else targetAction = "jump";
-    } else if (movingNow && thirdPerson.lastMove.sprinting) {
-      if (pistolMoveSet) {
-        // Sprint-strafe: use the one-handed Pistol Strafe clip when lateral input
-        // dominates (mirrors the two-handed sprintLeft/sprintRight lateral clips);
-        // otherwise the forward pistol run. Without this the sidearm always ran
-        // FORWARD while circle-strafing, so the strafe clip was effectively unused.
-        targetAction = (Math.abs(s) > Math.abs(f) * 1.2 && thirdPerson.actions.pistolStrafe)
-          ? "pistolStrafe" : "pistolRun";
-      } else {
-        targetAction = pickSprintLocomotionAction(thirdPerson.actions, f, s);
+    } else if (airborneNow) {
+      // Latched at lift-off: steering mid-air used to swap jumpForward↔jumpBack
+      // and restart the clip from its wind-up while already in the air.
+      if (!thirdPerson.airAction || !thirdPerson.actions[thirdPerson.airAction]) {
+        let pick;
+        if (pistolMoveSet && thirdPerson.actions.pistolJump) pick = "pistolJump";
+        else if (f > 0.1 && thirdPerson.actions.jumpForward) pick = "jumpForward";
+        else if (f < -0.1 && thirdPerson.actions.jumpBack) pick = "jumpBack";
+        else if (mouse.aiming && thirdPerson.actions.jumpRifle) pick = "jumpRifle";
+        else if (thirdPerson.actions.jumpNeutral) pick = "jumpNeutral";
+        else if (thirdPerson.actions.jumpForward) pick = "jumpForward";
+        else pick = "jump";
+        thirdPerson.airAction = pick;
+        // A walk-off (no take-off) enters at the apex pose and just falls.
+        thirdPerson.airFromApex = !player.jumpTakeoff;
+        thirdPerson.airEntered = false;
       }
+      targetAction = thirdPerson.airAction;
     } else if (movingNow) {
       // While moving, KEEP the locomotion clip even when firing — the arms are
       // raised/punched procedurally by applyThirdPersonArmPose (which is grip-style
       // aware, so the pistol stays one-handed). Switching to the full-body two-handed
       // `fire` clip mid-stride is what made both arms flail on the one-handed pistol.
-      // (This mirrors the sprint branch above, which already reads correctly.)
-      if (Math.abs(s) > Math.abs(f) * 1.2) {
-        targetAction = pistolMoveSet && thirdPerson.actions.pistolStrafe
-          ? "pistolStrafe"
-          : (s < -0.1 && thirdPerson.actions.strafeAlt ? "strafeAlt" : "strafe");
-      } else if (f < -0.1) {
-        // One-handed sidearm: pistol run played in REVERSE covers backpedal
-        // (incl. while shooting — the locomotion clip is kept during fire).
-        if (pistolMoveSet) targetAction = "pistolRun";
-        else if (!wasMoving && thirdPerson.actions.startWalkBack) targetAction = "startWalkBack";
-        else targetAction = thirdPerson.actions.walkBack ? "walkBack" : "walk";
-      } else if (pistolMoveSet) {
-        targetAction = "pistolRun"; // walk pace via timeScale below
-      } else if (thirdPerson.actions.rifleRun) {
-        // Two-handed forward movement: use the "running and shooting" rifle-run
-        // clip (gun stays aimed forward, both hands on it) instead of the neutral
-        // Walking clip — matches the always-aiming read. Walk pace is applied via
-        // timeScale below (sprint uses full pace through pickSprintLocomotionAction).
-        targetAction = "rifleRun";
-      } else if (!wasMoving && thirdPerson.actions.startWalk) {
-        targetAction = "startWalk";
-      } else {
-        targetAction = "walk";
-      }
+      //
+      // Clip choice is by direction family, then by measured stride speed (not the
+      // Shift key): at this rig's scale "Strafe" covers 1.1 m/s and the Mixamo
+      // sprints 6.9 m/s, while the operator jogs 3.5 and sprints 6.3 (it was 5.8 / 9.2). The
+      // old fixed choice played the 1.1 m/s strafe under a body several times faster (the legs
+      // ice-skated) and the 2.75 m/s rifle run under a full sprint.
+      //
+      // The start/stop-walk clips are gone from this chain: they were only ever
+      // selected on the single frame movement began or ended (`!wasMoving`), so
+      // they flashed for one frame and restarted the blend. Starts and stops are
+      // now the velocity-driven cross-fade plus the coast above.
+      targetAction = tpPickLocomotion(f, s, groundSpeed, !!pistolMoveSet);
     } else if (thirdPerson.fireTimer > 0) {
       // Standing fire: the two-handed rifle fire clip reads wrong on a pistol —
       // stay on idle and let the one-hand-aware procedural punch carry the shot.
       targetAction = pistolMoveSet ? "idle" : "fire";
-    } else if (wasMoving && !movingNow && !pistolMoveSet && !thirdPerson.actions.rifleRun) {
-      // Stop-walk settle clips are GENERIC locomotion stops (the hands come off the
-      // gun as the arms lower/swing out). Only use them when carrying NEITHER a
-      // two-handed rifle NOR a one-handed sidearm. For two-handed guns we fall
-      // through to idle → rifleHold below; for one-handed guns to idle → pistolHold —
-      // both settle straight back onto the frozen held-carry pose, so releasing W
-      // never makes the hands let go of the gun and flail outward.
-      if (thirdPerson._lastWalkAction === "walkBack" && thirdPerson.actions.stopWalkBack) {
-        targetAction = "stopWalkBack";
-      } else if (thirdPerson.actions.stopWalk) {
-        targetAction = "stopWalk";
-      }
     }
     // One-handed sidearms have no dedicated IDLE clip in the Pistol set (only
     // run/strafe/jump). When standing (plain idle OR standing-fire) the chain
@@ -7504,84 +7923,80 @@ function createLightningEffect() {
       targetAction = thirdPerson.actions.idleRifle ? "idleRifle" : "rifleRun";
       rifleHold = true;
     }
-    // Mouse look already rotates the body root. Keep the standing clip playing:
-    // switching to strafe legs on individual mouse samples restarts the blend
-    // whenever input pauses (and between simulation substeps), causing fidgeting.
-    thirdPerson._lastWalkAction = targetAction;
-    // ── Anti-skate: velocity-matched locomotion cadence ─────────────────────────
-    // Feet skate when the clip plays at a fixed rate while the body moves at a
-    // different speed. Instead of the old binary sprint→1.0 / walk→0.62, drive the
-    // clip's timeScale from the character's ACTUAL ground speed / the sprint
-    // reference speed. This tracks acceleration, deceleration, the ADS move
-    // penalty, carry-weight and perk speed multipliers continuously, so the stride
-    // matches the ground the whole time — not just at the two hardcoded speeds.
-    // (walkSpeed/sprintSpeed = 5.8/9.2 ≈ 0.63, so steady walk/sprint are unchanged;
-    // everything BETWEEN and during ramps is what stops sliding.)
-    const groundSpeed = Math.hypot(player.velX || 0, player.velZ || 0);
-    const cadenceRef = Math.max(0.1, player.sprintSpeed || 9.2);
-    const locoCadence = clamp(groundSpeed / cadenceRef, 0.35, 1.25);
-    // Pistol run doubles as the walk clip and, in REVERSE, as the backpedal (sign
-    // flips with movement direction). Held as the standing idle (pistolHold) it is
-    // frozen (timeScale 0) on a neutral frame.
-    if (thirdPerson.actions.pistolRun) {
-      if (pistolHold) {
-        thirdPerson.actions.pistolRun.timeScale = 0;
-        thirdPerson.actions.pistolRun.time = 0;
-      } else {
-        const back = (thirdPerson.lastMove.f || 0) < -0.1 ? -1 : 1;
-        thirdPerson.actions.pistolRun.timeScale = locoCadence * back;
-      }
+    // ── Anti-skate: stride matched to the ground ─────────────────────────────
+    // Each locomotion clip's native ground speed is MEASURED at load (the planted
+    // foot's slide in the in-place clip, at this model's scale — see
+    // measureThirdPersonClips), so timeScale = real speed / clip speed puts the
+    // planted foot at zero world velocity. It used to assume every clip covered
+    // 9.2 m/s at 1×, which is only right by accident. Applied to every clip still
+    // in the blend, so an outgoing clip doesn't skate through its fade either.
+    // Playback runs backwards when the body moves against the clip's measured
+    // travel direction (pistol run as the backpedal, strafes mirrored).
+    const moveLen = Math.hypot(f, s) || 1;
+    const moveX = s / moveLen, moveZ = -f / moveLen; // body space, -z = forward
+    for (const [action] of thirdPerson.baseLayer.entries()) {
+      const name = tpActionName(action);
+      if (!TP_LOCO_SYNC.has(name)) continue;
+      if ((name === "pistolRun" && pistolHold) || (name === "rifleRun" && rifleHold)) continue;
+      action.timeScale = tpLocoRate(name, groundSpeed) * tpLocoSign(name, moveX, moveZ);
     }
-    if (thirdPerson.actions.pistolStrafe && targetAction === "pistolStrafe") {
-      thirdPerson.actions.pistolStrafe.timeScale = locoCadence;
+    // Frozen hold poses (only when no dedicated idle clip exists): a neutral frame.
+    if (pistolHold && targetAction === "pistolRun") { thirdPerson.actions.pistolRun.timeScale = 0; thirdPerson.actions.pistolRun.time = 0; }
+    if (rifleHold && targetAction === "rifleRun") { thirdPerson.actions.rifleRun.timeScale = 0; thirdPerson.actions.rifleRun.time = 0; }
+
+    // ── Airborne: enter at lift-off, warp the air phase onto the physics arc ──
+    const jumpInfo = TP_JUMP_ACTIONS.has(targetAction) ? thirdPerson.clipInfo[targetAction] : null;
+    const jumpAction = jumpInfo && thirdPerson.actions[targetAction];
+    const airSpan = jumpInfo ? Math.max(0.05, jumpInfo.land - jumpInfo.takeoff) : 1;
+    if (jumpAction && !thirdPerson.airEntered) {
+      thirdPerson.airEntered = true;
+      const startAt = thirdPerson.airFromApex ? jumpInfo.peak : Math.max(0, jumpInfo.takeoff - 0.03);
+      setThirdPersonAction(targetAction, 0.07, { restart: true, startAt });
     }
-    // Two-handed forward locomotion shares the rifle-run clip for both walk and
-    // sprint, on the same velocity-matched cadence.
-    if (thirdPerson.actions.rifleRun && targetAction === "rifleRun") {
-      if (rifleHold) {
-        thirdPerson.actions.rifleRun.timeScale = 0; // frozen ready-carry stance
-        thirdPerson.actions.rifleRun.time = 0;
-      } else {
-        thirdPerson.actions.rifleRun.timeScale = locoCadence;
+    if (jumpAction) {
+      // Air phase spans the real flat-ground air time; a long fall holds just
+      // before touch-down instead of playing the landing in mid-air.
+      jumpAction.timeScale = clamp(airSpan / Math.max(0.1, jumpAirTime()), 0.4, 3);
+      if (jumpAction.time >= jumpInfo.land - 0.02) { jumpAction.time = jumpInfo.land - 0.02; jumpAction.timeScale = 0; }
+    }
+    // Touch-down: let the outgoing jump clip play its authored landing (knees
+    // absorbing) at 1× while it fades, instead of freezing on the air pose.
+    if ((player.landSerial || 0) !== (thirdPerson.landSerialSeen || 0)) {
+      thirdPerson.landSerialSeen = player.landSerial || 0;
+      thirdPerson.landAbsorb = 0.03 + 0.09 * (player.landImpact ?? 1);
+      for (const name of TP_JUMP_ACTIONS) {
+        const a = thirdPerson.actions[name], info = thirdPerson.clipInfo[name];
+        if (!a || !info || thirdPerson.baseLayer.weightOf(a) <= 0) continue;
+        a.time = Math.max(a.time, info.land);
+        a.timeScale = 1;
+        a.paused = false;
       }
     }
 
     clearThirdPersonAimOffsets();
-    setThirdPersonAction(targetAction);
-    // Reload owns torso/arms while a disjoint layer owns hips and legs. Keep its
-    // phase through direction changes and drive both layers from gameplay clocks.
+    setThirdPersonAction(targetAction, tpTransitionFade(thirdPerson.activeActionName, targetAction));
+    // Reload owns torso/arms while a nested leg layer owns hips and legs, scaled by
+    // the reload clip's own blend weight (stepThirdPersonMixer), so legs and arms
+    // enter and leave the reload together. Legs keep their phase on direction changes.
     const reloading = thirdPerson.reloadTimer > 0 && targetAction === "reload";
-    const reloadLegName = !movingNow ? "idle" : Math.abs(s) > Math.abs(f) * 1.2 ? "strafe"
-      : f < -0.1 ? "walkBack" : pistolMoveSet ? "pistolRun" : "rifleRun";
-    const nextReloadLegs = reloading ? (reloadLegActions[reloadLegName] || reloadLegActions.idle) : null;
-    if (nextReloadLegs !== activeReloadLegs) {
-      if (activeReloadLegs) activeReloadLegs.fadeOut(0.14);
-      if (nextReloadLegs) nextReloadLegs.reset().setEffectiveWeight(1).fadeIn(0.14).play();
-      activeReloadLegs = nextReloadLegs;
+    const reloadLegName = !movingNow ? "idle" : tpPickLocomotion(f, s, groundSpeed, !!pistolMoveSet);
+    if (reloading) {
+      const legs = reloadLegActions[reloadLegName] || reloadLegActions.idle;
+      if (legs) {
+        tpReloadLegLayer.play(legs, { fade: 0.16, sync: true });
+        legs.timeScale = movingNow ? tpLocoRate(reloadLegName, groundSpeed) * tpLocoSign(reloadLegName, moveX, moveZ) : 1;
+      }
     }
-    if (activeReloadLegs) activeReloadLegs.timeScale = movingNow ? locoCadence * (reloadLegName === "strafe" && s < 0 ? -1 : 1) : 1;
     if (reloading && thirdPerson.actions.reload) {
       const duration = weaponAnim.animSpec.reloadDuration || 1;
       const action = thirdPerson.actions.reload;
       action.timeScale = 0;
       action.time = clamp(1 - thirdPerson.reloadTimer / duration, 0, 1) * action.getClip().duration;
     }
-    // Smooth the rifle-carry upper-body layer in/out (matches the 0.14s action fades).
-    if (thirdPerson.carryAction) {
-      const cw = thirdPerson.carryWeight ?? 0;
-      thirdPerson.carryWeight = cw + ((thirdPerson.carryTarget || 0) - cw) * Math.min(1, dt * 7);
-      // Blend a fraction of the original unarmed arm-swing back UNDER the carry
-      // layer while moving; fade it out while aiming so ADS keeps a steady grip.
-      const swing = thirdPerson.armSwingActive;
-      const swingMix = swing ? TP_ARM_SWING_BLEND * (1 - (thirdPerson.aimBlend || 0)) : 0;
-      thirdPerson.carryAction.setEffectiveWeight(thirdPerson.carryWeight * (1 - swingMix));
-      if (swing) {
-        swing.setEffectiveWeight(thirdPerson.carryWeight * swingMix);
-        // Keep the arms in phase with the legs (same source clip, same duration).
-        if (thirdPerson.activeAction) swing.time = thirdPerson.activeAction.time;
-      }
-    }
-    if (thirdPerson.mixer) thirdPerson.mixer.update(dt);
+    stepThirdPersonMixer(dt);
+    updateThirdPersonStride();
+    thirdPerson.locoDiag = { speed: +groundSpeed.toFixed(2), moving: movingNow, f: +f.toFixed(2), s: +s.toFixed(2),
+      target: targetAction, rate: +(thirdPerson.actions[targetAction]?.timeScale ?? 0).toFixed(2) };
 
     // Apply procedural arm raise/lower on top of whatever the clip set.
     // Must run after mixer.update so we layer on top of the animation frame,
@@ -7815,24 +8230,7 @@ function createLightningEffect() {
   const startupAssetCache = new Map();
 
   function getStartupAssetPaths() {
-    // On mobile, never prefetch the angel skeleton FBX (~60 MB) or its textures
-    // (~30 MB): low-end devices render the procedural drone, so these would be a
-    // pure download/parse/VRAM cost with zero visual benefit.
-    if (mobileMode) {
-      return Array.from(new Set([
-        ...STARTUP_TEXTURE_ASSETS,
-        EXTERIOR_CITY_MODEL_PATH,
-        PLAYER_MODEL_GLTF_PATH,
-        ...Object.values(PLAYER_ANIMATION_GLTF_PATHS),
-      ]));
-    }
-    return Array.from(new Set([
-      ...STARTUP_TEXTURE_ASSETS,
-      // Angel drone assets removed — drones are the procedural Storm Warden now.
-      EXTERIOR_CITY_MODEL_PATH,
-      PLAYER_MODEL_GLTF_PATH,
-      ...Object.values(PLAYER_ANIMATION_GLTF_PATHS),
-    ]));
+    return [PLAYER_ANIMATION_BANK_PATH];
   }
 
   async function preloadFileAsset(path) {
@@ -8136,6 +8534,19 @@ function createLightningEffect() {
       return;
     }
 
+    try {
+      const data = await preloadFileAsset(PLAYER_ANIMATION_BANK_PATH);
+      if (!data) throw new Error("Animation bank unavailable");
+      const bank = await readPlayerAnimationBank(data, THREE);
+      for (const key of Object.keys(PLAYER_ANIMATION_PATHS)) {
+        if (!bank[key]) throw new Error(`Animation bank missing ${key}`);
+      }
+      Object.assign(PLAYER_CHARACTER_ANIMS, bank);
+      setLoadingProgress("Player animations ready", 0.38);
+      return;
+    } catch (err) {
+      console.warn("Animation bank unavailable; loading source clips.", err);
+    }
     const entries = Object.entries(PLAYER_ANIMATION_PATHS);
     let loaded = 0;
     await Promise.all(entries.map(async ([key, path]) => {
@@ -8225,6 +8636,18 @@ function createLightningEffect() {
       if (rawZombieClips[key]) ZOMBIE_CHARACTER_ANIMS[key] = makeInPlaceClipForModel(rawZombieClips[key],
         ZOMBIE_CHARACTER_GLB, { preserveHipsHeight: true, sourceHipsHeight: standingHeight });
     }
+    // Standing clips lost their pelvis height with the in-place strip: ground them
+    // on the shared source rig (bone-space correction, so it carries to every
+    // scaled clone). Death/dying/crawl already carry a retargeted hips track.
+    const zRig = ZOMBIE_CHARACTER_GLB ? makeGroundRig(ZOMBIE_CHARACTER_GLB) : null;
+    const zGround = {};
+    // (Bite/lunge/neck only ever play as upper-body layers, which drop hips tracks.)
+    if (zRig) for (const key of ["idle", "walk", "run", "scream", "attack"]) {
+      if (!ZOMBIE_CHARACTER_ANIMS[key] || !rawZombieClips[key]) continue;
+      ZOMBIE_CHARACTER_ANIMS[key] = groundClip(THREE, ZOMBIE_CHARACTER_ANIMS[key], rawZombieClips[key], zRig, "loop");
+      zGround[key] = +(ZOMBIE_CHARACTER_ANIMS[key].userData?.groundCorrection ?? 0).toFixed(3);
+    }
+    window.__rbZombieGround = zGround; // metres the pelvis was lowered (−) / raised (+) per clip
   }
 
   async function loadCoreModelAssets() {
@@ -9343,6 +9766,33 @@ function createLightningEffect() {
     return inPlaceClip;
   }
 
+  // Airborne span of a jump clip, read from the SOURCE clip's hips height (the
+  // in-place copy drops it): lift-off is where the hips climb back through their
+  // standing height after the crouch, touch-down where they fall back through it
+  // after the apex. Lets the player enter the clip at lift-off (the physics jump
+  // is instant — playing the wind-up in the air read as a late, floaty jump) and
+  // warp only the air phase onto the real air time.
+  function analyzeJumpClip(clip) {
+    const dur = clip?.duration || 1;
+    const fallback = { duration: dur, takeoff: dur * 0.28, land: dur * 0.72, peak: dur * 0.5, measured: false };
+    const track = clip?.tracks.find(t => /Hips\.position$/.test(t.name));
+    if (!track || track.times.length < 6) return fallback;
+    const n = track.times.length;
+    const y = i => track.values[i * 3 + 1];
+    let peakI = 0;
+    for (let i = 1; i < n; i++) if (y(i) > y(peakI)) peakI = i;
+    const base = y(0);
+    const rise = y(peakI) - base;
+    if (!(rise > Math.abs(base) * 0.04) || peakI === 0 || peakI === n - 1) return fallback;
+    const level = base + rise * 0.08;
+    let takeI = peakI, landI = peakI;
+    while (takeI > 0 && y(takeI - 1) > level) takeI--;
+    while (landI < n - 1 && y(landI + 1) > level) landI++;
+    const takeoff = track.times[takeI], land = track.times[landI];
+    if (!(land - takeoff > dur * 0.12)) return fallback;
+    return { duration: dur, takeoff, land, peak: track.times[peakI], measured: true };
+  }
+
   // Mixamo's "Rifle Run" bakes a big vertical spine/chest pump into every stride —
   // fine for a soldier sprinting flat-out, but at our normal jog pace it reads as
   // the upper body hopping/jumping instead of running. Halves the torso's
@@ -9377,20 +9827,22 @@ function createLightningEffect() {
   }
   const TP_TORSO_BOUNCE_RE = /spine|chest/i;
 
+  const ANGEL_MAX_DRIFT_MUL = 1.0;
   const ENEMY_TYPES = [
-    { name: "Siege Drone", hp: 820, speed: 8.2, damage: [8, 12], attackRate: 1.2, color: 0x77cfff, emissive: 0x0a5cff, scale: 1.12, xp: 4, aura: null, angelModel: true, lightning: { range: 18.0, radius: 1.35, damage: [16, 24], strikes: [1, 1], streamInterval: [0.09, 0.15], damageInterval: 0.24, playerBias: 0.95, cooldown: 2.9 }, glow: 1.9 },
-    { name: CLONED_GHOST_TYPE_NAME, hp: 270, speed: window.SJM?.config?.ghostSpeed ?? 7.5, damage: [5, 8], attackRate: 1.25, color: 0xff9b47, emissive: 0x7a3010, scale: 1, xp: 9, clonedGhost: true, ranged: { range: 29, cooldown: 0.9, pellets: 1, spread: 0.018, damage: [5, 8], gunType: GUNS.RIFLE, burst: [1, 2], burstGap: 0.12, aimJitter: 0.3, lead: 0.09 }, glow: 1.05 },
-    { name: "Blink Seraph", hp: 560, speed: 4.8, damage: [7, 11], attackRate: 1.35, color: 0xb28cff, emissive: 0x6e31ff, scale: 0.96, xp: 6, angelModel: true, variant: "blink", lightning: { range: 10.8, radius: 0.95, damage: [10, 14], strikes: [1, 1], streamInterval: [0.1, 0.17], damageInterval: 0.28, playerBias: 0.60 }, teleport: { cooldown: 6, minRange: 4.8, maxRange: 8.2 }, glow: 1.6 },
-    // Speed bumped from the original 3.5 — by far the slowest thing in the game
-    // (Drone 8.2, Ghost 7.5, Zombie 6.5, even Seraph 4.8) meant it could be kited
-    // by just backpedaling, which combined with its passive hold/fallback AI and
-    // the lowest-intensity movement profile in getDroneAnimProfile made it read as
-    // an inert statue between casts. EMP/megaBlast cooldowns trimmed too so the
-    // player faces its kit more often instead of standing around waiting it out.
-    { name: "Null Cherub", hp: 700, speed: 5.6, damage: [5, 8], attackRate: 1.8, color: 0x62ffd6, emissive: 0x00aa88, scale: 1.04, xp: 7, angelModel: true, variant: "null", emp: { cooldown: 5.5, radius: 4.4, damage: [13, 18], staminaDamage: 34 }, megaBlast: { range: 24, duration: 3.2, cooldown: 4.6, damagePerSecond: [13, 18], staminaDamagePerSecond: 18, damageInterval: 0.18 }, glow: 1.45 },
+    { name: "Siege Drone", hp: 820, speed: 2.4, damage: [8, 12], attackRate: 1.2, color: 0x77cfff, emissive: 0x0a5cff, scale: 1.12, xp: 4, aura: null, angelModel: true, lightning: { range: 18.0, radius: 1.35, damage: [16, 24], strikes: [1, 1], streamInterval: [0.09, 0.15], damageInterval: 0.24, playerBias: 0.95, cooldown: 2.9 }, glow: 1.9 },
+    { name: CLONED_GHOST_TYPE_NAME, hp: 270, speed: window.SJM?.config?.ghostSpeed ?? 3.0, damage: [5, 8], attackRate: 1.25, color: 0xff9b47, emissive: 0x7a3010, scale: 1, xp: 9, clonedGhost: true, ranged: { range: 29, cooldown: 0.9, pellets: 1, spread: 0.018, damage: [5, 8], gunType: GUNS.RIFLE, burst: [1, 2], burstGap: 0.12, aimJitter: 0.3, lead: 0.09 }, glow: 1.05 },
+    { name: "Blink Seraph", hp: 560, speed: 1.7, damage: [7, 11], attackRate: 1.35, color: 0xb28cff, emissive: 0x6e31ff, scale: 0.96, xp: 6, angelModel: true, variant: "blink", lightning: { range: 10.8, radius: 0.95, damage: [10, 14], strikes: [1, 1], streamInterval: [0.1, 0.17], damageInterval: 0.28, playerBias: 0.60 }, teleport: { cooldown: 6, minRange: 4.8, maxRange: 8.2 }, glow: 1.6 },
+    // Speeds are human-scaled (player jog 3.5, backpedal 2.6, sprint 6.3 m/s). The
+    // three angel drones are deliberately slow, drifting hunters (Siege 2.4, Seraph
+    // 1.7, Cherub 1.9): the threat is their ranged kit, not closing speed, and the
+    // Seraph's blink covers distance for it. Their strafe/orbit is capped so the
+    // combined drift never exceeds these (see ANGEL_MAX_DRIFT_MUL). Zombie 3.2
+    // (charge ≈ 4.1) and Cloned Ghost 3.0 (sprint ≈ 5.4) were trimmed ~20 %.
+    // EMP/megaBlast cooldowns trimmed so the player faces the Cherub's kit more often.
+    { name: "Null Cherub", hp: 700, speed: 1.9, damage: [5, 8], attackRate: 1.8, color: 0x62ffd6, emissive: 0x00aa88, scale: 1.04, xp: 7, angelModel: true, variant: "null", emp: { cooldown: 5.5, radius: 4.4, damage: [13, 18], staminaDamage: 34 }, megaBlast: { range: 24, duration: 3.2, cooldown: 4.6, damagePerSecond: [13, 18], staminaDamagePerSecond: 18, damageInterval: 0.18 }, glow: 1.45 },
     // Melee zombie — no lightning/ranged/emp, so the generic melee system (dist ≤ 1.28,
     // 0.28s wind-up) drives its attack. Skinned Mixamo rig via modules/zombie_character.js.
-    { name: "Zombie", hp: 240, speed: 6.5, damage: [11, 17], attackRate: 0.55, color: 0x7a8a55, emissive: 0x1d2a10, scale: 1.0, xp: 5, zombieModel: true, glow: 0.6 },
+    { name: "Zombie", hp: 240, speed: 3.2, damage: [11, 17], attackRate: 0.55, color: 0x7a8a55, emissive: 0x1d2a10, scale: 1.0, xp: 5, zombieModel: true, glow: 0.6 },
   ];
 
   // ── Developer Engine: enemy overrides (idempotent, resets from base) ────────
@@ -9918,6 +10370,11 @@ function createLightningEffect() {
       obj.material = Array.isArray(obj.material) ? nextMats : nextMats[0];
     });
     ghostRuntime.weapon = weaponRig;
+    ghostRuntime.gripBones = findArmBones(model);
+    ghostRuntime.gripType = cloneGunType;
+    ghostRuntime.gripRestore = [ghostRuntime.gripBones.leftUpperArm,
+      ghostRuntime.gripBones.leftForeArm,ghostRuntime.leftHand].filter(Boolean)
+      .map(bone => ({bone, pose: bone.quaternion.clone()}));
     root.userData.clonedGhost = ghostRuntime;
 
     const h = PLAYER_H * 0.98;
@@ -10438,6 +10895,7 @@ function createLightningEffect() {
   function getWaveEnemyCount(wave) {
     // Smooth, balanced ramp from wave 1 (no more 1→5 spike). w1=3 w2=4 w3=6
     // w5=9 w8=13 w12=18, capped. Low-end gets a gentler curve.
+    if (wave === 1 && !devHas("gameplay")) return 2;
     const baseCount = Math.round(gp("waveCountBase", 1.6) + wave * gp("waveCountPerWave", 1.35));
     const cap = gp("waveCountMax", 20);
     if (lowEndMode) {
@@ -10839,6 +11297,7 @@ function createLightningEffect() {
     // Locomotion / combat-brain state (avoids a stale 1-frame speed spike on recycle).
     enemy.locoPrevX = pos.x;
     enemy.locoPrevZ = pos.z;
+    enemy.visualDt = enemy.poseMovedX = enemy.poseMovedZ = 0;
     enemy.locoState = "idle";
     enemy.zombieChargeTimer = 0;
     enemy.zombieChargeCooldown = 0.4 + Math.random() * 0.8;
@@ -10951,7 +11410,8 @@ function createLightningEffect() {
   }
 
 async function spawnEnemies(wave, options: any = {}) {
-  const { smooth = false, minDistance = 18, relocatePlayer = false, preferVisible = false } = options;
+  const { smooth = false, minDistance: requestedDistance = 18, relocatePlayer = false, preferVisible = false } = options;
+  const minDistance = wave <= 2 ? Math.max(18, requestedDistance) : requestedDistance;
   if (relocatePlayer) placePlayerForWave(wave);
 
   const oldEnemies = enemies.splice(0, enemies.length); oldEnemies.forEach(unregisterEnemy);
@@ -11042,17 +11502,15 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!list.length) return;
     const fwd = { x: -Math.sin(yaw.rotation.y), z: -Math.cos(yaw.rotation.y) };
     const rgt = { x: Math.cos(yaw.rotation.y), z: -Math.sin(yaw.rotation.y) };
-    const fwdDist = 12;
+    const fwdDist = 18;
     const n = list.length;
     for (let i = 0; i < n; i++) {
       const enemy = list[i];
       const lat = (i - (n - 1) / 2) * 4.6; // symmetric lateral spread
       let x = yaw.position.x + fwd.x * fwdDist + rgt.x * lat;
       let z = yaw.position.z + fwd.z * fwdDist + rgt.z * lat;
-      // If the arc slot lands in a wall, pull it back toward the player until open.
-      for (let pull = 0; pull < 6 && wallAtWorldRadius(x, z, 0.9); pull++) {
-        x -= fwd.x * 1.6; z -= fwd.z * 1.6;
-      }
+      // Never pull a blocked cinematic slot into the player's safe opening.
+      if (wallAtWorldRadius(x, z, 0.9) || propBlocksAt(x, z, 0.9)) continue;
       enemy.mesh.position.set(x, enemy.mesh.position.y, z);
       enemy.mesh.rotation.y = Math.atan2(yaw.position.x - x, yaw.position.z - z); // face operator
       // Reset movement/aim tracking so the AI doesn't register a teleport jump.
@@ -11271,8 +11729,8 @@ async function spawnEnemies(wave, options: any = {}) {
   //   world   — everything else: impacts, interface, ambience, abilities
   // The Howler sample layer has no node graph we can splice, so its per-play
   // volumes are scaled by the same numbers at the call sites.
-  const AUDIO_CATEGORIES = ["weapons", "voices", "world"] as const;
-  const categoryVolume: Record<string, number> = { weapons: 1, voices: 1, world: 1 };
+  const AUDIO_CATEGORIES = ["weapons", "voices", "world", "music"] as const;
+  const categoryVolume: Record<string, number> = { weapons: 1, voices: 1, world: 1, music: .65 };
   for (const cat of AUDIO_CATEGORIES) {
     const saved = savedSettings?.[`vol_${cat}`];
     if (typeof saved === "number") categoryVolume[cat] = Math.max(0, Math.min(1, saved));
@@ -11305,7 +11763,7 @@ async function spawnEnemies(wave, options: any = {}) {
     applyMasterVolume();
     saveSettings({ muteWhenUnfocused });
   }
-  window.addEventListener("blur", () => { windowFocused = false; applyMasterVolume(); });
+  window.addEventListener("blur", () => { windowFocused = false; keys.clear(); mouse.down = false; mouse.aiming = false; if (game.state === "playing" && !commandPrompt.open) pauseGame(); applyMasterVolume(); });
   window.addEventListener("focus", () => { windowFocused = true; applyMasterVolume(); });
 
   // The synth voices are built by ~40 helper functions that all funnel through
@@ -11445,6 +11903,8 @@ async function spawnEnemies(wave, options: any = {}) {
   function announce(name, { minGap = 0.7, volume = 1 } = {}) {
     const now = performance.now() / 1000;
     if (now - lastAnnounceAt < minGap) return false;
+    const lines = { vo_game_start: "Containment protocol active. Hold the relay.", vo_wave_start: "Hostiles incoming.", vo_wave_start_final: "Power lost. Blackout protocol active.", vo_wave_clear: "Wave clear.", vo_mission_fail: "Mission failed.", vo_pack_ready: "Weapon upgrade ready.", vo_headshot: "Headshot.", vo_killstreak: "Kill streak.", vo_low_health: "Warning: low health.", vo_reload: "Reload." };
+    if (subtitlesEnabled && lines[name]) betaNotice("announcer-subtitle", lines[name], 3500);
     if (playEventSound(name, { volume })) { lastAnnounceAt = now; return true; }
     return false;
   }
@@ -11983,6 +12443,12 @@ async function spawnEnemies(wave, options: any = {}) {
     playNoise(0.10, 0.72, 240,  "lowpass",  0.003, 0, 0.70);
   }
 
+  // Short bright ping layered over the normal hit sound on a headshot.
+  function sfxHeadshotPing() {
+    playTone(2640, "sine", 0.09, 0.10, 0, 0.002, 0, 1200);
+    playTone(3960, "sine", 0.06, 0.05, 0, 0.002, 0, 1600);
+  }
+
   function sfxKill() {
     if (playEventSound('enemy_death', { volume: 0.8 })) return;
     // Heavy sub-bass body thump
@@ -12372,6 +12838,28 @@ async function spawnEnemies(wave, options: any = {}) {
     });
   }
 
+  let lastSurfaceImpactSound = -Infinity;
+  function emitSurfaceImpact(pos, normal, surface: ImpactSurface, gunType: GunType, sound = true) {
+    const profile = SURFACE_IMPACTS[surface];
+    const multiPellet = gunType === GUNS.SHOTGUN || gunType === GUNS.FLAK;
+    particleFX?.emit(profile.effect, pos, normal, {
+      intensity: multiPellet ? .65 : gunType === GUNS.SNIPER ? 1.3 : 1,
+      scale: multiPellet ? .8 : 1,
+    });
+    const now = performance.now();
+    if (!sound || now - lastSurfaceImpactSound < 40) return;
+    lastSurfaceImpactSound = now;
+    const dx = pos.x - yaw.position.x, dz = pos.z - yaw.position.z;
+    const distance = Math.hypot(dx, pos.y - yaw.position.y, dz);
+    const gain = .45 / (1 + distance * .12);
+    const pan = clamp((dx * Math.cos(yaw.rotation.y) - dz * Math.sin(yaw.rotation.y)) / Math.max(4, distance), -.85, .85);
+    inSfxCategory("world", () => {
+      playNoise(profile.duration, gain, profile.noise * (.92 + Math.random() * .16), "bandpass", 0, pan, .8);
+      if (profile.tone) playTone(profile.tone * (.9 + Math.random() * .2), "sine",
+        surface === "metal" ? .16 : .08, gain * .35, 0, .005, pan, profile.tone * .65);
+    });
+  }
+
   function createDamageNumberTexture(text, color, strokeColor) {
     const canvas = document.createElement("canvas");
     canvas.width = 256;
@@ -12407,6 +12895,13 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function spawnDamageNumber(enemy, damage, options: any = {}) {
     if (!enemy?.mesh || !Number.isFinite(damage) || damage <= 0) return;
+    const recent = damageNumbers.find(dn => dn.enemy === enemy && dn.headshot === !!options.headshot && dn.maxLife - dn.life < .12);
+    if (recent) {
+      recent.damage += damage;
+      const texture = createDamageNumberTexture(String(Math.round(recent.damage)), recent.color, recent.stroke);
+      recent.sprite.material.map?.dispose(); recent.sprite.material.map = texture;
+      return;
+    }
     if (damageNumbers.length >= 34) recycleDamageNumber(damageNumbers.shift());
 
     const headshot = !!options.headshot;
@@ -12444,6 +12939,9 @@ async function spawnEnemies(wave, options: any = {}) {
     scene.add(sprite);
 
     damageNumbers.push({
+      enemy, damage, headshot,
+      color: headshot ? "#ffe96a" : melee ? "#ff9b45" : "#f7fbff",
+      stroke: headshot ? "rgba(78,38,0,0.98)" : melee ? "rgba(82,24,0,0.96)" : "rgba(10,22,32,0.96)",
       sprite,
       life: headshot ? 0.72 : 0.62,
       maxLife: headshot ? 0.72 : 0.62,
@@ -12556,7 +13054,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function impactFx(x, y, z, color, radius = 2, kind = "strike") {
-    abilityImpacts ??= createAbilityImpacts(THREE, scene, lowEndMode ? 6 : 12);
+    abilityImpacts ??= createAbilityImpacts(THREE, scene, lowEndMode ? 6 : 12, rendererBackend);
     abilityImpacts.spawn(x, y, z, color, radius, kind);
   }
 
@@ -13493,6 +13991,15 @@ async function spawnEnemies(wave, options: any = {}) {
     weaponRig.gun.position.copy(ghostLocalTmp);
     weaponRig.gun.rotation.set(-ghost.aimPitch * 0.62, Math.PI * 0.5, -0.08 + (enemy.visualLean || 0) * 0.35);
     weaponRig.gun.scale.setScalar(0.55 + aimT * 0.06);
+    if (ghost.gripBones && rightReady && leftReady && enemy.alive !== false && weaponRig.gun.parent === root) {
+      for (const {bone,pose} of ghost.gripRestore) pose.copy(bone.quaternion);
+      cloneFitter.update({rig: weaponRig, root, bones: ghost.gripBones,
+        rightHand: ghost.rightHand, leftHand: ghost.leftHand, gunType: ghost.gripType,
+        yaw: root.rotation.y, pitch: 0, pitchOffset: ghost.aimPitch * .82,
+        bank: -.08 + (enemy.visualLean || 0) * .35, reload: 0, dead: false,
+        applyRotation: (bone, delta) => applyWorldQuatToBone(bone,delta,false)});
+      ghost.gripApplied = true;
+    }
 
     ghost.muzzleTimer = Math.max(0, (ghost.muzzleTimer || 0) - dt);
     const flashT = clamp01(ghost.muzzleTimer / 0.08);
@@ -13528,8 +14035,11 @@ async function spawnEnemies(wave, options: any = {}) {
 
     ghost.jumpCooldown = Math.max(0, (ghost.jumpCooldown || 0) - dt);
     ghost.jumpTimer    = Math.max(0, (ghost.jumpTimer    || 0) - dt);
+    // Hop air time from the same gravity as the player (was a fixed 0.54 s sine,
+    // i.e. ~12 m/s² with a rounded, floaty top).
+    const hopAir = 2 * Math.sqrt((2 * CLONE_HOP_HEIGHT) / Math.max(0.1, JUMP_GRAVITY));
     if (sprinting && ghost.jumpTimer <= 0 && ghost.jumpCooldown <= 0 && (enemy.avoidTimer > 0 || enemy.lungeBoost > 0.05)) {
-      ghost.jumpTimer    = 0.54;
+      ghost.jumpTimer    = hopAir;
       ghost.jumpCooldown = 1.2 + Math.random() * 1.65;
     }
     const jumping = ghost.jumpTimer > 0;
@@ -13556,15 +14066,28 @@ async function spawnEnemies(wave, options: any = {}) {
     if (ghost.activeAction) {
       const aFloor = sjmCfg.animScaleFloor  || 0.85;
       const aTop   = sjmCfg.animScaleSprint || 2.20;
+      // Clones wear the player rig and clips, so the player's measured native clip
+      // speeds apply: stride matched to ground speed, no skating. The old curve
+      // had a 0.85× floor, so a clone easing to a stop ran on the spot.
+      const native = thirdPerson.clipInfo?.[targetAction]?.nativeSpeed;
+      const jump = ghost.jumpInfo?.[targetAction];
       const actionSpeed = targetAction === "fire"
         ? 1.35
-        : sprinting
-          ? clamp(aFloor + speedT * (aTop - aFloor), aFloor, aTop)
-          : targetAction === "strafe" || targetAction === "strafeAlt" || targetAction === "walkBack"
-            ? clamp(0.9 + speedT * 0.65, aFloor, 1.8)
-            : clamp(0.82 + speedT * 0.7, aFloor, 1.5);
+        : jump
+          ? clamp((jump.land - jump.takeoff) / hopAir, 0.4, 3)
+          : native > 0.3 && TP_LOCO_SYNC.has(targetAction)
+            ? clamp(enemy.visualSpeed / native, 0.5, 2.4)
+            : sprinting
+              ? clamp(aFloor + speedT * (aTop - aFloor), aFloor, aTop)
+              : targetAction === "strafe" || targetAction === "strafeAlt" || targetAction === "walkBack"
+                ? clamp(0.9 + speedT * 0.65, aFloor, 1.8)
+                : clamp(0.82 + speedT * 0.7, aFloor, 1.5);
       ghost.activeAction.timeScale = actionSpeed;
       ghost._diagState.timeScale = actionSpeed;
+    }
+    if (ghost.gripApplied) {
+      for (const {bone,pose} of ghost.gripRestore) bone.quaternion.copy(pose);
+      ghost.gripApplied = false;
     }
     if (ghost.mixer) ghost.mixer.update(dt);
 
@@ -13572,9 +14095,10 @@ async function spawnEnemies(wave, options: any = {}) {
       ghost.model.rotation.x = -ghost.aimPitch * 0.18 + enemy.attackPulse * 0.025 - Math.min(0.12, (enemy.hitFlash || 0) * 0.12);
       ghost.model.rotation.z = enemy.visualLean;
     }
-    const jumpT = jumping ? 1 - ghost.jumpTimer / 0.54 : 0;
-    const jumpArc = jumping ? Math.sin(clamp01(jumpT) * Math.PI) * 0.46 : 0;
-    enemy.mesh.position.y = jumpArc;
+    // Ballistic arc under JUMP_GRAVITY peaking at CLONE_HOP_HEIGHT.
+    const hopT = jumping ? clamp(hopAir - ghost.jumpTimer, 0, hopAir) : 0;
+    const hopV = JUMP_GRAVITY * hopAir * 0.5;
+    enemy.mesh.position.y = jumping ? Math.max(0, hopV * hopT - 0.5 * JUMP_GRAVITY * hopT * hopT) : 0;
     enemy.mesh.scale.setScalar(1 + enemy.attackPulse * 0.012);
     const aura = enemy.mesh.userData.clonedGhostAura;
     if (aura) {
@@ -13602,7 +14126,7 @@ async function spawnEnemies(wave, options: any = {}) {
         // Foot ring
         if (aura.auraRing) {
           aura.auraRing.rotation.z += dt * (2.2 + enemy.attackPulse * 3.5);
-          aura.auraRing.scale.setScalar(0.9 + pulse * 0.12 + jumpArc * 0.16);
+          aura.auraRing.scale.setScalar(0.9 + pulse * 0.12 + enemy.mesh.position.y * 0.16);
           aura.auraRing.material.opacity = 0.14 + pulse * 0.08;
         }
 
@@ -13848,7 +14372,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function getPackCost(gunType = currentGun) {
     const level = gunUpgradeLevels[gunType] || 0;
-    return level >= MAX_PACK_LEVEL ? Infinity : 18 + level * 16;
+    return level >= MAX_PACK_LEVEL ? Infinity : 60 + level * 25;
   }
 
   function applyGunUpgradeStats(gunType, refill = false) {
@@ -15219,7 +15743,7 @@ async function spawnEnemies(wave, options: any = {}) {
   // how far a new relay has to be from the previous two before the penalty
   // stops biting, and PICK_SAMPLES is how hard we try for a good draw.
   const RELAY_MIN_DEPTH = 6;
-  const RELAY_MAX_DEPTH = 26;
+  const RELAY_MAX_DEPTH = 18;
   const RELAY_REPEAT_RADIUS = 26;
   const RELAY_PICK_SAMPLES = 24;
   const recentRelaySites: Array<{ x: number; z: number }> = [];
@@ -15245,7 +15769,8 @@ async function spawnEnemies(wave, options: any = {}) {
       const cell = queue[i];
       if (cell.depth >= RELAY_MIN_DEPTH) {
         const pos = mapToWorld(cell.mx, cell.my);
-        candidates.push({ x: pos.x, z: pos.z, depth: cell.depth });
+        const distance = Math.hypot(pos.x - yaw.position.x, pos.z - yaw.position.z);
+        if (distance >= 35 && distance <= 60) candidates.push({ x: pos.x, z: pos.z, depth: cell.depth });
       }
       if (cell.depth >= RELAY_MAX_DEPTH) continue;
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -15830,11 +16355,14 @@ async function spawnEnemies(wave, options: any = {}) {
     // Bundles the existing individual levers rather than adding a parallel
     // "low quality" code path elsewhere — toggling it just drives the same
     // setters the other rows use, so it can never drift out of sync with them.
-    let performanceModeOn = !!savedSettings?.performanceMode;
+    let performanceModeOn = performanceModeEnabled;
     syncs.push(bindSettingChoice("opt-perfmode",
       () => (performanceModeOn ? "on" : "off"),
       value => {
         performanceModeOn = value === "on";
+        performanceModeEnabled = performanceModeOn;
+        setShadowsEnabled(!performanceModeOn);
+        saveSettings({ shadows: !performanceModeOn });
         saveSettings({ performanceMode: performanceModeOn });
         if (performanceModeOn) {
           setUserRenderScaleCap(0.65);
@@ -15928,6 +16456,12 @@ async function spawnEnemies(wave, options: any = {}) {
     // ── Reset ──────────────────────────────────────────────────────────────
     document.getElementById("settingsResetBtn")?.addEventListener("click", () => {
       performanceModeOn = false;
+      performanceModeEnabled = false;
+      setShadowsEnabled(true);
+      saveSettings({ shadows: true, subtitles: true, cameraMotionScale: 1, invertY: false, toggleAds: false, keybindings: {} });
+      subtitlesEnabled = true; cameraMotionScale = 1; invertY = false; toggleAds = false;
+      for (const key of Object.keys(inputBindings)) delete inputBindings[key];
+      syncBindingLabels();
       saveSettings({ performanceMode: false });
       setUserRenderScaleCap(1);
       setUserBrightness(1);
@@ -15954,6 +16488,41 @@ async function spawnEnemies(wave, options: any = {}) {
       if (note) note.textContent = "Restored to defaults.";
     });
 
+    syncs.push(bindSettingChoice("opt-shadows", () => renderer.shadowMap?.enabled ? "on" : "off", value => { setShadowsEnabled(value === "on"); saveSettings({ shadows: value === "on" }); }));
+    syncs.push(bindSettingChoice("opt-subtitles", () => subtitlesEnabled ? "on" : "off", value => { subtitlesEnabled = value === "on"; saveSettings({ subtitles: subtitlesEnabled }); betaNotice("announcer-subtitle", ""); }));
+    syncs.push(bindSettingChoice("opt-inverty", () => invertY ? "on" : "off", value => { invertY = value === "on"; saveSettings({ invertY }); }));
+    syncs.push(bindSettingChoice("opt-toggleads", () => toggleAds ? "on" : "off", value => { toggleAds = value === "on"; saveSettings({ toggleAds }); mouse.aiming = false; }));
+    syncs.push(bindSettingSlider("opt-motion", () => Math.round(cameraMotionScale * 100), pct => { cameraMotionScale = pct / 100; saveSettings({ cameraMotionScale }); }, pct => pct + "%"));
+    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Grenade", KeyV: "Melee", KeyF: "Flashlight", KeyI: "Inspect", KeyC: "Look back", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])) };
+    const bindingList = document.getElementById("keybinding-list");
+    let awaitingBinding: string | null = null;
+    const formatKey = code => code.replace("Key", "").replace("Digit", "");
+    function syncBindingLabels() {
+      for (const button of bindingList?.querySelectorAll<HTMLButtonElement>("button[data-key]") || []) button.textContent = formatKey(inputBindings[button.dataset.key!] || button.dataset.key!);
+    }
+    for (const [key, label] of Object.entries(bindingKeys)) {
+      if (!bindingList) break;
+      const row = document.createElement("div"); row.className = "set-row";
+      const caption = document.createElement("span"); caption.className = "set-label"; caption.textContent = label;
+      const button = document.createElement("button"); button.type = "button"; button.dataset.key = key; button.setAttribute("aria-label", `Rebind ${label}`);
+      button.addEventListener("click", () => { awaitingBinding = key; syncBindingLabels(); button.textContent = "Press a key… (Esc cancels)"; keys.clear(); });
+      row.append(caption, button); bindingList.append(row);
+    }
+    window.addEventListener("keydown", event => {
+      if (!awaitingBinding) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (!["Escape", "Backspace", "Backquote", "F3"].includes(event.code) && !event.ctrlKey && !event.metaKey) {
+        const previous = inputBindings[awaitingBinding] || awaitingBinding;
+        const conflict = Object.keys(bindingKeys).find(key => key !== awaitingBinding && (inputBindings[key] || key) === event.code);
+        if (conflict) inputBindings[conflict] = previous;
+        inputBindings[awaitingBinding] = event.code;
+        saveSettings({ keybindings: inputBindings });
+        lastInteractPrompt = null;
+        weaponSlotsSig = "";
+      }
+      awaitingBinding = null; keys.clear(); syncBindingLabels();
+    }, true);
+    syncBindingLabels();
     syncSettingsControls = () => { for (const s of syncs) s(); };
 
     // Apply the persisted resolution cap now that everything is wired.
@@ -16037,17 +16606,23 @@ async function spawnEnemies(wave, options: any = {}) {
     game.state = "paused";
     syncGameplayBodyClass();
     disablePlayerFlashlightRig();
+    keys.clear();
     mouse.down = false;
     mouse.aiming = false;
     setOverlayMode("pause");
+    if (isCoopHost()) sendHostSessionState();
     overlay?.classList.remove("hidden");
     document.exitPointerLock?.();
     renderOverlayScan();
   }
 
   function requestCanvasPointerLock() {
-    const lockResult = canvas.requestPointerLock?.();
-    if (lockResult?.catch) lockResult.catch(() => {});
+    // Raw input: bypass OS pointer acceleration so aim tracks the hand 1:1.
+    // Older browsers reject the options arg (or return no promise) — fall back to a plain lock.
+    let lockResult: any;
+    try { lockResult = (canvas as any).requestPointerLock?.({ unadjustedMovement: true }); }
+    catch { lockResult = canvas.requestPointerLock?.(); }
+    lockResult?.catch?.(() => { const p: any = canvas.requestPointerLock?.(); p?.catch?.(() => {}); });
   }
 
   function resumeGame() {
@@ -16055,6 +16630,7 @@ async function spawnEnemies(wave, options: any = {}) {
     game.state = "playing";
     syncGameplayBodyClass();
     overlay?.classList.add("hidden");
+    if (isCoopHost()) sendHostSessionState();
     requestCanvasPointerLock();
   }
 
@@ -16113,14 +16689,14 @@ async function spawnEnemies(wave, options: any = {}) {
       if (game.wave === 1 && !net?.active) placeWaveOneWardensNearPlayer();
       game.startTime = performance.now();
       game.state = "playing";
-      if (!net?.active || gameMode === "coop") player.waveInvulnerabilityTimer = 5;
+      if (!net?.active || gameMode === "coop") player.waveInvulnerabilityTimer = game.wave <= 2 ? 6 : 5;
       let introStarted = false;
       if (game.wave === 1 && !isCoopGuest()) {
         announce('vo_game_start', { minGap: 0 });
         playEventSound('wave_start', { volume: 0.55 });
         introStarted = startIntroCutscene(); // lore opener (skipped in ?test=1 runs)
       }
-      if (!introStarted) hideTransitionCover(); // no cutscene queued — reveal gameplay now
+      if (!introStarted) { hideTransitionCover(); showFirstMissionHelp(); }
       syncGameplayBodyClass();
       syncClickToPlay?.();
       updateHUD(0);
@@ -16252,7 +16828,7 @@ async function spawnEnemies(wave, options: any = {}) {
   const FLAME_SPINUP = 7;          // throttle units/sec on trigger pull
   const FLAME_SPINDOWN = 3.2;      // ...and on release (fuel keeps burning a beat)
   const flameState = {
-    throttle: 0, tick: 0, burnBeat: 0, wasFiring: false, pilot: 0,
+    throttle: 0, tick: 0, wasFiring: false, pilot: 0,
     time: 0, lightActive: false,
     light: { x: 0, y: 0, z: 0, intensity: 0, flicker: 0 },
   };
@@ -16295,28 +16871,40 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function igniteEnemy(enemy) {
+    const newlyLit = !(enemy.burnTimer > 0);
     enemy.burnTimer = Math.max(enemy.burnTimer || 0, FLAME_BURN_SECONDS);
     enemy.burnDps = FLAME_BURN_DPS * (player.perkDamageMul || 1);
+    if (newlyLit) {
+      enemy.burnVisualAccum = 0;
+      emitEnemyBurn(enemy);
+    }
+  }
+
+  function emitEnemyBurn(enemy) {
+    if (!particleFX || !enemy.mesh) return;
+    // Reposition every puff from the current body pose. Older puffs drift up
+    // naturally, while fresh ones remain on enemies that move or hover.
+    const center = getEnemyHitCenter(enemy, enemyHitCenterTmp);
+    const burn = FLAMETHROWER_CONFIG.burn;
+    const radius = Math.min(burn.radius, enemy.mesh.userData.hitRadius || burn.radius);
+    flameBurnPosTmp.x = center.x + (Math.random() - 0.5) * 2 * radius;
+    flameBurnPosTmp.y = center.y + (Math.random() - 0.5) * burn.height;
+    flameBurnPosTmp.z = center.z + (Math.random() - 0.5) * 2 * radius;
+    particleFX.emit("flameBurn", flameBurnPosTmp, flameUpNormal, { scale: burn.scale });
   }
 
   /** Lingering burn. Runs every frame regardless of wave, so fire set during a
    *  blackout still finishes resolving after the lights come back. */
   function updateBurningEnemies(dt) {
-    flameState.burnBeat += dt;
-    const puff = flameState.burnBeat >= 0.12;
-    if (puff) flameState.burnBeat = 0;
     for (const enemy of enemies) {
       if (!enemy.alive || !(enemy.burnTimer > 0)) continue;
       enemy.burnTimer -= dt;
       if (enemy.burnTimer <= 0) { enemy.burnTimer = 0; continue; }
-      if (puff && particleFX) {
-        // Around the body's hit centre, so a hovering angel burns on its torso
-        // instead of in the air below it.
-        const center = getEnemyHitCenter(enemy, enemyHitCenterTmp);
-        flameBurnPosTmp.x = center.x + (Math.random() - 0.5) * 0.5;
-        flameBurnPosTmp.y = center.y - 0.35 + Math.random() * 0.9;
-        flameBurnPosTmp.z = center.z + (Math.random() - 0.5) * 0.5;
-        particleFX.emit("flameBurn", flameBurnPosTmp, flameUpNormal, { intensity: 0.45, scale: 0.7 });
+      enemy.burnVisualAccum = (enemy.burnVisualAccum || 0) + dt;
+      const interval = FLAMETHROWER_CONFIG.burn.interval;
+      if (enemy.burnVisualAccum >= interval) {
+        enemy.burnVisualAccum %= interval;
+        emitEnemyBurn(enemy);
       }
       // DoT lands on the same 15 Hz grid as the jet, so a burn reads as a steady
       // drip of damage numbers rather than one per frame.
@@ -16485,7 +17073,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function fireGun() {
-    if (game.state !== "playing") return;
+    if (game.state !== "playing" || hostCoopPaused) return;
     if (player.pvpDead) return;
     if (pendingWeaponSwitch || weaponAnim.switchBlend > 0.12) return;
     if (gunState.fireCooldown > 0 || gunState.reloadTimer > 0) return;
@@ -16600,7 +17188,8 @@ async function spawnEnemies(wave, options: any = {}) {
     // Where each enemy was first struck this shot — damage numbers pop from there.
     const pendingHitPoint = new Map();
     let shotHitEnemy = false;
-    let shotHitSurface = false;
+    let shotHitHead = false;
+    const surfaceImpacts = new Set<ImpactSurface>();
     // Angels (Warden/Seraph/Cherub — angelModel) are metal: their impacts spark
     // per pellet (capped) inside the loop. Flesh gets one burst per shot, at the
     // first fleshy hit (shotEnemyImpactTmp).
@@ -16663,19 +17252,21 @@ async function spawnEnemies(wave, options: any = {}) {
 
       spawnBulletTracer(muzzleWorldTmp, tracerEnd, currentGun);
 
-      if (!hitEnemyFirst) {
-        if (surfaceHit) {
-          getHitWorldNormal(surfaceHit, impactNormalTmp);
-          if (!shotHitSurface) {
-            shotWallImpactTmp.copy(wallPoint);
-            shotWallNormalTmp.copy(impactNormalTmp);
-          }
-          shotHitSurface = true;
-          spawnBulletHole(wallPoint, impactNormalTmp, currentGun);
-          broadcastBulletHoleFx(wallPoint, impactNormalTmp, currentGun);
+      if ((!hitEnemyFirst || specPhys.pierce) && surfaceHit) {
+        getHitWorldNormal(surfaceHit, impactNormalTmp);
+        const surface = getImpactSurface(surfaceHit);
+        // One burst per material, at most four per shot. Mixed shotgun hits
+        // still show their own materials without emitting a full burst per pellet.
+        const emitImpact = !surfaceImpacts.has(surface) && surfaceImpacts.size < 4;
+        const playSound = surfaceImpacts.size === 0;
+        if (emitImpact) {
+          surfaceImpacts.add(surface);
+          emitSurfaceImpact(wallPoint, impactNormalTmp, surface, currentGun, playSound);
         }
-        continue;
+        spawnBulletHole(wallPoint, impactNormalTmp, currentGun, surface);
+        broadcastBulletHoleFx(wallPoint, impactNormalTmp, currentGun, surface, emitImpact, playSound);
       }
+      if (!hitEnemyFirst) continue;
 
       const enemy = bestEnemy;
 
@@ -16699,6 +17290,7 @@ async function spawnEnemies(wave, options: any = {}) {
         : tracerEnd;
       if (!pendingHitPoint.has(enemy)) pendingHitPoint.set(enemy, hitPoint.clone());
       shotHitEnemy = true;
+      if (isHeadshot) shotHitHead = true;
       if (!enemy.angelModel) {
         if (!shotHitFlesh) shotEnemyImpactTmp.copy(hitPoint);
         shotHitFlesh = true;
@@ -16719,13 +17311,11 @@ async function spawnEnemies(wave, options: any = {}) {
 
     if (shotHitEnemy) {
       sfxHit();
-      showHitMarker();
+      showHitMarker(shotHitHead ? "head" : "body");
       if (shotHitFlesh) {
         impactNormalTmp.copy(raycaster.ray.direction).multiplyScalar(-1);
         spawnImpactParticles(shotEnemyImpactTmp, impactNormalTmp, currentGun === GUNS.SHOTGUN ? 2 : 3, "bulletFlesh");
       }
-    } else if (shotHitSurface) {
-      spawnImpactParticles(shotWallImpactTmp, shotWallNormalTmp, currentGun === GUNS.SHOTGUN ? 2 : null);
     }
 
     for (const [enemy, damage] of pendingDamage) {
@@ -16812,7 +17402,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   const meleeToEnemyTmp = new THREE.Vector3();
   function meleeAttack() {
-    if (game.state !== "playing") return;
+    if (game.state !== "playing" || hostCoopPaused) return;
     if (player.pvpDead) return;
     if (player.meleeCooldown > 0) return;
     if (gunState.reloadTimer > 0) return;
@@ -17080,7 +17670,7 @@ async function spawnEnemies(wave, options: any = {}) {
       applyWaveLighting(game.wave, true);
       const waveAmmoBonus = 24 + Math.min(26, game.wave * 2);
       for (const gun of Object.values(allGuns)) gun.ammo = Math.min(gun.ammo + waveAmmoBonus, 240);
-      player.hp = Math.min(100, player.maxHp);
+      player.hp = player.maxHp;
       // Preserve the player position and the route they chose between encounters.
       updateHUD(0);
       await new Promise(resolve => setTimeout(resolve, 220));
@@ -17099,8 +17689,8 @@ async function spawnEnemies(wave, options: any = {}) {
       playEventSound('wave_start', { volume: 0.6 });
       game.waveStartTime = performance.now();
       game.state = "playing";
-      if (!net?.active || gameMode === "coop") player.waveInvulnerabilityTimer = 5;
-      addKillFeed("WAVE SHIELD ACTIVE — 5 SECONDS");
+      if (!net?.active || gameMode === "coop") player.waveInvulnerabilityTimer = game.wave <= 2 ? 6 : 5;
+      addKillFeed(`WAVE SHIELD ACTIVE — ${player.waveInvulnerabilityTimer} SECONDS`);
       syncGameplayBodyClass();
       updateHUD(0);
     } catch (err) {
@@ -17131,6 +17721,10 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function playKillConfirmation(enemy, headshot = false, localKiller = true) {
     if (!localKiller) return;
+    showHitMarker("kill");
+    if (!net?.active && player.hp > 0 && Math.hypot(enemy.mesh.position.x - yaw.position.x, enemy.mesh.position.z - yaw.position.z) <= 10) {
+      player.hp = Math.min(player.maxHp, player.hp + 8);
+    }
     cameraFX.shake = Math.min(1, cameraFX.shake + (headshot ? 0.2 : 0.12));
     cameraFX.rollVel += (Math.random() > 0.5 ? 1 : -1) * (headshot ? 0.7 : 0.42);
     pushCrosshairKick(headshot ? 0.18 : 0.12);
@@ -17217,7 +17811,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!thirdPerson.ready) createThirdPersonCharacter();
     if (thirdPerson.ready && thirdPerson.actions.death) {
       setThirdPersonAction("death", 0.05);
-      thirdPerson.mixer?.update?.(0.016);
+      stepThirdPersonMixer(0.016);
     }
   }
 
@@ -17681,6 +18275,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   function hideTransitionCover() {
     setCutsceneDomActive(false);
+    betaNotice("cutscene-skip-hint", "");
     if (cutscene.blackEl) cutscene.blackEl.style.opacity = "0";
   }
 
@@ -17796,6 +18391,7 @@ async function spawnEnemies(wave, options: any = {}) {
     cutscene.lastFov = camera.fov;
     captureCutsceneBlendFrom(cutscene.lastPos, cutscene.lastQuat, cutscene.lastFov);
     setCutsceneDomActive(true);
+    betaNotice("cutscene-skip-hint", "Hold any key or tap to skip");
     ensureCutsceneDom();
     sfxCutsceneHit();
     return true;
@@ -17817,26 +18413,31 @@ async function spawnEnemies(wave, options: any = {}) {
     if (cutscene.titleEl) cutscene.titleEl.style.opacity = "0";
     if (cutscene.subEl) cutscene.subEl.style.opacity = "0";
     setCutsceneDomActive(false);
+    betaNotice("cutscene-skip-hint", "");
   }
 
-  // Blackout cutscenes are unskippable — this is a no-op left in place for the
-  // test hook (window.__rbCutscene.skipCutscene) and any lingering callers.
+  let cutsceneSkipTimer: ReturnType<typeof setTimeout> | null = null;
   function requestCutsceneSkip() {
-    return;
+    if (!cutscene.active) return;
+    if (cutscene.introMode) endIntroCutscene();
+    else cancelCutscene();
+    keys.clear(); mouse.down = false; mouse.aiming = false;
+    betaNotice("cutscene-skip-hint", "");
+    hideTransitionCover();
   }
-  // Swallow key/click input during the cutscene so it never leaks into gameplay,
-  // but do NOT skip — the cutscene must play out in full.
-  window.addEventListener("keydown", (e) => {
-    if (cutscene.active && cutscene.phase < 2) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
+  window.addEventListener("keydown", e => {
+    if (!cutscene.active) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!e.repeat && cutsceneSkipTimer === null) {
+      cutsceneSkipTimer = setTimeout(() => { cutsceneSkipTimer = null; requestCutsceneSkip(); }, 550);
     }
   }, true);
-  window.addEventListener("mousedown", (e) => {
-    if (cutscene.active && cutscene.phase < 2) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }
+  window.addEventListener("keyup", e => {
+    if (cutsceneSkipTimer !== null) { clearTimeout(cutsceneSkipTimer); cutsceneSkipTimer = null; }
+    if (cutscene.active) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  window.addEventListener("mousedown", e => {
+    if (cutscene.active) { e.preventDefault(); e.stopImmediatePropagation(); requestCutsceneSkip(); }
   }, true);
 
   // Centroid + spread of live enemies (host: enemies[]; coop guest: proxies).
@@ -17989,6 +18590,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Letterbox releases ON the cut (0.38s CSS), input goes live now (phase 2)
       // — control returns before the camera finishes settling.
       setCutsceneDomActive(false);
+      betaNotice("cutscene-skip-hint", "");
       // Blackout forced the flashlight ON — tell the player how to toggle it.
       if (darkWaveActive) addKillFeed("FLASHLIGHT ON — PRESS F TO TOGGLE");
     }
@@ -18487,9 +19089,11 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function startIntroCutscene(force = false) {
     if (cutscene.active) return false;
+    if (!force && introPlayedThisSession) return false;
     if (!force && window.location.search.includes("test=1")) return false; // specs act immediately after start
     // Developer control: a dev-console "cutscenes" preset can disable the intro.
     if (!devVal("cutscenes", "introEnabled", true)) return false;
+    introPlayedThisSession = true;
     recomputeIntroTimeline();
     buildIntroFx();
     buildIntroChoir();
@@ -18513,6 +19117,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (intro.wireGroup) intro.wireGroup.visible = true;
     if (intro.frontierSoft) { intro.frontierSoft.visible = true; intro.frontierCore.visible = true; }
     setCutsceneDomActive(true);
+    betaNotice("cutscene-skip-hint", "Hold any key or tap to skip");
     ensureCutsceneDom();
     if (cutscene.blackEl) cutscene.blackEl.style.opacity = "1"; // open from black
     if (cutscene.titleEl) { cutscene.titleEl.textContent = ""; cutscene.titleEl.style.opacity = "0"; }
@@ -18542,7 +19147,11 @@ async function spawnEnemies(wave, options: any = {}) {
     if (cutscene.blackEl) cutscene.blackEl.style.opacity = "0";
     if (cutscene.subEl) cutscene.subEl.textContent = "";
     setCutsceneDomActive(false);
+    betaNotice("cutscene-skip-hint", "");
     ensureAllLiveEnemiesVisible(); // the wave comes online with the world
+    player.waveInvulnerabilityTimer = Math.max(player.waveInvulnerabilityTimer || 0, 6);
+    hideTransitionCover();
+    showFirstMissionHelp();
   }
 
   function updateIntroCutscene(dt) {
@@ -18907,6 +19516,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (cutscene.subEl) cutscene.subEl.style.opacity = "0";
         sfxCutsceneRiser();
         setCutsceneDomActive(false);
+        betaNotice("cutscene-skip-hint", "");
       }
       const st = Math.min(1, (t - INTRO_T_D) / INTRO_DUR_D);
       const k = 1 - Math.pow(1 - st, 3);
@@ -18929,14 +19539,15 @@ async function spawnEnemies(wave, options: any = {}) {
 
 
   function updateMovement(dt) {
-    if (player.pvpDead) {
+    if (player.pvpDead || cutscene.active) {
       hud.sprintInd?.classList.remove("active");
+      // Drop carried momentum: it would otherwise resume (or keep the locomotion
+      // clip running in place) the moment control comes back.
+      player.velX = 0;
+      player.velZ = 0;
       return { f: 0, s: 0, sprinting: false, jumping: false };
     }
-    if (cutscene.active) {
-      hud.sprintInd?.classList.remove("active");
-      return { f: 0, s: 0, sprinting: false, jumping: false };
-    }
+    const audioStartX = yaw.position.x, audioStartZ = yaw.position.z;
     let f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0);
     let s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0);
     let analogDrive = false;
@@ -18961,7 +19572,8 @@ async function spawnEnemies(wave, options: any = {}) {
       if (player.stamina <= 0.5) player.sprintExhausted = true;
     }
 
-    const sprinting = wantsSprintInput && !player.sprintExhausted && (player.unlimitedSprint || player.stamina > 0);
+    // No sprinting backwards: a human can't. (Stick input counts as forward past a small deadzone.)
+    const sprinting = wantsSprintInput && f > -0.1 && !player.sprintExhausted && (player.unlimitedSprint || player.stamina > 0);
     if (!player.unlimitedSprint) {
       if (sprinting) player.stamina = Math.max(0, player.stamina - player.staminaDrain * dt);
       else player.stamina = Math.min(player.maxStamina, player.stamina + player.staminaRegen * dt);
@@ -18985,10 +19597,17 @@ async function spawnEnemies(wave, options: any = {}) {
     // Momentum: smooth the horizontal velocity toward the desired input velocity instead
     // of snapping. Weighty-but-responsive on the ground; floatier control in the air.
     const fn = (f / len) * moveScale, sn = (s / len) * moveScale;
-    const desiredVX = (forward.x * fn + right.x * sn) * speed;
-    const desiredVZ = (forward.z * fn + right.z * sn) * speed;
+    // Direction-scaled top speed, from the unit input direction (analog magnitude
+    // is already in fn/sn): full forward, strafeMul sideways, backpedalMul back.
+    const ufn = f / len, usn = s / len;
+    const dirMul = (ufn < 0 ? 1 - (1 - (player.backpedalMul ?? 1)) * -ufn : 1)
+      * (1 - (1 - (player.strafeMul ?? 1)) * Math.abs(usn));
+    const desiredVX = (forward.x * fn + right.x * sn) * speed * dirMul;
+    const desiredVZ = (forward.z * fn + right.z * sn) * speed * dirMul;
     const moving = !!(f || s);
-    const airborne = !player.grounded || player.jumpOffset > 0.02;
+    // Standing on a crate is grounded (jumpOffset is the crate top there), so this
+    // must not read the offset — it used to give floaty air control on every prop.
+    const airborne = !player.grounded;
     const moveLambda = airborne ? (moving ? 3.2 : 1.6) : (moving ? 15 : 13);
     player.velX = dampValue(player.velX || 0, desiredVX, moveLambda, dt);
     player.velZ = dampValue(player.velZ || 0, desiredVZ, moveLambda, dt);
@@ -19013,12 +19632,20 @@ async function spawnEnemies(wave, options: any = {}) {
     const wallBlock = (x: number, z: number) => PLAYER_PHYSICS_COLLISION
       ? physicsBlocksAt(x, z, r, player.jumpOffset + PLAYER_H * 0.5)
       : wallAtWorldRadius(x, z, r);
+    let blockedX = false, blockedZ = false;
     for (let i = 0; i < steps; i++) {
       const nx = yaw.position.x + stepX;
       const nz = yaw.position.z + stepZ;
-      if (!wallBlock(nx, yaw.position.z) && !propBlocksAt(nx, yaw.position.z, r, bodyMinY, bodyMaxY)) yaw.position.x = nx;
-      if (!wallBlock(yaw.position.x, nz) && !propBlocksAt(yaw.position.x, nz, r, bodyMinY, bodyMaxY)) yaw.position.z = nz;
+      if (!blockedX && !wallBlock(nx, yaw.position.z) && !propBlocksAt(nx, yaw.position.z, r, bodyMinY, bodyMaxY)) yaw.position.x = nx;
+      else blockedX = true;
+      if (!blockedZ && !wallBlock(yaw.position.x, nz) && !propBlocksAt(yaw.position.x, nz, r, bodyMinY, bodyMaxY)) yaw.position.z = nz;
+      else blockedZ = true;
     }
+    // A contact removes the velocity INTO the surface (the slide keeps the tangent).
+    // Before, the body kept full speed while pinned, so the locomotion clip ran in
+    // place against walls and knockback stored up behind them.
+    if (blockedX && stepX !== 0) { player.velX = 0; player.impactVelX = 0; }
+    if (blockedZ && stepZ !== 0) { player.velZ = 0; player.impactVelZ = 0; }
 
     // Hard world-boundary failsafe: even if the player clips through a wall, they
     // can never leave the playable box (interior ∪ exterior). Generous margins so
@@ -19026,28 +19653,72 @@ async function spawnEnemies(wave, options: any = {}) {
     yaw.position.x = Math.max(WORLD_BOUND_X_MIN, Math.min(WORLD_BOUND_X_MAX, yaw.position.x));
     yaw.position.z = Math.max(WORLD_BOUND_Z_MIN, Math.min(WORLD_BOUND_Z_MAX, yaw.position.z));
 
+    if (player.grounded) {
+      footstepDistance += Math.hypot(yaw.position.x - audioStartX, yaw.position.z - audioStartZ);
+      const stride = sprinting ? 1.7 : 1.25;
+      if (footstepDistance >= stride) {
+        footstepDistance %= stride; footstepSide = !footstepSide;
+        playEventSound(footstepSide ? "footstep1" : "footstep2", { volume: sprinting ? .45 : .3, rate: .95 + Math.random() * .1 });
+      }
+    } else footstepDistance = 0;
     player.jumpCooldown = Math.max(0, player.jumpCooldown - dt);
     // Surface the player rests on: top of a prop they're above (crate/barrier), else ground.
     const groundOffset = propTopAt(yaw.position.x, yaw.position.z, r);
-    if (keys.has("Space") && player.grounded && player.jumpCooldown <= 0) {
+    // Jump forgiveness: a press just before landing is remembered (buffer), and a jump
+    // just after walking off a ledge still works (coyote). Both are short enough to be
+    // invisible except as "the game did what I meant".
+    const spaceDown = keys.has("Space");
+    if (spaceDown && !player.spaceWasDown) player.jumpBuffer = JUMP_BUFFER_S;
+    player.spaceWasDown = spaceDown;
+    player.jumpBuffer = Math.max(0, player.jumpBuffer - dt);
+    player.coyote = player.grounded ? COYOTE_S : Math.max(0, player.coyote - dt);
+    const canLeaveGround = player.grounded || (player.coyote > 0 && !player.jumpTakeoff && player.jumpVel <= 0);
+    if ((spaceDown || player.jumpBuffer > 0) && canLeaveGround && player.jumpCooldown <= 0) {
+      player.jumpBuffer = 0;
+      player.coyote = 0;
       player.grounded = false;
-      player.jumpVel = JUMP_VELOCITY;
+      player.jumpVel = jumpLaunchVelocity();
       player.jumpCooldown = 0.16;
+      player.jumpTakeoff = true;   // a real jump (not a walk-off) — picks the anim entry
+      player.jumpBaseOffset = player.jumpOffset;
       sfxJump(false);
     }
 
     if (!player.grounded || player.jumpOffset > groundOffset + 0.001) {
+      if (player.grounded) {       // prop vanished / pushed off — fall, don't hover
+        player.grounded = false;
+        player.jumpTakeoff = false;
+        player.jumpBaseOffset = player.jumpOffset;
+      }
+      // Trapezoid step: exact for constant gravity, so the apex and air time no
+      // longer drift with frame rate (the old explicit step overshot at low fps).
+      const v0 = player.jumpVel;
       player.jumpVel -= JUMP_GRAVITY * dt;
-      player.jumpOffset = Math.min(MAX_JUMP_OFFSET + groundOffset, player.jumpOffset + player.jumpVel * dt);
+      player.jumpOffset += (v0 + player.jumpVel) * 0.5 * dt;
+      // Height cap measured from the take-off surface. Hitting it kills the upward
+      // speed (a bonk) — it used to clamp position only, so the body hung there.
+      const ceiling = MAX_JUMP_OFFSET + (player.jumpBaseOffset || 0);
+      if (player.jumpOffset > ceiling) {
+        player.jumpOffset = ceiling;
+        player.jumpVel = Math.min(0, player.jumpVel);
+      }
       if (player.jumpOffset <= groundOffset) {
-        if (!player.grounded && player.jumpVel < -2.2) sfxJump(true);
+        if (player.jumpVel < -2.2) sfxJump(true);
+        // Impact speed (relative to a full jump) drives the landing absorb.
+        player.landImpact = clamp01(-player.jumpVel / Math.max(0.1, jumpLaunchVelocity()));
+        player.landSerial = (player.landSerial || 0) + 1;
         player.jumpOffset = groundOffset;   // land on the prop top (or ground)
         player.jumpVel = 0;
         player.grounded = true;
+        player.jumpTakeoff = false;
       }
     } else if (player.grounded) {
       if (groundOffset > player.jumpOffset + 0.001) player.jumpOffset = groundOffset;  // low step-up
-      else if (groundOffset < player.jumpOffset - 0.001) player.grounded = false;      // walked off an edge → fall
+      else if (groundOffset < player.jumpOffset - 0.001) {                            // walked off an edge → fall
+        player.grounded = false;
+        player.jumpTakeoff = false;
+        player.jumpBaseOffset = player.jumpOffset;
+      }
     }
 
     updateZoneLighting();
@@ -19056,21 +19727,27 @@ async function spawnEnemies(wave, options: any = {}) {
       if (_now - (player.lowHpVoAt || -999) > 12) { player.lowHpVoAt = _now; announce('vo_low_health'); }
     }
 
-    let bobOffset = 0;
-    let bobLateral = 0;
-    if (f || s) {
-      const bobT = performance.now() * (sprinting ? 0.0115 : 0.0056);
-      const bobAmp = (sprinting ? 0.048 : 0.026) * (player.grounded ? 1 : 0.35);
-      bobOffset = Math.sin(bobT * 2) * bobAmp;
-      bobLateral = Math.cos(bobT) * bobAmp * 0.55;
-      yaw.position.y = PLAYER_H + player.jumpOffset + bobOffset;
-    } else {
-      if (!player.grounded || player.jumpOffset > 0) yaw.position.y = PLAYER_H + player.jumpOffset;
-      else yaw.position.y += (PLAYER_H - yaw.position.y) * 0.15;
+    // Head bob on the body's own footfalls: the phase is the locomotion clip's
+    // stride (thirdPerson.strideCycle, 0..1 per loop = two steps), so the camera
+    // dips on the beat the feet land instead of on a wall-clock sine. Amplitude
+    // follows real ground speed and eases in and out — no pop when starting or
+    // stopping, and frame-rate independent (the old settle was a per-frame lerp).
+    const groundSpeed = Math.hypot(player.velX || 0, player.velZ || 0);
+    const bobTarget = player.grounded && groundSpeed > 0.4
+      ? (sprinting ? 0.048 : 0.026) * clamp01(groundSpeed / Math.max(0.1, player.speed))
+      : 0;
+    player.bobAmp = dampValue(player.bobAmp || 0, bobTarget, 9, dt);
+    let stride = thirdPerson.strideCycle;
+    if (!Number.isFinite(stride)) {
+      player.bobClock = ((player.bobClock || 0) + dt * groundSpeed * 0.16) % 1; // before the rig loads
+      stride = player.bobClock;
     }
-    player.bobLateral = bobLateral;
+    const stepWave = Math.abs(Math.sin(stride * Math.PI * 2)); // 0 at each footfall
+    const bobOffset = (stepWave - 0.5) * player.bobAmp * 1.6;
+    player.bobLateral = Math.sin(stride * Math.PI * 2) * player.bobAmp * 0.55;
+    yaw.position.y = PLAYER_H + player.jumpOffset + bobOffset;
 
-    return { f, s, sprinting, jumping: !player.grounded || player.jumpOffset > 0.02 };
+    return { f, s, sprinting, jumping: !player.grounded };
   }
 
   function updateEnemies(dt) {
@@ -19237,14 +19914,23 @@ async function spawnEnemies(wave, options: any = {}) {
       const locoMovedZ = enemy.mesh.position.z - (enemy.locoPrevZ ?? enemy.mesh.position.z);
       enemy.locoPrevX = enemy.mesh.position.x;
       enemy.locoPrevZ = enemy.mesh.position.z;
+      enemy.poseMovedX = (enemy.poseMovedX || 0) + locoMovedX;
+      enemy.poseMovedZ = (enemy.poseMovedZ || 0) + locoMovedZ;
       const invDist = dist > 0.001 ? 1 / dist : 1;
       const dirNormX = dirX * invDist;
       const dirNormZ = dirZ * invDist;
 
       if (!Number.isFinite(enemy.visualYaw)) enemy.visualYaw = enemy.mesh.rotation.y;
 
-      if (enemy.mesh && enemy.mesh.userData.mixer && (lod === 0 || !lowEndMode || lodUpdate)) {
-        enemy.mesh.userData.mixer.update(lowEndMode && lod > 0 ? dt * lodStep : dt);
+      enemy.visualDt = (enemy.visualDt || 0) + dt;
+      const poseInterval = performanceModeEnabled ? (lod === 0 ? 1 / 30 : lod === 1 ? 1 / 15 : 1 / 8) : 1 / 60;
+      const updatePose = enemy.visualDt >= poseInterval;
+      const poseDt = updatePose ? enemy.visualDt : 0;
+      const poseMovedX = enemy.poseMovedX, poseMovedZ = enemy.poseMovedZ;
+      if (updatePose) {
+        enemy.visualDt = 0;
+        enemy.poseMovedX = enemy.poseMovedZ = 0;
+        enemy.mesh.userData.mixer?.update(poseDt);
       }
 
       if (lod === 2) {
@@ -19556,7 +20242,7 @@ async function spawnEnemies(wave, options: any = {}) {
         const movedX = locoMovedX;
         const movedZ = locoMovedZ;
         if (isClonedGhost) {
-          updateClonedGhostVisual(enemy, dt, movedX, movedZ, dist, los);
+          if (updatePose) updateClonedGhostVisual(enemy, poseDt, poseMovedX, poseMovedZ, dist, los);
         } else {
           const moveSpeed = Math.hypot(movedX, movedZ) / Math.max(0.001, dt);
           enemy.visualSpeed = dampValue(enemy.visualSpeed || 0, moveSpeed, 7.5, dt);
@@ -19796,6 +20482,13 @@ async function spawnEnemies(wave, options: any = {}) {
           const lateral = strafeAmount * enemy.strafeDir + zigzag + orbitAmount;
           let rawVelX = (fx * enemy.speed * speedWave * rushBoost * advanceMul + sx * lateral) * staggerMul;
           let rawVelZ = (fz * enemy.speed * speedWave * rushBoost * advanceMul + sz * lateral) * staggerMul;
+          // Angels: advance + strafe + orbit + zigzag add up as vectors, which let a
+          // drone drift at ~1.4× its configured speed. Cap the sum so they stay slow.
+          if (enemy.angelModel) {
+            const cap = enemy.speed * ANGEL_MAX_DRIFT_MUL * rushBoost;
+            const mag = Math.hypot(rawVelX, rawVelZ);
+            if (mag > cap) { rawVelX *= cap / mag; rawVelZ *= cap / mag; }
+          }
 
           // Enemy separation: push apart enemies that are too close to each other.
           // Runs every 4 frames per enemy (staggered by index) to stay O(n) per frame.
@@ -20160,6 +20853,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     const reloadActive = gunState.reloadTimer > 0;
     const reloadT = reloadActive ? 1 - gunState.reloadTimer / weaponAnim.animSpec.reloadDuration : 0;
+    seekBlenderWeaponReload(weapon.gun, reloadT);
     const clamp01 = v => Math.max(0, Math.min(1, v));
     const ease01 = v => {
       const t = clamp01(v);
@@ -20173,8 +20867,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const rExit = clamp01((reloadT - weaponAnim.animSpec.swapPhase / weaponAnim.animSpec.reloadDuration) / ((weaponAnim.animSpec.reloadDuration - weaponAnim.animSpec.swapPhase) / weaponAnim.animSpec.reloadDuration));
     const reloadDrop = Math.sin(rEnter * Math.PI * 0.5) * (1 - rExit);
     const magSwap = Math.sin(rSwap * Math.PI);
-    const rifleMagOut = reloadActive && currentGun === GUNS.RIFLE ? ease01((reloadT - 0.12) / 0.18) * (1 - ease01((reloadT - 0.42) / 0.12)) : 0;
-    const rifleMagIn = reloadActive && currentGun === GUNS.RIFLE ? ease01((reloadT - 0.52) / 0.18) * (1 - ease01((reloadT - 0.78) / 0.12)) : 0;
+    const rifleMagOut = reloadActive && currentGun === GUNS.RIFLE ? ease01((reloadT - 0.15) / 0.25) : 0;
+    const rifleMagIn = reloadActive && currentGun === GUNS.RIFLE ? 1 - ease01((reloadT - 0.52) / 0.24) : 0;
     const reloadRack = reloadActive ? Math.sin(clamp01((reloadT - 0.68) / 0.22) * Math.PI) : 0;
     const shellLoad = currentGun === GUNS.SHOTGUN && reloadActive ? Math.max(0, Math.sin(clamp01((reloadT - 0.18) / 0.54) * Math.PI * 4)) : 0;
     const shotgunPump = currentGun === GUNS.SHOTGUN && reloadActive ? Math.sin(clamp01((reloadT - 0.72) / 0.2) * Math.PI) : 0;
@@ -20276,16 +20970,22 @@ async function spawnEnemies(wave, options: any = {}) {
       weapon.slide.position.y += (sniperBoltBack + sniperBoltForward) * 0.035;
     }
 
-    const activeMagSwap = currentGun === GUNS.SNIPER ? sniperMagSwap : magSwap;
+    const activeMagSwap = currentGun === GUNS.RIFLE ? 0 : currentGun === GUNS.SNIPER ? sniperMagSwap : magSwap;
     weapon.mag.position.x -= activeMagSwap * (currentGun === GUNS.RIFLE ? 0.1 : 0.08);
     weapon.mag.position.y -= activeMagSwap * (currentGun === GUNS.SHOTGUN ? 0.08 : 0.31);
     weapon.mag.position.z += activeMagSwap * (currentGun === GUNS.SNIPER ? 0.12 : 0.06);
     weapon.mag.rotation.z -= activeMagSwap * (currentGun === GUNS.SNIPER ? 0.7 : 1.35);
     weapon.mag.rotation.x += activeMagSwap * 0.35;
     if (currentGun === GUNS.RIFLE) {
-      weapon.mag.position.y -= rifleMagOut * 0.18;
-      weapon.mag.position.z += rifleMagIn * 0.08;
-      weapon.mag.rotation.x += rifleMagOut * 0.28 - rifleMagIn * 0.18;
+      // Remove downward, then bring a fresh magazine in from below and behind.
+      // The changeover occurs beneath the lowered weapon, away from the magwell.
+      const outgoing = reloadT < 0.48;
+      const travel = outgoing ? rifleMagOut : rifleMagIn;
+      weapon.mag.position.x -= travel * (outgoing ? 0.09 : 0.14);
+      weapon.mag.position.y -= travel * (outgoing ? 0.39 : 0.43);
+      weapon.mag.position.z += travel * (outgoing ? 0.08 : 0.16);
+      weapon.mag.rotation.z -= travel * (outgoing ? 0.23 : 0.32);
+      weapon.mag.rotation.x += travel * (outgoing ? 0.12 : -0.12);
     }
     if (reloadActive && reloadT > 0.9) weapon.slide.position.x -= 0.05;
     // SMG-class rattle: high-frequency jitter of the whole FP gun while firing
@@ -20359,7 +21059,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function updateCameraFX(dt) {
-    const sprinting = game.state === "playing" && (keys.has("ShiftLeft") || keys.has("ShiftRight")) && player.stamina > 0;
+    const sprinting = game.state === "playing" && !!thirdPerson.lastMove?.sprinting;
     const gunSpec = GUN_SPECS[currentGun] || GUN_SPECS[GUNS.RIFLE];
     const lookBackTarget = keys.has("KeyC") && game.state === "playing" && !mouse.aiming ? 1 : 0;
     viewState.lookBack += (lookBackTarget - viewState.lookBack) * Math.min(1, dt * 12);
@@ -20380,6 +21080,9 @@ async function spawnEnemies(wave, options: any = {}) {
     const hipFov = baseFov + cinFovOffset + userFovOffset;
     const aimFov = Math.min(hipFov, getWeaponAdsFov(gunSpec.adsFov, inTP));
     cameraFX.targetFov = hipFov + (aimFov - hipFov) * viewState.ads;
+    // Zoom-matched look speed: same on-screen angular speed hip and ADS (floor keeps a sniper usable).
+    const rad = Math.PI / 360;
+    adsLookScale = Math.max(0.2, Math.tan(cameraFX.targetFov * rad) / Math.tan(hipFov * rad));
     const prevFov = camera.fov;
     camera.fov += (cameraFX.targetFov - camera.fov) * Math.min(1, dt * 6);
     if (Math.abs(camera.fov - prevFov) > 0.01) camera.updateProjectionMatrix();
@@ -20432,13 +21135,13 @@ async function spawnEnemies(wave, options: any = {}) {
       cameraFX.cineLatLag = dampValue(cameraFX.cineLatLag, latNorm,   7, dt);
       cameraFX.cineLean   = dampValue(cameraFX.cineLean,   latNorm,   5, dt);
       // Gait phase advances faster the quicker you move (footfall cadence).
-      cameraFX.cinePhase += dt * (5 + cameraFX.cineSpeed * 7);
+      cameraFX.cinePhase += dt * Math.PI * Math.hypot(vx,vz) / (sprinting ? 1.7 : 1.25);
       const ph = cameraFX.cinePhase;
       const atten = (1 - viewState.ads * 0.85) * (game.state === "playing" ? 1 : 0);
       const sp = cameraFX.cineSpeed;
       // Figure-8 float (camera-local: +x right, +y up, +z back).
-      shakeX += Math.sin(ph)     * (0.006 + sp * 0.016) * atten;
-      shakeY += Math.sin(ph * 2) * (0.004 + sp * 0.010) * atten;
+      shakeX += Math.sin(ph)     * (sp * 0.016) * atten;
+      shakeY += Math.sin(ph * 2) * (sp * 0.010) * atten;
       // Lateral whip: the camera trails the strafe, then catches up (spring lag).
       shakeX += -cameraFX.cineLatLag * 0.03 * atten;
       // Slight pull-back at speed — reads as urgency without touching FOV.
@@ -20453,13 +21156,13 @@ async function spawnEnemies(wave, options: any = {}) {
     thirdPerson.adsSwapProgress = thirdPerson.switchPulse * 0.32;
 
     if (useThirdPersonCamera) {
-      camera.position.copy(resolveThirdPersonCameraPosition(shakeX, shakeY, shakeZ));
+      camera.position.copy(resolveThirdPersonCameraPosition(shakeX * cameraMotionScale, shakeY * cameraMotionScale, shakeZ * cameraMotionScale));
     } else if (unifiedFirstPersonBodyActive()) {
       // Sit at the EYES: forward of the body centre-line (past the shoulders) so the
       // view looks out from the face and the arms read from below, not from behind.
-      camera.position.set(shakeX + FP_CAM_OFF_X, shakeY + UNIFIED_FP_EYE_UP + FP_CAM_OFF_Y, shakeZ - UNIFIED_FP_EYE_FORWARD + FP_CAM_OFF_Z);
+      camera.position.set(shakeX * cameraMotionScale + FP_CAM_OFF_X, shakeY * cameraMotionScale + UNIFIED_FP_EYE_UP + FP_CAM_OFF_Y, shakeZ * cameraMotionScale - UNIFIED_FP_EYE_FORWARD + FP_CAM_OFF_Z);
     } else {
-      camera.position.set(shakeX + FP_CAM_OFF_X, shakeY + FP_CAM_OFF_Y, shakeZ + FP_CAM_OFF_Z);
+      camera.position.set(shakeX * cameraMotionScale + FP_CAM_OFF_X, shakeY * cameraMotionScale + FP_CAM_OFF_Y, shakeZ * cameraMotionScale + FP_CAM_OFF_Z);
     }
     applyViewModeVisibility();
 
@@ -20475,7 +21178,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     camera.rotation.x = scopeSwayX - Math.max(0, cameraFX.recoil) * 0.012 - landJoltPitch + (cameraFX.cinePitch || 0);
     camera.rotation.y = Math.PI * viewState.lookBack + scopeSwayY + bobLat * 0.012;
-    camera.rotation.z = cameraFX.roll * 0.035 + Math.sin(noiseT * 0.7) * cameraFX.shake * 0.015 + viewState.lookBack * 0.045 + strafeLean + (cameraFX.cineRoll || 0);
+    camera.rotation.z = cameraMotionScale * (cameraFX.roll * 0.035 + Math.sin(noiseT * 0.7) * cameraFX.shake * 0.015 + viewState.lookBack * 0.045 + strafeLean + (cameraFX.cineRoll || 0));
   }
 
   // ── Interact prompt pill ─────────────────────────────────────────────────────
@@ -20515,6 +21218,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     const action = el.querySelector("#pack-prompt-action");
     const cost = el.querySelector("#pack-prompt-cost");
+    el.querySelector("#pack-prompt-key").textContent = (inputBindings.KeyE || "KeyE").replace("Key", "");
     // "PRESS E: <action> (<N> XP)" → key badge + bold action + cost badge.
     // Anything else (info-only messages like "NEEDS 40 XP" / "MAXED") shows as
     // plain pill text with no key badge.
@@ -20582,6 +21286,9 @@ async function spawnEnemies(wave, options: any = {}) {
     weaponSlotsSig = sig;
     for (const chip of row.children) {
       const g = chip.dataset.slot;
+      const slot = `Digit${Object.values(GUNS).indexOf(g) + 1}`;
+      const key = (inputBindings[slot] || slot).replace("Digit", "").replace("Key", "");
+      chip.textContent = `${key} ${WEAPON_SLOT_CODES[g] || g.slice(0, 2).toUpperCase()}`;
       const owned = ownsWeapon(g);
       const equipped = g === currentGun;
       chip.style.display = owned ? "inline-flex" : "none";
@@ -20756,13 +21463,14 @@ async function spawnEnemies(wave, options: any = {}) {
     const relayHud = activeRelay();
     updateGameReadout({ hp: player.hp, maxHp: player.maxHp, unlimitedHealth: player.unlimitedHealth,
       killed: game.killed, total: game.totalEnemies, grenadeCooldown: player.grenadeCooldown || 0,
+      grenadeKey: (inputBindings.KeyG || "KeyG").replace("Key", ""),
       relayProgress: relayHud?.progress, contested: relayHud?.contested, blackout: darkWaveActive,
       objectiveDistance: relayHud ? Math.hypot(yaw.position.x - relayHud.x, yaw.position.z - relayHud.z) : undefined,
       spawnShieldSeconds: player.waveInvulnerabilityTimer || 0, pvp: !!net?.active && gameMode === "pvp" });
 
     if (game.hitMarkerTimer > 0) {
       game.hitMarkerTimer = Math.max(0, game.hitMarkerTimer - dt);
-      if (game.hitMarkerTimer <= 0) hud.hitMarker?.classList.remove("active");
+      if (game.hitMarkerTimer <= 0) { hud.hitMarker?.classList.remove("active", "head", "kill"); hitMarkerKind = "body"; }
     }
     // Stim Module perk: slow passive regen (pauses briefly after taking damage).
     if ((player.perkRegen || 0) > 0 && player.hurtTimer <= 0 && player.hp > 0 && player.hp < player.maxHp) {
@@ -21296,9 +22004,20 @@ async function spawnEnemies(wave, options: any = {}) {
     ovScanCtx.fill();
   }
 
-  function showHitMarker() {
-    game.hitMarkerTimer = 0.09;
-    hud.hitMarker?.classList.add("active");
+  // Three tiers so a glance at the crosshair says what happened: plain hit, headshot
+  // (bigger, hot, plus a high ping), kill (biggest, lingers). A kill never downgrades.
+  let hitMarkerKind = "body";
+  function showHitMarker(kind = "body") {
+    const rank = { body: 0, head: 1, kill: 2 };
+    if (game.hitMarkerTimer > 0 && rank[kind] < rank[hitMarkerKind]) kind = hitMarkerKind;
+    hitMarkerKind = kind;
+    game.hitMarkerTimer = kind === "kill" ? 0.2 : kind === "head" ? 0.13 : 0.09;
+    const el = hud.hitMarker;
+    if (!el) return;
+    el.classList.remove("head", "kill");
+    if (kind !== "body") el.classList.add(kind);
+    el.classList.add("active");
+    if (kind === "head") sfxHeadshotPing();
   }
 
   // Player-relative direction for the damage vignette: [right(-1..1), forward(-1..1)]
@@ -21345,7 +22064,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!hud.killFeed) return;
     const el = document.createElement("div");
     el.className = "kill-entry";
-    el.textContent = "âœ• " + text;
+    el.textContent = "✕ " + text;
     hud.killFeed.appendChild(el);
     setTimeout(() => el.remove(), 2200);
   }
@@ -21692,6 +22411,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const range = currentGun === GUNS.SNIPER ? 60 : 40;
     net.send({
       t: "shot",
+      surfaceFx: true,
       id: myNetId,
       seq: nextNetSeq(),
       sentAt: Math.round(performance.now()),
@@ -21720,10 +22440,13 @@ async function spawnEnemies(wave, options: any = {}) {
     broadcastVisualFx("flashlight", { on: !!lightingState.flashlightOn });
   }
 
-  function broadcastBulletHoleFx(pos, normal, gunType = currentGun) {
+  function broadcastBulletHoleFx(pos, normal, gunType = currentGun, surface: ImpactSurface = "concrete", impact = false, sound = false) {
     if (!pos || !normal) return;
     broadcastVisualFx("bulletHole", {
       gun: gunType,
+      surface,
+      impact,
+      sound,
       x: +pos.x.toFixed(3),
       y: +pos.y.toFixed(3),
       z: +pos.z.toFixed(3),
@@ -21742,7 +22465,10 @@ async function spawnEnemies(wave, options: any = {}) {
     } else if (msg.fx === "bulletHole") {
       netTmpA.set(clampNetPosition(msg.x), clamp(finiteNumber(msg.y, 0), -1, PLAYER_H + 8), clampNetPosition(msg.z));
       netTmpB.set(clamp(finiteNumber(msg.nx, 0), -1, 1), clamp(finiteNumber(msg.ny, 1), -1, 1), clamp(finiteNumber(msg.nz, 0), -1, 1)).normalize();
-      spawnBulletHole(netTmpA, netTmpB, msg.gun || GUNS.RIFLE);
+      const surface = normalizeImpactSurface(msg.surface);
+      const gun = VALID_GUN_NAMES.has(msg.gun) ? msg.gun : GUNS.RIFLE;
+      spawnBulletHole(netTmpA, netTmpB, gun, surface);
+      if (msg.impact === true) emitSurfaceImpact(netTmpA, netTmpB, surface, gun, msg.sound === true);
     } else if (msg.fx === "pack") {
       applyCoopPackFx(msg, sourceId);
     } else if (msg.fx === "carAlarm") {
@@ -21774,12 +22500,14 @@ async function spawnEnemies(wave, options: any = {}) {
     raycaster.set(origin, enemyShotDirTmp);
     raycaster.far = dist;
     raycastHitsTmp.length = 0;
-    raycaster.intersectObjects(wallMeshes, false, raycastHitsTmp);
+    raycaster.intersectObjects(wallMeshes, true, raycastHitsTmp);
     raycaster.far = 42;
     const hit = raycastHitsTmp[0] || null;
     if (!hit) return;
     getHitWorldNormal(hit, impactNormalTmp);
-    spawnBulletHole(hit.point, impactNormalTmp, gunType);
+    const surface = getImpactSurface(hit);
+    spawnBulletHole(hit.point, impactNormalTmp, gunType, surface);
+    emitSurfaceImpact(hit.point, impactNormalTmp, surface, gunType);
   }
 
   function syncMultiplayerModeLabels() {
@@ -21830,7 +22558,8 @@ async function spawnEnemies(wave, options: any = {}) {
       sentAt: Math.round(performance.now()),
       name: myName,
       mode: gameMode,
-      active: game.state === "playing" || game.state === "transition",
+      active: game.state === "playing" || game.state === "transition" || game.state === "paused",
+      paused: game.state === "paused",
       wave: game.wave,
       score: game.score,
     };
@@ -21991,11 +22720,12 @@ async function spawnEnemies(wave, options: any = {}) {
       // Anti-teleport: reject position jumps that exceed the physical max.
       const nx = clampNetPosition(msg.x, avatar.target.x);
       const nz = clampNetPosition(msg.z, avatar.target.z);
-      const dx = nx - avatar.target.x, dz = nz - avatar.target.z;
-      if (Math.sqrt(dx * dx + dz * dz) > NET_MAX_POSITION_DELTA) return;
+      const positionDecision = acceptPosition(avatar, nx, nz, NET_MAX_POSITION_DELTA);
+      if (!positionDecision.accepted) return;
 
       // y is the jump offset — never below ground, capped at a real jump apex.
       avatar.target.set(nx, clamp(finiteNumber(msg.y, 0), 0, 3), nz);
+      if (positionDecision.snap) avatar.root.position.copy(avatar.target);
       avatar.targetYaw = clamp(finiteNumber(msg.yaw, avatar.targetYaw), -Math.PI * 2, Math.PI * 2);
       avatar.runtime.moveState.f = clamp(finiteNumber(msg.f, 0), -1, 1);
       avatar.runtime.moveState.s = clamp(finiteNumber(msg.s, 0), -1, 1);
@@ -22028,7 +22758,8 @@ async function spawnEnemies(wave, options: any = {}) {
       netTmpA.set(clampNetPosition(msg.ox), clamp(finiteNumber(msg.oy, PLAYER_H), -2, PLAYER_H + 6), clampNetPosition(msg.oz));
       netTmpB.set(clampNetPosition(msg.ex), clamp(finiteNumber(msg.ey, PLAYER_H), -2, PLAYER_H + 6), clampNetPosition(msg.ez));
       spawnBulletTracer(netTmpA, netTmpB, msg.gun || GUNS.RIFLE);
-      spawnRemoteShotImpact(netTmpA, netTmpB, msg.gun || GUNS.RIFLE);
+      // Current clients send precise per-pellet surface FX separately.
+      if (msg.surfaceFx !== true) spawnRemoteShotImpact(netTmpA, netTmpB, msg.gun || GUNS.RIFLE);
     } else if (msg.t === "hello") {
       // Refuse to register more remote players than the enforced cap.
       if (remotePlayers.size < MAX_REMOTE_PLAYERS) getRemotePlayer(id, safeName);
@@ -22152,7 +22883,10 @@ async function spawnEnemies(wave, options: any = {}) {
       gameMode = msg.mode || gameMode || "coop";
       syncMultiplayerModeLabels();
       syncCinematicControlLock();
-      if (msg.active) enterHostLaunchedGame(msg);
+      lastEnemySnapshotTime = performance.now();
+      hostCoopPaused = gameMode === "coop" && msg.paused === true;
+      betaNotice("host-paused-notice", hostCoopPaused ? "HOST PAUSED — waiting for the host to resume" : "");
+      if (msg.active && game.state === "menu") enterHostLaunchedGame(msg);
     } else if (msg.t === "hazard") {
       if (!isHostAuthorityMessage(id)) return;
       if (!acceptPeerSequence(id, msg, "hazard")) return;
@@ -22301,7 +23035,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (rosterEl) {
         if (net?.active) {
           const rows = [
-            `<div class="mp-roster-row"><span><span class="mp-dot">â—</span> ${escapeHtml(myName)}</span><span class="mp-roster-role">${net.isHost ? "HOST" : "YOU"}</span></div>`,
+            `<div class="mp-roster-row"><span><span class="mp-dot">●</span> ${escapeHtml(myName)}</span><span class="mp-roster-role">${net.isHost ? "HOST" : "YOU"}</span></div>`,
           ];
           for (const [id, name] of pvpNames) {
             if (id === myNetId) continue;
@@ -22518,6 +23252,10 @@ async function spawnEnemies(wave, options: any = {}) {
   // If no enemy snapshot arrives for this long while co-op guest is playing,
   // assume the host crashed and surface a clear error instead of hanging silently.
   const HOST_DOWN_TIMEOUT_MS = 8000;
+  setInterval(() => {
+    if (net?.active && net.isHost) sendHostSessionState();
+    if (!isCoopGuest() && hostCoopPaused) { hostCoopPaused = false; betaNotice("host-paused-notice", ""); }
+  }, 1000);
   // 30 Hz. Proxies interpolate at lerpSpeed 26, so this looks identical to 50 Hz
   // but the host serializes the full enemy list 40% less often — a big win since
   // this is the heaviest recurring message. Hits/deaths still force an immediate
@@ -22603,7 +23341,7 @@ async function spawnEnemies(wave, options: any = {}) {
       applyWaveLighting(game.wave, true);
       const waveAmmoBonus = 24 + Math.min(26, game.wave * 2);
       for (const gun of Object.values(allGuns)) gun.ammo = Math.min(gun.ammo + waveAmmoBonus, 240);
-      player.hp = Math.min(100, player.maxHp);
+      player.hp = player.maxHp;
       // Preserve the player position and the route they chose between encounters.
       updateHUD(0);
       // Guest-side blackout cutscene: fires locally when the host's snapshot
@@ -22877,7 +23615,7 @@ async function spawnEnemies(wave, options: any = {}) {
       pvpRowsEl.innerHTML = entries.map(e => {
         const isLeader = e.frags === leaderFrags && leaderFrags > 0;
         const cls = ["pvp-row", e.me ? "me" : "", isLeader ? "leader" : "", e.dead ? "dead" : ""].filter(Boolean).join(" ");
-        const badge = e.me ? (e.dead ? "âœ—" : "â–º") : "Â·";
+        const badge = e.me ? (e.dead ? "✗" : "►") : "·";
         const safeName = sanitizeName(e.name).slice(0, 10);
         return `<div class="${cls}"><span>${badge} ${safeName}</span><span class="pvp-frag-count">${e.frags}</span></div>`;
       }).join("");
@@ -23216,6 +23954,11 @@ async function spawnEnemies(wave, options: any = {}) {
       clipVisible: !!(clip && clip.visible),
       magVisible: !!(w && w.mag && w.mag.visible),
       clipPos: clip && clip.visible ? at(clip) : null,
+      authoredMagPos: at(gun?.userData.blenderReload?.magazine),
+      authoredMagVisible: !!gun?.userData.blenderReload?.magazine?.visible,
+      supportMagDistance: gun?.userData.blenderReload?.magazine && thirdPerson.leftHand ?
+        +thirdPerson.leftHand.getWorldPosition(new THREE.Vector3()).distanceTo(
+          gun.userData.blenderReload.magazine.getWorldPosition(new THREE.Vector3())).toFixed(3) : null,
       rightHand: at(thirdPerson.rightHand),
       leftHand: at(thirdPerson.leftHand),
       rightUpperArm: at(thirdPerson.aimBones?.rightUpperArm),
@@ -23227,6 +23970,71 @@ async function spawnEnemies(wave, options: any = {}) {
       gunForward: gun ? new THREE.Vector3(1, 0, 0).applyQuaternion(gun.getWorldQuaternion(new THREE.Quaternion())).toArray() : null,
       handFit: !!(w && w.handFit),
     };
+  };
+
+  // Animation-state diagnostic: the live blend stack (every weighted base action,
+  // not just the target), layer weights and the locomotion inputs that chose them.
+  // `__rbAnim(true)` also samples every player clip on a scratch mixer and reports
+  // how far the lower foot sits off the ground (0 = planted; a positive mean is a
+  // floating stride, negative sinks into the floor).
+  window.__rbAnim = function (probeClips = false) {
+    const out: any = {
+      target: thirdPerson.activeActionName,
+      stack: thirdPerson.baseLayer ? thirdPerson.baseLayer.describe() : [],
+      reloadLegs: tpReloadLegLayer.describe(),
+      carryWeight: +(thirdPerson.carryWeight || 0).toFixed(3),
+      loco: thirdPerson.locoDiag || null,
+      strideCycle: Number.isFinite(thirdPerson.strideCycle) ? +thirdPerson.strideCycle.toFixed(3) : null,
+      gait: Object.fromEntries(Object.entries(thirdPerson.clipInfo || {}).map(([k, v]: any) => [k, {
+        nativeSpeed: v.nativeSpeed != null ? +v.nativeSpeed.toFixed(2) : undefined,
+        dur: thirdPerson.actions[k] ? +thirdPerson.actions[k].getClip().duration.toFixed(3) : undefined,
+        contact: v.contactPhase, takeoff: v.takeoff != null ? +v.takeoff.toFixed(2) : undefined,
+        land: v.land != null ? +v.land.toFixed(2) : undefined, measured: v.measured,
+        dir: v.nativeDir ? v.nativeDir.map(n => +n.toFixed(2)) : undefined }])),
+      jump: { grounded: player.grounded, offset: +(player.jumpOffset || 0).toFixed(3), vel: +(player.jumpVel || 0).toFixed(3),
+        launchVel: +jumpLaunchVelocity().toFixed(3), airTime: +jumpAirTime().toFixed(3) },
+    };
+    if (probeClips && thirdPerson.model && thirdPerson.aimBones?.leftFoot) {
+      const model = thirdPerson.model;
+      const bones = [];
+      model.traverse(o => { if (o.isBone) bones.push([o, o.position.clone(), o.quaternion.clone()]); });
+      const scratch = new THREE.AnimationMixer(model);
+      const wp = new THREE.Vector3();
+      const footY = () => {
+        model.updateMatrixWorld(true);
+        const l = thirdPerson.aimBones.leftFoot.getWorldPosition(wp).y;
+        const r = thirdPerson.aimBones.rightFoot.getWorldPosition(wp).y;
+        return Math.min(l, r) - thirdPerson.root.position.y;
+      };
+      const clips = {};
+      for (const [name, action] of Object.entries(thirdPerson.actions)) {
+        const clip = (action as any).getClip();
+        const a = scratch.clipAction(clip);
+        a.play();
+        const n = 24, ys = [];
+        for (let i = 0; i < n; i++) { a.time = (i / n) * clip.duration; scratch.update(0); ys.push(footY()); }
+        a.stop();
+        const rest = thirdPerson.footRestY ?? 0;
+        clips[name] = { dur: +clip.duration.toFixed(2), minClear: +(Math.min(...ys) - rest).toFixed(3),
+          meanClear: +(ys.reduce((s, v) => s + v, 0) / n - rest).toFixed(3), hipsTrack: clip.tracks.some(t => /Hips\.position$/.test(t.name)) };
+      }
+      scratch.stopAllAction();
+      scratch.uncacheRoot(model);
+      for (const [b, p, q] of bones) { b.position.copy(p); b.quaternion.copy(q); }
+      out.clips = clips;
+      out.footRestY = thirdPerson.footRestY;
+    }
+    return out;
+  };
+
+  // Enemy pace diagnostic: configured speed (type × wave scale) vs the smoothed
+  // speed each enemy is actually moving at, plus the locomotion state it chose.
+  window.__rbEnemySpeeds = function () {
+    return [...liveEnemies].map(e => ({
+      type: e.typeName, speed: +(e.speed || 0).toFixed(2), moving: +(e.visualSpeed || 0).toFixed(2),
+      loco: e.locoState || null, phase: e.aiPhase || null,
+      dist: +Math.hypot(e.mesh.position.x - yaw.position.x, e.mesh.position.z - yaw.position.z).toFixed(1),
+    }));
   };
 
   // View-mode diagnostic — confirms the game is third-person only (FP removed).
@@ -23425,7 +24233,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function throwGrenadeAction() {
-    if (!grenadeMesh || game.state !== "playing" || player.pvpDead) return;
+    if (!grenadeMesh || game.state !== "playing" || player.pvpDead || hostCoopPaused) return;
     if ((player.grenadeCooldown || 0) > 0) return;
     camera.getWorldPosition(_grP);
     camera.getWorldDirection(_grThrowDir); // look direction (unit)
@@ -23579,14 +24387,22 @@ async function spawnEnemies(wave, options: any = {}) {
     const _jsStart = performance.now();
     try {
       game.frame++;
+      if (isCoopGuest() && hostCoopPaused && lastEnemySnapshotTime > 0 && now - lastEnemySnapshotTime > HOST_DOWN_TIMEOUT_MS) hostCoopPaused = false;
+      if (audioCtx?.state === "running") {
+        soundscape ??= createSoundscape(audioCtx, getCategoryInput("world"), getCategoryInput("music"));
+        soundscape.update(game.state === "playing" && !hostCoopPaused && !cutscene.active, Math.min(1, game.wave / 15));
+      }
       const rawDt = (now - game.lastTime) / 1000;
       const { dt, steps } = simulationFrame(rawDt);
+      lastSimSteps = steps;
       game.lastTime = now;
       recoverFromFrameHitch(rawDt);
       // Process slightly more pending deaths during wave-clear frames to avoid long tail cleanup
       flushPendingEnemyDeaths(game.killed >= game.totalEnemies ? 4 : 1);
       updateAdaptiveQuality(rawDt);
+      frameProfileAccum.pre += performance.now() - _jsStart;
       for (let step = 0; step < steps; step++) {
+        const _sh0 = performance.now();
         gunState.fireCooldown = Math.max(0, gunState.fireCooldown - dt);
         updateRelay(dt);
         updateCrosshair(dt);
@@ -23610,13 +24426,18 @@ async function spawnEnemies(wave, options: any = {}) {
           setFlameAudio(0, false);
         }
 
-        if (game.state === "playing") {
+        frameProfileAccum.stepHead += performance.now() - _sh0;
+        if (game.state === "playing" && !(isCoopGuest() && hostCoopPaused)) {
           const _pf0 = performance.now();
           updateWeaponSwitch(dt);
           if (mouse.down && gunState.fireCooldown <= 0 && !(cutscene.active && cutscene.phase < 2)) fireGun();
           const moveState = updateMovement(dt);
-          updateThirdPersonCharacter(dt, moveState);
-          const _pf1 = performance.now(); frameProfileAccum.movement += _pf1 - _pf0;
+          const _pfm = performance.now(); frameProfileAccum.movement += _pfm - _pf0;
+          // Skeleton/mixer + HUD are visual only: on a slow frame's catch-up steps run them
+          // once with the whole elapsed time (last step) instead of once per step.
+          const lastStep = step === steps - 1;
+          if (lastStep) updateThirdPersonCharacter(dt * steps, moveState);
+          const _pf1 = performance.now(); frameProfileAccum.tpChar += _pf1 - _pfm;
           if (net?.active) sendLocalState(now, moveState);
           let _aiMs = 0;
           if (net?.active && gameMode === "pvp") {
@@ -23667,7 +24488,7 @@ async function spawnEnemies(wave, options: any = {}) {
           frameProfileAccum.netcode += (_pf2 - _pf1) - _aiMs;
           updateHazardVisuals(dt, now);
           updateDroneAudio(dt);
-          const _pf3 = performance.now();
+          const _pf3 = performance.now(); frameProfileAccum.hazardAudio += _pf3 - _pf2;
           // The incinerator emits from the muzzle's CURRENT pose, so it runs
           // after updateThirdPersonCharacter has posed the weapon (earlier, the
           // stream left from where the gun was last frame), and right before
@@ -23687,10 +24508,13 @@ async function spawnEnemies(wave, options: any = {}) {
           const _pf5 = performance.now();
           frameProfileAccum.fx += _pf5 - _pf4;
           updateWeapon(dt);
+          const _pf6 = performance.now(); frameProfileAccum.weapon += _pf6 - _pf5;
           updateCameraFX(dt);
-          updateHUD(dt);
+          const _pf7 = performance.now(); frameProfileAccum.camFx += _pf7 - _pf6;
+          if (lastStep) updateHUD(dt * steps);
+          const _pf8 = performance.now(); frameProfileAccum.hud += _pf8 - _pf7;
           if (step === steps - 1 && game.frame % 3 === 0) renderMinimap(now);
-          frameProfileAccum.weaponHud += performance.now() - _pf5;
+          frameProfileAccum.minimap += performance.now() - _pf8;
         } else {
           updateTracers(dt);
           updateDamageNumbers(dt);
@@ -23705,12 +24529,14 @@ async function spawnEnemies(wave, options: any = {}) {
 
         // Blackout cutscene camera: runs AFTER updateCameraFX so it can sample the
         // live gameplay pose (its phase-C landing target) before overwriting it.
+        const _st0 = performance.now();
         updateCutsceneCamera(dt);
         updateIntroCutscene(dt);
 
         if (exteriorCityRoot) exteriorCityRoot.visible = true;
 
         if (net?.active) updateRemotePlayers(dt);
+        frameProfileAccum.stepTail += performance.now() - _st0;
       }
 
       // WebGPU's renderer.info does not reliably auto-reset per frame in r166, so
@@ -23720,6 +24546,10 @@ async function spawnEnemies(wave, options: any = {}) {
         renderer.info.reset();
       }
       const _preRender = performance.now();
+      // Keep nearby flame impacts readable through the cinematic bloom pass.
+      if (bloomPass) bloomPass.strength = cinematicState.enabled
+        ? (flameState.lightActive && flameFrame.surface && flameFrame.reach < 5 ? Math.min(.12, cinematicCfg.bloomStrength) : cinematicCfg.bloomStrength)
+        : 0;
       renderScene();
       // CPU-side timing: total JS work (update + render-command issue) this frame.
       // If jsMs is small but the frame is long, the frame is GPU-bound; if jsMs is
@@ -23780,22 +24610,11 @@ async function spawnEnemies(wave, options: any = {}) {
       resetPlayer();
       await spawnEnemies(1, { smooth: true, minDistance: 8, preferVisible: true });
       ensureAllLiveEnemiesVisible();
-      // Restart-only cold-open: a green terminal line ("RESTART UNKNW" typing
-      // itself out) plays ahead of the normal intro — never on the first New
-      // Mission, only here. Still inside game.state === "transition", so input
-      // stays frozen the same way it already is for the rest of this function.
-      // Gated on exactly the same conditions startIntroCutscene() itself checks,
-      // so the terminal never shows when the intro it leads into won't play.
-      const playsIntro = !isCoopGuest() && !window.location.search.includes("test=1")
-        && devVal("cutscenes", "introEnabled", true);
-      if (playsIntro) await showRestartTerminal();
       game.state = "playing";
-      if (!net?.active || gameMode === "coop") player.waveInvulnerabilityTimer = 5;
-      // Death is not an exit: every restart is a fresh insertion — the intro
-      // (unskippable, like the blackout) plays again. Skipped under ?test=1.
-      const introStarted = !isCoopGuest() && startIntroCutscene();
-      if (playsIntro) { hideRestartTerminal(); await sleep(360); }
-      if (!introStarted) hideTransitionCover(); // no cutscene queued — reveal gameplay now
+      if (!net?.active || gameMode === "coop") player.waveInvulnerabilityTimer = 6;
+      hideRestartTerminal();
+      hideTransitionCover();
+      showFirstMissionHelp();
       syncGameplayBodyClass();
       updateHUD(0);
       renderMinimap(performance.now());
@@ -23812,9 +24631,20 @@ async function spawnEnemies(wave, options: any = {}) {
   // Read-only test harness hook. Inert unless the page is loaded with ?test=1,
   // so it can never affect normal gameplay.
   if (typeof window !== "undefined" && window.location?.search?.includes("test=1")) {
+    const testNetMessages: any[] = [];
     window.__rbTest = {
+      getBetaState: () => ({ maxHp: player.maxHp, shield: player.waveInvulnerabilityTimer, packCost: getPackCost(), animationKeys: Object.keys(PLAYER_CHARACTER_ANIMS), performanceMode: performanceModeEnabled, hostPaused: hostCoopPaused, heartbeatTime: lastEnemySnapshotTime }),
+      receiveNetForTest: (message, sender = "test-host") => handleNetData(message, sender),
+      getNetMessagesForTest: () => testNetMessages.slice(-100),
+      getAudioBusForTest: () => audioBus,
+      getAudioContextForTest: () => audioCtx,
+      getSampleForTest: name => loadedAudioBuffers.get(name),
       getScene: () => scene,
       pauseForAnimationReview: (paused = true) => { animationReviewPaused = paused; },
+      setReloadProgressForTest: (fraction: number) => {
+        thirdPerson.reloadTimer = fraction >= 1 ? 0 :
+          weaponAnim.animSpec.reloadDuration * (1 - Math.max(0, fraction));
+      },
       startReloadForTest: () => { gunState.mag = Math.max(0, gunState.mag - 1); tryReload(); },
       tickReloadForTest: (dt = 1 / 120) => {
         updateThirdPersonCharacter(dt, { f: 0, s: 0, sprinting: false, jumping: false });
@@ -23822,6 +24652,27 @@ async function spawnEnemies(wave, options: any = {}) {
         return window.__rbReload();
       },
       getWeaponHandFit: () => ({...weaponHandFitter.diag}),
+      setReloadPitchRelief: (gun: string, value: number) => { RELOAD_PITCH_RELIEF[gun] = value; },
+      reviewSupportHand: (t: number) => {
+        const gun = weapon.gun, hands = gun.userData.fpHands, clip = gun.userData.blenderReload;
+        if (!clip?.magazine || !hands?.rest || hands.left.parent !== gun) return null;
+        seekBlenderWeaponReload(gun,t);
+        const part = gun.worldToLocal(clip.magazine.getWorldPosition(new THREE.Vector3()));
+        return { gap: hands.left.position.distanceTo(part), travel: hands.left.position.distanceTo(hands.rest) };
+      },
+      getAkimboViewmodelContactAt: (fraction: number) => {
+        const gun = weapon.gun;
+        seekBlenderWeaponReload(gun, fraction);
+        const grips = gun.userData.blenderReload;
+        const hands = gun.userData.fpHands;
+        gun.updateMatrixWorld(true);
+        const distance = (a, b) => a && b ? a.getWorldPosition(new THREE.Vector3())
+          .distanceTo(b.getWorldPosition(new THREE.Vector3())) : null;
+        return { left: distance(grips?.leftGrip, hands?.left),
+          right: distance(grips?.rightGrip, hands?.right),
+          leftParented: hands?.left?.parent === grips?.leftGrip,
+          rightParented: hands?.right?.parent === grips?.rightGrip };
+      },
       getPlayerAnimation: () => ({
         action: thirdPerson.activeActionName,
         mouseLocked: mouse.locked,
@@ -23842,24 +24693,58 @@ async function spawnEnemies(wave, options: any = {}) {
           player.pvpDead = state === 'death';
           player.hp = 100;
           mouse.aiming = state.includes('aim');
-          pitch.rotation.x = state === 'aim-up' ? 1.1 : state === 'aim-down' ? -1.1 : 0;
-          const move = { f: /walk|run|sprint/.test(state) ? 1 : 0,
-            s: state.includes('strafe') ? 1 : 0, sprinting: state.includes('sprint'), jumping: state.includes('jump') };
+          // 'aim-up' / 'reload-down' etc.: any state may be reviewed looking up or down.
+          pitch.rotation.x = /-up$/.test(state) ? 1.1 : /-down$/.test(state) ? -1.1 : 0;
+          const landing = state === 'land';
+          const move = { f: state.includes('back') ? -1 : /walk|run|sprint|forward/.test(state) ? 1 : 0,
+            s: state.includes('strafe') ? (state.includes('left') ? -1 : 1) : 0,
+            sprinting: state.includes('sprint'), jumping: state.includes('jump') || landing };
+          const origin = yaw.position.clone(), initialYaw = yaw.rotation.y;
+          const saved = { grounded: player.grounded, jumpOffset: player.jumpOffset, jumpTakeoff: player.jumpTakeoff,
+            velX: player.velX, velZ: player.velZ, landImpact: player.landImpact };
+          thirdPerson.airAction = null;
+          const speed = move.sprinting ? player.sprintSpeed : state === 'walk' ? 1.25 : player.speed;
+          const air = jumpAirTime();
+          let elapsed = 0;
           thirdPerson.reloadTimer = state.includes('reload') ? weaponAnim.animSpec.reloadDuration : 0;
           thirdPerson.fireTimer = state === 'fire' ? 1 : 0;
-          player.velX = move.s * 5.8; player.velZ = move.f * (move.sprinting ? 9.2 : 5.8);
+          player.velX = speed * (move.s * Math.cos(initialYaw) - move.f * Math.sin(initialYaw));
+          player.velZ = speed * (-move.f * Math.cos(initialYaw) - move.s * Math.sin(initialYaw));
           player.meleeTimer = state.includes('melee') ? .34 : 0;
           thirdPerson.previousHp = state === 'hit' ? 120 : 100;
           thirdPerson.lastMove = { f: 0, s: 0, sprinting: false, jumping: state === 'land' };
           gunState.muzzleTimer = state === 'fire' ? .1 : 0;
           const reviewDuration = state.includes('reload') ? weaponAnim.animSpec.reloadDuration
             : state === 'death' ? (thirdPerson.actions.death?.getClip().duration || 2) : state === 'melee' ? .34 : 1.2;
-          return captureAnimationReview(thirdPerson.root, dt => {
+          const advance = (dt: number) => {
+            elapsed += dt;
+            yaw.position.x += player.velX * dt;
+            yaw.position.z += player.velZ * dt;
+            if (move.jumping && elapsed >= air) {
+              move.jumping = false;
+              player.landSerial = (player.landSerial || 0) + 1;
+              player.landImpact = 1;
+            }
+            player.grounded = !move.jumping;
+            player.jumpTakeoff = move.jumping;
+            player.jumpOffset = move.jumping ? Math.max(0,jumpLaunchVelocity()*elapsed - .5*JUMP_GRAVITY*elapsed*elapsed) : 0;
             if (state.includes('turn')) yaw.rotation.y += dt * 2;
             updateThirdPersonCharacter(dt, move);
             updateKnifeVisual();
             player.meleeTimer = Math.max(0, player.meleeTimer - dt);
-          }, `${currentGun}-${state}`, -1, reviewDuration, () => [thirdPerson.weapon?.gun, thirdPerson.reloadClip, knifeMesh]);
+            // Test-only tap: lets tooling (the Blender exporter) read the exact live pose.
+            (window as any).__rbAnimRecorder?.(elapsed, thirdPerson);
+          };
+          try {
+            if (landing) while (elapsed < air - .05) advance(1/60);
+            return captureAnimationReview(thirdPerson.root, advance, `${currentGun}-${state}`, -1,
+              landing ? .45 : move.jumping ? air : reviewDuration,
+              () => [thirdPerson.weapon?.gun, thirdPerson.reloadClip, knifeMesh]);
+          } finally {
+            yaw.position.copy(origin);
+            yaw.rotation.y = initialYaw;
+            Object.assign(player,saved);
+          }
         }
         const enemy = enemies.find(e => e.alive && e.typeName === subject);
         if (!enemy) throw new Error(`Spawn ${subject} before review`);
@@ -23952,6 +24837,29 @@ async function spawnEnemies(wave, options: any = {}) {
       // Test/diagnostic: force the lighting state of a given wave (10 → blackout
       // fire sky + repositioned ember sun, anything else → golden hour).
       setWaveLighting: (w) => { applyWaveLighting(w); return { darkWaveActive, sun: window.__extSun?.position.toArray() }; },
+      spawnDroneImpact: (kind: 'strike' | 'blink' | 'emp', x: number, z: number) => {
+        const color = kind === 'emp' ? 0x62ffd6 : kind === 'blink' ? 0xbc8cff : 0x8bdfff;
+        impactFx(x, .08, z, color, kind === 'emp' ? 4.4 : kind === 'blink' ? 2 : 2.5, kind);
+        return { active: abilityImpacts?.activeCount, light: abilityImpacts?.lightIntensity };
+      },
+      reviewDroneImpact: (kind: 'strike' | 'blink' | 'emp', x: number, z: number, age = .16) => {
+        abilityImpacts?.clear();
+        abilityImpacts?.setTimeScale(1);
+        const color = kind === 'emp' ? 0x62ffd6 : kind === 'blink' ? 0xbc8cff : 0x8bdfff;
+        impactFx(x, .08, z, color, kind === 'emp' ? 4.4 : kind === 'blink' ? 2 : 2.5, kind);
+        abilityImpacts?.update(age);
+        abilityImpacts?.setTimeScale(0);
+        return { active: abilityImpacts?.activeCount, light: abilityImpacts?.lightIntensity };
+      },
+      renderDroneReview: () => {
+        // Camera-locked sky domes reposition in onBeforeRender. One settling
+        // render lets their world matrices catch a large review-camera jump.
+        renderScene();
+        renderScene();
+        return renderer.domElement.toDataURL('image/jpeg', .88);
+      },
+      hideEnemiesForDroneReview: () => { for (const enemy of enemies) enemy.mesh.visible = false; },
+      setDroneReviewHeight: (offset: number) => { yaw.position.y = PLAYER_H + offset; },
       // Re-roll the relay objective in place, so a test can sample the
       // randomised placement without cycling whole waves.
       rollRelay: () => { beginRelay(game.wave); return window.__rbRelay(); },
@@ -24088,6 +24996,7 @@ async function spawnEnemies(wave, options: any = {}) {
         reserve: gunState.ammo,
         magSize: gunState.magSize,
         reloadTimer: gunState.reloadTimer,
+        fireCooldown: gunState.fireCooldown,
       }),
       getRuntimeCounts: () => ({
         enemies: enemies.filter(e => e.alive).length,
@@ -24099,6 +25008,12 @@ async function spawnEnemies(wave, options: any = {}) {
         pendingEnemyDeaths: pendingEnemyDeaths.length,
         enemyRemovalQueue: enemyRemovalQueue.length,
       }),
+      getSurfaceImpacts: () => activeBulletHoles.map(hole => ({
+        surface: hole.impactSurface,
+        texture: hole.mesh.material.map?.uuid,
+        tint: hole.mesh.material.color.getHex(),
+        position: hole.mesh.position.toArray(),
+      })),
       // Balance-diagnostic: live spawn-mix breakdown (type name -> alive count).
       getEnemyTypeCounts: () => {
         const counts = {};
@@ -24404,7 +25319,8 @@ async function spawnEnemies(wave, options: any = {}) {
           active: true,
           isHost: !!isHost,
           peerCount: 0,
-          send: () => {},
+          hostId: isHost ? "test-local" : "test-host",
+          send: message => { testNetMessages.push(message); if (testNetMessages.length > 100) testNetMessages.shift(); },
           close: () => {},
         };
         myNetId = "test-local";
@@ -24501,24 +25417,25 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   window.addEventListener("keydown", e => {
+    const code = e.ctrlKey || e.metaKey ? e.code : inputCode(e.code);
     if (commandPrompt.open) {
-      if (e.code === "Backquote") {
+      if (code === "Backquote") {
         e.preventDefault();
         closeCommandPrompt(true);
-      } else if (e.code === "Escape") {
+      } else if (code === "Escape") {
         e.preventDefault();
         closeCommandPrompt(true);
       }
       return;
     }
 
-    if (e.code === "Backquote") {
+    if (code === "Backquote") {
       e.preventDefault();
       if (game.state === "playing") openCommandPrompt();
       return;
     }
 
-    if (e.code === "Escape" || e.code === "Backspace") {
+    if (code === "Escape" || code === "Backspace") {
       // Backspace also toggles pause (the browser back-nav default is suppressed).
       e.preventDefault();
       if (game.state === "playing") pauseGame();
@@ -24526,34 +25443,34 @@ async function spawnEnemies(wave, options: any = {}) {
       return;
     }
 
-    if (e.code === "F3") {
+    if (code === "F3") {
       e.preventDefault();
       perfOverlay.toggle();
       return;
     }
 
-    keys.add(e.code);
+    keys.add(code);
 
-    if (e.ctrlKey && e.code === "KeyH") {
+    if (e.ctrlKey && code === "KeyH") {
       e.preventDefault();
       if (e.repeat) return;
       setUnlimitedHealth(!player.unlimitedHealth);
       return;
     }
 
-    if (e.ctrlKey && e.code === "KeyJ") {
+    if (e.ctrlKey && code === "KeyJ") {
       e.preventDefault();
       if (e.repeat) return;
-      const BASE_SPRINT = 9.2;
+      const BASE_SPRINT = PLAYER_BASE.sprintSpeed, BASE_SPEED = PLAYER_BASE.speed;
       const boosted = Math.abs(player.sprintSpeed - BASE_SPRINT * 2) < 0.1;
       player.sprintSpeed = boosted ? BASE_SPRINT : BASE_SPRINT * 2;
-      player.speed = boosted ? 5.8 : 5.8 * 1.5;
+      player.speed = boosted ? BASE_SPEED : BASE_SPEED * 1.5;
       setUnlimitedSprint(true);
       addKillFeed(boosted ? "SPEED: NORMAL" : "SPEED: 2× BOOST");
       return;
     }
 
-    if (e.ctrlKey && e.code === "KeyK") {
+    if (e.ctrlKey && code === "KeyK") {
       e.preventDefault();
       if (e.repeat) return;
       setUnlimitedAmmo(!player.unlimitedAmmo);
@@ -24563,7 +25480,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // Ctrl+P — dev/test: unlock the whole weapon roster so every gun can be
     // selected (Digit1-0) without rolling the mystery box. Lets you verify each
     // weapon's third-person hold/fire animation directly.
-    if (e.ctrlKey && e.code === "KeyP") {
+    if (e.ctrlKey && code === "KeyP") {
       e.preventDefault();
       if (e.repeat) return;
       for (const g of Object.values(GUNS)) grantWeapon(g);
@@ -24571,53 +25488,53 @@ async function spawnEnemies(wave, options: any = {}) {
       return;
     }
 
-    if (e.code === "KeyM") {
+    if (code === "KeyM") {
       if (e.repeat) return;
       toggleThirdPersonView();
       return;
     }
 
-    if ((game.state === "dead" || game.state === "won" || game.state === "waveclear") && e.code === "Space") {
+    if ((game.state === "dead" || game.state === "won" || game.state === "waveclear") && code === "Space") {
       restartGame();
       requestCanvasPointerLock();
       return;
     }
 
-    if (game.state !== "playing") return;
-    if (e.code === "KeyE") {
+    if (game.state !== "playing" || hostCoopPaused) return;
+    if (code === "KeyE") {
       if (e.repeat) return;
       tryInteract();
     }
-    if (e.code === "KeyR") tryReload();
-    if (e.code === "KeyG") {
+    if (code === "KeyR") tryReload();
+    if (code === "KeyG") {
       if (e.repeat) return;
       throwGrenadeAction();
     }
-    if (e.code === "KeyV") {
+    if (code === "KeyV") {
       if (e.repeat) return;
       meleeAttack();
     }
-    if (e.code === "KeyI") {
+    if (code === "KeyI") {
       if (e.repeat) return;
       tryInspect();
     }
-    if (e.code === "KeyF") {
+    if (code === "KeyF") {
       lightingState.flashlightOn = !lightingState.flashlightOn;
       broadcastFlashlightFx();
       addKillFeed(lightingState.flashlightOn ? "FLASHLIGHT ON" : "FLASHLIGHT OFF");
     }
-    if (e.code === "Digit1") switchGun(GUNS.RIFLE);
-    if (e.code === "Digit2") switchGun(GUNS.SHOTGUN);
-    if (e.code === "Digit3") switchGun(GUNS.SNIPER);
-    if (e.code === "Digit4") switchGun(GUNS.PISTOL);
-    if (e.code === "Digit5") switchGun(GUNS.SMG);
-    if (e.code === "Digit6") switchGun(GUNS.LMG);
-    if (e.code === "Digit7") switchGun(GUNS.DMR);
-    if (e.code === "Digit8") switchGun(GUNS.AKIMBO);
-    if (e.code === "Digit9") switchGun(GUNS.FLAK);
+    if (code === "Digit1") switchGun(GUNS.RIFLE);
+    if (code === "Digit2") switchGun(GUNS.SHOTGUN);
+    if (code === "Digit3") switchGun(GUNS.SNIPER);
+    if (code === "Digit4") switchGun(GUNS.PISTOL);
+    if (code === "Digit5") switchGun(GUNS.SMG);
+    if (code === "Digit6") switchGun(GUNS.LMG);
+    if (code === "Digit7") switchGun(GUNS.DMR);
+    if (code === "Digit8") switchGun(GUNS.AKIMBO);
+    if (code === "Digit9") switchGun(GUNS.FLAK);
   });
 
-  window.addEventListener("keyup", e => keys.delete(e.code));
+  window.addEventListener("keyup", e => keys.delete(inputCode(e.code)));
 
   // ── Mouse-wheel weapon cycling ───────────────────────────────────────────────
   // Cycles through OWNED guns only (locked slots are skipped, same gate switchGun
@@ -24661,18 +25578,20 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   document.addEventListener("pointerlockchange", () => {
+    const wasLocked = mouse.locked;
     mouse.locked = document.pointerLockElement === canvas;
     if (!mouse.locked) {
       mouse.down = false;
       mouse.aiming = false;
     }
+    if (wasLocked && !mouse.locked && game.state === "playing" && !commandPrompt.open && !document.querySelector("dialog[open], #mp-panel.active")) pauseGame();
     syncClickToPlay();
   });
 
   window.addEventListener("mousemove", e => {
     if (!mouse.locked || game.state !== "playing") return;
-    yaw.rotation.y -= e.movementX * lookSens.x;
-    pitch.rotation.x -= e.movementY * lookSens.y;
+    yaw.rotation.y -= e.movementX * lookSens.x * adsLookScale;
+    pitch.rotation.x -= e.movementY * lookSens.y * adsLookScale * (invertY ? -1 : 1);
     pitch.rotation.x = Math.max(-1.2, Math.min(1.2, pitch.rotation.x));
   });
 
@@ -24687,7 +25606,7 @@ async function spawnEnemies(wave, options: any = {}) {
   canvas.addEventListener("mousedown", e => {
     if (!document.pointerLockElement) requestCanvasPointerLock();
     if (e.button === 2) {
-      mouse.aiming = game.state === "playing";
+      mouse.aiming = game.state === "playing" && (toggleAds ? !mouse.aiming : true);
       return;
     }
     if (e.button !== 0) return;
@@ -24697,7 +25616,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   window.addEventListener("mouseup", e => {
     if (e.button === 0) mouse.down = false;
-    if (e.button === 2) mouse.aiming = false;
+    if (e.button === 2 && !toggleAds) mouse.aiming = false;
   });
 
   canvas.addEventListener("contextmenu", e => e.preventDefault());
@@ -24892,6 +25811,11 @@ async function spawnEnemies(wave, options: any = {}) {
   installIntelRecords();
 
   document.addEventListener("keydown", event => {
+    const multiplayerPanel = document.getElementById("mp-panel");
+    if (event.code === "Escape" && multiplayerPanel?.classList.contains("active")) {
+      event.preventDefault(); event.stopPropagation(); multiplayerPanel.classList.remove("active");
+      document.getElementById("multiplayerBtn")?.focus(); return;
+    }
     if (overlay?.classList.contains("hidden")) return;
     if (event.defaultPrevented) return;
     const atRoot = (overlay?.dataset.panel || "root") === "root";
@@ -25365,6 +26289,9 @@ async function spawnEnemies(wave, options: any = {}) {
       // colliders (additive — not yet queried for gameplay collision).
       try { buildStaticWallColliders(window.RoomBreachEnvironment); } catch (e) { console.warn("physics colliders:", e); }
       if (window.buildExteriorPlayArea) {
+        // Classic scripts cannot resolve bare imports in the packaged app:// page.
+        // Share the bundled loader so desktop uses the same real cars/trees as HTTP.
+        window.__extGLTFLoader = GLTFLoader;
         setLoadingProgress("Building exterior zone", 0.62);
         // Share wallMeshes so exterior surfaces receive bullet decals + enemy LOS
         window.__wallMeshes = wallMeshes;
