@@ -9,6 +9,15 @@ export function supportContact(t: number, type: string) {
     * (1-THREE.MathUtils.smootherstep(t,type === 'shotgun' ? .765 : .81,1));
 }
 
+// Torso as a capsule (hips -> top of chest); the vest surface is about this far from the spine line.
+const TORSO_RADIUS = .17, ARM_CLEARANCE = .02, HAND_CLEARANCE = .12;
+const _sd = new THREE.Vector3();
+function closestOnSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, out: THREE.Vector3) {
+  out.subVectors(b, a);
+  const t = THREE.MathUtils.clamp(out.dot(_sd.subVectors(p, a)) / Math.max(1e-9, out.lengthSq()), 0, 1);
+  return out.multiplyScalar(t).add(a);
+}
+
 export function createReloadFitter() {
   const worldQ = new THREE.Quaternion(), parentQ = new THREE.Quaternion(), pitchQ = new THREE.Quaternion();
   const axis = new THREE.Vector3(), palm = new THREE.Vector3(), offset = new THREE.Vector3();
@@ -21,6 +30,8 @@ export function createReloadFitter() {
   const bounds = new THREE.Box3(), localBox = new THREE.Box3(), inverse = new THREE.Matrix4(), matrix = new THREE.Matrix4();
   const carryWrist = new THREE.Vector3(), carryGoal = new THREE.Vector3();
   const carryQ = new THREE.Quaternion(), displacement = new THREE.Vector3();
+  const torsoA = new THREE.Vector3(), torsoB = new THREE.Vector3(), poleTry = new THREE.Vector3(), poleSide = new THREE.Vector3();
+  const elbowTry = new THREE.Vector3(), foreMid = new THREE.Vector3(), shoulderPos = new THREE.Vector3(), shoulderRot = new THREE.Quaternion(), closest = new THREE.Vector3();
   const diag = { rightError: 0, leftError: 0, contactError: 0, length: 0, scale: 0, valid: false };
   const middleBones = new WeakMap<any, any>();
   function palmPoint(hand, out) {
@@ -121,6 +132,23 @@ export function createReloadFitter() {
         // the shoulder and elbow in their updated world planes avoids twisted
         // joints when a compact pistol brings the hands close together.
         const upper = bones.leftUpperArm, fore = bones.leftForeArm;
+        // The collar follows a reach: turn the shoulder part-way toward the target
+        // (capped) so the upper arm doesn't start from a locked shoulder.
+        const collar = upper.parent;
+        if (collar && collar !== bones.spine && contact > 0) {
+          collar.getWorldPosition(shoulderPos); upper.getWorldPosition(a);
+          from.subVectors(a, shoulderPos); to.subVectors(target, shoulderPos);
+          if (from.lengthSq() > 1e-8 && to.lengthSq() > 1e-8) {
+            from.normalize(); to.normalize();
+            shoulderRot.setFromUnitVectors(from, to);
+            const ang = 2 * Math.acos(THREE.MathUtils.clamp(shoulderRot.w, 0, 1));
+            if (ang > 1e-4) {
+              const want = Math.min(ang * .3, .35) * contact;
+              shoulderRot.identity().slerp(currentQ.setFromUnitVectors(from, to), want / ang);
+              applyRotation(collar, shoulderRot); collar.updateMatrixWorld(true);
+            }
+          }
+        }
         upper.getWorldPosition(a); fore.getWorldPosition(b); leftHand.getWorldPosition(c);
         leftHand.getWorldQuaternion(handQ);
         const upperLength = a.distanceTo(b), foreLength = b.distanceTo(c);
@@ -159,6 +187,35 @@ export function createReloadFitter() {
         // Project the prop back into the support arm's reach during reloads.
         // Move it only as far as the other arm actually travelled. Both
         // palms retain their orientation and neither chain stretches.
+        // The support palm must reach the magazine, which can sit against the
+        // torso. Carry the gun (and the right arm with it) out from the body
+        // until the palm is outside it, instead of folding the left arm into the vest.
+        // Dual pistols have no support contact weight but still must clear the body.
+        const clearWeight = gunType === 'akimbo' ? 1 : contact;
+        if (solveCarry && reload > 0 && clearWeight > 0 && bones.hips && bones.spine && bones.rightUpperArm && bones.rightForeArm) {
+          bones.hips.getWorldPosition(torsoA); bones.spine.getWorldPosition(torsoB); torsoB.y += .14;
+          actual.copy(target).add(palmOffset);
+          closestOnSegment(actual, torsoA, torsoB, closest);
+          const gap = actual.distanceTo(closest), need = TORSO_RADIUS + HAND_CLEARANCE;
+          if (gap < need) {
+            const amount = Math.min(.2, need - gap) * THREE.MathUtils.smootherstep(reload,0,.35) * clearWeight;
+            to.subVectors(actual, closest); to.y = 0;
+            if (to.lengthSq() < 1e-8) to.copy(axis.set(0,0,-1).transformDirection(gun.matrixWorld)).setY(0);
+            to.normalize();
+            rightHand.getWorldPosition(carryWrist); rightHand.getWorldQuaternion(carryQ);
+            carryGoal.copy(carryWrist).addScaledVector(to, amount);
+            solveCarry(bones.rightUpperArm,bones.rightForeArm,rightHand,carryGoal,1);
+            rightHand.getWorldQuaternion(currentQ);
+            applyRotation(rightHand,rotation.copy(carryQ).multiply(currentQ.invert()));
+            rightHand.updateMatrixWorld(true);
+            rightHand.getWorldPosition(displacement).sub(carryWrist);
+            target.add(displacement);
+            direction.subVectors(target,a);
+            gun.getWorldPosition(actual).add(displacement);
+            gun.position.copy(root.worldToLocal(actual));
+            gun.updateMatrixWorld(true);
+          }
+        }
         if (solveCarry && reload > 0 && bones.rightUpperArm && bones.rightForeArm) {
           const blend = THREE.MathUtils.smootherstep(reload,0,.35);
           for (let pass = 0; pass < 2; pass++) {
@@ -186,7 +243,30 @@ export function createReloadFitter() {
         if (pole.lengthSq() < 1e-8) pole.set(0,-1,0).addScaledVector(direction,direction.y);
         if (pole.lengthSq() < 1e-8) pole.set(1,0,0).addScaledVector(direction,-direction.x);
         pole.normalize();
-        elbow.copy(a).addScaledVector(direction,along).addScaledVector(pole,Math.sqrt(Math.max(0,upperLength*upperLength-along*along)));
+        const elbowOut = Math.sqrt(Math.max(0,upperLength*upperLength-along*along));
+        elbow.copy(a).addScaledVector(direction,along).addScaledVector(pole,elbowOut);
+        // Keep the elbow and forearm out of the torso: if the natural bend folds
+        // into the chest, swing the elbow around the shoulder-hand line (smallest
+        // turn that clears) instead of letting the arm pass through the vest.
+        if (bones.hips && bones.spine) {
+          bones.hips.getWorldPosition(torsoA); bones.spine.getWorldPosition(torsoB); torsoB.y += .14;
+          const need = TORSO_RADIUS + ARM_CLEARANCE;
+          const clearance = (e) => Math.min(closestOnSegment(e, torsoA, torsoB, closest).distanceTo(e),
+            closestOnSegment(foreMid.addVectors(e, target).multiplyScalar(.5), torsoA, torsoB, closest).distanceTo(foreMid) + .02);
+          if (clearance(elbow) < need) {
+            poleSide.crossVectors(direction, pole);
+            let best = 0, bestScore = clearance(elbow);
+            search: for (let step = 1; step <= 16; step++) for (const sign of [1,-1]) {
+              const ang = sign * step * (Math.PI / 18);
+              poleTry.copy(pole).multiplyScalar(Math.cos(ang)).addScaledVector(poleSide, Math.sin(ang));
+              elbowTry.copy(a).addScaledVector(direction,along).addScaledVector(poleTry,elbowOut);
+              const score = clearance(elbowTry);
+              if (score > bestScore + 1e-4) { bestScore = score; best = ang; if (score >= need) break search; }
+            }
+            if (best !== 0) pole.multiplyScalar(Math.cos(best)).addScaledVector(poleSide, Math.sin(best));
+            elbow.copy(a).addScaledVector(direction,along).addScaledVector(pole,elbowOut);
+          }
+        }
         from.subVectors(b,a).normalize(); to.subVectors(elbow,a).normalize();
         rotation.setFromUnitVectors(from,to); applyRotation(upper,rotation); upper.updateMatrixWorld(true);
         fore.getWorldPosition(b); leftHand.getWorldPosition(c);

@@ -24205,7 +24205,7 @@ async function spawnEnemies(wave, options: any = {}) {
           player.pvpDead = state === 'death';
           player.hp = 100;
           mouse.aiming = state.includes('aim');
-          pitch.rotation.x = state === 'aim-up' ? 1.1 : state === 'aim-down' ? -1.1 : 0;
+          pitch.rotation.x = /-up$/.test(state) ? 1.1 : /-down$/.test(state) ? -1.1 : 0;
           const landing = state === 'land';
           const move = { f: state.includes('back') ? -1 : /walk|run|sprint|forward/.test(state) ? 1 : 0,
             s: state.includes('strafe') ? (state.includes('left') ? -1 : 1) : 0,
@@ -24228,6 +24228,7 @@ async function spawnEnemies(wave, options: any = {}) {
             : state === 'death' ? (thirdPerson.actions.death?.getClip().duration || 2) : state === 'melee' ? .34 : 1.2;
           const advance = (dt: number) => {
             elapsed += dt;
+            (window as any).__rbAnimRecorder?.(elapsed, thirdPerson);
             thirdPerson.reloadTimer = Math.max(0,thirdPerson.reloadTimer-dt);
             yaw.position.x += player.velX * dt;
             yaw.position.z += player.velZ * dt;
