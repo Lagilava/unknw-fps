@@ -12,7 +12,7 @@ export function supportContact(t: number, type: string) {
 // Torso as a capsule (hips -> top of chest); the vest surface is about this far from the spine line.
 // Measured against the real vest mesh: surface 0.15-0.23 m from the spine line, and the arm joints sit
 // ~4-5 cm inside the skin, so joints need ~0.26 m and the palm ~0.28 m.
-const TORSO_RADIUS = .22, ARM_CLEARANCE = .04, HAND_CLEARANCE = .06;
+const TORSO_RADIUS = .22, ARM_CLEARANCE = .04, HAND_CLEARANCE = .14;
 const _sd = new THREE.Vector3();
 function closestOnSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, out: THREE.Vector3) {
   out.subVectors(b, a);
@@ -205,6 +205,9 @@ export function createReloadFitter() {
             to.subVectors(actual, closest); to.y = 0;
             if (to.lengthSq() < 1e-8) to.copy(axis.set(0,0,-1).transformDirection(gun.matrixWorld)).setY(0);
             to.normalize();
+            // Carry mostly FORWARD, not sideways: pushing straight away from the spine swings the gun out to the
+            // right and the support hand is dragged across the chest after it.
+            axis.set(0,0,-1).transformDirection(gun.matrixWorld).setY(0); if (axis.lengthSq() > 1e-6) { axis.normalize(); to.multiplyScalar(.7).addScaledVector(axis,.3).normalize(); }
             rightHand.getWorldPosition(carryWrist); rightHand.getWorldQuaternion(carryQ);
             carryGoal.copy(carryWrist).addScaledVector(to, amount);
             solveCarry(bones.rightUpperArm,bones.rightForeArm,rightHand,carryGoal,1);
@@ -237,6 +240,21 @@ export function createReloadFitter() {
             gun.getWorldPosition(actual).add(displacement);
             gun.position.copy(root.worldToLocal(actual));
             gun.updateMatrixWorld(true);
+          }
+        }
+        // Last guard: the magazine (and so the support palm) can travel through the chest when the gun is
+        // held close. Keep the palm on the outside of the torso; the hand hovers at the vest surface instead.
+        if (bones.hips && bones.spine) {
+          bones.hips.getWorldPosition(torsoA); bones.spine.getWorldPosition(torsoB); torsoB.y += .14;
+          actual.copy(target).add(palmOffset);
+          closestOnSegment(actual, torsoA, torsoB, closest);
+          const gap = actual.distanceTo(closest), need = TORSO_RADIUS + HAND_CLEARANCE;
+          if (gap < need) {
+            to.subVectors(actual, closest);
+            if (to.lengthSq() < 1e-8) to.copy(axis.set(0,0,-1).transformDirection(gun.matrixWorld));
+            to.normalize();
+            target.addScaledVector(to, need - gap);
+            direction.subVectors(target,a);
           }
         }
         const distance = THREE.MathUtils.clamp(direction.length(), Math.abs(upperLength-foreLength)+.001, reach);

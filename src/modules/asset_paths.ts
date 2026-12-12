@@ -64,6 +64,9 @@ export const PLAYER_MODEL_GLTF_PATH = PLAYER_MODEL_PATH.replace(/\.fbx$/i, ".glb
 export const PLAYER_ANIMATION_GLTF_PATHS = Object.fromEntries(
   Object.entries(PLAYER_ANIMATION_PATHS).map(([key, path]) => [key, path.replace(/\.fbx$/i, ".glb")])
 );
+// The reload clip's arm motion is reworked in Blender (src/scripts/reload-authoring/): the gun hand no longer
+// swings out to the right, so the support hand isn't dragged across the body. Same clip, arm channels replaced.
+PLAYER_ANIMATION_GLTF_PATHS.reload = `${PLAYER_MODEL_ASSET_ROOT}/Reloading Authored.glb`;
 
 // Only the slab's maps are downloaded; walls are generated procedurally in
 // environment.js (constructionMaterial), so there is nothing else to prefetch.
