@@ -10,7 +10,9 @@ export function supportContact(t: number, type: string) {
 }
 
 // Torso as a capsule (hips -> top of chest); the vest surface is about this far from the spine line.
-const TORSO_RADIUS = .17, ARM_CLEARANCE = .02, HAND_CLEARANCE = .12;
+// Measured against the real vest mesh: surface 0.15-0.23 m from the spine line, and the arm joints sit
+// ~4-5 cm inside the skin, so joints need ~0.26 m and the palm ~0.28 m.
+const TORSO_RADIUS = .22, ARM_CLEARANCE = .04, HAND_CLEARANCE = .06;
 const _sd = new THREE.Vector3();
 function closestOnSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, out: THREE.Vector3) {
   out.subVectors(b, a);
@@ -32,7 +34,7 @@ export function createReloadFitter() {
   const carryQ = new THREE.Quaternion(), displacement = new THREE.Vector3();
   const torsoA = new THREE.Vector3(), torsoB = new THREE.Vector3(), poleTry = new THREE.Vector3(), poleSide = new THREE.Vector3();
   const elbowTry = new THREE.Vector3(), foreMid = new THREE.Vector3(), shoulderPos = new THREE.Vector3(), shoulderRot = new THREE.Quaternion(), closest = new THREE.Vector3();
-  const diag = { rightError: 0, leftError: 0, contactError: 0, length: 0, scale: 0, valid: false };
+  const diag: any = { rightError: 0, leftError: 0, contactError: 0, length: 0, scale: 0, valid: false, elbowBefore: 0, elbowAfter: 0, elbowBest: 0, elbowSearched: false, elbowGuard: false, carryGap: 0 };
   const middleBones = new WeakMap<any, any>();
   function palmPoint(hand, out) {
     hand.getWorldPosition(out);
@@ -197,8 +199,9 @@ export function createReloadFitter() {
           actual.copy(target).add(palmOffset);
           closestOnSegment(actual, torsoA, torsoB, closest);
           const gap = actual.distanceTo(closest), need = TORSO_RADIUS + HAND_CLEARANCE;
+          diag.carryGap = gap;
           if (gap < need) {
-            const amount = Math.min(.2, need - gap) * THREE.MathUtils.smootherstep(reload,0,.35) * clearWeight;
+            const amount = Math.min(.3, need - gap) * Math.max(.75, THREE.MathUtils.smootherstep(reload,0,.35)) * clearWeight;
             to.subVectors(actual, closest); to.y = 0;
             if (to.lengthSq() < 1e-8) to.copy(axis.set(0,0,-1).transformDirection(gun.matrixWorld)).setY(0);
             to.normalize();
@@ -253,10 +256,12 @@ export function createReloadFitter() {
           const need = TORSO_RADIUS + ARM_CLEARANCE;
           const clearance = (e) => Math.min(closestOnSegment(e, torsoA, torsoB, closest).distanceTo(e),
             closestOnSegment(foreMid.addVectors(e, target).multiplyScalar(.5), torsoA, torsoB, closest).distanceTo(foreMid) + .02);
+          diag.elbowGuard = true; diag.elbowBefore = clearance(elbow); diag.elbowSearched = false;
           if (clearance(elbow) < need) {
+            diag.elbowSearched = true;
             poleSide.crossVectors(direction, pole);
             let best = 0, bestScore = clearance(elbow);
-            search: for (let step = 1; step <= 16; step++) for (const sign of [1,-1]) {
+            search: for (let step = 1; step <= 17; step++) for (const sign of [1,-1]) {
               const ang = sign * step * (Math.PI / 18);
               poleTry.copy(pole).multiplyScalar(Math.cos(ang)).addScaledVector(poleSide, Math.sin(ang));
               elbowTry.copy(a).addScaledVector(direction,along).addScaledVector(poleTry,elbowOut);
@@ -265,7 +270,9 @@ export function createReloadFitter() {
             }
             if (best !== 0) pole.multiplyScalar(Math.cos(best)).addScaledVector(poleSide, Math.sin(best));
             elbow.copy(a).addScaledVector(direction,along).addScaledVector(pole,elbowOut);
+            diag.elbowBest = best;
           }
+          diag.elbowAfter = clearance(elbow);
         }
         from.subVectors(b,a).normalize(); to.subVectors(elbow,a).normalize();
         rotation.setFromUnitVectors(from,to); applyRotation(upper,rotation); upper.updateMatrixWorld(true);
