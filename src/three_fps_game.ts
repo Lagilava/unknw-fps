@@ -37,6 +37,7 @@ import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PA
 import { LANDMARKS } from "./modules/landmarks.js";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
 import { installIntelGallery } from "./modules/intel_gallery";
+import { createReloadFitter, supportContact } from "./modules/reload_hand_fit";
 import { createWeaponHandFitter, WEAPON_HAND_FITS } from "./modules/weapon_hand_fit";
 import { sampleAuthoredSkin, compareSolvedSkin } from "./modules/pose_skin_diagnostics";
 import { limitWeaponElevation } from "./modules/weapon_pose_limits";
@@ -4944,7 +4945,9 @@ function createLightningEffect() {
     left.rotation.set(cfg.left.rot.x, cfg.left.rot.y, cfg.left.rot.z);
     gun.add(left);
 
-    gun.userData.fpHands = { left, right };
+    gun.userData.fpHands = { left, right, gunType, rest: left.position.clone(),
+      restQ: left.quaternion.clone(), target: new THREE.Vector3(),
+      reachQ: new THREE.Quaternion().setFromEuler(new THREE.Euler(-.22,.48,.92)) };
   }
 
   // Procedural weapon surface textures (brushed gunmetal / wood grain / stippled
@@ -5042,6 +5045,9 @@ function createLightningEffect() {
       gun.add(authored);
       // Keep the original rig as a fallback until the authored asset has loaded.
       originalParts.forEach(part => { part.visible = false; });
+      // Hand-fit measurements taken while the fallback mesh was visible are
+      // stale once the authored Blender geometry replaces it.
+      delete gun.userData.handFitLength;
       // Viewmodels can have different pack-a-punch states; share geometry but
       // never share mutable material instances between the cached gun rigs.
       authored.traverse((part: any) => {
@@ -5060,17 +5066,44 @@ function createLightningEffect() {
         // Blender exports an Action for each mechanical pivot. Both must play
         // against the same clock or the handle moves while the magazine stays put.
         gltf.animations.forEach(clip => mixer.clipAction(clip).play());
+        const magazine = authored.getObjectByName('ReloadMagazine') || authored.getObjectByName('ReloadMagazineLeft');
+        if (magazine) magazine.userData.restPosition = magazine.position.clone();
         gun.userData.blenderReload = {
           mixer, duration: Math.max(...gltf.animations.map(clip => clip.duration)),
-          magazine: authored.getObjectByName('ReloadMagazine'),
+          magazine,
+          leftGrip: authored.getObjectByName('AkimboLeftGrip'),
+          rightGrip: authored.getObjectByName('AkimboRightGrip'),
+          rightMagazine: authored.getObjectByName('ReloadMagazineRight'),
         };
+        if (gunType === GUNS.AKIMBO && hands?.left && hands?.right) {
+          const { leftGrip, rightGrip } = gun.userData.blenderReload;
+          if (leftGrip && rightGrip) {
+            leftGrip.add(hands.left);
+            rightGrip.add(hands.right);
+            hands.left.position.set(0, 0, 0);
+            hands.right.position.set(0, 0, 0);
+          }
+        }
       }
     }).catch(error => console.warn(`Blender ${gunType} unavailable; using original rig`, error));
   }
 
   function seekBlenderWeaponReload(gun: any, normalized: number) {
     const reload = gun?.userData.blenderReload;
-    if (reload) reload.mixer.setTime(Math.max(0, Math.min(1, normalized)) * reload.duration);
+    if (!reload) return;
+    const t = clamp01(normalized);
+    reload.mixer.setTime(t * reload.duration);
+    const hands = gun.userData.fpHands;
+    if (!hands || hands.left.parent !== gun || !reload.magazine) return;
+    const contact = supportContact(t,hands.gunType);
+    hands.left.position.copy(hands.rest);
+    hands.left.quaternion.copy(hands.restQ);
+    if (!contact) return;
+    gun.worldToLocal(reload.magazine.getWorldPosition(hands.target));
+    hands.target.z -= hands.gunType === GUNS.SHOTGUN ? .025 : .055;
+    hands.left.position.lerp(hands.target,contact);
+    hands.left.position.y -= .045 * Math.sin(Math.PI * contact);
+    hands.left.quaternion.slerp(hands.reachQ,contact);
   }
 
   function createWeaponViewModel(gunType: GunType = GUNS.RIFLE, parent: any = camera) {
@@ -6276,7 +6309,23 @@ function createLightningEffect() {
       if (!clip.tracks.length) continue;
       if (/^(walk|walkBack|strafe|strafeAlt|sprint|sprintLeft|sprintRight|rifleRun|runBack|pistolRun|pistolStrafe)$/.test(name)) clip=closeLocomotionLoop(clip);
       if (name === "reload") {
-        clip = new THREE.AnimationClip("reloadUpper", clip.duration, clip.tracks.filter(t => !isLegTrack(t)));
+        // The source reload counter-rotates the chest against its own hips.
+        // We replace those hips with locomotion, so retain only part of that
+        // twist relative to the ready stance. Never edit the shared clip.
+        const ready = thirdPerson.actions.idle?.getClip();
+        const upper = clip.tracks.filter(t => !isLegTrack(t)).map(track => {
+          if (!/spine\d*\.quaternion$/i.test(track.name)) return track;
+          const reference = ready?.tracks.find(t => t.name === track.name);
+          if (!reference) return track;
+          const copy = track.clone();
+          const base = new THREE.Quaternion().fromArray(reference.values);
+          const q = new THREE.Quaternion();
+          for (let i = 0; i < copy.values.length; i += 4) {
+            q.fromArray(copy.values,i).slerp(base,.65).normalize().toArray(copy.values,i);
+          }
+          return copy;
+        });
+        clip = new THREE.AnimationClip("reloadUpper", clip.duration, upper);
       } else if (["idle", "rifleRun", "pistolRun", "strafe", "strafeAlt", "runBack", "sprint", "sprintLeft", "sprintRight"].includes(name)) {
         const legs = new THREE.AnimationClip(`${name}_reloadLegs`, clip.duration, clip.tracks.filter(isLegTrack));
         if (legs.tracks.length) reloadLegActions[name] = thirdPerson.mixer.clipAction(legs);
@@ -6647,13 +6696,13 @@ function createLightningEffect() {
   const MAX_ARM_AIM_ANGLE = 0.95; // rad — soften instead of going vertical at extremes
 
   // Rotate `bone` by a WORLD-space quaternion delta (about its own origin).
-  function applyWorldQuatToBone(bone, worldDelta) {
+  function applyWorldQuatToBone(bone, worldDelta, trackPlayer = true) {
     if (!bone || !bone.parent) return;
     bone.parent.getWorldQuaternion(_aimParentQuat).normalize();
     _aimParentInvQuat.copy(_aimParentQuat).invert();
     _aimOffsetQuat.copy(_aimParentInvQuat).multiply(worldDelta).multiply(_aimParentQuat);
     bone.quaternion.premultiply(_aimOffsetQuat);
-    recordAimOffset(bone, _aimOffsetQuat);
+    if(trackPlayer) recordAimOffset(bone, _aimOffsetQuat);
   }
 
   // Point the upper arm (shoulder→hand direction) at `point`, scaled by `weight`
@@ -6715,7 +6764,7 @@ function createLightningEffect() {
     hand.getWorldPosition(_ikC);
     const lab = _ikB.distanceTo(_ikA);
     const lcb = _ikC.distanceTo(_ikB);
-    if (lab < 1e-4 || lcb < 1e-4) return;
+    if (lab < 1e-4 || lcb < 1e-4 || target.distanceToSquared(_ikA) < 1e-10 || _ikA.distanceToSquared(_ikC) < 1e-10) return;
     let lat = target.distanceTo(_ikA);
     lat = clamp(lat, Math.abs(lab - lcb) + 1e-3, lab + lcb - 1e-3);
 
@@ -6737,7 +6786,7 @@ function createLightningEffect() {
 
     // Upper arm: bend (about the joint plane) then swing (align a→c onto a→t).
     _ikQBend.setFromAxisAngle(_ikAxis0, acAb1 - acAb0);
-    _ikQSwing.setFromUnitVectors(_ikAC.clone().normalize(), _ikAT.clone().normalize());
+    _ikQSwing.setFromUnitVectors(_ikAC.normalize(), _ikAT.normalize());
     _ikQUpper.copy(_ikQSwing).multiply(_ikQBend);
     if (weight < 0.999) _ikQUpper.slerp(_ikQId, 1 - weight);
     applyWorldQuatToBone(upper, _ikQUpper);
@@ -6746,6 +6795,8 @@ function createLightningEffect() {
     upper.updateMatrixWorld(true);
 
     // Forearm: correct the elbow interior angle about the same plane axis.
+    // The hinge plane followed the upper limb through its weighted swing.
+    _ikAxis0.applyQuaternion(_ikQUpper);
     _ikQFore.setFromAxisAngle(_ikAxis0, baBc1 - baBc0);
     if (weight < 0.999) _ikQFore.slerp(_ikQId, 1 - weight);
     applyWorldQuatToBone(fore, _ikQFore);
@@ -6779,6 +6830,7 @@ function createLightningEffect() {
   const FOOT_IK_BLEND = 12;         // weight ramp rate (in/out), per second
   const _footL = new THREE.Vector3(), _footR = new THREE.Vector3();
   const _footTarget = new THREE.Vector3(), _hipWorld = new THREE.Vector3();
+  const plantRotation = new THREE.Quaternion(), afterPlant = new THREE.Quaternion();
   let footLockYaw = 0;
   let footLockTurnHold = 0;
 
@@ -6804,12 +6856,20 @@ function createLightningEffect() {
     }
 
     const targetW = st.locked ? FOOT_IK_MAX_WEIGHT : 0;
-    st.weight += (targetW - st.weight) * Math.min(1, dt * FOOT_IK_BLEND);
+    st.weight += (targetW - st.weight) * (-Math.expm1(-dt * FOOT_IK_BLEND * (st.locked ? 1 : 2)));
     if (st.weight <= 0.01) { st.weight = 0; return; }
 
     // Hold the locked XZ, keep the animated height (no vertical fight → no pop).
     _footTarget.set(st.wx, footW.y, st.wz);
+    if (footW.distanceToSquared(_footTarget) > FOOT_MAX_SLIDE ** 2) {
+      st.weight = 0;
+      return;
+    }
+    foot.getWorldQuaternion(plantRotation);
     solveTwoBoneIK(upLeg, leg, foot, _footTarget, st.weight);
+    foot.getWorldQuaternion(afterPlant);
+    applyWorldQuatToBone(foot, plantRotation.multiply(afterPlant.invert()));
+    foot.updateMatrixWorld(true);
   }
 
   function applyThirdPersonFootIK(dt) {
@@ -6841,7 +6901,7 @@ function createLightningEffect() {
     if (!FOOT_IK || !thirdPerson.aimBones) return;
     const b = thirdPerson.aimBones;
     if (!b.leftFoot || !b.rightFoot) return;   // rig without resolved legs → skip
-    const grounded = player.grounded && (player.jumpOffset || 0) <= 0.05 &&
+    const grounded = player.grounded &&
       !thirdPerson.lastMove?.jumping && !thirdPerson.cutsceneAction && !player.pvpDead;
     // Read BOTH feet first (before solving either changes the skeleton), so stance
     // detection compares a consistent frame.
@@ -7182,6 +7242,14 @@ function createLightningEffect() {
     const clip = ensureReloadClip();
     const mag = thirdPerson.weapon?.mag;
     if (!clip || !mag) return;
+    if (thirdPerson.weapon?.gun.userData.blenderReload) {
+      // The authored asset owns its magazine and its entire reload trajectory.
+      // The old procedural clip and magazine otherwise render over it and make
+      // a second magazine appear to float independently of the support hand.
+      clip.visible = false;
+      mag.visible = false;
+      return;
+    }
     const st = RELOAD_CLIP_STYLES[GUN_SPECS[currentGun]?.reloadStyle] || RELOAD_CLIP_STYLES.mag;
 
     // Gun's own mag/drum: visible while ejecting (dropping out), hidden mid-transit,
@@ -7225,6 +7293,10 @@ function createLightningEffect() {
   }
 
   const weaponHandFitter = createWeaponHandFitter();
+  let manualReloadReview = false;
+  const reloadFitter = createReloadFitter();
+  let activeGrip: ReturnType<typeof createWeaponHandFitter> | ReturnType<typeof createReloadFitter> = weaponHandFitter;
+  const cloneGripFitter = createReloadFitter();
   function updateThirdPersonWeaponPose() {
     if (!thirdPerson.weapon?.gun || !thirdPerson.root) return;
 
@@ -7269,7 +7341,7 @@ function createLightningEffect() {
     const reloadT = reloadActive ? 1 - thirdPerson.reloadTimer / reloadDuration : 0;
     seekBlenderWeaponReload(thirdPerson.weapon?.gun, reloadT);
     const authoredMagazine = thirdPerson.weapon?.gun.userData.blenderReload?.magazine;
-    if (authoredMagazine && GUN_SPECS[currentGun]?.reloadStyle !== 'shells') authoredMagazine.visible = !(reloadActive && reloadT > 0.32 && reloadT < 0.58);
+    if (authoredMagazine) authoredMagazine.visible = true;
     const easeReload = v => {
       const t = Math.max(0, Math.min(1, v));
       return t * t * (3 - 2 * t);
@@ -7654,15 +7726,17 @@ function createLightningEffect() {
     }
 
     if (!unifiedFpActive && rightReady && leftReady) {
-      weaponHandFitter.update({ rig: thirdPerson.weapon, root: thirdPerson.root, bones: thirdPerson.aimBones,
+      activeGrip = reloadActive || currentGun === GUNS.AKIMBO ? reloadFitter : weaponHandFitter;
+      const fitPose = { rig: thirdPerson.weapon, root: thirdPerson.root, bones: thirdPerson.aimBones,
         rightHand: thirdPerson.rightHand, leftHand: thirdPerson.leftHand, gunType: currentGun,
-        yaw: yaw.rotation.y, pitch: pitch.rotation.x, reload: reloadPresent,
+        yaw: yaw.rotation.y, pitch: pitch.rotation.x, reload: reloadPresent, reloadPhase: reloadT, solveCarry: solveTwoBoneIK,
         dead: player.pvpDead || player.hp <= 0, applyRotation: applyWorldQuatToBone,
         support: player.meleeTimer <= 0,
         carry: GUN_SPECS[currentGun]?.gripStyle === "oneHand" ? thirdPerson.pistolCarry||0 : 0,
         yawOffset: thirdPerson.gunLag + inspectSpin * .6,
         pitchOffset: -thirdPerson.equip * thirdPerson.equip * .55 - inspectEnv * .2 - tpPackBump * .22,
-        bank: thirdPerson.gunLag * .35 + thirdPerson.equip * thirdPerson.equip * .3 + tpPackBump * .55 });
+        bank: thirdPerson.gunLag * .35 + thirdPerson.equip * thirdPerson.equip * .3 + tpPackBump * .55 };
+      activeGrip.update(fitPose);
     }
     if (!unifiedFpActive && rightReady && leftReady && GUN_SPECS[currentGun]?.gripStyle === "oneHand" && !reloadPresent) applyPistolGripFingers(thirdPerson.aimBlend);
     const tpMats = thirdPerson.weapon.gun.userData.packMats;
@@ -7798,6 +7872,7 @@ function createLightningEffect() {
       else if (f > 0.1 && thirdPerson.actions.jumpForward) targetAction = "jumpForward";
       else if (f < -0.1 && thirdPerson.actions.jumpBack) targetAction = "jumpBack";
       else if (mouse.aiming && thirdPerson.actions.jumpRifle) targetAction = "jumpRifle";
+      else if (thirdPerson.actions.jumpNeutral) targetAction = "jumpNeutral";
       else if (thirdPerson.actions.jumpForward) targetAction = "jumpForward";
       else targetAction = "jump";
     } else if (movingNow) {
@@ -10106,6 +10181,11 @@ function createLightningEffect() {
       obj.material = Array.isArray(obj.material) ? nextMats : nextMats[0];
     });
     ghostRuntime.weapon = weaponRig;
+    ghostRuntime.gripBones = findArmBones(model);
+    ghostRuntime.gripType = cloneGunType;
+    ghostRuntime.gripRestore = [ghostRuntime.gripBones.leftUpperArm,
+      ghostRuntime.gripBones.leftForeArm,ghostRuntime.leftHand].filter(Boolean)
+      .map(bone => ({bone, pose: bone.quaternion.clone()}));
     root.userData.clonedGhost = ghostRuntime;
 
     const h = PLAYER_H * 0.98;
@@ -13682,6 +13762,15 @@ async function spawnEnemies(wave, options: any = {}) {
     weaponRig.gun.position.copy(ghostLocalTmp);
     weaponRig.gun.rotation.set(-ghost.aimPitch * 0.62, Math.PI * 0.5, -0.08 + (enemy.visualLean || 0) * 0.35);
     weaponRig.gun.scale.setScalar(0.55 + aimT * 0.06);
+    if (ghost.gripBones && rightReady && leftReady && enemy.alive !== false && weaponRig.gun.parent === root) {
+      for (const {bone,pose} of ghost.gripRestore) pose.copy(bone.quaternion);
+      cloneGripFitter.update({rig: weaponRig, root, bones: ghost.gripBones,
+        rightHand: ghost.rightHand, leftHand: ghost.leftHand, gunType: ghost.gripType,
+        yaw: root.rotation.y, pitch: 0, pitchOffset: ghost.aimPitch * .82,
+        bank: -.08 + (enemy.visualLean || 0) * .35, reload: 0, dead: false,
+        applyRotation: (bone, delta) => applyWorldQuatToBone(bone,delta,false)});
+      ghost.gripApplied = true;
+    }
 
     ghost.muzzleTimer = Math.max(0, (ghost.muzzleTimer || 0) - dt);
     const flashT = clamp01(ghost.muzzleTimer / 0.08);
@@ -13760,6 +13849,10 @@ async function spawnEnemies(wave, options: any = {}) {
             : clamp(0.82 + speedT * 0.7, aFloor, 1.5);
       ghost.activeAction.timeScale = actionSpeed;
       ghost._diagState.timeScale = actionSpeed;
+    }
+    if (ghost.gripApplied) {
+      for (const {bone,pose} of ghost.gripRestore) bone.quaternion.copy(pose);
+      ghost.gripApplied = false;
     }
     if (ghost.mixer) ghost.mixer.update(dt);
 
@@ -17384,6 +17477,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function tryReload() {
+    manualReloadReview = false;
     if (darkWaveActive) return; // the blackout incinerator has no magazine
     if (pendingWeaponSwitch) return;
     if ((player.nullLockTimer || 0) > 0) return; // Null Field: reload suppressed
@@ -23396,6 +23490,12 @@ async function spawnEnemies(wave, options: any = {}) {
       clipVisible: !!(clip && clip.visible),
       magVisible: !!(w && w.mag && w.mag.visible),
       clipPos: clip && clip.visible ? at(clip) : null,
+      authoredMagPos: at(gun?.userData.blenderReload?.magazine),
+      authoredMagVisible: !!gun?.userData.blenderReload?.magazine?.visible,
+      supportMagDistance: gun?.userData.blenderReload?.magazine && thirdPerson.leftHand ?
+        +thirdPerson.leftHand.getWorldPosition(new THREE.Vector3()).distanceTo(
+          gun.userData.blenderReload.magazine.getWorldPosition(new THREE.Vector3())).toFixed(3) : null,
+
       rightHand: at(thirdPerson.rightHand),
       leftHand: at(thirdPerson.leftHand),
       rightUpperArm: at(thirdPerson.aimBones?.rightUpperArm),
@@ -24005,8 +24105,14 @@ async function spawnEnemies(wave, options: any = {}) {
       getScene: () => scene,
       pauseForAnimationReview: (paused = true) => { animationReviewPaused = paused; },
       startReloadForTest: () => { gunState.mag = Math.max(0, gunState.mag - 1); tryReload(); },
+      setReloadProgressForTest: (fraction: number) => {
+        manualReloadReview = true;
+        thirdPerson.reloadTimer = fraction >= 1 ? 0 :
+          weaponAnim.animSpec.reloadDuration * (1 - Math.max(0, fraction));
+      },
       tickReloadForTest: (dt = 1 / 120) => {
-        updateReload(dt);
+        if (manualReloadReview) thirdPerson.reloadTimer = Math.max(0,thirdPerson.reloadTimer-dt);
+        else updateReload(dt);
         updateThirdPersonCharacter(dt, { f: 0, s: 0, sprinting: false, jumping: false });
         updateHUD(dt);
         return window.__rbReload();
@@ -24019,7 +24125,7 @@ async function spawnEnemies(wave, options: any = {}) {
         updateCameraFX(dt);
         updateHUD(0);
         if (render) renderScene();
-        return { view: window.__rbView(), reload: window.__rbReload(), fit: {...weaponHandFitter.diag} };
+        return { view: window.__rbView(), reload: window.__rbReload(), fit: {...activeGrip.diag} };
       },
       renderWeaponFitForTest: () => {
         const review = new THREE.PerspectiveCamera(48, camera.aspect, .05, 1000);
@@ -24056,7 +24162,28 @@ async function spawnEnemies(wave, options: any = {}) {
           camera.updateWorldMatrix(true,false);
         }
       },
-      getWeaponHandFit: () => ({...weaponHandFitter.diag}),
+      getWeaponHandFit: () => ({contactError: 0,...activeGrip.diag}),
+      reviewSupportHand: (t: number) => {
+        const gun = weapon.gun, hands = gun.userData.fpHands, clip = gun.userData.blenderReload;
+        if (!clip?.magazine || !hands?.rest || hands.left.parent !== gun) return null;
+        seekBlenderWeaponReload(gun,t);
+        const part = gun.worldToLocal(clip.magazine.getWorldPosition(new THREE.Vector3()));
+        return { gap: hands.left.position.distanceTo(part), travel: hands.left.position.distanceTo(hands.rest) };
+      },
+      getAkimboViewmodelContactAt: (fraction: number) => {
+        const gun = weapon.gun;
+        seekBlenderWeaponReload(gun, fraction);
+        const grips = gun.userData.blenderReload;
+        const hands = gun.userData.fpHands;
+        gun.updateMatrixWorld(true);
+        const distance = (a, b) => a && b ? a.getWorldPosition(new THREE.Vector3())
+          .distanceTo(b.getWorldPosition(new THREE.Vector3())) : null;
+        return { left: distance(grips?.leftGrip, hands?.left),
+          right: distance(grips?.rightGrip, hands?.right),
+          leftParented: hands?.left?.parent === grips?.leftGrip,
+          rightParented: hands?.right?.parent === grips?.rightGrip };
+      },
+
       getPlayerAnimation: () => ({
         action: thirdPerson.activeActionName,
         mouseLocked: mouse.locked,
@@ -24079,26 +24206,51 @@ async function spawnEnemies(wave, options: any = {}) {
           player.hp = 100;
           mouse.aiming = state.includes('aim');
           pitch.rotation.x = state === 'aim-up' ? 1.1 : state === 'aim-down' ? -1.1 : 0;
-          const move = { f: /walk|run|sprint/.test(state) ? 1 : 0,
-            s: state.includes('strafe') ? 1 : 0, sprinting: state.includes('sprint'), jumping: state.includes('jump') };
+          const landing = state === 'land';
+          const move = { f: state.includes('back') ? -1 : /walk|run|sprint|forward/.test(state) ? 1 : 0,
+            s: state.includes('strafe') ? (state.includes('left') ? -1 : 1) : 0,
+            sprinting: state.includes('sprint'), jumping: state.includes('jump') || landing };
+          const origin = yaw.position.clone(), initialYaw = yaw.rotation.y;
+          const saved = { grounded: player.grounded, jumpOffset: player.jumpOffset, velX: player.velX, velZ: player.velZ };
+
+          const speed = move.sprinting ? player.sprintSpeed : state === 'walk' ? 1.25 : player.speed;
+          const air = Math.max(.3,2*JUMP_VELOCITY/JUMP_GRAVITY);
+          let elapsed = 0;
           thirdPerson.reloadTimer = state.includes('reload') ? weaponAnim.animSpec.reloadDuration : 0;
           thirdPerson.fireTimer = state === 'fire' ? 1 : 0;
-          player.velX = move.s * player.speed * PLAYER_MOVEMENT_PACE;
-          player.velZ = move.f * (move.sprinting ? player.sprintSpeed : player.speed) * PLAYER_MOVEMENT_PACE;
+          player.velX = speed * (move.s * Math.cos(initialYaw) - move.f * Math.sin(initialYaw));
+          player.velZ = speed * (-move.f * Math.cos(initialYaw) - move.s * Math.sin(initialYaw));
           player.meleeTimer = state.includes('melee') ? .34 : 0;
           thirdPerson.previousHp = state === 'hit' ? 120 : 100;
           thirdPerson.lastMove = { f: 0, s: 0, sprinting: false, jumping: state === 'land' };
           gunState.muzzleTimer = state === 'fire' ? .1 : 0;
           const reviewDuration = state.includes('reload') ? weaponAnim.animSpec.reloadDuration
             : state === 'death' ? (thirdPerson.actions.death?.getClip().duration || 2) : state === 'melee' ? .34 : 1.2;
-          return captureAnimationReview(thirdPerson.root, dt => {
+          const advance = (dt: number) => {
+            elapsed += dt;
+            thirdPerson.reloadTimer = Math.max(0,thirdPerson.reloadTimer-dt);
+            yaw.position.x += player.velX * dt;
+            yaw.position.z += player.velZ * dt;
+            if (move.jumping && elapsed >= air) {
+              move.jumping = false;
+            }
+            player.grounded = !move.jumping;
+            player.jumpOffset = move.jumping ? Math.max(0,JUMP_VELOCITY*elapsed - .5*JUMP_GRAVITY*elapsed*elapsed) : 0;
             if (state.includes('turn')) yaw.rotation.y += dt * 2;
-            // Offline animation review owns its own clock; gameplay uses updateReload.
-            if (state.includes('reload')) thirdPerson.reloadTimer = Math.max(0, thirdPerson.reloadTimer - dt);
             updateThirdPersonCharacter(dt, move);
             updateKnifeVisual();
             player.meleeTimer = Math.max(0, player.meleeTimer - dt);
-          }, `${currentGun}-${state}`, -1, reviewDuration, () => [thirdPerson.weapon?.gun, thirdPerson.reloadClip, knifeMesh]);
+          };
+          try {
+            if (landing) while (elapsed < air - .05) advance(1/60);
+            return captureAnimationReview(thirdPerson.root, advance, `${currentGun}-${state}`, -1,
+              landing ? .45 : move.jumping ? air : reviewDuration,
+              () => [thirdPerson.weapon?.gun, thirdPerson.reloadClip, knifeMesh]);
+          } finally {
+            yaw.position.copy(origin);
+            yaw.rotation.y = initialYaw;
+            Object.assign(player,saved);
+          }
         }
         const enemy = enemies.find(e => e.alive && e.typeName === subject);
         if (!enemy) throw new Error(`Spawn ${subject} before review`);
@@ -25677,7 +25829,7 @@ async function spawnEnemies(wave, options: any = {}) {
             return {handCenter,pistolCarry:thirdPerson.pistolCarry||0,
               pelvis:thirdPerson.aimBones.hips?.position.toArray(),velocity:[player.velX,player.velZ],
               playerCamera:{position:camera.getWorldPosition(new THREE.Vector3()).toArray(),quaternion:camera.getWorldQuaternion(new THREE.Quaternion()).toArray(),fov:camera.fov},
-              fit:{...weaponHandFitter.diag},action:thirdPerson.activeActionName,rate:thirdPerson.activeAction?.timeScale,warp:thirdPerson.warp||0,
+              fit:{...activeGrip.diag},action:thirdPerson.activeActionName,rate:thirdPerson.activeAction?.timeScale,warp:thirdPerson.warp||0,
               phase:thirdPerson.activeAction?.time/Math.max(.001,thirdPerson.activeAction?.getClip().duration||1),
               reloading:gunState.reloadTimer>0,quaternions,
               skin:thirdPerson.skinDiagnostic,authoredLegQuats:thirdPerson.authoredLegQuats,

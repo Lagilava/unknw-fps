@@ -115,15 +115,24 @@ def magazine(base,material,polymer,edge,width=.09,height=.25,drum=False,axis='y'
 def motion(m,base,style):
     x,y,z=base
     if style=='top':
-        poses=[(1,x,y,z),(16,x,y,z),(39,x-.06,y+.24,z+.08),(53,x-.12,y+.32,z+.14),
-               (59,x-.12,y+.32,z+.14),(80,x,y,z),(100,x,y,z)]
+        poses=[(1,x,y,z),(16,x,y,z),(39,x,y+.12,z-.09),(53,x,y+.12,z-.16),
+               (59,x,y+.12,z-.16),(80,x,y,z),(100,x,y,z)]
     elif style=='side':
-        poses=[(1,x,y,z),(13,x,y,z),(39,x-.08,y-.12,z+.23),(51,x-.13,y-.18,z+.31),
-               (58,x-.13,y-.18,z+.31),(80,x,y,z),(100,x,y,z)]
+        # Stage the drum near the support palm instead of outside arm reach.
+        side_x = -.02 if x > 0 else .26
+        poses=[(1,x,y,z),(13,x,y,z),(39,x+side_x*.65,y-.12,z-.10),(51,x+side_x,y-.18,z-.20),
+               (58,x+side_x,y-.18,z-.20),(80,x,y,z),(100,x,y,z)]
     else:
-        poses=[(1,x,y,z),(15,x,y,z),(39,x-.08,y-.32,z+.10),(51,x-.12,y-.39,z+.16),
-               (59,x-.12,y-.39,z+.16),(80,x,y,z),(100,x,y,z)]
-    for f,px,py,pz in poses:key(m,f,(px,py,pz))
+        poses=[(1,x,y,z),(15,x,y,z),(39,x+.06,y-.25,z-.08),(51,x+.12,y-.30,z-.16),
+               (59,x+.12,y-.30,z-.16),(80,x,y,z),(100,x,y,z)]
+    # Let the prop cast out, coast through the turn and settle back into the palm.
+    poses.insert(-2,(71,x+.18*(poses[-3][1]-x),y+.34*(poses[-3][2]-y),z-.024))
+    for f,px,py,pz in poses:
+        key(m,f,(px,py,pz))
+        m.rotation_euler.y={39:.075,51:.14,53:.14,58:.11,59:.11,71:.035,80:-.012}.get(f,0)
+        m.keyframe_insert(data_path='rotation_euler',frame=f)
+    m.rotation_euler.y=0
+    m.keyframe_insert(data_path='rotation_euler',frame=85)
 
 def action(name,base,travel,first=74,peak=84,last=94):
     o=pivot(name,base)
@@ -148,6 +157,7 @@ def finish(kind):
                 area.spaces.active.region_3d.view_distance=2.8
     bpy.ops.wm.save_as_mainfile(filepath=str(OUT/f'{kind}-reload.blend'))
     from mathutils import Vector
+    if bpy.app.background: return
     previews = Path(__file__).resolve().parents[2] / 'test-artifacts' / 'arsenal-preview'
     previews.mkdir(parents=True, exist_ok=True)
     bpy.ops.object.camera_add(location=(2.3,-3.0,1.65))
@@ -179,7 +189,10 @@ def finishing_details(kind, body, metal, edge, poly):
     }
     x,y,z,length=layouts[kind]
     sides=(-1,1) if kind=='akimbo' else (1,)
+    enamel=mat('Squad enamel',(.78,.26,.055),.24,.34)
     for side in sides:
+        for i in range(3):
+            box('Unit insignia',(.009,.022-i*.004,.003),(x-length*.10+i*.014,y,z*side+side*.006),enamel,None,.001)
         depth=z*side
         box('Inset receiver side panel',(length*.69,.055,.008),(x,y,depth),poly,None,.005)
         box('Machined receiver seam',(length*.82,.009,.011),(x,y+.047,depth+side*.008),edge,None,.002)
@@ -221,19 +234,36 @@ def build(kind):
         handle=action('ChargingHandle',(-.12,.14,-.09),-.11)
         box('Charging tab',(.06,.035,.065),(-.12,.14,-.09),edge,handle)
     elif kind=='akimbo':
-        # Paired compact receivers under one rig anchor, matching the existing
-        # dual-barrel gameplay with independent magazine pivots.
+        # Each pistol and its grip marker share a pivot. The left hand follows
+        # the dipped left pistol; the right pistol remains anchored to the
+        # firing hand while its slide and magazine complete the second beat.
         for side in (-1,1):
             z=side*.125
-            box('Paired machine pistol frame',(.37,.14,.115),(.035,.01,z),body)
-            box('Pistol slide',(.34,.043,.12),(.055,.095,z),metal)
-            box('Extended grip',(.08,.27,.09),(-.055,-.20,z),poly)
-            cylinder('Compensator',.032,.09,(.31,.04,z),edge)
+            label='Left' if side<0 else 'Right'
+            pistol=pivot(f'Akimbo{label}Gun',(0,0,z))
+            box(f'{label} pistol frame',(.37,.14,.115),(.035,.01,z),body,pistol)
+            box(f'{label} pistol slide',(.34,.043,.12),(.055,.095,z),metal,pistol)
+            box(f'{label} pistol grip',(.08,.27,.09),(-.055,-.20,z),poly,pistol)
+            cylinder(f'{label} compensator',.032,.09,(.31,.04,z),edge,pistol)
+            grip=pivot(f'Akimbo{label}Grip',(-.055,-.20,z))
+            bpy.context.view_layer.update()
+            grip.parent=pistol
+            grip.matrix_parent_inverse=pistol.matrix_world.inverted()
             m=magazine((-.06,-.28,z),metal,poly,edge,.068,.29)
-            # Both are animated; the second action is staggered slightly.
-            for f,p in [(1,0),(12,0),(40,-.30),(52,-.36),(62,-.36),(85,0),(100,0)]:
-                key(m,f,(-.06-.06*abs(p),-.28+p,z+side*.08*abs(p)))
-        box('Connecting hand bridge',(.18,.055,.33),(-.10,-.07,0),poly)
+            m.name=f'ReloadMagazine{label}'
+            bpy.context.view_layer.update()
+            m.parent=pistol
+            m.matrix_parent_inverse=pistol.matrix_world.inverted()
+            start=18 if side<0 else 50
+            for f,dy,scale in [(1,0,1),(start,0,1),(start+13,-.22,1),
+                               (start+22,-.35,1),(start+24,-.35,.01),
+                               (start+27,-.25,.01),(start+29,-.25,1),
+                               (start+43,0,1),(100,0,1)]:
+                key(m,f,(-.06,-.28+dy,z),scale)
+            dip=20 if side<0 else 52
+            for f,down in [(1,0),(dip,0),(dip+12,-.09),(dip+35,-.09),
+                           (dip+49,0),(100,0)]:
+                key(pistol,f,(0,down,z))
         handle=action('ChargingHandle',(.02,.12,-.125),-.06)
         box('Slide catch',(.06,.025,.04),(.02,.12,-.125),edge,handle)
     elif kind=='shotgun':

@@ -114,11 +114,14 @@ def key(obj, frame, x, y, z):
     obj.location = point(x,y,z)
     obj.keyframe_insert(data_path='location', frame=frame, group='Reload')
 
-for f,x,y,z in [(1,.09,-.22,0),(15,.09,-.22,0),(39,-.01,-.64,.10),
-                (50,-.05,-.69,.16),(58,-.05,-.69,.16),
-                (80,.09,-.22,0),(100,.09,-.22,0)]:
+for f,x,y,z in [(1,.09,-.22,0),(15,.09,-.22,0),(27,.09,-.31,-.015),
+                (39,.10,-.41,-.10),(50,.10,-.45,-.16),(58,.10,-.45,-.16),
+                (72,.09,-.34,-.035),(79,.09,-.205,0),(84,.09,-.22,0),
+                (100,.09,-.22,0)]:
     key(mag,f,x,y,z)
-for f,x in [(1,-.11),(75,-.11),(84,-.27),(93,-.11),(100,-.11)]:
+    mag.rotation_euler.y={27:.025,39:.09,50:.16,58:.12,72:.035,79:-.014}.get(f,0)
+    mag.keyframe_insert(data_path='rotation_euler',frame=f)
+for f,x in [(1,-.11),(82,-.11),(88,-.27),(91,-.27),(96,-.11),(100,-.11)]:
     key(bolt,f,x,.09,-.084)
 
 bpy.context.scene.frame_set(1)
@@ -149,7 +152,7 @@ bpy.context.scene.render.resolution_percentage = 100
 for frame, label in [(1, 'idle'), (50, 'magazine-out'), (80, 'magazine-seated')]:
     bpy.context.scene.frame_set(frame)
     bpy.context.scene.render.filepath = str(PREVIEW / f'rifle-{label}.png')
-    bpy.ops.render.render(write_still=True)
+    if not bpy.app.background: bpy.ops.render.render(write_still=True)
 
 # Save the editable file framed on the gun, with the reload action active and
 # the timeline at its first frame. Space plays the 100-frame reload in Blender.

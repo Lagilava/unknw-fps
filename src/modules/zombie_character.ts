@@ -116,6 +116,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   const lurchFreqB  = 1.7 + Math.random() * 0.9;     // …sines so it never reads mechanical
   const lurchPhase  = Math.random() * Math.PI * 2;
   const armDrift    = Math.random() * Math.PI * 2;   // dangling-arm sway phase
+  let armGain = 1;
   let gaitClock     = gaitPhase;                     // advances with stride, drives limp/bob
 
   // ── State ───────────────────────────────────────────────────────────────────
@@ -371,7 +372,11 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     const sway = lurch * (0.03 + speedN * 0.03);
 
     // gaitClock advances with actual stride so the limp/bob lock to footfalls.
-    gaitClock += dt * (1.4 + speedN * 5.0) * speedJitter;
+    const cycle = activeAction?.getClip().duration || 1;
+    if (activeAction && activeName !== "idle" && LOCO_STATES.has(activeName)) {
+      const phase = activeAction.time / cycle * Math.PI * 2;
+      gaitClock += Math.atan2(Math.sin(phase-gaitClock), Math.cos(phase-gaitClock));
+    } else gaitClock += dt * 1.4 * speedJitter;
     const step  = Math.sin(gaitClock);            // one cycle ≈ one stride pair
     const limp  = (0.5 - 0.5 * Math.cos(gaitClock * 2)) * speedN * limpAmt; // per-step dip weight
 
@@ -386,7 +391,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     addBoneOffset(hips, 0, 0, limpSide * limp * 0.08);
     // dangling arms: undead arms hang and swing loosely, damped hard while the attack
     // layer owns the arms so we never fight the swing.
-    const armGain = upperAction ? 0.15 : 1.0;
+    armGain += ((upperAction ? .15 : 1) - armGain) * -Math.expm1(-dt * (upperAction ? 32 : 16));
     const armSwing = Math.sin(gaitClock + armDrift) * (0.05 + speedN * 0.12) * armGain;
     const armHang  = (0.15 + speedN * 0.1) * armGain; // shoulders slump forward
     addBoneOffset(lShldr,  armHang * 0.4, 0,  armSwing);
