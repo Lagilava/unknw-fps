@@ -25,7 +25,7 @@ test('all nine weapons reload, cancel, aim, and fit the body', async ({page}) =>
       let clip = false;
       for(let i=0;i<120;i++) {
         const r = window.__rbTest.tickHandlingForTest(duration/240);
-        clip ||= r.reload.clipVisible;
+        clip ||= r.reload.authoredMagVisible || r.reload.clipVisible;
       }
       return {ammo:window.__rbTest.getAmmo(),body:window.__rbReload(),clip};
     });
@@ -33,6 +33,10 @@ test('all nine weapons reload, cancel, aim, and fit the body', async ({page}) =>
     expect(during.body.reloading).toBe(true);
     expect(during.body.reloadT).toBeCloseTo(.5,1);
     expect(during.clip).toBe(true);
+    if (during.body.authoredMagVisible) {
+      expect(during.body.magVisible).toBe(false);
+      expect(during.body.clipVisible).toBe(false);
+    }
     const after = await page.evaluate(() => {
       const remaining = window.__rbTest.getAmmo().reloadTimer;
       window.__rbTest.tickHandlingForTest(remaining + .001);
@@ -42,7 +46,7 @@ test('all nine weapons reload, cancel, aim, and fit the body', async ({page}) =>
     expect(after.ammo.reserve).toBe(before.reserve - 1);
     expect(after.body.reloading).toBe(false);
     expect(after.body.clipVisible).toBe(false);
-    expect(after.body.magVisible).toBe(true);
+    expect(after.body.authoredMagVisible || after.body.magVisible).toBe(true);
     await page.locator('#gameCanvas').dispatchEvent('mousedown',{button:2});
     const aimed = await page.evaluate(() => {
       let r; for(let i=0;i<120;i++) r = window.__rbTest.tickHandlingForTest(1/60);

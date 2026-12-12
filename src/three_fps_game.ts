@@ -7726,7 +7726,7 @@ function createLightningEffect() {
     }
 
     if (!unifiedFpActive && rightReady && leftReady) {
-      activeGrip = reloadActive || currentGun === GUNS.AKIMBO ? reloadFitter : weaponHandFitter;
+      activeGrip = reloadActive ? reloadFitter : weaponHandFitter;
       const fitPose = { rig: thirdPerson.weapon, root: thirdPerson.root, bones: thirdPerson.aimBones,
         rightHand: thirdPerson.rightHand, leftHand: thirdPerson.leftHand, gunType: currentGun,
         yaw: yaw.rotation.y, pitch: pitch.rotation.x, reload: reloadPresent, reloadPhase: reloadT, solveCarry: solveTwoBoneIK,
