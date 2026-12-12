@@ -51,6 +51,21 @@ test("co-op: guest sees host enemies and kills are host-authoritative", async ({
   const guestProxies0 = await guest.evaluate(() => window.__rbTest.getCoopProxyCount());
   console.log("host enemies:", hostEnemies0, "guest proxies:", guestProxies0);
   expect(guestProxies0).toBeGreaterThan(0);
+  await host.evaluate(() => window.__rbTest.setUnlimitedHealth(true));
+  await guest.evaluate(() => window.__rbTest.setUnlimitedHealth(true));
+  // A paused host is still alive; the guest freezes safely and resumes with it.
+  await host.keyboard.press('Escape');
+  await host.waitForFunction(() => window.__rbTest.getState() === 'paused');
+  await guest.waitForFunction(() => window.__rbTest.getBetaState().hostPaused);
+  const heartbeatBefore = await guest.evaluate(() => window.__rbTest.getBetaState().heartbeatTime);
+  await guest.waitForTimeout(9000);
+  expect(await guest.evaluate(() => window.__rbTest.getNetActive())).toBe(true);
+  expect(await guest.evaluate(() => window.__rbTest.getBetaState().heartbeatTime)).toBeGreaterThan(heartbeatBefore);
+  await host.click('#resumeBtn');
+  await guest.waitForFunction(() => !window.__rbTest.getBetaState().hostPaused);
+  // A real network discontinuity must not leave the remote avatar stranded.
+  await host.evaluate(() => window.__rbTest.teleportTo(20, 90));
+  await guest.waitForFunction(() => Math.abs(window.__rbTest.getFirstRemoteTarget()?.x - 20) < 1, null, { timeout: 10000 });
 
   // Guest kills an enemy -> host authority applies it -> host kill count rises
   const hostKilled0 = await host.evaluate(() => window.__rbTest.getKilled());

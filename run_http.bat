@@ -27,7 +27,7 @@ set "LAN_IP=%LAN_IP: =%"
 :: Start local PeerJS signalling server if npx is available
 where npx >nul 2>nul
 if not errorlevel 1 (
-	start "Room Breach PeerJS" /D "%~dp0" cmd /k npx --yes peer --port 9000 --allow_discovery
+	start "Room Breach PeerJS" /D "%~dp0" cmd /k npx --yes peer --port 9000 --path /peerjs --allow_discovery
 	timeout /t 2 /nobreak >nul
 )
 

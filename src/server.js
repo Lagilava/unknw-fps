@@ -12,6 +12,9 @@ import path  from "path";
 import { fileURLToPath } from "url";
 import express from "express";
 import { ExpressPeerServer } from "peer";
+import fs from 'node:fs';
+import assetServing from './http_assets.cjs';
+import sourceServing from './source_modules.cjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.argv[2]) || 8000;
@@ -52,6 +55,7 @@ setInterval(() => {
 
 // ── Express app ───────────────────────────────────────────────────────────────
 const app = express();
+app.get('/', (_req, res) => res.redirect('/src/first_person_shooter_room_game%20(1).html'));
 
 app.use((req, res, next) => {
   const headerSize = JSON.stringify(req.headers).length;
@@ -74,18 +78,28 @@ const ALLOWED_EXTENSIONS = new Set([
   ".woff", ".woff2", ".ttf", ".otf",
   ".wav", ".mp3", ".ogg",
   ".glb", ".gltf", ".bin",
-  ".hdr", ".fbx", // HDRI skybox + Mixamo character/animation rigs
+  ".hdr", ".fbx", ".gz", // HDRI, source animations, compressed track bank
 ]);
 
 app.use((req, res, next) => {
   if (req.path.startsWith("/peerjs") || req.path === "/health") return next();
   const ext = path.extname(req.path).toLowerCase();
-  if (ext && !ALLOWED_EXTENSIONS.has(ext)) { res.status(403).end("Forbidden"); return; }
+  if (ext && !(ext === '.ts' && req.path.startsWith('/src/')) && !ALLOWED_EXTENSIONS.has(ext)) { res.status(403).end("Forbidden"); return; }
   next();
 });
 
+// Only game modules are transformed; never expose arbitrary repository TS files.
+app.use('/src', sourceServing.sourceModules(__dirname));
+
 // __dirname is src/; serve from the repo root instead so assets/ (a sibling
 // of src/, not inside it) is reachable at /assets/... alongside the game files.
+app.use('/assets', (req, res, next) => {
+  if (!['GET', 'HEAD'].includes(req.method) || req.headers.range) return next();
+  const assetRoot = path.resolve(__dirname, '../assets');
+  const file = path.resolve(assetRoot, '.' + req.path);
+  if (!file.startsWith(assetRoot + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return next();
+  assetServing.serveAsset(req, res, file, express.static.mime.lookup(file) || 'application/octet-stream');
+});
 app.use(express.static(path.resolve(__dirname, ".."), {
   dotfiles:     "deny",
   index:        false,

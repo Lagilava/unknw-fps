@@ -103,6 +103,47 @@
   // Original, deterministic construction textures. Color is sRGB; the relief
   // map stays linear. A tile represents 4 metres, so seams have a physical scale.
   const constructionTextureCache = new Map();
+  // Shared image sources across repeat variants. ORM packs AO (R), roughness (G),
+  // metalness (B), so three physical properties share a single GPU texture.
+  const photoTextureCaches = new WeakMap();
+  function applyPhotographicMaterial(THREE, renderer, material, kind, repeatX = 1, repeatY = 1) {
+    let cache = photoTextureCaches.get(renderer);
+    if (!cache) { cache = new Map(); photoTextureCaches.set(renderer, cache); }
+    const key = `${kind}/${repeatX}/${repeatY}`;
+    let maps = cache.get(key);
+    if (!maps) {
+      const load = (suffix, color) => {
+        const sourceKey = `${kind}/${suffix}`;
+        let entry = cache.get(sourceKey);
+        if (!entry) {
+          entry = { texture:null, variants:[] };
+          entry.texture = new THREE.TextureLoader().load(`../assets/textures/photoreal/${kind}-${suffix}.webp`,
+            () => entry.variants.forEach(texture => { texture.needsUpdate = true; }));
+          cache.set(sourceKey, entry);
+        }
+        const texture = entry.texture.clone();
+        entry.variants.push(texture);
+        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+        texture.repeat.set(repeatX, repeatY);
+        texture.anisotropy = Math.min(4, renderer.capabilities?.getMaxAnisotropy?.() || 1);
+        texture.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        texture.name = `Photographic / ${kind} / ${suffix}`;
+        return texture;
+      };
+      maps = { map: load('color', true), normalMap: load('normal', false), orm: load('orm', false) };
+      cache.set(key, maps);
+    }
+    material.map = maps.map;
+    material.normalMap = maps.normalMap;
+    material.roughnessMap = maps.orm;
+    material.aoMap = maps.orm;
+    material.aoMapIntensity = .35;
+    material.normalScale.setScalar(kind === 'brick' || kind === 'paving' ? .45 : kind === 'metal' ? .16 : .3);
+    if (kind === 'metal') material.metalnessMap = maps.orm;
+    material.userData.photographicSurface = kind;
+    material.needsUpdate = true;
+    return material;
+  }
   function constructionMaterial(THREE, renderer, kind, repeatX = 1, repeatY = 1) {
     let source = constructionTextureCache.get(kind);
     if (!source) {
@@ -110,23 +151,48 @@
       color.width = color.height = relief.width = relief.height = 512;
       const c = color.getContext("2d"), h = relief.getContext("2d");
       const rng = seededRandom(`construction-${kind}`);
-      c.fillStyle = kind === "plywood" ? "#b78b53" : kind === "block" ? "#aaa596" : "#a9a598";
+      c.fillStyle = kind === "plywood" ? "#b78b53" : kind === "block" ? "#999c96" : "#a9aba6";
       c.fillRect(0, 0, 512, 512); h.fillStyle = "#b8b8b8"; h.fillRect(0, 0, 512, 512);
       // Aggregate, cement mottling, and wood grain; no baked-in highlights.
       for (let i = 0; i < 5500; i++) {
         const x = rng()*512, y = rng()*512, dark = rng()>.5;
-        c.fillStyle = dark ? "rgba(54,45,32,.09)" : "rgba(244,237,213,.12)";
+        c.fillStyle = dark ? "rgba(54,45,32,.12)" : "rgba(244,237,213,.14)";
         c.fillRect(x,y,kind==="plywood"?20+rng()*70:.4+rng()*1.2,.4+rng());
       }
-      for (let i=0;i<70;i++) {
-        const x=rng()*512,y=rng()*512,r=12+rng()*65;
+      // Large stains are NOT baked here: this tile repeats every 4 m, so any
+      // blotch in it becomes an identical blotch on every wall cell. Broad
+      // staining is world-space, in patchConstructionSurface.
+      if (kind === "plywood") for (let i=0;i<40;i++) {
+        const x=rng()*512,y=rng()*512,r=12+rng()*50;
         const g=c.createRadialGradient(x,y,0,x,y,r);
-        g.addColorStop(0,"rgba(73,66,53,.09)");g.addColorStop(1,"rgba(73,66,53,0)");
+        g.addColorStop(0,"rgba(73,66,53,.07)");g.addColorStop(1,"rgba(73,66,53,0)");
         c.fillStyle=g;c.fillRect(x-r,y-r,r*2,r*2);
+      } else if (kind === "formwork") for (let i=0;i<420;i++) {
+        // Bug holes: trapped-air pits in the cast face, dark core, pale rim.
+        // Clustered toward the bottom of each lift, where air gets trapped.
+        const x=rng()*512,y=Math.pow(rng(),.7)*512,r=.35+rng()*rng()*1.5;
+        c.fillStyle="rgba(214,211,202,.18)";c.beginPath();c.arc(x,y+.5,r+.5,0,Math.PI*2);c.fill();
+        c.fillStyle=`rgba(46,41,33,${.18+rng()*.22})`;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill();
+        h.fillStyle="#707070";h.beginPath();h.arc(x,y,r,0,Math.PI*2);h.fill();
+      } else for (let i=0;i<9000;i++) {
+        // Concrete block is an open, gritty mix: tiny pores, no cast pits.
+        const x=rng()*512,y=rng()*512;
+        c.fillStyle=`rgba(40,36,30,${.06+rng()*.1})`;c.fillRect(x,y,.8+rng()*.8,.8+rng()*.8);
+        h.fillStyle="#8a8a8a";h.fillRect(x,y,1,1);
       }
       const joint = (x,y,w,d) => {
-        c.fillStyle="rgba(54,50,42,.3)";c.fillRect(x,y,w,d);
+        c.fillStyle="rgba(48,48,44,.3)";c.fillRect(x,y,w,d);
         h.fillStyle="#555555";h.fillRect(x,y,w,d);
+        if (kind !== "formwork") return;
+        // Grout bleed: slurry leaked through the shutter joint and dried darker,
+        // wandering a few millimetres either side of the seam.
+        const vertical = d > w, len = vertical ? d : w;
+        for (let s = 0; s < len; s += 3) {
+          const spread = 1 + Math.abs(Math.sin(s * .05 + rng() * .4)) * 3.5 * rng();
+          c.fillStyle = `rgba(62,56,45,${.05 + rng() * .08})`;
+          if (vertical) c.fillRect(x - spread, y + s, spread * 2 + w, 3);
+          else c.fillRect(x + s, y - spread, 3, spread * 2 + d);
+        }
       };
       if (kind === "block") {
         // 400 x 250 mm concrete masonry, staggered mortar beds.
@@ -152,9 +218,140 @@
       if(color)t.colorSpace=THREE.SRGBColorSpace;
       return t;
     };
-    const material=new THREE.MeshStandardMaterial({map:tex(source.color,true),bumpMap:tex(source.relief,false),bumpScale:kind==="block"?.018:.012,roughness:.94,metalness:0,envMapIntensity:.25});
+    const material=new THREE.MeshStandardMaterial({map:tex(source.color,true),bumpMap:tex(source.relief,false),bumpScale:kind==="block"?.022:.016,roughness:.96,metalness:0,envMapIntensity:.22});
     material.name=`Construction / ${kind}`;
+    material.userData.impactSurface = kind === "plywood" ? "wood" : "concrete";
+    applyPhotographicMaterial(THREE, renderer, material,
+      kind === 'plywood' ? 'wood' : kind === 'block' ? 'block' : 'concrete', repeatX, repeatY);
+    patchConstructionSurface(material, kind);
     return material;
+  }
+
+  // ── World-space surface variation ────────────────────────────────────────────
+  // Every tiled texture repeats; what made the site read as a 2000s level was that
+  // nothing sat on top of the repeat. These patches add variation keyed to WORLD
+  // position, so no two wall cells or floor bays match. WebGL only: WebGPU's node
+  // materials ignore onBeforeCompile and simply keep the plain tiled look.
+  // customProgramCacheKey is required: every patched material shares this code
+  // text, and three would otherwise hand one kind's program to another.
+  const RB_NOISE_GLSL = `
+    varying vec3 vRbWorld;
+    varying vec3 vRbNormal;
+    float rbHash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+    float rbNoise(vec2 p) {
+      vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
+      return mix(mix(rbHash12(i), rbHash12(i + vec2(1, 0)), u.x), mix(rbHash12(i + vec2(0, 1)), rbHash12(i + vec2(1, 1)), u.x), u.y);
+    }
+    float rbFbm(vec2 p) {
+      float s = 0., a = .5;
+      for (int i = 0; i < 3; i++) { s += a * rbNoise(p); p = p * 2.03 + vec2(17.1, 9.7); a *= .5; }
+      return s / .875;
+    }
+  `;
+  const RB_WORLD_VERTEX = `
+    #include <worldpos_vertex>
+    vec4 rbWp = vec4(transformed, 1.0);
+    #ifdef USE_INSTANCING
+      rbWp = instanceMatrix * rbWp;
+    #endif
+    vRbWorld = (modelMatrix * rbWp).xyz;
+    vRbNormal = normalize(mat3(modelMatrix) * objectNormal);
+  `;
+  function patchWorldVertex(shader) {
+    shader.vertexShader = "varying vec3 vRbWorld;\nvarying vec3 vRbNormal;\n" +
+      shader.vertexShader.replace("#include <worldpos_vertex>", RB_WORLD_VERTEX);
+  }
+
+  const RB_KIND_ID = { formwork: 0, block: 1, plywood: 2 };
+  function patchConstructionSurface(material, kind) {
+    const kindId = RB_KIND_ID[kind] ?? 0;
+    material.customProgramCacheKey = () => `rb-construction-${kindId}`;
+    material.onBeforeCompile = (shader) => {
+      patchWorldVertex(shader);
+      shader.fragmentShader = `#define RB_KIND ${kindId}\n#define RB_WALL_H ${WALL_H.toFixed(2)}\n${RB_NOISE_GLSL}\n` +
+        shader.fragmentShader.replace("#include <map_fragment>", `
+          #include <map_fragment>
+          vec3 rbN = normalize(vRbNormal);
+          float rbSide = step(abs(rbN.y), .5);             // 1 on vertical faces
+          float rbU = abs(rbN.x) > .5 ? vRbWorld.z : vRbWorld.x;
+          vec2 rbP = vec2(rbU, vRbWorld.y);
+          // Each shutter panel / block / plywood sheet cured or weathered a little
+          // differently. Ids line up with the texture's own seams (faces start on
+          // 4 m boundaries; panels are 1 x 2 m, blocks 0.4 x 0.25 m, odd courses
+          // offset half a block).
+          #if RB_KIND == 1
+            float rbRow = floor(vRbWorld.y / .25);
+            vec2 rbCell = vec2(floor((rbU - mod(rbRow + 1., 2.) * .2) / .4), rbRow);
+            float rbAmp = .13;
+          #else
+            vec2 rbCell = vec2(floor(rbU), floor(vRbWorld.y / 2.));
+            float rbAmp = RB_KIND == 2 ? .2 : .14;
+          #endif
+          vec2 rbFace = rbN.xz * 31.7;
+          float rbTone = 1. + (rbHash12(rbCell + rbFace + .5) - .5) * rbAmp;
+          vec3 rbTint = mix(vec3(.985, 1., 1.02), vec3(1.035, 1., .95), rbHash12(rbCell.yx + rbFace + 7.3));
+          // Broad mottling (metres) and fine speckle, both non-repeating.
+          float rbMott = rbFbm(rbP * vec2(.42, .55) + rbFace);
+          float rbFine = rbNoise(rbP * 3.3 + rbFace);
+          vec3 rbC = diffuseColor.rgb * rbTint * rbTone * (.86 + .28 * rbMott) * (.95 + .1 * rbFine);
+          // Rain streaks: run down from the wall head, only on some columns.
+          // Clustered where the cap leaks (low-frequency mask), each run its own
+          // length, so they gather in dirty bays instead of combing the wall.
+          float rbCluster = smoothstep(.45, .8, rbNoise(vec2(rbU * .55, 2.) + rbFace));
+          float rbCol = rbHash12(vec2(floor(rbU * 3.1), 3.1) + rbFace);
+          float rbStreakN = rbNoise(vec2(rbU * 4.3, vRbWorld.y * .28 + rbCol * 11.));
+          float rbFromTop = smoothstep(RB_WALL_H - .6 - rbCol * 3.6, RB_WALL_H - .1, vRbWorld.y);
+          float rbStreak = smoothstep(.55, .9, rbStreakN) * rbFromTop * rbCluster * rbSide;
+          rbC *= 1. - rbStreak * .24;
+          // Shadowed, drip-stained band right under the timber cap.
+          rbC *= 1. - .14 * smoothstep(RB_WALL_H - .45, RB_WALL_H - .05, vRbWorld.y) * rbSide;
+          // Splash-back and damp at the foot: mud thrown up off the slab.
+          float rbFootN = rbFbm(vec2(rbU * 1.4, 3.) + rbFace);
+          float rbFoot = (1. - smoothstep(.02, .45 + rbFootN * .8, vRbWorld.y)) * rbSide;
+          rbC = mix(rbC, rbC * vec3(.6, .54, .46), rbFoot * .8);
+          // Efflorescence: salt bloom wicking up the lower wall in patches.
+          float rbEff = smoothstep(.6, .8, rbFbm(rbP * vec2(.8, 1.3) + rbFace + 41.)) * (1. - smoothstep(.25, 1.7, vRbWorld.y)) * rbSide;
+          rbC = mix(rbC, vec3(.62, .61, .57), rbEff * (RB_KIND == 2 ? .08 : .3));
+          diffuseColor.rgb = rbC;
+        `).replace("#include <roughnessmap_fragment>", `
+          #include <roughnessmap_fragment>
+          roughnessFactor = clamp(roughnessFactor - rbFoot * .18 - rbStreak * .08 + (rbTone - 1.) * .6, .45, 1.);
+        `);
+    };
+  }
+
+  // Floor: texture bombing + a baked whole-slab site map (RGB = albedo multiplier
+  // encoded x0.5, A = wetness). Wet areas go glossy and flat so puddles mirror
+  // the sky; the site map carries contact shadows, dust, damp, oil and tracks.
+  function patchSiteFloor(material, siteMap, origin, size) {
+    material.customProgramCacheKey = () => "rb-site-floor";
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.rbSiteMap = { value: siteMap };
+      shader.uniforms.rbSiteOrigin = { value: origin };
+      shader.uniforms.rbSiteSize = { value: size };
+      patchWorldVertex(shader);
+      shader.fragmentShader = `${RB_NOISE_GLSL}\nuniform sampler2D rbSiteMap;\nuniform vec2 rbSiteOrigin;\nuniform vec2 rbSiteSize;\n` +
+        shader.fragmentShader.replace("#include <map_fragment>", `
+          #ifdef USE_MAP
+            // Second read of the same slab texture, rotated ~38 deg and rescaled,
+            // blended in by a world-space mask: the 6 m repeat stops lining up.
+            vec4 sampledDiffuseColor = texture2D(map, vMapUv);
+            vec4 rbAlt = texture2D(map, mat2(.788, -.616, .616, .788) * vMapUv * .73 + vec2(.31, .57));
+            sampledDiffuseColor = mix(sampledDiffuseColor, rbAlt, smoothstep(.36, .64, rbFbm(vRbWorld.xz * .045)));
+            diffuseColor *= sampledDiffuseColor;
+          #endif
+          vec4 rbSite = texture2D(rbSiteMap, (vRbWorld.xz - rbSiteOrigin) / rbSiteSize);
+          float rbWet = rbSite.a;
+          diffuseColor.rgb *= rbSite.rgb * 2.;
+          diffuseColor.rgb *= (.84 + .32 * rbFbm(vRbWorld.xz * .11 + 5.)) * (.95 + .1 * rbNoise(vRbWorld.xz * 2.7));
+        `).replace("#include <roughnessmap_fragment>", `
+          #include <roughnessmap_fragment>
+          roughnessFactor = mix(roughnessFactor, .07, rbWet);
+        `).replace("#include <normal_fragment_maps>", `
+          #include <normal_fragment_maps>
+          normal = normalize(mix(normal, nonPerturbedNormal, rbWet));
+        `);
+    };
   }
 
   for (let y = 0; y < MAP.length; y++) {
@@ -478,14 +675,14 @@
 
     // Warm filament ambient — fills shadows so far walls don't go pitch black
     const ambient = tagEnvironmentLight(
-      new THREE.AmbientLight(hexOr(devLight.ambientColor, 0xfff4e4), profile.ambient)
+      new THREE.AmbientLight(hexOr(devLight.ambientColor, 0xf2f1e9), profile.ambient)
     );
     scene.add(ambient);
 
     // Daytime hemisphere — bright sky-blue overhead, warm ground bounce.
     const hemi = tagEnvironmentLight(
       new THREE.HemisphereLight(
-        hexOr(devLight.hemiSkyColor, 0xcfe2ff),
+        hexOr(devLight.hemiSkyColor, 0xc6d9ed),
         hexOr(devLight.hemiGroundColor, 0x6a5f50),
         profile.hemi
       )
@@ -507,6 +704,10 @@
     scene.add(ceilFill);
     scene.add(ceilFill.target);
     tagEnvironmentLight(ceilFill.target);
+
+    // This open construction shell has no ceiling fixtures or artificial room fills.
+    // Apply on every lighting refresh too, so saved developer presets cannot restore them.
+    if (OUTDOOR_MODE) return;
 
     const activeLights = ROOM_LIGHTS.filter(light =>
       light &&
@@ -971,6 +1172,7 @@
     // Temporary plywood enclosure in the existing collision openings.
     const glassMat = constructionMaterial(THREE, renderer, "plywood", 8, 1);
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x725234, roughness: .92, metalness: 0 });
+    frameMat.userData.impactSurface = "wood";
     const sillMat = frameMat;
 
     // Three window groups, one per room
@@ -1036,22 +1238,402 @@
     }
   }
 
+  // Deterministic 2D value noise for the baked maps (the GLSL twin is RB_NOISE_GLSL).
+  function makeValueNoise(seedText) {
+    const seedInt = Math.floor(seededRandom(seedText)() * 2147483647);
+    const hash = (x, y) => {
+      let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + seedInt;
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    };
+    const noise = (x, y) => {
+      const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+      const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+      const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
+      return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+    };
+    noise.fbm = (x, y) => (noise(x, y) * .5 + noise(x * 2.03 + 17, y * 2.03 + 9) * .25 + noise(x * 4.1 + 3, y * 4.1 + 31) * .125) / .875;
+    return noise;
+  }
+
+  // Whole-slab site map, 4 px per metre (25 cm texels: large features only; the
+  // crisp marks are decals). RGB = albedo multiplier x0.5, A = wetness.
+  function buildSiteFloorMap(THREE) {
+    const PPM = 4, W = MAP_W * CELL, H = MAP_H * CELL;
+    const x0 = -W / 2, z0 = MAP_WORLD_CENTER_Z - H / 2;
+    const w = W * PPM, h = H * PPM, n = w * h;
+    const R = new Float32Array(n).fill(1), G = new Float32Array(n).fill(1), B = new Float32Array(n).fill(1), WET = new Float32Array(n);
+    const noise = makeValueNoise("site-floor"), rng = seededRandom("site-floor-layout");
+    const solid = (mx, my) => MAP[my]?.[mx] === "#";
+    const smooth = (a, b, t) => { const k = Math.min(1, Math.max(0, (t - a) / (b - a))); return k * k * (3 - 2 * k); };
+    const mul = (i, r, g, b) => { R[i] *= r; G[i] *= g; B[i] *= b; };
+    const openAt = (x, z) => !solid(Math.floor((x - x0) / CELL), Math.floor((z - z0) / CELL));
+
+    // Contact shadow + dust drifts along every wall foot.
+    for (let py = 0; py < h; py++) {
+      const z = z0 + (py + .5) / PPM, my = Math.floor((z - z0) / CELL);
+      for (let px = 0; px < w; px++) {
+        const x = x0 + (px + .5) / PPM, mx = Math.floor((x - x0) / CELL);
+        if (solid(mx, my)) continue;
+        let d = 9;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!solid(mx + dx, my + dy)) continue;
+          const cx = x0 + (mx + dx + .5) * CELL, cz = z0 + (my + dy + .5) * CELL;
+          const ex = Math.max(0, Math.abs(x - cx) - CELL / 2), ez = Math.max(0, Math.abs(z - cz) - CELL / 2);
+          d = Math.min(d, Math.hypot(ex, ez));
+        }
+        if (d > 3) continue;
+        const i = py * w + px, var_ = noise.fbm(x * .45, z * .45);
+        const ao = 1 - .42 * (1 - smooth(0, 1.1 + var_ * .5, d));
+        const dust = smooth(.1, .45, d) * (1 - smooth(.7, 2.4, d)) * smooth(.35, .7, noise.fbm(x * .7 + 40, z * .7));
+        mul(i, ao * (1 + dust * .2), ao * (1 + dust * .18), ao * (1 + dust * .1));
+      }
+    }
+
+    // Stamp helper: irregular blob, weight 1 in the middle to 0 at a noisy rim.
+    function blob(cx, cz, r, rough, fn) {
+      const pr = Math.ceil((r * 1.6) * PPM), cpx = Math.floor((cx - x0) * PPM), cpy = Math.floor((cz - z0) * PPM);
+      for (let py = Math.max(0, cpy - pr); py < Math.min(h, cpy + pr); py++) for (let px = Math.max(0, cpx - pr); px < Math.min(w, cpx + pr); px++) {
+        const x = x0 + (px + .5) / PPM, z = z0 + (py + .5) / PPM;
+        const t = Math.hypot(x - cx, z - cz) / r + (noise.fbm(x * 1.1 / Math.sqrt(r), z * 1.1 / Math.sqrt(r)) - .5) * rough;
+        if (t < 1) fn(py * w + px, 1 - smooth(.55, 1, t), t);
+      }
+    }
+    const randomOpen = () => {
+      for (let k = 0; k < 40; k++) {
+        const x = x0 + 2 + rng() * (W - 4), z = z0 + 2 + rng() * (H - 4);
+        if (openAt(x, z)) return [x, z];
+      }
+      return [0, 42];
+    };
+    // Damp (cool, darker) and cement-dust (warm, paler) patches.
+    for (let k = 0; k < 55; k++) { const [x, z] = randomOpen(); blob(x, z, 1.5 + rng() * 4, 1.1, (i, a) => mul(i, 1 - .15 * a, 1 - .14 * a, 1 - .11 * a)); }
+    for (let k = 0; k < 45; k++) { const [x, z] = randomOpen(); blob(x, z, 1.2 + rng() * 3.5, 1.2, (i, a) => mul(i, 1 + .13 * a, 1 + .12 * a, 1 + .09 * a)); }
+    // Puddles: dark damp ring, glossy flat water inside.
+    for (let k = 0; k < 18; k++) {
+      const [x, z] = randomOpen(), r = .7 + rng() * 2.2;
+      blob(x, z, r, 1.4, (i, a, t) => {
+        mul(i, 1 - .3 * a, 1 - .3 * a, 1 - .27 * a);
+        WET[i] = Math.max(WET[i], 1 - smooth(.35, .7, t));
+      });
+    }
+    // Oil / diesel drips from plant: very dark, faint sheen.
+    for (let k = 0; k < 16; k++) {
+      const [x, z] = randomOpen();
+      blob(x, z, .25 + rng() * .7, 1.3, (i, a) => { mul(i, 1 - .5 * a, 1 - .5 * a, 1 - .47 * a); WET[i] = Math.max(WET[i], .3 * a); });
+    }
+    // Mud tracked in from the three street exits (south wall, z ~ 117-124).
+    for (let py = 0; py < h; py++) {
+      const z = z0 + (py + .5) / PPM;
+      if (z < 88) continue;
+      for (let px = 0; px < w; px++) {
+        const x = x0 + (px + .5) / PPM;
+        let m = 0;
+        for (const ex of [-44, 0, 44]) m = Math.max(m, Math.exp(-((x - ex) ** 2) / (2 * 7 * 7)));
+        m *= smooth(88, 121, z) * smooth(.3, .75, noise.fbm(x * .35, z * .35));
+        if (m > .01) mul(py * w + px, 1 - .3 * m, 1 - .36 * m, 1 - .45 * m);
+      }
+    }
+    // Dumper / barrow ruts: twin wheel tracks wandering in from the exits.
+    for (let k = 0; k < 9; k++) {
+      const start = randomOpen();
+      let x = k < 6 ? [-44, 0, 44][k % 3] + (rng() - .5) * 4 : start[0];
+      let z = k < 6 ? 120 : start[1];
+      let a = k < 6 ? Math.PI + (rng() - .5) * .6 : rng() * Math.PI * 2;
+      const gauge = .55 + rng() * .35, len = 30 + rng() * 60;
+      for (let s = 0; s < len; s += .2) {
+        a += (noise(k * 13.1, s * .08) - .5) * .06;
+        x += Math.sin(a) * .2; z += Math.cos(a) * .2;
+        if (!openAt(x, z)) break;
+        const fade = Math.min(1, (len - s) / 12) * (.6 + .4 * noise(s * .3, k));
+        for (const side of [-1, 1]) {
+          const wx = x + Math.cos(a) * gauge * side, wz = z - Math.sin(a) * gauge * side;
+          const i = Math.floor((wz - z0) * PPM) * w + Math.floor((wx - x0) * PPM);
+          if (i >= 0 && i < n) mul(i, 1 - .1 * fade, 1 - .12 * fade, 1 - .15 * fade);
+        }
+      }
+    }
+
+    const data = new Uint8Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      data[i * 4] = Math.min(255, R[i] * 127.5); data[i * 4 + 1] = Math.min(255, G[i] * 127.5);
+      data[i * 4 + 2] = Math.min(255, B[i] * 127.5); data[i * 4 + 3] = Math.min(255, WET[i] * 255);
+    }
+    const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+    tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true; tex.needsUpdate = true;
+    return { tex, origin: new THREE.Vector2(x0, z0), size: new THREE.Vector2(W, H) };
+  }
+
+  // ── Site marks: one merged mesh, one atlas, one draw call ───────────────────
+  // Survey marks, stencils, permits, rust runs, patches and bloom on the walls;
+  // chalk lines, spray marks and spills on the slab. 4x4 atlas of 256 px cells.
+  const DECAL = { level: 0, drill: 1, grid: 2, stencilA: 3, stencilB: 4, permit: 5, rust: 6, patch: 7,
+    bloom: 8, tape: 9, chalk: 10, sprayX: 11, arrow: 12, oil: 13, spill: 14, survey: 15 };
+  function buildDecalAtlas(THREE, renderer) {
+    const S = 256, cv = document.createElement("canvas");
+    cv.width = cv.height = S * 4;
+    const c = cv.getContext("2d"), rng = seededRandom("site-decals-atlas");
+    const cell = (id, draw) => {
+      c.save(); c.translate((id % 4) * S, Math.floor(id / 4) * S);
+      c.beginPath(); c.rect(0, 0, S, S); c.clip(); draw(); c.restore();
+    };
+    const spray = (col, width) => { c.strokeStyle = col; c.fillStyle = col; c.lineWidth = width; c.lineCap = "round"; c.shadowColor = col; c.shadowBlur = width * .9; };
+    const speckle = (col, count, cx, cy, r) => {
+      c.shadowBlur = 0; c.fillStyle = col;
+      for (let i = 0; i < count; i++) { const a = rng() * 6.283, d = r * Math.sqrt(rng()); c.fillRect(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 1.4, 1.4); }
+    };
+    const stencilText = (text, col, size, y) => {
+      c.save(); c.beginPath(); c.rect(0, y - 62, S, 124); c.clip();   // stay in this half
+      c.font = `900 ${size}px Impact, "Arial Black", Arial`; c.textAlign = "center"; c.textBaseline = "middle";
+      spray(col, 2); c.fillText(text, S / 2, y);
+      // Stencil bridges: thin gaps cut through each glyph.
+      c.globalCompositeOperation = "destination-out"; c.shadowBlur = 0; c.fillStyle = "#000";
+      for (let x = 20; x < S; x += size * .58) c.fillRect(x, y - size * .5, 3, size);
+      c.globalCompositeOperation = "source-over";
+      speckle(col, 200, S / 2, y, S * .45);
+      c.restore();
+    };
+    const RED = "rgba(196,38,28,.88)", ORANGE = "rgba(236,108,22,.9)", BLUE = "rgba(38,96,196,.85)", BLACK = "rgba(22,20,18,.85)";
+    cell(DECAL.level, () => {
+      spray(RED, 7); c.beginPath(); c.moveTo(22, 150); c.lineTo(236, 150); c.stroke();
+      c.beginPath(); c.moveTo(70, 150); c.lineTo(50, 118); c.lineTo(90, 118); c.closePath(); c.stroke();
+      c.font = "700 40px Arial"; c.textAlign = "left"; c.fillText("+1.000", 104, 124);
+      c.font = "700 26px Arial"; c.fillText("FFL", 114, 186);
+      speckle(RED, 120, 128, 150, 120);
+    });
+    cell(DECAL.drill, () => {
+      spray(ORANGE, 8); c.beginPath(); c.arc(128, 128, 70, 0, 6.283); c.stroke();
+      c.beginPath(); c.moveTo(70, 70); c.lineTo(186, 186); c.moveTo(186, 70); c.lineTo(70, 186); c.stroke();
+      c.font = "700 30px Arial"; c.textAlign = "center"; c.fillText("Ø150", 128, 232);
+      speckle(ORANGE, 150, 128, 128, 110);
+    });
+    cell(DECAL.grid, () => {
+      spray(BLUE, 6); c.beginPath(); c.moveTo(128, 250); c.lineTo(128, 118); c.stroke();
+      c.beginPath(); c.arc(128, 74, 44, 0, 6.283); c.stroke();
+      c.font = "700 42px Arial"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("C7", 128, 76);
+      speckle(BLUE, 90, 128, 150, 100);
+    });
+    // Four different labels, two per cell (top / bottom half), so neighbouring
+    // walls stop repeating the same stencil.
+    cell(DECAL.stencilA, () => { stencilText("BAY 04", BLACK, 62, 64); stencilText("POUR 3B", RED, 56, 192); });
+    cell(DECAL.stencilB, () => { stencilText("NO LOAD", BLACK, 56, 64); stencilText("BAY 11", BLACK, 62, 192); });
+    cell(DECAL.permit, () => {
+      c.translate(128, 128); c.rotate(-.04); c.translate(-128, -128);
+      c.shadowColor = "rgba(0,0,0,.35)"; c.shadowBlur = 8; c.fillStyle = "#e6e0cf"; c.fillRect(46, 22, 164, 216);
+      c.shadowBlur = 0; c.fillStyle = "#d9a51f"; c.fillRect(46, 22, 164, 34);
+      c.fillStyle = "#2a2620"; c.font = "700 17px Arial"; c.textAlign = "center"; c.fillText("PERMIT TO WORK", 128, 45);
+      c.fillStyle = "rgba(60,56,50,.55)";
+      for (let y = 72; y < 222; y += 13) c.fillRect(58, y, 60 + rng() * 80, 4);
+      const g = c.createLinearGradient(0, 22, 0, 238); g.addColorStop(0, "rgba(120,100,60,0)"); g.addColorStop(1, "rgba(120,100,60,.28)");
+      c.fillStyle = g; c.fillRect(46, 22, 164, 216);                // rain-stained lower edge
+      c.fillStyle = "rgba(220,215,190,.5)"; c.fillRect(38, 14, 34, 16); c.fillRect(186, 14, 34, 16);
+    });
+    cell(DECAL.rust, () => {
+      // Runs from a form-tie hole at the very top of the cell.
+      for (let k = 0; k < 9; k++) {
+        const x = 128 + (rng() - .5) * 110, len = 80 + rng() * 176, wd = 3 + rng() * 11;
+        const g = c.createLinearGradient(0, 0, 0, len);
+        g.addColorStop(0, "rgba(118,58,22,.8)"); g.addColorStop(.4, "rgba(132,74,34,.45)"); g.addColorStop(1, "rgba(132,74,34,0)");
+        c.fillStyle = g; c.beginPath(); c.moveTo(x - wd / 2, 0);
+        for (let y = 0; y <= len; y += 16) c.lineTo(x - wd / 2 + Math.sin(y * .05 + k) * 3, y);
+        c.lineTo(x + wd / 2, len); c.lineTo(x + wd / 2, 0); c.fill();
+      }
+      const g = c.createRadialGradient(128, 6, 2, 128, 6, 60); g.addColorStop(0, "rgba(96,46,18,.85)"); g.addColorStop(1, "rgba(96,46,18,0)");
+      c.fillStyle = g; c.fillRect(0, 0, S, 70);
+    });
+    const irregular = (cx, cy, r, jag, fill) => {
+      c.fillStyle = fill; c.beginPath();
+      for (let a = 0; a <= 6.3; a += .18) { const rr = r * (1 - jag / 2 + jag * rng()); c.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+      c.closePath(); c.fill();
+    };
+    cell(DECAL.patch, () => {
+      c.shadowColor = "rgba(200,196,184,.9)"; c.shadowBlur = 10;
+      irregular(128, 128, 96, .35, "rgba(196,192,180,.92)");
+      c.shadowBlur = 0; c.strokeStyle = "rgba(150,146,134,.5)"; c.lineWidth = 2;
+      for (let k = 0; k < 7; k++) { c.beginPath(); c.arc(90 + rng() * 76, 150 + rng() * 60, 50 + rng() * 40, 3.6, 5.6); c.stroke(); }
+    });
+    cell(DECAL.bloom, () => {
+      for (let k = 0; k < 26; k++) {
+        const x = 30 + rng() * 196, y = 90 + rng() * 150, r = 14 + rng() * 44;
+        const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, "rgba(236,234,224,.13)"); g.addColorStop(1, "rgba(238,236,226,0)");
+        c.fillStyle = g; c.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      speckle("rgba(240,238,228,.22)", 260, 128, 170, 110);
+    });
+    cell(DECAL.tape, () => {
+      // Barrier tape remnant, stretched 8:1 on its quad, so bands are pre-squashed.
+      for (let x = 0; x < S; x += 16) { c.fillStyle = (x / 16) % 2 ? "#1d1b18" : "#e2b21c"; c.fillRect(x, 70, 16, 116); }
+      c.globalCompositeOperation = "destination-out";
+      for (let x = 0; x < S; x += 4) { c.fillRect(x, 60, 4, 10 + rng() * 22); c.fillRect(x, 186 - rng() * 22, 4, 40); }
+      c.fillRect(0, 0, 10 + rng() * 26, S); c.fillRect(S - 8 - rng() * 30, 0, 40, S);
+      c.globalCompositeOperation = "source-over";
+    });
+    cell(DECAL.chalk, () => {
+      // Snapped chalk line: dense core, dusty spread (quad is ~100:1, so the
+      // whole cell height is only a few centimetres on the slab).
+      const g = c.createLinearGradient(0, 0, 0, S);
+      g.addColorStop(0, "rgba(60,110,210,0)"); g.addColorStop(.42, "rgba(60,110,210,.35)"); g.addColorStop(.5, "rgba(70,120,220,.9)");
+      g.addColorStop(.58, "rgba(60,110,210,.35)"); g.addColorStop(1, "rgba(60,110,210,0)");
+      c.fillStyle = g; c.fillRect(0, 0, S, S);
+      c.globalCompositeOperation = "destination-out"; c.fillStyle = "#000";
+      for (let k = 0; k < 40; k++) c.fillRect(rng() * S, 0, 1 + rng() * 5, S);
+      c.globalCompositeOperation = "source-over";
+    });
+    cell(DECAL.sprayX, () => {
+      spray(RED, 12); c.beginPath(); c.moveTo(56, 56); c.lineTo(200, 200); c.moveTo(200, 56); c.lineTo(56, 200); c.stroke();
+      spray(RED, 5); c.beginPath(); c.arc(128, 128, 104, 0, 6.283); c.stroke();
+      speckle(RED, 260, 128, 128, 124);
+    });
+    cell(DECAL.arrow, () => {
+      spray(ORANGE, 12); c.beginPath(); c.moveTo(128, 230); c.lineTo(128, 50); c.moveTo(78, 104); c.lineTo(128, 44); c.lineTo(178, 104); c.stroke();
+      speckle(ORANGE, 200, 128, 140, 110);
+    });
+    cell(DECAL.oil, () => {
+      for (let k = 0; k < 5; k++) {
+        const x = 128 + (rng() - .5) * 70, y = 128 + (rng() - .5) * 70, r = 40 + rng() * 60;
+        const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, "rgba(22,20,17,.34)"); g.addColorStop(.7, "rgba(26,24,20,.18)"); g.addColorStop(1, "rgba(24,22,18,0)");
+        c.fillStyle = g; c.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+    });
+    cell(DECAL.spill, () => {
+      irregular(128, 128, 70, .5, "rgba(214,210,198,.85)");
+      for (let k = 0; k < 14; k++) { const a = rng() * 6.283, d = 80 + rng() * 40; irregular(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 4 + rng() * 12, .4, "rgba(214,210,198,.8)"); }
+    });
+    cell(DECAL.survey, () => {
+      spray(BLUE, 6); c.beginPath(); c.arc(128, 128, 40, 0, 6.283); c.stroke();
+      c.beginPath(); c.moveTo(128, 60); c.lineTo(128, 196); c.moveTo(60, 128); c.lineTo(196, 128); c.stroke();
+      spray(RED, 5); c.beginPath(); c.moveTo(128, 20); c.lineTo(100, 58); c.lineTo(156, 58); c.closePath(); c.stroke();
+      c.font = "700 30px Arial"; c.textAlign = "center"; c.fillText("TBM 2", 128, 236);
+    });
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    return tex;
+  }
+
+  function buildConstructionDecals(THREE, scene, renderer, wallCells) {
+    const rng = seededRandom("site-decals-layout");
+    const pos = [], nrm = [], uv = [], idx = [];
+    const PAD = 2 / 1024;
+    // `half`: 0 = whole cell, 1 = top half, 2 = bottom half.
+    function quad(cx, cy, cz, rx, rz, ux, uy, uz, nx, ny, nz, hw, hh, id, half = 0) {
+      const u0 = (id % 4) / 4 + PAD, u1 = (id % 4 + 1) / 4 - PAD;
+      let v1 = 1 - Math.floor(id / 4) / 4 - PAD, v0 = 1 - (Math.floor(id / 4) + 1) / 4 + PAD;
+      if (half === 1) v0 = (v0 + v1) / 2; else if (half === 2) v1 = (v0 + v1) / 2;
+      const base = pos.length / 3;
+      for (const [sr, su, u, v] of [[-1, -1, u0, v0], [1, -1, u1, v0], [1, 1, u1, v1], [-1, 1, u0, v1]]) {
+        pos.push(cx + rx * hw * sr + ux * hh * su, cy + uy * hh * su, cz + rz * hw * sr + uz * hh * su);
+        nrm.push(nx, ny, nz); uv.push(u, v);
+      }
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+    const pick = (table) => {
+      let t = rng() * table.reduce((s, e) => s + e[1], 0);
+      for (const e of table) if ((t -= e[1]) <= 0) return e[0];
+      return table[0][0];
+    };
+    const FORM = [["level", 14], ["drill", 7], ["grid", 8], ["stencilA", 7], ["stencilB", 6], ["permit", 5], ["rust", 22], ["patch", 13], ["bloom", 9], ["tape", 4]];
+    const BLOCK = [["level", 12], ["grid", 10], ["stencilA", 8], ["stencilB", 6], ["permit", 6], ["patch", 10], ["bloom", 20], ["tape", 5]];
+    const OUT = .013;
+    for (const cellInfo of wallCells) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const next = MAP[cellInfo.my + dy]?.[cellInfo.mx + dx];
+        if (next === undefined || next === "#") continue;           // hidden or outer face
+        const count = rng() < .55 ? (rng() < .3 ? 2 : 1) : 0;
+        const nx = dx, nz = dy, rx = nz, rz = -nx;                    // viewer's right on this face
+        const fx = cellInfo.x + dx * (CELL / 2 + OUT), fz = cellInfo.z + dy * (CELL / 2 + OUT);
+        for (let k = 0; k < count; k++) {
+          const type = pick(cellInfo.block ? BLOCK : FORM);
+          let off = (rng() - .5) * 2.6, y, hw, hh;
+          switch (type) {
+            case "rust": {
+              // Hang off a real form-tie hole: ties sit 0.25 m + 0.5 m steps along
+              // the face, at 2.625 / 3.625 / 4.625 m.
+              off = -1.75 + Math.floor(rng() * 8) * .5;
+              const top = [2.625, 3.625, 4.625][Math.floor(rng() * 3)];
+              hw = .12 + rng() * .1; hh = .5 + rng() * .5; y = top - hh + .02; break;
+            }
+            case "tape": hw = .8 + rng() * .7; hh = .16; y = .9 + rng() * .3; break;
+            case "permit": hw = hh = .22; y = 1.45 + rng() * .25; break;
+            case "patch": hw = hh = .25 + rng() * .45; y = .8 + rng() * 2.6; break;
+            case "bloom": hw = hh = .6 + rng() * .6; y = hh * .75 + .1; break;
+            case "stencilA": case "stencilB": hw = .55 + rng() * .25; hh = hw / 2; y = 1.7 + rng() * .8; break;
+            default: hw = hh = .35 + rng() * .25; y = 1 + rng() * .9;
+          }
+          const cx = fx + rx * off, cz = fz + rz * off;
+          const layer = k * .003;
+          const half = type.startsWith("stencil") ? 1 + Math.floor(rng() * 2) : 0;
+          quad(cx + nx * layer, y, cz + nz * layer, rx, rz, 0, 1, 0, nx, 0, nz, hw, hh, DECAL[type], half);
+        }
+      }
+    }
+    // Slab marks. Chalk layout lines run parallel to walls, set off 0.3-1 m
+    // (how setting-out is actually done), the rest scatter across open floor.
+    const openCell = (mx, my) => MAP[my]?.[mx] !== undefined && MAP[my][mx] !== "#";
+    const floorMark = (x, z, ang, hw, hh, id) => {
+      const ux = Math.sin(ang), uz = Math.cos(ang);
+      quad(x, .021 + rng() * .002, z, -uz, ux, ux, 0, uz, 0, 1, 0, hw, hh, id);
+    };
+    for (const cellInfo of wallCells) {
+      if (rng() > .16) continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (!openCell(cellInfo.mx + dx, cellInfo.my + dy)) continue;
+        const inset = CELL / 2 + .3 + rng() * .7, along = (rng() - .5) * 3;
+        const x = cellInfo.x + dx * inset + (dy ? along : 0), z = cellInfo.z + dy * inset + (dx ? along : 0);
+        const len = 2.5 + rng() * 5;
+        floorMark(x, z, dx ? 0 : Math.PI / 2, .03, len / 2, DECAL.chalk);
+        break;
+      }
+    }
+    const FLOOR = [["sprayX", 12], ["arrow", 8], ["oil", 16], ["spill", 12], ["survey", 7], ["chalk", 10]];
+    for (let k = 0; k < 90; k++) {
+      const mx = Math.floor(rng() * MAP_W), my = Math.floor(rng() * MAP_H);
+      if (!openCell(mx, my)) continue;
+      const c = mapToWorld(mx, my), type = pick(FLOOR);
+      const x = c.x + (rng() - .5) * CELL * .8, z = c.z + (rng() - .5) * CELL * .8;
+      if (type === "chalk") floorMark(x, z, Math.floor(rng() * 4) * Math.PI / 2, .03, 1.5 + rng() * 3, DECAL.chalk);
+      else { const s = type === "oil" ? .4 + rng() * .8 : type === "spill" ? .3 + rng() * .6 : .35 + rng() * .3; floorMark(x, z, rng() * 6.283, s, s, DECAL[type]); }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeBoundingSphere();
+    const mat = new THREE.MeshStandardMaterial({
+      map: buildDecalAtlas(THREE, renderer), transparent: true, depthWrite: false, roughness: .9, metalness: 0,
+      envMapIntensity: .25, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+    });
+    mat.name = "Construction / site marks";
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = "Construction / site marks";
+    mesh.receiveShadow = true;
+    mesh.userData.noInstancing = true;
+    scene.add(mesh);
+    return mesh;
+  }
+
   function buildLevel(THREE, scene, renderer, wallMeshes) {
     scene.fog = new THREE.FogExp2(0xd8c4a8, 0.0042); // golden-hour haze matched to the HDR horizon so the distant skyline fades into it (density also set by applyWaveLighting)
     const lightingProfile = scene.userData.environmentLightingProfile || getLightingProfile(renderer);
 
-    const floorMaps = loadEnvironmentMaterialMaps(THREE, renderer, "floor", MAP_W * CELL / 6, MAP_H * CELL / 6);
+    const floorMaps = {}; // Photographic maps below replace the uncompressed JPG triplet.
+    const siteMap = buildSiteFloorMap(THREE);
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0xd5cfc0,
+      color: 0xcecfc9,
       ...floorMaps,
       roughnessMap: null, // Dusty unfinished slab: uniformly dry, never polished
       lightMap: createSurfaceLightMapTexture(THREE, renderer, lightingProfile, "floor"),
       lightMapIntensity: OUTDOOR_MODE ? 0 : lightingProfile.lightMapIntensity,
-      normalScale: new THREE.Vector2(0.32, 0.32),
-      roughness: 0.94,
+      normalScale: new THREE.Vector2(0.38, 0.38),
+      roughness: 0.96,
       metalness: 0,
-      envMapIntensity: 0.42,
+      envMapIntensity: 0.36,
     });
+    applyPhotographicMaterial(THREE, renderer, floorMat, 'slab', MAP_W * CELL / 6, MAP_H * CELL / 6);
+    patchSiteFloor(floorMat, siteMap.tex, siteMap.origin, siteMap.size);
 
     const floorGeo = new THREE.PlaneGeometry(MAP_W * CELL, MAP_H * CELL, 1, 1);
     floorGeo.rotateX(-Math.PI * 0.5);
@@ -1102,11 +1684,13 @@
       return true;
     }
 
-    const wallPositions = [];
+    const wallPositions = [], wallCells = [];
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
         if (MAP[y][x] === "#" && !isNorthWindowCell(x, y)) {
-          wallPositions.push(mapToWorld(x, y));
+          const p = mapToWorld(x, y);
+          wallPositions.push(p);
+          wallCells.push({ mx: x, my: y, x: p.x, z: p.z, pos: p });
         }
       }
     }
@@ -1137,13 +1721,15 @@
     scene.userData.propColliders = [];
 
     buildArenaFinishPass(THREE, scene, wallPositions, renderer);
+    for (const cellInfo of wallCells) cellInfo.block = blockSet.has(cellInfo.pos);
+    buildConstructionDecals(THREE, scene, renderer, wallCells);
 
     buildNorthWindowGlass(THREE, scene, wallMeshes, renderer);
     if (!OUTDOOR_MODE) buildCheapLightFixtures(THREE, scene); // no floating indoor lamps outdoors
     buildInteriorExteriorFacade(THREE, scene, renderer);
     // Cover is now the MAP-grid islands (pathfinding routes around them) rather than
     // free-floating prop crates, so the old soft-cover pass is disabled.
-    // buildInteriorProps(THREE, scene);
+    if (!devMapRows()) buildInteriorProps(THREE, scene, wallMeshes, renderer);
   }
 
   // Visual-only finish pass for the original arena. Everything hugs existing
@@ -1151,6 +1737,8 @@
   // remain unchanged. Shared instancing keeps the pass inexpensive.
   function buildArenaFinishPass(THREE, scene, wallPositions, renderer) {
     const darkMetal = new THREE.MeshStandardMaterial({ color: 0x493d31, roughness: .84, metalness: .35, envMapIntensity: .3 });
+    applyPhotographicMaterial(THREE, renderer, darkMetal, 'metal');
+    darkMetal.userData.impactSurface = "metal";
     const timber = constructionMaterial(THREE, renderer, "plywood", 1, .12);
     const footing = constructionMaterial(THREE, renderer, "block", 1, .25);
     const routeMat = new THREE.MeshStandardMaterial({ color: 0xdacba7, roughness: 1, metalness: 0, transparent: true, opacity: 0.48, polygonOffset: true, polygonOffsetFactor: -2 });
@@ -1266,45 +1854,30 @@
   // collapseStaticDrawCalls instances the whole set into ~3 draw calls. Every prop
   // registers an AABB in scene.userData.propColliders (the same list the player, enemy
   // and bullet collision all read). The central spawn / pack-a-punch room is left clear.
-  function buildInteriorProps(THREE, scene) {
-    if (!scene.userData.propColliders) scene.userData.propColliders = [];
+  function buildInteriorProps(THREE, scene, wallMeshes, renderer) {
     const pc = scene.userData.propColliders;
     const box = new THREE.BoxGeometry(1, 1, 1);
-    const crateMat = new THREE.MeshStandardMaterial({ color: 0x7a5f38, roughness: 0.82, metalness: 0.06 });
-    const metalMat = new THREE.MeshStandardMaterial({ color: 0x39424c, roughness: 0.45, metalness: 0.72 });
-    const rackMat  = new THREE.MeshStandardMaterial({ color: 0x1c222a, roughness: 0.55, metalness: 0.60, emissive: new THREE.Color(0x1f6f4a), emissiveIntensity: 0.55 });
-
-    function addProp(cx, cz, w, h, d, mat) {
-      const m = new THREE.Mesh(box, mat);
-      m.scale.set(w, h, d);
-      m.position.set(cx, h * 0.5, cz);
-      m.castShadow = true;   // cover casts daytime shadows
-      m.receiveShadow = true;
-      scene.add(m);
-      pc.push({ minX: cx - w * 0.5, maxX: cx + w * 0.5, minZ: cz - d * 0.5, maxZ: cz + d * 0.5, minY: 0, maxY: h });
-      return m;
-    }
-
-    // 3×3 room grid (world centres). Skip the centre room (spawn + pack station).
-    const roomsX = [-44, 0, 44];
-    const roomsZ = [-14, 38, 90];
-    let variant = 0;
-    for (const rx of roomsX) {
-      for (const rz of roomsZ) {
-        if (rx === 0 && rz === 38) continue;
-        const flip = (variant++ % 2) === 0 ? 1 : -1; // mirror per room for variety
-        // Crate cluster in one corner
-        addProp(rx - 7.0 * flip, rz - 6.0, 2.2, 1.5, 2.2, crateMat);
-        addProp(rx - 8.4 * flip, rz - 6.0, 1.4, 1.0, 1.4, crateMat);
-        addProp(rx - 6.6 * flip, rz - 7.6, 1.2, 2.1, 1.2, crateMat);
-        // Long waist-high barrier to shoot over
-        addProp(rx + 5.5 * flip, rz + 5.0, 6.4, 1.05, 1.0, metalMat);
-        // Tall server rack — hard cover / sightline break
-        addProp(rx + 7.5 * flip, rz - 7.0, 1.5, 2.5, 3.0, rackMat);
-        // Long L-lane wall (runs along z) — creates a flanking lane / sightline break
-        addProp(rx + 1.5 * flip, rz + 8.5, 1.0, 1.35, 7.5, metalMat);
-        // Mid-room block for staggered cover
-        addProp(rx - 2.5 * flip, rz + 1.5, 2.6, 1.25, 1.8, crateMat);
+    const concrete = new THREE.MeshStandardMaterial({ color: 0x98958a, roughness: .9 });
+    const crate = new THREE.MeshStandardMaterial({ color: 0x806443, roughness: .85 });
+    concrete.color.setHex(0xd2cfc6);
+    crate.color.setHex(0xe1cfad);
+    applyPhotographicMaterial(THREE, renderer, concrete, 'concrete');
+    applyPhotographicMaterial(THREE, renderer, crate, 'wood');
+    concrete.name = 'Construction / concrete cover';
+    crate.name = 'Construction / timber crates';
+    concrete.userData.impactSurface = "concrete";
+    crate.userData.impactSurface = "wood";
+    // Eight cover clusters across the approach lanes: a low firing wall, a tall
+    // crate and a perpendicular barrier form flanks without closing any route.
+    for (const [x,z] of [[-24,-22],[24,-22],[-24,12],[24,12],[-24,52],[24,52],[-16,100],[16,100]]) {
+      const flip = x < 0 ? -1 : 1;
+      for (const [cx,cz,w,h,d,mat] of [[x,z,7,1.2,1,concrete],[x+5*flip,z+3,2.4,2.2,2.4,crate],[x-4*flip,z+3,1,1.4,5,concrete]]) {
+        if (wallAtWorldRadius(cx, cz, Math.max(w,d) / 2 + .5)) continue;
+        const mesh = new THREE.Mesh(box, mat); mesh.name = "Arena Cover";
+        mesh.scale.set(w,h,d); mesh.position.set(cx,h/2,cz);
+        mesh.castShadow = true; mesh.receiveShadow = true;
+        scene.add(mesh); wallMeshes.push(mesh);
+        pc.push({ minX:cx-w/2,maxX:cx+w/2,minZ:cz-d/2,maxZ:cz+d/2,minY:0,maxY:h });
       }
     }
   }
@@ -1590,5 +2163,6 @@
     setupEnvironmentLighting,
     buildLevel,
     applyDevOverrides,
+    applyPhotographicMaterial,
   };
 })();

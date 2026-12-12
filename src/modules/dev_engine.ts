@@ -118,13 +118,13 @@ export const DEFAULTS = {
     hp: 100,
     maxHp: 100,
     radius: 0.32,
-    speed: 5.8,
-    sprintSpeed: 9.2,
+    speed: 3.5,
+    sprintSpeed: 6.3,
     maxStamina: 100,
     staminaDrain: 36,
     staminaRegen: 22,
-    jumpVelocity: 5.85,
-    jumpGravity: 13.6,
+    jumpVelocity: 6.26,
+    jumpGravity: 17.5,
     maxJumpOffset: 1.12,
     unlimitedHealth: false,
     unlimitedSprint: true,
@@ -233,11 +233,11 @@ export const DEFAULTS = {
     },
   },
   enemies: {
-    "Siege Drone": { hp: 820, speed: 8.2, damageMin: 8, damageMax: 12, attackRate: 1.2, scale: 1.12, xp: 4, glow: 1.9, color: "#77cfff", emissive: "#0a5cff" },
-    "Cloned Ghost": { hp: 270, speed: 7.5, damageMin: 5, damageMax: 8, attackRate: 1.25, scale: 1, xp: 9, glow: 1.05, color: "#ff9b47", emissive: "#7a3010" },
-    "Blink Seraph": { hp: 560, speed: 4.8, damageMin: 7, damageMax: 11, attackRate: 1.35, scale: 0.96, xp: 6, glow: 1.6, color: "#b28cff", emissive: "#6e31ff" },
-    "Null Cherub": { hp: 700, speed: 3.5, damageMin: 5, damageMax: 8, attackRate: 1.8, scale: 1.04, xp: 7, glow: 1.45, color: "#62ffd6", emissive: "#00aa88" },
-    "Zombie": { hp: 240, speed: 6.5, damageMin: 11, damageMax: 17, attackRate: 0.55, scale: 1.0, xp: 5, glow: 0.6, color: "#7a8a55", emissive: "#1d2a10" },
+    "Siege Drone": { hp: 820, speed: 2.4, damageMin: 8, damageMax: 12, attackRate: 1.2, scale: 1.12, xp: 4, glow: 1.9, color: "#77cfff", emissive: "#0a5cff" },
+    "Cloned Ghost": { hp: 270, speed: 3.0, damageMin: 5, damageMax: 8, attackRate: 1.25, scale: 1, xp: 9, glow: 1.05, color: "#ff9b47", emissive: "#7a3010" },
+    "Blink Seraph": { hp: 560, speed: 1.7, damageMin: 7, damageMax: 11, attackRate: 1.35, scale: 0.96, xp: 6, glow: 1.6, color: "#b28cff", emissive: "#6e31ff" },
+    "Null Cherub": { hp: 700, speed: 1.9, damageMin: 5, damageMax: 8, attackRate: 1.8, scale: 1.04, xp: 7, glow: 1.45, color: "#62ffd6", emissive: "#00aa88" },
+    "Zombie": { hp: 240, speed: 3.2, damageMin: 11, damageMax: 17, attackRate: 0.55, scale: 1.0, xp: 5, glow: 0.6, color: "#7a8a55", emissive: "#1d2a10" },
   },
   gameplay: {
     waveCountBase: 1.6,       // getWaveEnemyCount: round(base + wave*perWave)
@@ -271,8 +271,8 @@ export const DEFAULTS = {
     pointCountAdd: 0,       // added to the profile's pointCount (clamped ≥0)
     pointDecay: 2.0,
     bounceIntensityMul: 1.0,
-    ambientColor: "#fff4e4",
-    hemiSkyColor: "#cfe2ff",
+    ambientColor: "#f2f1e9",
+    hemiSkyColor: "#c6d9ed",
     hemiGroundColor: "#6a5f50",
   },
   map: {
@@ -327,13 +327,13 @@ export const DEFAULTS = {
   cinematic: {
     exposureMul: 0.66,      // scene exposure multiplier while cinematic is on
     contrast: 1.05,         // S-curve strength (higher = punchier)
-    desaturate: 0.35,       // pull toward grey (bleach-bypass); 0 = full colour
+    desaturate: 0.28,       // pull toward grey (bleach-bypass); 0 = full colour
     darken: 0.86,           // overall multiply (lower = broodier)
     blackCrush: 0.045,      // deepen shadows toward zero (no lift)
     gloss: 1,               // in-shader highlight glow amount
     vignette: 0.34,         // edge darkening strength
     grain: 0.01,            // film grain amount
-    shadowR: -0.068, shadowG: 0.02, shadowB: -0.02,   // shadow tint
+    shadowR: -0.035, shadowG: 0.01, shadowB: -0.01,   // shadow tint
     highR: 0.2,    highG: 0.018,  highB: 0.106,       // highlight tint
     bloomStrength: 0.22,    // UnrealBloom strength
     bloomThreshold: 0.9,    // only pixels brighter than this bloom

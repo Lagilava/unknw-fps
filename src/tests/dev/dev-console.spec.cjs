@@ -5,10 +5,10 @@ const BASE = "http://127.0.0.1:8000";
 test("dev.html renders and activating a preset writes the resolved snapshot", async ({ page }) => {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto(`${BASE}/dev.html`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/src/dev.html`, { waitUntil: "networkidle" });
 
-  // Sections + nav rendered (10 tunable categories + Presets + Cutscenes).
-  await expect(page.locator("#nav .nav-btn")).toHaveCount(12);
+  // Sections + nav rendered (11 tunable categories + Presets + Cutscenes).
+  await expect(page.locator("#nav .nav-btn")).toHaveCount(13);
 
   // Go to Player, edit the "Default" preset's speed, activate it.
   await page.click('#nav button[data-sec="player"]');
@@ -39,7 +39,7 @@ test("environment.js applies a dev map + cell override from localStorage", async
   });
   // Minimal host page that just loads environment.js.
   await page.route("**/env-probe.html", (route) =>
-    route.fulfill({ contentType: "text/html", body: `<!doctype html><script src="/environment.js"></script>` })
+    route.fulfill({ contentType: "text/html", body: `<!doctype html><script src="/src/environment.js"></script>` })
   );
   await page.goto(`${BASE}/env-probe.html`, { waitUntil: "networkidle" });
   const env = await page.evaluate(() => ({
@@ -56,7 +56,7 @@ test("environment.js applies a dev map + cell override from localStorage", async
 
 test("environment.js falls back to the built-in map when no dev override", async ({ page }) => {
   await page.route("**/env-probe2.html", (route) =>
-    route.fulfill({ contentType: "text/html", body: `<!doctype html><script src="/environment.js"></script>` })
+    route.fulfill({ contentType: "text/html", body: `<!doctype html><script src="/src/environment.js"></script>` })
   );
   await page.goto(`${BASE}/env-probe2.html`, { waitUntil: "networkidle" });
   const env = await page.evaluate(() => ({

@@ -317,17 +317,23 @@ export const FLAMETHROWER_CONFIG = {
 
   /** An enemy on fire (emitted by the game's burn DoT). */
   burn: {
+    // Repeated short-lived puffs stay on a moving enemy while the burn lasts.
+    // The first puff is emitted on contact; later puffs follow its hit centre.
+    interval: 0.065,
+    radius: 0.42,
+    height: 0.7,
+    scale: 0.68,
     effect: [["flameBurnBody", 0.7], ["flameBurnTip", 0.45], ["flameBurnEmber", 0.5], ["flameBurnSmoke", 0.3]] as Array<[string, number]>,
     presets: {
       flameBurnBody: {
-        layer: "add" as const, shape: 9, shapeAlt: 11, count: 2, speed: [2.4, 4.4] as [number, number],
-        spread: 0.3, life: [0.24, 0.5] as [number, number], size: [0.42, 1.65] as [number, number],
+        layer: "add" as const, shape: 9, shapeAlt: 11, count: 2, signature: true, speed: [0.8, 1.8] as [number, number],
+        spread: 0.3, life: [0.18, 0.32] as [number, number], size: [0.42, 1.65] as [number, number],
         color: [0xff9a24, 0xa81603] as [number, number], alpha: 0.28,
         gravity: -2.4, drag: 3.6, hard: 2.0, attack: 0.12, jitter: 0.18, rise: 0.18, occlusion: 0.7, tag: FLAME_TAG.burn,
       },
       flameBurnTip: {
-        layer: "add" as const, shape: 9, shapeAlt: 11, count: 1, speed: [0.8, 2.2] as [number, number],
-        spread: 0.5, life: [0.34, 0.66] as [number, number], size: [0.9, 2.4] as [number, number],
+        layer: "add" as const, shape: 9, shapeAlt: 11, count: 1, speed: [0.6, 1.4] as [number, number],
+        spread: 0.5, life: [0.24, 0.42] as [number, number], size: [0.9, 2.4] as [number, number],
         color: [0xc0380a, 0x1a0803] as [number, number], alpha: 0.18,
         gravity: -3.0, drag: 3.8, hard: 1.9, attack: 0.22, jitter: 0.3, rise: 0.3, occlusion: 0.7, tag: FLAME_TAG.burn,
       },

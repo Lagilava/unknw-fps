@@ -216,6 +216,11 @@
   }
   #hit-marker::before { left:14px; top:0;   width:2px; height:30px; }
   #hit-marker::after  { left:0;   top:14px; width:30px; height:2px; }
+  /* Headshot: larger and hot orange. Kill: larger still and red. */
+  #hit-marker.head { transform: translate(-50%, -50%) rotate(45deg) scale(1.25); }
+  #hit-marker.head::before, #hit-marker.head::after { background: #ff5a3c; box-shadow: 0 0 10px rgba(255,90,60,0.95), 0 0 22px rgba(255,90,60,0.5); }
+  #hit-marker.kill { transform: translate(-50%, -50%) rotate(45deg) scale(1.55); }
+  #hit-marker.kill::before, #hit-marker.kill::after { background: #ff3030; box-shadow: 0 0 12px rgba(255,48,48,1), 0 0 26px rgba(255,48,48,0.6); }
 
   /* ── Damage vignette ── */
   #damage-vignette {
@@ -310,6 +315,9 @@
   }
 
   #kill-feed {
+    max-width: min(540px, calc(100vw - 280px));
+    align-self: center;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -317,6 +325,7 @@
     margin-top: 2px;
   }
   .kill-entry {
+    max-width:100%;overflow:hidden;text-overflow:ellipsis;
     font-size: 11px;
     letter-spacing: 0.1em;
     color: var(--accent-hot);
@@ -2518,6 +2527,7 @@
   ::-webkit-scrollbar-track { background: rgba(0,0,0,0.2); }
   ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 3px; }
   ::-webkit-scrollbar-thumb:hover { background: var(--accent-dim); }
+@media(max-width:700px){#kill-feed{max-width:75vw}.kill-entry{font-size:9px}}
 </style>
 
   <style id="rb-restraint">
@@ -2714,6 +2724,7 @@
         <div class="ls-status-text" id="loading-status">Initializing renderer</div>
         <div class="ls-pct" id="loading-pct">0%</div>
       </div>
+      <div class="ls-detail">First visit downloads about 40 MB of mission assets with compression. Mobile data charges may apply; subsequent visits reuse cached files.</div>
       <div class="ls-detail" id="loading-detail">Choosing a renderer and preparing the first frame.</div>
       <div class="ls-track">
         <div id="loading-fill"></div>
@@ -2858,7 +2869,7 @@
         <div class="ov-wave-card">
           <div class="ov-wc-num">01</div>
           <div class="ov-wc-label">Alpha Wave</div>
-          <div class="ov-wc-desc">3 Siege Drones - establish sightlines and build early XP.</div>
+          <div class="ov-wc-desc">2 Siege Drones - learn the relay and build early XP.</div>
         </div>
         <div class="ov-wave-card">
           <div class="ov-wc-num">02</div>
@@ -2970,7 +2981,7 @@
 
           <div class="set-row">
             <span class="set-label">Performance Overlay
-              <span class="set-hint">FPS, frame time and draw calls. Also toggled with F9.</span>
+              <span class="set-hint">FPS, frame time and draw calls. Also toggled with F3.</span>
             </span>
             <span class="set-choice" id="opt-perf">
               <button type="button" data-value="off">Off</button>
@@ -2980,9 +2991,10 @@
           </div>
         </div>
 
+        <div class="set-group"><div class="set-group-title">Accessibility &amp; Controls</div><div class="set-row"><span class="set-label">Shadows<span class="set-hint">Disable to reduce rendering work.</span></span><span class="set-choice" id="opt-shadows"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-shadows-val"></span></div><div class="set-row"><span class="set-label">Subtitles<span class="set-hint">Announcer captions.</span></span><span class="set-choice" id="opt-subtitles"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-subtitles-val"></span></div><div class="set-row"><span class="set-label">Invert Y<span class="set-hint">Invert vertical mouse look.</span></span><span class="set-choice" id="opt-inverty"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-inverty-val"></span></div><div class="set-row"><span class="set-label">Toggle Aim<span class="set-hint">Press RMB once to aim; again to release.</span></span><span class="set-choice" id="opt-toggleads"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-toggleads-val"></span></div><div class="set-row"><span class="set-label">Camera Motion<span class="set-hint">Scale camera shake and head bob.</span></span><input type="range" id="opt-motion" min="0" max="100" step="10" value="100" aria-label="Camera motion"><span class="set-val" id="opt-motion-val">100%</span></div><div id="keybinding-list"></div></div>
         <!-- ── AUDIO ─────────────────────────────────────────────────── -->
         <div class="set-group">
-          <div class="set-group-title">Audio</div>
+          <div class="set-group-title">Audio</div><div class="set-row"><span class="set-label">Music</span><input type="range" id="opt-vol-music" min="0" max="100" step="1" value="65" aria-label="Music volume"><span class="set-val" id="opt-vol-music-val">65%</span></div>
 
           <div class="set-row">
             <span class="set-label">Master</span>
@@ -3037,7 +3049,8 @@
             <span class="set-val" id="sens-val">1.0x</span>
           </div>
 
-          <div class="ov-ctrl-header">Keybindings</div>
+          <div class="ov-ctrl-header">Controls (defaults; remap below)</div><div class="ov-ctrl"><span class="ov-key">G</span><span class="ov-ctrl-desc">Utility grenade</span></div>
+            <div class="ov-ctrl"><span class="ov-key">C</span><span class="ov-ctrl-desc">Look back</span></div>
           <div class="ov-ctrl-grid">
             <div class="ov-ctrl"><span class="ov-key">W A S D</span><span class="ov-ctrl-desc">Move</span></div>
             <div class="ov-ctrl"><span class="ov-key">Mouse</span><span class="ov-ctrl-desc">Look</span></div>
@@ -3046,13 +3059,13 @@
             <div class="ov-ctrl"><span class="ov-key">R</span><span class="ov-ctrl-desc">Reload</span></div>
             <div class="ov-ctrl"><span class="ov-key">V</span><span class="ov-ctrl-desc">Melee</span></div>
             <div class="ov-ctrl"><span class="ov-key">E</span><span class="ov-ctrl-desc">Interact</span></div>
-            <div class="ov-ctrl"><span class="ov-key">1 2 3</span><span class="ov-ctrl-desc">Weapons</span></div>
+            <div class="ov-ctrl"><span class="ov-key">1–9 / Wheel</span><span class="ov-ctrl-desc">Weapons</span></div>
             <div class="ov-ctrl"><span class="ov-key">F</span><span class="ov-ctrl-desc">Light</span></div>
             <div class="ov-ctrl"><span class="ov-key">C</span><span class="ov-ctrl-desc">Look Back</span></div>
             <div class="ov-ctrl"><span class="ov-key">Shift</span><span class="ov-ctrl-desc">Sprint</span></div>
             <div class="ov-ctrl"><span class="ov-key">Space</span><span class="ov-ctrl-desc">Jump</span></div>
             <div class="ov-ctrl"><span class="ov-key">Esc</span><span class="ov-ctrl-desc">Pause</span></div>
-            <div class="ov-ctrl"><span class="ov-key">F9</span><span class="ov-ctrl-desc">Perf Overlay</span></div>
+            <div class="ov-ctrl"><span class="ov-key">F3</span><span class="ov-ctrl-desc">Perf Overlay</span></div>
           </div>
         </div>
       </div>
@@ -3100,7 +3113,7 @@
           <div class="loadout-tag box">MYSTERY BOX</div>
           <div class="loadout-name">Combat Shotgun</div>
           <div class="loadout-role">Breach Dominance</div>
-          <div class="loadout-stat"><span>Damage</span><span>195 / pellet</span></div>
+          <div class="loadout-stat"><span>Damage</span><span>195 / shot</span></div>
           <div class="loadout-stat"><span>Magazine</span><span>10 shells</span></div>
           <div class="loadout-stat"><span>Pellets</span><span>14 / shot</span></div>
           <div class="loadout-stat"><span>Profile</span><span>Close-Range Dominance</span></div>
@@ -3155,7 +3168,7 @@
           <div class="loadout-tag box">MYSTERY BOX</div>
           <div class="loadout-name">Mauler Auto-Shotgun</div>
           <div class="loadout-role">Crowd Erasure</div>
-          <div class="loadout-stat"><span>Damage</span><span>150 / burst</span></div>
+          <div class="loadout-stat"><span>Damage</span><span>150 / shot</span></div>
           <div class="loadout-stat"><span>Magazine</span><span>8 shells</span></div>
           <div class="loadout-stat"><span>Pellets</span><span>10 / shot</span></div>
           <div class="loadout-stat"><span>Profile</span><span>Auto Scatter</span></div>

@@ -1,8 +1,7 @@
 /**
  * exterior_map.js — Outdoor zone for UNKNW
- * All geometry uses MeshStandardMaterial (responds to flashlight + lamps).
- * Sky: Three.js Sky shader + Points stars + procedural moon.
- * v3 — Sky overhaul: realistic night sky, improved moon, starfield.
+ * A connected civic street with parking, storefronts and a statue square.
+ * Geometry is batched by material and shares the interior lighting/asset pipeline.
  */
 (function () {
   "use strict";
@@ -70,8 +69,8 @@
   window.__extMapLayout = {
     bounds: window.__extBounds,
     roadHalfW: 19,                                  // asphalt spans x −19..19
-    sidewalks: [{ x: -43, w: 26 }, { x: 43, w: 26 }],
-    crosswalkZ: 176,
+    sidewalks: [{ x: -37, w: 10 }, { x: 37, w: 10 }],
+    crosswalkZ: 153,
   };
 
   // ── Builder ───────────────────────────────────────────────────────────────
@@ -170,7 +169,7 @@
       const ctx = canvas.getContext("2d");
       // Dark wet asphalt base
       const grad = ctx.createLinearGradient(0, 0, 0, H);
-      grad.addColorStop(0, "rgb(65,69,73)"); grad.addColorStop(1, "rgb(56,60,64)");
+      grad.addColorStop(0, "rgb(105,108,110)"); grad.addColorStop(1, "rgb(98,101,103)");
       ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
       const rng = seededRandom("road-v3");
       // Surface imperfections
@@ -500,15 +499,9 @@
 
     // Texture cache
     const T = {
-      road:          makeRoadTex(),
-      roadNormal:    makeRoadNormalTex(),
-      wetRoadNormal: makeWetRoadNormalTex(),
+      // Major surfaces now use compressed photographic sets; avoid generating
+      // and uploading the procedural textures that those maps replace.
       puddleNormal:  makePuddleNormalTex(),
-      sidewalk:      makeSidewalkTex(),
-      brick:         makeBrickTex(),
-      brickNormal:   makeBrickNormalTex(),
-      concrete:      makeConcreteWallTex(),
-      wood:          makeWoodTex(),
       waterNormals:  makeWaterNormalTex(),
       particle:      makeParticleTex(),
       debris:        makeDebrisTex(),
@@ -521,20 +514,20 @@
     const M = {
       // polygonOffset pushes the exterior ground slightly deeper so it never
       // z-fights with the interior floor where the two overlap near the exits.
-      ground:    std({ color:0xa5a6aa, roughness:0.96, metalness:0,    map:T.road,     normalMap:T.roadNormal, normalScale:new THREE.Vector2(0.04,0.04), polygonOffset:true, polygonOffsetFactor:1.5, polygonOffsetUnits:1.5 }),
-      asphalt:   std({ color:0x888b90, roughness:0.94, metalness:0, map:T.road,     normalMap:T.roadNormal, normalScale:new THREE.Vector2(0.035,0.035) }),
-      wetRoad:   std({ color:0x646a70, roughness:0.24, metalness:0, map:T.road,     normalMap:T.wetRoadNormal, normalScale:new THREE.Vector2(0.6,0.6), envMapIntensity:0.7 }),
-      sidewalk:  std({ color:0x8a8480, roughness:0.88, metalness:0,    map:T.sidewalk }),
-      concrete:  std({ color:0x909090, roughness:0.85, metalness:0,    map:T.concrete }),
-      brick:     std({ color:0xd1b3a1, roughness:0.88, metalness:0,    map:T.brick,    normalMap:T.brickNormal, normalScale:new THREE.Vector2(0.45,0.45) }),
-      brickDark: std({ color:0xa08e83, roughness:0.90, metalness:0,    map:T.brick,    normalMap:T.brickNormal, normalScale:new THREE.Vector2(0.40,0.40) }),
-      stone:     std({ color:0x888880, roughness:0.92, metalness:0,    map:T.concrete }),
+      ground:    std({ color:0xa5a6aa, roughness:0.96, metalness:0, normalScale:new THREE.Vector2(0.04,0.04), polygonOffset:true, polygonOffsetFactor:1.5, polygonOffsetUnits:1.5 }),
+      asphalt:   std({ color:0xe1e3e5, roughness:0.94, metalness:0, normalScale:new THREE.Vector2(0.035,0.035) }),
+      wetRoad:   std({ color:0x646a70, roughness:0.24, metalness:0, normalScale:new THREE.Vector2(0.6,0.6), envMapIntensity:0.7 }),
+      sidewalk:  std({ color:0xe7e0d4, roughness:0.88, metalness:0 }),
+      concrete:  std({ color:0xf0eade, roughness:0.85, metalness:0 }),
+      brick:     std({ color:0xeee0d1, roughness:0.88, metalness:0, normalScale:new THREE.Vector2(0.45,0.45) }),
+      brickDark: std({ color:0xc9bfb0, roughness:0.90, metalness:0, normalScale:new THREE.Vector2(0.40,0.40) }),
+      stone:     std({ color:0xe5ded0, roughness:0.92, metalness:0 }),
       roof:      std({ color:0x282828, roughness:0.95, metalness:0.15 }),
-      metal:     std({ color:0x909090, roughness:0.30, metalness:0.85, normalScale:new THREE.Vector2(0.5,0.5) }),
-      metalDark: std({ color:0x404040, roughness:0.45, metalness:0.80 }),
+      metal:     std({ color:0x9098a0, roughness:0.24, metalness:0.85, normalScale:new THREE.Vector2(0.5,0.5) }),
+      metalDark: std({ color:0x404040, roughness:0.39, metalness:0.80 }),
       metalBase: std({ color:0x1a1a1a, roughness:0.35, metalness:0.90 }),
       lampPole:  std({ color:0x606058, roughness:0.50, metalness:0.70 }),
-      wood:      std({ color:0x7a4e26, roughness:0.85, metalness:0,    map:T.wood }),
+      wood:      std({ color:0x7a4e26, roughness:0.85, metalness:0 }),
       glass:     std({ color:0x1a2030, roughness:0.05, metalness:0.1, transparent:true, opacity:0.45, emissive:new THREE.Color(0x121e34), emissiveIntensity:0.18 }),
       winLit:    std({ color:0x201808, roughness:0.10, metalness:0,   emissive:new THREE.Color(0xffb030), emissiveIntensity:0.28 }),
       winLitCool:std({ color:0x080c18, roughness:0.10, metalness:0,   emissive:new THREE.Color(0x50d8ff), emissiveIntensity:0.22 }),
@@ -552,15 +545,104 @@
       tireTrack: std({ color:0x0a0a0a, roughness:0.95, metalness:0, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-1 }),
     };
 
+    const photo = window.RoomBreachEnvironment.applyPhotographicMaterial;
+    const photoSets = {
+      ground:'asphalt', asphalt:'asphalt', wetRoad:'asphalt', sidewalk:'paving',
+      concrete:'concrete', brick:'brick', brickDark:'brick', stone:'slab',
+      wood:'wood', roof:'asphalt', metal:'metal', metalDark:'metal',
+      metalBase:'metal', lampPole:'metal', manhole:'metal', rust:'metal',
+    };
+    for (const [name, set] of Object.entries(photoSets)) {
+      photo(THREE, renderer, M[name], set);
+      // Scans already contain their natural colour. Multiplying them by the old
+      // painted brown/grey stand-ins crushed the brick and timber into black.
+      if (['wood','asphalt','ground','sidewalk','concrete','brick','stone'].includes(name))
+        M[name].color.setHex(name === 'ground' ? 0xb8b6b0 : 0xffffff);
+    }
+    M.brickDark.color.setHex(0xb9a99d);
+    M.wetRoad.color.setHex(0x929ba2);
+    M.wetRoad.normalScale.setScalar(.12);
+    M.wood.roughness = .95;
+    M.metal.roughness = .65;
+    M.lampPole.roughness = .75;
+    M.rust.metalness = .18; // Oxidised surfaces are predominantly dielectric.
+    // Dark, reflective glazing sits behind the frames; diffuse grey windows
+    // flattened entire facades even after the brickwork gained surface detail.
+    for (const name of ['winDim','winOff','winBlue']) {
+      M[name].color.setHex(name === 'winOff' ? 0x142028 : 0x344957);
+      M[name].metalness = .32;
+      M[name].roughness = name === 'winOff' ? .25 : .14;
+      M[name].envMapIntensity = .85;
+      M[name].emissiveIntensity *= .18;
+    }
+    const paintWear = loadLocal('../assets/textures/photoreal/paint-color.webp',1,1,true);
+    for(const name of ['white','yellow']) {
+      M[name].map = paintWear;
+      M[name].roughnessMap = M.asphalt.roughnessMap;
+      M[name].roughness = .92;
+      M[name].envMapIntensity = .3;
+    }
+    // Diagnostic access for material previews and repeatable screenshots.
+    scene.userData.exteriorMaterials = M;
+
+    // Broad stains in world space break visible tile repetition without decals,
+    // lights, extra meshes, or per-frame CPU work. WebGPU keeps the scanned maps.
+    function weatherSurface(material, road) {
+      material.customProgramCacheKey = () => `photo-weather-v1-${road ? 1 : 0}`;
+      material.onBeforeCompile = shader => {
+        shader.vertexShader = 'varying vec3 vPhotoWorld;\n' + shader.vertexShader;
+        shader.vertexShader = shader.vertexShader.replace('#include <worldpos_vertex>', `
+          #include <worldpos_vertex>
+          vec4 photoPosition = vec4(transformed, 1.);
+          #ifdef USE_INSTANCING
+            photoPosition = instanceMatrix * photoPosition;
+          #endif
+          vPhotoWorld = (modelMatrix * photoPosition).xyz;
+        `);
+        shader.fragmentShader = `varying vec3 vPhotoWorld;
+          float photoHash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+          float photoNoise(vec2 p) {
+            vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+            return mix(mix(photoHash(i),photoHash(i+vec2(1,0)),f.x),
+                       mix(photoHash(i+vec2(0,1)),photoHash(i+vec2(1,1)),f.x),f.y);
+          }\n` + shader.fragmentShader;
+        shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+          #include <map_fragment>
+          float photoMottle = photoNoise(vPhotoWorld.xz*.19 + vPhotoWorld.y*.11);
+          float photoDamp = ${road ? 'smoothstep(.48,.84,photoMottle)*.4' : '(1.-smoothstep(.1,1.25,vPhotoWorld.y))*smoothstep(.2,.8,photoMottle)*.5'};
+          diffuseColor.rgb *= mix(vec3(.91,.89,.85),vec3(1.04,1.03,1.01),photoMottle);
+          diffuseColor.rgb *= 1.-photoDamp*.28;
+        `).replace('#include <roughnessmap_fragment>', `
+          #include <roughnessmap_fragment>
+          roughnessFactor = clamp(roughnessFactor - photoDamp*.22, .32, 1.);
+        `);
+      };
+    }
+    for (const name of ['ground','asphalt','wetRoad','sidewalk','concrete','brick','brickDark','stone','wood'])
+      weatherSurface(M[name], ['ground','asphalt','wetRoad'].includes(name));
+
+    // Buckets merge geometry by material, so material tags survive the merge.
+    for (const [name, mat] of Object.entries(M)) {
+      mat.name = `Exterior / ${name}`;
+      mat.userData.impactSurface = name === "wood" ? "wood"
+        : /^(glass|win)/.test(name) ? "glass"
+        : name === "water" ? "water"
+        : /^brick/.test(name) ? "brick"
+        : /metal|lampPole|rust|manhole/.test(name) ? "metal" : "concrete";
+    }
+
     // A texture tile covers a fixed number of metres on every box face.
     // Previously each facade/road slab received the same repeat count regardless
     // of size, stretching brickwork and asphalt across entire city blocks.
     const surfaceTileSize = new Map([
-      [M.ground, 6], [M.asphalt, 6], [M.wetRoad, 6], [M.sidewalk, 4],
-      [M.concrete, 4], [M.stone, 4], [M.brick, 3], [M.brickDark, 3], [M.wood, 3],
+      [M.ground, 3], [M.asphalt, 3], [M.wetRoad, 3], [M.sidewalk, 2],
+      [M.concrete, 3], [M.stone, 4], [M.brick, 2], [M.brickDark, 2], [M.wood, 2],
+      [M.roof, 3], [M.metal, 2], [M.metalDark, 2], [M.metalBase, 2],
+      [M.lampPole, 2], [M.manhole, 1], [M.rust, 2],
+      [M.white, 2], [M.yellow, 2],
     ]);
     for (const mat of surfaceTileSize.keys()) {
-      for (const tex of [mat.map, mat.normalMap]) if (tex) tex.repeat.set(1, 1);
+      for (const tex of [mat.map, mat.normalMap, mat.roughnessMap, mat.aoMap]) if (tex) tex.repeat.set(1, 1);
     }
     function mapSurfaceUV(geo, mat) {
       const tile = surfaceTileSize.get(mat);
@@ -681,20 +763,20 @@
       // (0.86,0.30,0.18) put the light on the WRONG side (+Z), so shadows fell opposite
       // the sky's sun. Elevation nudged up from the measured 7deg to 14deg so the
       // golden-hour shadows stay long/dramatic but readable for gameplay.
-      const sunDir = new THREE.Vector3(0.751, 0.242, -0.615).normalize();
+      const sunDir = new THREE.Vector3(0.751, 0.48, -0.615).normalize();
       // Shadows only on medium/high tier (low tier disables them for performance).
       const sunShadows = true; // Shadow removal requires the player's performance-prompt choice.
       // No shadows → lean on fill for even light across the whole scene.
       // With shadows → keep fill low so the cast shadows read as contrast.
-      scene.add(new THREE.AmbientLight(0xe3eaf0, sunShadows ? 0.18 : 0.24));
+      scene.add(new THREE.AmbientLight(0xe3eaf0, sunShadows ? 0.16 : 0.24));
       // Dusk sky fill: cool blue-grey from above, warm earth bounce from below.
       // With shadows on, fill is kept LOW on purpose — it's what pools inside cast
       // shadows, so every bit of it lightens them and kills contrast.
-      const hemi = new THREE.HemisphereLight(0xc4d6e6, 0x858278, sunShadows ? 0.65 : 0.75);
+      const hemi = new THREE.HemisphereLight(0xbfcfe4, 0x827568, sunShadows ? 1.05 : 1.25);
       hemi.position.set(0, 40, 176);
       scene.add(hemi);
       // Warm golden-hour sun — the KEY light (+ shadow caster on medium/high).
-      const sun = new THREE.DirectionalLight(0xffc27c, sunShadows ? 2.9 : 2.3);
+      const sun = new THREE.DirectionalLight(0xffcf88, sunShadows ? 3.0 : 2.3);
       const SUN_CENTER_Z = 60; // between the arena (z<120) and exterior plaza
       sun.position.set(sunDir.x * 200, sunDir.y * 200, SUN_CENTER_Z + sunDir.z * 200);
       sun.target.position.set(0, 0, SUN_CENTER_Z);
@@ -756,106 +838,49 @@
     function buildGround() {
       const depth = EXT_Z_FAR - EXT_Z_NEAR;
       const cz = EXT_Z_NEAR + depth * 0.5;
-
-      // Wide base plane under the ENTIRE play area (interior footprint + exterior +
-      // generous margins) so there's never a visible void beside or behind the
-      // building. Sits just below y=0 so it never z-fights the interior floor (y=0)
-      // or the detailed exterior ground above it. Collision is unchanged — movement is
-      // still gated by the MAP grid / exterior bounds, this is purely visual backing.
       queueBox(360, 0.10, 640, 0, -0.20, 90, M.ground);
-
-      // Base ground
-      queueBox(146, 0.10, depth, 0, -0.05, cz, M.ground);
-      // Road asphalt
-      queueBox(38,  0.09, depth, 0,  0.05, cz, M.asphalt);
-      // Sidewalks
-      queueBox(26,  0.12, depth, -43, 0.06, cz, M.sidewalk);
-      queueBox(26,  0.12, depth,  43, 0.06, cz, M.sidewalk);
-
-      // Asphalt stays matte; the individual puddles below supply local reflections.
-
-      // Road markings
-      for (let z = EXT_Z_NEAR + 5; z < EXT_Z_FAR; z += 10) {
-        queueBox(0.15, 0.09, 4.2, -6.5, 0.10, z, M.white);
-        queueBox(0.15, 0.09, 4.2,  0,   0.10, z, M.yellow);
-        queueBox(0.15, 0.09, 4.2,  6.5, 0.10, z, M.white);
-      }
-      // Edge lines
-      queueBox(0.18, 0.09, depth, -18.9, 0.10, cz, M.white);
-      queueBox(0.18, 0.09, depth,  18.9, 0.10, cz, M.white);
-      // Crosswalk near fountain
-      for (let i = -3; i <= 3; i++) {
-        queueBox(32, 0.09, 0.9, 0, 0.10, 176 + i*1.9, M.white);
-      }
-
-      // Puddles near lampposts and fountain area
-      const puddleRng = seededRandom("puddles-v1");
-      const puddleSpots = [
-        [-15, 137, 3.5, 1.8], [15, 137, 2.8, 2.0],
-        [-16, 160, 4.0, 1.5], [16, 160, 3.2, 2.2],
-        [-14, 175, 2.6, 1.8], [14, 175, 3.8, 1.6],
-        [2, 134, 4.5, 3.0],   [-4, 132, 2.8, 2.2],
-        [-16, 192, 3.4, 1.9], [16, 208, 3.0, 2.1],
-      ];
-      const puddleMat = std({
-        color: 0x1a2030, roughness: 0.0, metalness: 1.0,
-        transparent: true, opacity: 0.65,
-        normalMap: T.puddleNormal,
-        normalScale: new THREE.Vector2(0.4, 0.4),
-      });
-      for (const [px, pz, pw, pd] of puddleSpots) {
-        const puddleGeo = new THREE.PlaneGeometry(pw + puddleRng()*0.5, pd + puddleRng()*0.4, 4, 4);
-        // Slightly deform edges for irregular shape
-        const pos = puddleGeo.attributes.position;
-        for (let i = 0; i < pos.count; i++) {
-          const xi = pos.getX(i), zi = pos.getZ(i);
-          if (Math.abs(xi) > pw*0.2 || Math.abs(zi) > pd*0.2) {
-            pos.setX(i, xi + (puddleRng()-0.5)*0.4);
-            pos.setZ(i, zi + (puddleRng()-0.5)*0.4);
-          }
+      queueBox(270, 0.10, depth, 0, -0.05, cz, M.ground);
+      queueBox(38, 0.08, depth, 0, 0, cz, M.asphalt);
+      // Service parking lies between the avenue and continuous pedestrian walks.
+      for (const side of [-1, 1]) {
+        queueBox(13, 0.08, depth, side * 25.5, 0, cz, M.asphalt);
+        queueBox(10, 0.16, depth, side * 37, 0.04, cz, M.sidewalk);
+        queueBox(0.22, 0.22, depth, side * 32, 0.05, cz, M.concrete);
+        // Parking bays frame the existing cars, without moving any of them.
+        for (let z = 130; z <= 210; z += 8) {
+          queueBox(6.4, 0.012, 0.12, side * 27.8, 0.049, z, M.white);
         }
-        pos.needsUpdate = true;
-        copyUvToUv2(puddleGeo);
-        const puddleMesh = new THREE.Mesh(puddleGeo, puddleMat.clone());
-        puddleMesh.rotation.x = -Math.PI / 2;
-        puddleMesh.position.set(px, 0.07, pz);
-        puddleMesh.receiveShadow = true;
-        scene.add(puddleMesh);
+        queueBox(0.12, 0.012, 88, side * 24.6, 0.049, 170, M.white);
+        for (let z = 128; z < 380; z += 12) {
+          queueBox(0.14, 0.012, 5, side * 18.6, 0.049, z, M.white);
+        }
       }
-
-      // Tire marks
-      const tireMarkSpots = [
-        [-24, cz, 0.6, depth * 0.8],
-        [ 24, cz, 0.6, depth * 0.8],
-        [ -8, cz, 0.4, depth * 0.6],
-        [  8, cz, 0.4, depth * 0.6],
-      ];
-      for (const [tx, tz, tw, td] of tireMarkSpots) {
-        const tGeo = new THREE.PlaneGeometry(tw, td);
-        const tMesh = new THREE.Mesh(tGeo, M.tireTrack);
-        tMesh.rotation.x = -Math.PI / 2;
-        tMesh.position.set(tx, 0.07, tz);
-        scene.add(tMesh);
+      // A pedestrian square gives the statue its own place in the street.
+      queueBox(24, 0.10, 28, 0, 0.01, 175, M.sidewalk);
+      for (const x of [-12, 12]) queueBox(0.18, 0.012, 28, x, 0.068, 175, M.stone);
+      for (const z of [161, 189]) queueBox(24, 0.012, 0.18, 0, 0.068, z, M.stone);
+      queueBox(7, 0.02, 7, 0, 0.071, 175, M.concrete);
+      // Keep the supply chest on its original patch by the breach exits.
+      queueBox(6, 0.018, 5, 10, 0.049, 140, M.sidewalk);
+      for (let z = 198; z < EXT_Z_FAR; z += 10) {
+        queueBox(0.15, 0.012, 4.2, 0, 0.049, z, M.yellow);
       }
-
-      // Manhole covers
-      const manholeSpots = [[0, 148], [0, 166], [0, 184], [6, 155], [-6, 175]];
-      for (const [mx, mz] of manholeSpots) {
-        queueCyl(0.5, 0.5, 0.04, mx, 0.07, mz, M.manhole, 16);
+      for (let i = -6; i <= 6; i++) {
+        queueBox(0.95, 0.012, 4.5, i * 2.4, 0.049, 153, M.white);
       }
+      for (const z of [149.8, 156.2]) queueBox(37, 0.012, 0.18, 0, 0.049, z, M.white);
+      // Drainage and maintenance details follow the kerb, rather than scattered decals.
+      for (const side of [-1, 1]) for (const z of [136, 168, 200]) {
+        queueBox(0.5, 0.012, 0.8, side * 31.5, 0.049, z, M.metalDark);
+        for (let i = -2; i <= 2; i++) queueBox(0.48, 0.014, 0.035, side * 31.5, 0.057, z + i * 0.13, M.metal);
+      }
+      for (const z of [145, 207, 263]) queueCyl(0.5, 0.5, 0.02, -6, 0.049, z, M.manhole, 20);
     }
 
     // ── Buildings ─────────────────────────────────────────────────────────
     function buildBuilding(cx, cz, w, d, h, bodyMat) {
       const rng = seededRandom(`bld-${cx}-${cz}`);
-      const pickWindow = () => {
-        const roll = rng();
-        return roll < 0.43 ? M.winLit
-          : roll < 0.60 ? M.winLitCool
-          : roll < 0.73 ? M.winBlue
-          : roll < 0.88 ? M.winDim
-          : M.winOff;
-      };
+      const pickWindow = () => rng() < 0.28 ? M.winOff : M.winDim;
 
       // Main body
       queueBox(w, h, d, cx, h*0.5, cz, bodyMat);
@@ -865,7 +890,7 @@
       const floors = Math.floor(h / 3.5);
       for (let f = 1; f < floors; f++) {
         const ly = f * 3.5;
-        queueBox(w + 0.24, 0.18, d + 0.24, cx, ly, cz, M.concrete);
+        queueBox(w + 0.24, 0.12, d + 0.24, cx, ly, cz, M.concrete);
       }
 
       // Base trim (dark metallic)
@@ -879,6 +904,7 @@
         for (let c = 0; c < cols; c++) {
           const wx = cx - w*0.5 + (c+0.5)*(w/cols);
           const wy = 2.0 + r*3.5;
+          queueBox(1.56, 1.94, 0.06, wx, wy, faceZ + 0.02, M.concrete);
           queueBox(1.30, 1.70, 0.10, wx, wy, faceZ, pickWindow());
         }
       }
@@ -891,7 +917,9 @@
         const wy = 2.0 + r * 3.5;
         for (let c = 0; c < sideCols; c++) {
           const wz = cz - d * 0.5 + (c + 0.5) * (d / sideCols);
+          queueBox(0.06, 1.9, 1.5, cx - w * 0.5 - 0.06, wy, wz, M.concrete);
           queueBox(0.10, 1.62, 1.22, cx - w * 0.5 - 0.08, wy, wz, pickWindow());
+          queueBox(0.06, 1.9, 1.5, cx + w * 0.5 + 0.06, wy, wz, M.concrete);
           queueBox(0.10, 1.62, 1.22, cx + w * 0.5 + 0.08, wy, wz, pickWindow());
         }
         if (r % 2 === 0 || h < 18) {
@@ -923,7 +951,7 @@
         queueBox(aw, ah, ad, ax, h + 0.65 + ah*0.5, az, M.metalDark);
       }
       // Water tower (on taller buildings)
-      if (h > 15) {
+      if (h > 30) {
         const wtx = cx + (rng()-0.5)*w*0.4;
         const wtz = cz + (rng()-0.5)*d*0.4;
         queueCyl(0.06, 0.08, 2.5, wtx, h + 1.9, wtz, M.metalDark, 6);
@@ -962,13 +990,55 @@
       }
     }
 
+    function addStreetSign(text, x, y, z, width, rotation = 0) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024; canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#243b40'; ctx.fillRect(0, 0, 1024, 256);
+      ctx.strokeStyle = '#bca984'; ctx.lineWidth = 10; ctx.strokeRect(18, 18, 988, 220);
+      ctx.fillStyle = '#e8e0cf'; ctx.font = '600 66px Arial';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, 512, 130, 940);
+      const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = std({ map: tex, roughness: 0.85 });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, width / 4), mat);
+      mesh.position.set(x, y, z); mesh.rotation.y = rotation;
+      scene.add(mesh); extWallMeshes.push(mesh);
+    }
+
+    function dressStorefront(side, z, frontage, label, awningMat) {
+      const faceX = side * 43.8;
+      // Ground-floor shop fronts face the avenue, with recessed doors and framed glazing.
+      queueBox(0.3, 3.8, frontage, faceX, 1.9, z, M.stone);
+      for (const offset of [-frontage * 0.3, frontage * 0.3]) {
+        queueBox(0.12, 2.5, frontage * 0.29, faceX - side * 0.21, 1.75, z + offset, M.winDim);
+        for (const edge of [-1, 1]) queueBox(0.16, 2.7, 0.12, faceX - side * 0.3, 1.75, z + offset + edge * frontage * 0.145, M.metalDark);
+        queueBox(0.16, 0.12, frontage * 0.31, faceX - side * 0.3, 0.48, z + offset, M.concrete);
+        for (const split of [-1, 0, 1]) queueBox(0.16, 2.7, 0.06, faceX - side * 0.3, 1.75, z + offset + split * frontage * 0.07, M.metalDark);
+        queueBox(0.16, 0.06, frontage * 0.31, faceX - side * 0.3, 2.4, z + offset, M.metalDark);
+      }
+      queueBox(0.15, 2.8, 1.5, faceX - side * 0.25, 1.45, z, M.metalDark);
+      queueBox(0.16, 2.25, 1.15, faceX - side * 0.35, 1.55, z, M.winDim);
+      queueBox(0.2, 0.08, 0.4, faceX - side * 0.46, 1.2, z + 0.4, M.metal);
+      queueBox(2.2, 0.15, frontage + 0.6, faceX - side * 0.85, 3.55, z, awningMat);
+      queueBox(0.12, 0.4, frontage + 0.6, faceX - side * 1.9, 3.4, z, awningMat);
+      addStreetSign(label, faceX - side * 0.35, 4.65, z, Math.min(8, frontage * 0.7), -side * Math.PI / 2);
+    }
+
     function buildAllBuildings() {
-      buildBuilding(-52, 155, 18, 12, 14, M.brick);
-      buildBuilding(-54, 198, 20, 14, 22, M.concrete);
-      buildBuilding( 52, 155, 18, 12, 18, M.stone);
-      buildBuilding( 54, 198, 20, 14, 16, M.brickDark);
-      buildBuilding(-36, 222, 42, 14, 20, M.concrete);
-      buildBuilding( 36, 222, 42, 14, 16, M.brickDark);
+      const awningGreen = std({ color: 0x3f5750, roughness: 0.92 });
+      const awningRust = std({ color: 0x805c46, roughness: 0.92 });
+      const blocks = [
+        [-1, 140, 24, 14, M.brick, 'WEST END / MARKET', awningGreen],
+        [-1, 177, 28, 21, M.concrete, 'CIVIC / RECORDS', awningRust],
+        [-1, 211, 22, 17.5, M.brickDark, 'CORNER / COFFEE', awningGreen],
+        [ 1, 140, 24, 17.5, M.stone, 'EAST / PHARMACY', awningRust],
+        [ 1, 177, 28, 14, M.brickDark, 'UNION / HARDWARE', awningGreen],
+        [ 1, 211, 22, 21, M.brick, 'DISTRICT / TRANSIT', awningRust],
+      ];
+      for (const [side, z, depth, height, mat, label, awning] of blocks) {
+        buildBuilding(side * 55, z, 22, depth, height, mat);
+        dressStorefront(side, z, depth - 3, label, awning);
+      }
     }
 
     // Procedural CITY GRID flanking the central avenue. A seeded (deterministic)
@@ -977,24 +1047,19 @@
     // auto-registers each as a movement + Rapier collider and merges geometry into
     // the shared buckets, so draw-call cost stays low even at city scale.
     function buildProceduralCity() {
-      const rng = seededRandom("city-grid-v2");
-      const mats = [M.brick, M.concrete, M.stone, M.brickDark];
-      const PITCH = 20;
-      let col = 0;
-      for (let cx = EXT_X_MIN + 8; cx <= EXT_X_MAX - 8; cx += PITCH, col++) {
-        if (Math.abs(cx) < 28) continue;              // keep the central avenue clear
-        if (col % 4 === 0) continue;                   // N-S cross streets
-        let row = 0;
-        for (let cz = 132; cz <= EXT_Z_FAR - 12; cz += PITCH, row++) {
-          if (row % 4 === 0) continue;                 // E-W cross streets
-          // Keep the whole PLAYABLE box clear — the grid is pure vista beyond it.
-          if (cz < PLAY_Z_FAR + 12 && Math.abs(cx) < PLAY_X_MAX + 10) continue;
-          if (rng() < 0.12) continue;                   // occasional empty lot
-          const w = PITCH - 6 - rng() * 3;
-          const d = PITCH - 6 - rng() * 3;
-          const h = 10 + Math.floor(rng() * 36);        // varied skyline
-          buildBuilding(cx + (rng() - 0.5) * 2, cz + (rng() - 0.5) * 2, w, d, h, mats[Math.floor(rng() * mats.length)]);
+      // Ordered urban blocks continue the street beyond the playable district.
+      const mats = [M.brickDark, M.concrete, M.brick, M.stone];
+      for (const side of [-1, 1]) {
+        for (let row = 0; row < 7; row++) {
+          for (let col = 0; col < 3; col++) {
+            const x = side * (55 + col * 31);
+            const z = 254 + row * 38;
+            if (z > EXT_Z_FAR) continue;
+            const height = [21, 28, 17.5, 35, 24.5][(row + col * 2 + (side > 0 ? 1 : 0)) % 5];
+            buildBuilding(x, z, 22, 26, height, mats[(row + col) % mats.length]);
+          }
         }
+        for (let row = 0; row < 3; row++) buildBuilding(side * 106, 140 + row * 37, 24, 25, 21 + row * 7, mats[row]);
       }
     }
 
@@ -1006,45 +1071,15 @@
 
     function buildNeons() { /* neon lights removed per user request */ }
 
-    // ── Fountain ─────────────────────────────────────────────────────────
-    function buildFountain(cx, cz) {
-      cx = cx ?? 0; cz = cz ?? 134;
-      addCollider(cx, cz, 5.5, 5.5);
-      queueBox(5.2, 0.5,  5.2, cx, 0.25, cz, M.stone);
-      queueBox(5.0, 0.08, 5.0, cx, 0.50, cz, M.water);
-      queueBox(0.3, 1.2,  5.2, cx-2.6, 0.85, cz, M.stone);
-      queueBox(0.3, 1.2,  5.2, cx+2.6, 0.85, cz, M.stone);
-      queueBox(5.2, 1.2,  0.3, cx, 0.85, cz-2.6, M.stone);
-      queueBox(5.2, 1.2,  0.3, cx, 0.85, cz+2.6, M.stone);
-      queueCyl(0.22, 0.28, 2.2, cx, 1.1,  cz, M.stone, 10);
-      queueCyl(1.1,  1.2,  0.3, cx, 2.35, cz, M.stone, 16);
-      queueCyl(0.9,  0.9,  0.1, cx, 2.55, cz, M.water, 16);
-      const fwn = T.waterNormals.clone();
-      fwn.wrapS = fwn.wrapT = THREE.RepeatWrapping;
-      fwn.repeat.set(3, 2);
-      const fallMat = new THREE.MeshStandardMaterial({
-        color:0x5599bb, roughness:0.10, metalness:0.40,
-        transparent:true, opacity:0.55,
-        normalMap:fwn, normalScale:new THREE.Vector2(0.6,0.6),
-        side:THREE.DoubleSide,
-      });
-      let _fwt = 0;
-      const fallMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.05,1.10,1.65,24,4,true), fallMat);
-      fallMesh.position.set(cx, 1.62, cz);
-      fallMesh.receiveShadow = true;
-      fallMesh.onBeforeRender = () => { _fwt += 0.012; fwn.offset.set(Math.sin(_fwt*0.07)*0.04, -_fwt*0.18); };
-      scene.add(fallMesh);
-    }
-
     // ── Benches ──────────────────────────────────────────────────────────
     function buildBenches() {
-      const spots = [[-18,148],[-18,165],[18,150],[18,168],[-18,185],[18,188]];
-      for (const [bx, bz] of spots) {
-        queueBox(2.4, 0.12, 0.6, bx, 0.88, bz, M.wood);
-        queueBox(0.1, 0.7,  0.5, bx-1.0, 0.45, bz, M.metalDark);
-        queueBox(0.1, 0.7,  0.5, bx+1.0, 0.45, bz, M.metalDark);
-        queueBox(2.4, 0.08, 0.5, bx, 1.32, bz-0.22, M.wood);
-        addCollider(bx, bz, 2.6, 0.8);
+      for (const side of [-1, 1]) for (const bz of [150, 184, 207]) {
+        const bx = side * 37;
+        queueBox(2.4, 0.12, 0.65, bx, 0.7, bz, M.wood);
+        for (const dx of [-0.9, 0.9]) queueBox(0.12, 0.6, 0.55, bx + dx, 0.4, bz, M.metalDark);
+        for (const y of [1.0, 1.25]) queueBox(2.4, 0.16, 0.1, bx, y, bz + 0.3, M.wood);
+        for (const dx of [-1, 1]) queueBox(0.08, 0.8, 0.1, bx + dx, 0.9, bz + 0.3, M.metalDark);
+        addCollider(bx, bz, 2.6, 0.9);
       }
     }
 
@@ -1052,15 +1087,16 @@
     function buildLampposts() {
       const lens = std({ color: 0xffedcc, roughness: 0.38, metalness: 0,
         emissive: 0xffcf88, emissiveIntensity: 0.25 });
+      lens.userData.impactSurface = "glass";
       const posts = [
-        [-17.5,137],[17.5,137],[-17.5,145],[17.5,145],
-        [-17.5,160],[17.5,160],[-17.5,175],[17.5,175],
-        [-17.5,192],[17.5,192],[-17.5,208],[17.5,208],
+        [-37,130],[37,130],[-37,148],[37,148],
+        [-37,166],[37,166],[-37,184],[37,184],
+        [-37,202],[37,202],[-37,220],[37,220],
       ];
       for (const [lx, lz] of posts) {
-        const poleX = lx + 3.5;
+        const poleX = lx;
         const towardRoad = poleX < 0 ? 1 : -1;
-        const groundY = poleX < 0 ? 0.095 : 0;
+        const groundY = 0.12;
         queueCyl(0.06, 0.08, 7 - groundY, poleX, (7 + groundY) / 2, lz, M.lampPole, 8);
         // A horizontal arm joins the pole to the housing. The old second
         // cylinder stood vertically beside the pole, leaving both parts floating.
@@ -1073,48 +1109,42 @@
 
     // ── Hydrants & props ─────────────────────────────────────────────────
     function buildHydrantsAndProps() {
-      const hydrants = [
-        [-20,140],[-20,158],[20,152],[20,170],[-20,180],
-        [-20,195],[20,188],[-20,212],[20,205],
-      ];
-      for (const [hx, hz] of hydrants) {
-        queueCyl(0.12, 0.14, 0.55, hx, 0.275, hz, M.neon1, 6);
-        queueBox(0.28, 0.10, 0.18, hx, 0.60, hz, M.neon1);
-        addCollider(hx, hz, 0.35, 0.35);
+      const hydrantMat = std({ color: 0x864438, roughness: 0.85 });
+      hydrantMat.userData.impactSurface = "metal";
+      for (const side of [-1, 1]) {
+        for (const z of [158, 196]) {
+          const x = side * 33.3;
+          queueCyl(0.13, 0.17, 0.68, x, 0.46, z, hydrantMat, 10);
+          queueBox(0.5, 0.13, 0.18, x, 0.7, z, hydrantMat);
+          addCollider(x, z, 0.5, 0.4);
+        }
+        for (const z of [151, 185, 208]) {
+          const x = side * 39;
+          queueCyl(0.3, 0.3, 0.85, x, 0.545, z, M.metalDark, 12);
+          queueCyl(0.34, 0.34, 0.08, x, 1.0, z, M.metalDark, 12);
+          addCollider(x, z, 0.7, 0.7);
+        }
       }
-      const bins = [[-22,148],[22,155],[-22,172],[22,182],[-22,200],[22,195]];
-      for (const [bx, bz] of bins) {
-        queueCyl(0.28, 0.30, 0.9, bx, 0.45, bz, M.metalDark, 8);
-        // Slightly offset lid
-        queueCyl(0.31, 0.31, 0.06, bx + 0.04, 0.93, bz + 0.03, M.metalDark, 8);
-        addCollider(bx, bz, 0.65, 0.65);
-      }
-    }
-
-    // ── Billboard ────────────────────────────────────────────────────────
-    function buildBillboard(cx, cz) {
-      cx = cx ?? -43; cz = cz ?? 215;
-      queueBox(0.3, 11, 0.3,  cx-5.2, 5.5, cz, M.metalDark);
-      queueBox(0.3, 11, 0.3,  cx+5.2, 5.5, cz, M.metalDark);
-      queueBox(12,  7,  0.26, cx, 13.5,     cz, M.metalDark);
-      queueBox(10,  1.0,0.08, cx, 14.0,     cz-0.15, M.neon3);
-      queueBox(7,   0.8,0.08, cx, 12.8,     cz-0.15, M.neon1);
-      addCollider(cx-5.2, cz, 0.4, 0.4);
-      addCollider(cx+5.2, cz, 0.4, 0.4);
     }
 
     // ── Procedural cars ──────────────────────────────────────────────────
     function buildCar(cx, cz, ry, bodyColor) {
-      const bodyMat = std({ color:bodyColor, roughness:0.22, metalness:0.88 });
+      const bodyMat = std({ color:bodyColor, roughness:0.29, metalness:0.28, envMapIntensity:0.85 });
+      bodyMat.color.lerp(new THREE.Color(0x707579), .18);
       const glassMat = std({ color:0x1a2030, roughness:0.04, metalness:0.1, transparent:true, opacity:0.48, emissive:new THREE.Color(0x0a1020), emissiveIntensity:0.12 });
       const chromeMat = std({ color:0xd0d0d0, roughness:0.12, metalness:0.98 });
       const darkMat   = std({ color:0x181818, roughness:0.80, metalness:0.2 });
       const tireMat   = std({ color:0x151515, roughness:0.92, metalness:0 });
+      glassMat.userData.impactSurface = "glass";
+      darkMat.userData.impactSurface = "metal";
+      tireMat.userData.impactSurface = "rubber";
       const rimMat    = std({ color:0xb0b8c0, roughness:0.18, metalness:0.95 });
       const lightMat  = std({ color:0x200800, roughness:0.05, metalness:0, emissive:new THREE.Color(0xff6010), emissiveIntensity:0.55 });
       const bLightMat = std({ color:0x080008, roughness:0.05, metalness:0, emissive:new THREE.Color(0xcc0010), emissiveIntensity:0.5 });
+      lightMat.userData.impactSurface = bLightMat.userData.impactSurface = "glass";
 
       const g = new THREE.Group();
+      g.name = "Exterior / procedural parked car";
       g.position.set(cx, 0, cz);
       g.rotation.y = ry;
       scene.add(g);
@@ -1231,211 +1261,25 @@
       }
     }
 
-    const TREE_SPOTS = [
-      { cx:-50, cz:132, h:5.5, cr:1.8 }, { cx: 50, cz:132, h:6.0, cr:2.0 },
-      { cx:-50, cz:148, h:5.0, cr:1.6 }, { cx: 50, cz:148, h:5.8, cr:1.9 },
-      { cx:-50, cz:164, h:6.2, cr:2.1 }, { cx: 50, cz:164, h:5.4, cr:1.7 },
-      { cx:-50, cz:180, h:5.6, cr:1.8 }, { cx: 50, cz:180, h:6.0, cr:2.0 },
-      { cx:-50, cz:196, h:5.2, cr:1.7 }, { cx: 50, cz:196, h:5.9, cr:1.9 },
-      { cx:-50, cz:212, h:5.5, cr:1.8 }, { cx: 50, cz:212, h:6.1, cr:2.0 },
-      { cx:-14, cz:228, h:4.8, cr:1.5 }, { cx:  0, cz:228, h:5.2, cr:1.7 },
-      { cx: 14, cz:228, h:4.9, cr:1.6 },
-    ];
-
-    // ── Street clutter ────────────────────────────────────────────────────
-    function buildStreetClutter() {
-      const rng = seededRandom("clutter-v1");
-
-      // Street debris / decal patches
-      const debrisMat = std({
-        color: 0x151515, roughness: 0.95, metalness: 0,
-        transparent: true, opacity: 0.35,
-        map: T.debris,
-        depthWrite: false, polygonOffset: true,
-        polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-      });
-      const debrisSpots = [
-        [-40,138],[-38,152],[38,145],[40,160],[-40,175],[38,185],
-        [-38,200],[40,195],[-40,215],[38,218],
-      ];
-      for (const [dx, dz] of debrisSpots) {
-        const dw = 1.5 + rng()*1.5, dd = 1.0 + rng()*1.2;
-        const dGeo = new THREE.PlaneGeometry(dw, dd);
-        const dMesh = new THREE.Mesh(dGeo, debrisMat.clone());
-        dMesh.rotation.x = -Math.PI/2;
-        dMesh.rotation.z = rng() * Math.PI;
-        dMesh.position.set(dx + (rng()-0.5)*2, 0.08, dz + (rng()-0.5)*2);
-        scene.add(dMesh);
-      }
-
-      // Power lines between building tops and lamppost tops
-      // Using thin cylinders along a CatmullRom curve approximated by segments
-      function makePowerLine(x1, y1, z1, x2, y2, z2, sag) {
-        try {
-          const pts = [];
-          const segs = 8;
-          for (let i = 0; i <= segs; i++) {
-            const t = i / segs;
-            const lx = x1 + (x2-x1)*t;
-            const ly = y1 + (y2-y1)*t - Math.sin(t*Math.PI)*sag;
-            const lz = z1 + (z2-z1)*t;
-            pts.push(new THREE.Vector3(lx, ly, lz));
-          }
-          const curve = new THREE.CatmullRomCurve3(pts);
-          const tubeGeo = new THREE.TubeGeometry(curve, 12, 0.025, 4, false);
-          copyUvToUv2(tubeGeo);
-          const tubeMesh = new THREE.Mesh(tubeGeo, M.metalDark);
-          tubeMesh.receiveShadow = true;
-          scene.add(tubeMesh);
-        } catch(e) { /* degrade gracefully */ }
-      }
-
-      // Lines from buildings to lamppost tops
-      makePowerLine(-43, 13.5, 149, -14, 7.0, 145, 0.8);
-      makePowerLine(-43, 13.5, 149, -14, 7.0, 160, 1.2);
-      makePowerLine( 43, 13.5, 149,  21, 7.0, 145, 0.8);
-      makePowerLine( 43, 13.5, 149,  21, 7.0, 160, 1.2);
-      makePowerLine(-45, 20.0, 192, -14, 7.0, 192, 1.5);
-      makePowerLine( 45, 14.0, 192,  21, 7.0, 192, 1.3);
-
-      // Broken glass patches near buildings
-      const glassPatchMat = std({
-        color: 0x8ab4c8, roughness: 0.1, metalness: 0.5,
-        transparent: true, opacity: 0.18, depthWrite: false,
-      });
-      const glassSpots = [
-        [-44,152],[-44,160],[ 43,152],[ 43,168],[-36,215],[ 36,215],
-      ];
-      for (const [gx, gz] of glassSpots) {
-        for (let s = 0; s < 4; s++) {
-          const gsz = 0.15 + rng()*0.35;
-          const gGeo = new THREE.PlaneGeometry(gsz, gsz*0.6);
-          const gMesh = new THREE.Mesh(gGeo, glassPatchMat.clone());
-          gMesh.rotation.x = -Math.PI/2;
-          gMesh.rotation.z = rng()*Math.PI;
-          gMesh.position.set(gx+(rng()-0.5)*2, 0.07, gz+(rng()-0.5)*1.5);
-          scene.add(gMesh);
-        }
-      }
+    const TREE_SPOTS = [];
+    for (const side of [-1, 1]) for (const z of [135, 166, 198]) {
+      TREE_SPOTS.push({ cx: side * 38.5, cz: z, h: 6.8, cr: 2.1 });
     }
 
-    // ── Atmosphere ───────────────────────────────────────────────────────
-    function buildAtmosphere() {
-      // Dust / ember particle system
-      try {
-        const PARTICLE_COUNT = 400;
-        const positions = new Float32Array(PARTICLE_COUNT * 3);
-        const velocities = new Float32Array(PARTICLE_COUNT * 3);
-        const rng = seededRandom("particles-v1");
-        const extDepth = EXT_Z_FAR - EXT_Z_NEAR;
-        for (let i = 0; i < PARTICLE_COUNT; i++) {
-          positions[i*3]   = (rng()-0.5) * 140;
-          positions[i*3+1] = rng() * 18;
-          positions[i*3+2] = EXT_Z_NEAR + rng() * extDepth;
-          velocities[i*3]   = (rng()-0.5) * 0.015;
-          velocities[i*3+1] = 0.005 + rng() * 0.010;
-          velocities[i*3+2] = (rng()-0.5) * 0.010;
-        }
-        const partGeo = new THREE.BufferGeometry();
-        partGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-        const partMat = new THREE.PointsMaterial({
-          size: 0.08,
-          transparent: true,
-          opacity: 0.18,
-          depthWrite: false,
-          sizeAttenuation: true,
-          color: new THREE.Color(0xffcc88),
-        });
-        const particles = new THREE.Points(partGeo, partMat);
-        particles.frustumCulled = false;
-        particles.name = "ExtParticles";
-        let _partTime = 0;
-        particles.onBeforeRender = () => {
-          _partTime += 0.016;
-          const pos = partGeo.attributes.position.array;
-          for (let i = 0; i < PARTICLE_COUNT; i++) {
-            pos[i*3]   += velocities[i*3]   + Math.sin(_partTime*0.3 + i)*0.002;
-            pos[i*3+1] += velocities[i*3+1];
-            pos[i*3+2] += velocities[i*3+2];
-            // Wrap when out of bounds
-            if (pos[i*3+1] > 20) { pos[i*3+1] = 0; pos[i*3] = (rng()-0.5)*140; pos[i*3+2] = EXT_Z_NEAR + rng()*extDepth; }
-            if (pos[i*3]   < EXT_X_MIN) pos[i*3] = EXT_X_MAX;
-            if (pos[i*3]   > EXT_X_MAX) pos[i*3] = EXT_X_MIN;
-            if (pos[i*3+2] > EXT_Z_FAR)  pos[i*3+2] = EXT_Z_NEAR;
-            if (pos[i*3+2] < EXT_Z_NEAR) pos[i*3+2] = EXT_Z_FAR;
-          }
-          partGeo.attributes.position.needsUpdate = true;
-        };
-        scene.add(particles);
-      } catch(e) { /* degrade gracefully */ }
-
-      // Ground haze layer (normal blending — no additive to avoid WebGPU black-circle artifact)
-      try {
-        const fogTex = makeGroundFogTex(256);
-        const fogGeo = new THREE.PlaneGeometry(200, 200);
-        const fogMat = new THREE.MeshBasicMaterial({
-          map: fogTex,
-          transparent: true,
-          opacity: 0.04,
-          depthWrite: false,
-        });
-        const fogPlane = new THREE.Mesh(fogGeo, fogMat);
-        fogPlane.rotation.x = -Math.PI / 2;
-        fogPlane.frustumCulled = false;
-        fogPlane.renderOrder = 1;
-        fogPlane.onBeforeRender = (_r, _s, cam) => {
-          fogPlane.position.set(cam.position.x, 0.15, cam.position.z);
-        };
-        scene.add(fogPlane);
-      } catch(e) { /* degrade gracefully */ }
+    function buildPlantedAreas() {
+      const soil = std({ color: 0x4e4a36, roughness: 1 });
+      soil.userData.impactSurface = "dirt";
+      for (const { cx, cz } of TREE_SPOTS) {
+        queueBox(3.6, 0.20, 5.5, cx, 0.15, cz, M.concrete);
+        queueBox(3.25, 0.08, 5.15, cx, 0.265, cz, soil);
+        addCollider(cx, cz, 3.6, 5.5);
+      }
     }
 
     // ── GLTF loaders ─────────────────────────────────────────────────────
-    async function loadAndPlaceCars() {
-      try {
-        const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
-        const loader = new GLTFLoader();
-        const gltf = await new Promise((res, rej) => loader.load(
-          "../assets/models/ferrari.glb",
-          res, undefined, rej
-        ));
-        const templateScene = gltf.scene;
-        const box = new THREE.Box3().setFromObject(templateScene);
-        const sz = new THREE.Vector3(); box.getSize(sz);
-        const scaleFactor = 3.8 / Math.max(sz.x, sz.z);
-        const yOff = -box.min.y * scaleFactor;
-        const CAR_SPOTS = [
-          { cx:-28, cz:138, ry:0,         color:0xc0392b },
-          { cx:-28, cz:154, ry:0,         color:0x2980b9 },
-          { cx: 28, cz:142, ry:Math.PI,   color:0x27ae60 },
-          { cx: 28, cz:160, ry:Math.PI,   color:0x8e44ad },
-          { cx:-28, cz:170, ry:0,         color:0xe67e22 },
-          { cx: 28, cz:178, ry:Math.PI,   color:0x1abc9c },
-          { cx:-28, cz:196, ry:0,         color:0xe74c3c },
-        ];
-        for (const { cx, cz, ry, color } of CAR_SPOTS) {
-          const clone = templateScene.clone(true);
-          clone.scale.setScalar(scaleFactor);
-          clone.position.set(cx, yOff, cz);
-          clone.rotation.y = ry;
-          clone.traverse(c => {
-            if (!c.isMesh) return;
-            c.receiveShadow = true;
-            if (c.material?.isMeshBasicMaterial) c.material = new THREE.MeshStandardMaterial({ color: c.material.color });
-            if (c.material && c.material.name && c.material.name.toLowerCase().includes("body")) {
-              c.material = c.material.clone(); c.material.color.setHex(color);
-            }
-          });
-          scene.add(clone); addCollider(cx, cz, 4.2, 2.2); extWallMeshes.push(clone);
-        }
-      } catch (_) {
-        placeParkedCars();
-      }
-    }
-
     async function loadAndPlaceTrees() {
       try {
-        const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
+        const GLTFLoader = window.__extGLTFLoader || (await import("three/examples/jsm/loaders/GLTFLoader.js")).GLTFLoader;
         const loader = new GLTFLoader();
         const gltf = await new Promise((res, rej) => loader.load("../assets/models/tree.glb", res, undefined, rej));
         const template = gltf.scene;
@@ -1445,6 +1289,7 @@
         const rng2 = seededRandom('trees-gltf-v2');
         for (const { cx, cz, h, cr } of TREE_SPOTS) {
           const clone = template.clone(true);
+          clone.name = "Exterior / street tree";
           const sf = h / sz.y;
           clone.scale.setScalar(sf);
           clone.position.set(cx, -box.min.y * sf, cz);
@@ -1452,6 +1297,7 @@
           clone.traverse(c => {
             if (!c.isMesh) return;
             c.receiveShadow = true;
+            c.castShadow = true;
             if (c.material?.isMeshBasicMaterial) c.material = new THREE.MeshStandardMaterial({ color: c.material.color });
           });
           scene.add(clone); addCollider(cx, cz, Math.max(2, cr), Math.max(2, cr));
@@ -1477,16 +1323,26 @@
     // jersey-barrier line closes the avenue where the vista district begins.
     // Purely visual (the collider above already blocks); merges into buckets.
     function buildBoundaryDressing() {
-      const bz = PLAY_Z_FAR - 0.9;
-      for (let x = -21; x <= 21; x += 3.0) {
-        queueBox(2.55, 0.92, 0.55, x, 0.46, bz, M.concrete);      // barrier body
-        queueBox(2.35, 0.10, 0.62, x, 0.96, bz, M.metalDark);      // top rail
+      // Side walls enclose the service alleys; visible railings close the rear walks.
+      for (const side of [-1, 1]) {
+        queueBox(0.8, 2.4, 110, side * 71.5, 1.2, 175, M.brickDark);
+        addCollider(side * 71.5, 175, 0.8, 110);
+        queueBox(1, 0.16, 110, side * 71.5, 2.48, 175, M.concrete);
+        for (let z = 123; z <= 230; z += 9) queueBox(1.2, 2.65, 1.2, side * 71.5, 1.325, z, M.stone);
+        queueBox(46, 0.6, 0.6, side * 48, 0.3, 229.7, M.concrete);
+        addCollider(side * 48, 229.7, 46, 0.6);
+        for (const y of [0.75, 1.4]) queueBox(46, 0.08, 0.08, side * 48, y, 229.7, M.metalDark);
+        for (let x = 26; x < 71; x += 2) queueBox(0.08, 1.5, 0.08, side * x, 0.75, 229.7, M.metalDark);
       }
-      // End posts + hazard stripe board on each sidewalk side.
-      for (const sx of [-24.5, 24.5]) {
-        queueBox(0.35, 1.5, 0.35, sx, 0.75, bz, M.metalDark);
-        queueBox(3.4, 0.5, 0.12, sx, 1.25, bz, M.yellow);
+      for (let x = -22; x <= 22; x += 4) {
+        queueBox(3.7, 0.85, 0.85, x, 0.425, 229.3, M.concrete);
+        addCollider(x, 229.3, 3.7, 0.85);
+        queueBox(3.7, 0.15, 0.88, x, 0.8, 229.3, M.yellow);
       }
+      queueBox(8, 0.1, 4, 0, 0.049, 217, M.sidewalk);
+      addStreetSign('DISTRICT CLOSED', 0, 1.5, 228.82, 4.8, Math.PI);
+      // The board has physical supports and faces the playable approach.
+      for (const x of [-2.3, 2.3]) queueBox(0.1, 2.1, 0.1, x, 1.05, 229, M.metalDark);
     }
 
     // ── Assemble ─────────────────────────────────────────────────────────
@@ -1497,23 +1353,20 @@
     buildAllBuildings();
     buildProceduralCity();
     buildBoundaryDressing();
-    buildFountain();
     buildBenches();
     buildLampposts();
     buildNeons();
-    buildBillboard();
     buildHydrantsAndProps();
-    buildStreetClutter();
-    buildAtmosphere();
+    buildPlantedAreas();
     flushBuckets();
-    // On mobile, use the lightweight procedural cars/trees instead of the
-    // high-poly Ferrari GLB (×7 clones) and the 5.8 MB tree GLB — a big
-    // download + draw-call saving on phones with no meaningful visual loss.
+    // Preserve the cars used by the HTTP game on every platform. The unused Ferrari
+    // file requires Draco and previously fell back silently. Only trees need streaming.
     if (window.__mobileMode) {
       placeParkedCars();
       buildTrees(TREE_SPOTS);
     } else {
-      await Promise.all([loadAndPlaceCars(), loadAndPlaceTrees()]);
+      placeParkedCars();
+      await loadAndPlaceTrees();
     }
     console.info("[Exterior] Built — tier=%s, %d colliders, %d wall meshes",
       profile.tier, colliders.length, extWallMeshes.length);

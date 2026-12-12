@@ -5,6 +5,7 @@ module.exports = {
   reporter: [["list"]],
   use: {
     browserName: "chromium",
+    channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
     viewport: { width: 1280, height: 720 },
     // No global actionTimeout: it silently overrides every explicit `{ timeout }` passed
     // to waitForFunction/waitForSelector (in both directions), which capped boot waits at

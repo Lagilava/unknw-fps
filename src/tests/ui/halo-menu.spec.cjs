@@ -32,12 +32,12 @@ test("halo menu shell", async ({ page }) => {
     document.querySelector("#overlay .ov-nav-item.active-nav")?.id);
   expect(secondActive).not.toBe(firstActive);
 
-  // Settings screen opens, shows all three groups, and Esc backs out.
+  // Settings screen opens, including accessibility, and Esc backs out.
   await page.locator("#settingsBtn").click();
   await expect(page.locator("#settingsPanel")).toHaveClass(/active/);
   await page.waitForTimeout(400);
   await page.screenshot({ path: "test-results/halo-settings.png" });
-  expect(await page.locator("#settingsPanel .set-group").count()).toBe(3);
+  expect(await page.locator("#settingsPanel .set-group").count()).toBe(4);
 
   // Audio: dragging a category slider moves the real runtime value.
   await page.locator("#opt-vol-weapons").fill("40");

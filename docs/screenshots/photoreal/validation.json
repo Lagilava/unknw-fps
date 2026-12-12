@@ -1,0 +1,200 @@
+{
+  "surfaces": [
+    {
+      "name": "",
+      "set": "slab",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Construction / formwork",
+      "set": "concrete",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Construction / block",
+      "set": "block",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Construction / block",
+      "set": "block",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Construction / plywood",
+      "set": "wood",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "",
+      "set": "metal",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Construction / plywood",
+      "set": "wood",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Construction / plywood",
+      "set": "wood",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Construction / concrete cover",
+      "set": "concrete",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Construction / timber crates",
+      "set": "wood",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / ground",
+      "set": "asphalt",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / asphalt",
+      "set": "asphalt",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / sidewalk",
+      "set": "paving",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / concrete",
+      "set": "concrete",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / stone",
+      "set": "slab",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / metalDark",
+      "set": "metal",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / metal",
+      "set": "metal",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / manhole",
+      "set": "metal",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / brick",
+      "set": "brick",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / metalBase",
+      "set": "metal",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / roof",
+      "set": "asphalt",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / brickDark",
+      "set": "brick",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / wood",
+      "set": "wood",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Exterior / lampPole",
+      "set": "metal",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    }
+  ],
+  "drawCalls": 162,
+  "triangles": 256188,
+  "textures": 38,
+  "errors": []
+}

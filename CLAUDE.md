@@ -453,6 +453,70 @@ reload animation clip. Diagnose with `window.__rbReload()` (hand/gun/clip world
 positions + visibility). Note: the TP rig/weapon only exists once the character
 model finishes loading (~3 s) — it's absent very early in a session.
 
+## Character animation (player, clones, zombies) — read before touching clips
+
+- **Blending is weight-normalised** (`modules/anim_blend.ts` `createBlendLayer`).
+  Never use `action.fadeIn/fadeOut` for a state change: it restarts the incoming
+  clip at weight 0, the layer sums to < 1 for a few frames, and three's
+  PropertyMixer fills the gap with the bind pose (Mixamo T-pose arms/knees pop).
+  `setThirdPersonAction` / `setHumanoidEnemyAction` / zombie `fadeTo` all go
+  through a layer; an action still in the stack keeps its phase when re-targeted,
+  and looping locomotion adopts the outgoing stride phase (`sync`). The player's
+  carry / arm-swing / reload-leg layers derive their weights from the base layer
+  in `stepThirdPersonMixer`, so upper and lower body both sum to 1. Humanoid
+  ghosts wrap `mixer.update` so every call site steps the layer.
+- **Feet are grounded** (`modules/anim_grounding.ts`). The in-place strip drops the
+  hips translation, which left the pelvis at T-pose height: idle hovered 4.5 cm and
+  runs never put a foot within ~10 cm of the floor. `groundClip` re-adds a hips
+  track in bone space (source pelvis bob + a correction measured on the rig; jumps
+  per-sample at ground contact). Death/fallenIdle/grabPistol and zombie
+  death/crawl keep their own hips handling (`TP_UNGROUNDED`).
+- **Stride speed is measured, not assumed** (`measureGait`): the planted foot's
+  slide in an in-place clip is the clip's ground speed at this rig's scale
+  (player: strafe 1.1, walk-back 0.76, rifle run 2.75, sprint 6.9 m/s).
+  `tpLocoRate` = real speed / clip speed, capped at 4.2 steps/s (`TP_MAX_STEPS_PER_SEC` — a real run tops out ~4; the old 6.5 cap read as scrambling legs); `tpPickBySpeed`
+  picks the best-fitting clip per direction (foot slide + distance from 1× rate;
+  at 3.5/6.3 m/s: jog → rifle run 1.27×, sprint → sprint clip 0.91× for BOTH
+  rifle and pistol, strafe → strafe 2.2×, backpedal → run-back 1.2×; pistol strafe
+  → sidestep sprint clip 0.5×) and `tpLocoSign` plays a clip in reverse when
+  the body moves against its measured direction ("Strafe" steps LEFT, "Pistol
+  Strafe" RIGHT). Locomotion follows **ground velocity**, not keys: walls stop the
+  legs, released keys coast.
+- **Jumps** enter at lift-off (`analyzeJumpClip` reads the source hips height),
+  warp their air span onto `jumpAirTime()`, latch the clip at take-off, and play
+  the authored landing while fading out. Walk-offs enter at the apex pose.
+- Diagnose with `window.__rbAnim()` (live stack, weights, rates, gait table) and
+  `window.__rbAnim(true)` (per-clip foot clearance; every clip should read ~0).
+  Zombies: `userData.zombieAnim._diag()`, `window.__rbZombieGround`.
+  Unit test: `src/tests/anim-blend.test.cjs`.
+
+## Player movement physics
+
+- **Human-scaled speeds** for a 1.65 m operator in kit: jog `player.speed` 3.5 m/s,
+  sprint `player.sprintSpeed` 6.3 m/s (were 5.8 / 9.2 — a flat-out run as the walk).
+  `backpedalMul` 0.75 (2.6 m/s) and `strafeMul` 0.9 (3.15 m/s) scale the top speed
+  by input direction, and there is **no sprinting backwards**. Ctrl+J boost and the
+  animation-review hook read `PLAYER_BASE`, never literals.
+- **Enemy speeds**: the three angel drones are deliberately slow drifting
+  hunters — Siege Drone 2.4, Blink Seraph 1.7 (its blink covers distance),
+  Null Cherub 1.9 — and `ANGEL_MAX_DRIFT_MUL` caps their summed
+  advance+strafe+orbit+zigzag velocity at that speed (the vector sum used to
+  drift them at ~1.4×). Cloned Ghost 3.0 (sprints ≈ 5.4), Zombie 3.2 (charges
+  ×1.28 ≈ 4.1 — faster than a jog, slower than a sprint). Wave scaling (+2.2 %/wave, cap +45 %) is
+  unchanged. The values live in `ENEMY_TYPES`, `sjm.js` `ghostSpeed`, and the dev
+  engine `DEFAULTS` — change all three together. `window.__rbEnemySpeeds()`
+  reports configured vs measured speed per live enemy.
+- Jump: `JUMP_GRAVITY` 17.5 m/s² (~1.8 g), launch capped by `jumpLaunchVelocity()`
+  so the apex is exactly `MAX_JUMP_OFFSET` (1.12 m, measured from the take-off
+  surface) — the old launch overshot the cap and hung against it. Trapezoid
+  integration (frame-rate independent); hitting the cap zeroes upward speed.
+- `airborne` is `!player.grounded` — standing on a crate is grounded.
+- A blocked axis zeroes that velocity component (no running in place against
+  walls, no stored knockback). pvpDead / cutscene zero the momentum.
+- Head bob is phased on the body's measured footfalls (`thirdPerson.strideCycle`)
+  with a speed-scaled, eased amplitude; landings add a speed-scaled absorb.
+- Clones hop on a real parabola under the same gravity (`CLONE_HOP_HEIGHT`).
+
 ## View Mode (third-person only)
 
 First-person is **removed**: `const THIRD_PERSON_ONLY = true` (~line 675) forces
@@ -637,7 +701,7 @@ Custom `CinematicGradeShader` (GLSL in three_fps_game.js ~line 575):
 
 4. **Gun flash through player model.** `gunFlash` is a `PointLight` child of `camera`. In TP mode, it repositions to the TP weapon muzzle world position each frame. If you see glow bleeding, check the TP branch in `updateWeaponVisuals()`.
 
-5. **Jump animations.** All jump types (spacebar-only, strafe, forward) use `jumpForward` animation clip. `jumpNeutral` fallback was replaced with `jumpForward`.
+5. **Jump animations.** The clip is latched at take-off: `pistolJump` for sidearms, else `jumpForward` / `jumpBack` by direction, `jumpRifle` while aiming, `jumpForward` otherwise. It enters at lift-off and its air span is warped to the physics air time (see "Character animation").
 
 6. **Death screen.** The `#state-overlay` div needs `.active` class to become visible. CSS is now present in the HTML file. The JS correctly calls `stateOverlay?.classList.add("active")` in `endGame()`.
 
@@ -652,7 +716,7 @@ Before a build:
 - [ ] Sniper ADS: gun disappears, FOV zooms to 18°
 - [ ] Death screen appears with stats + Restart/Quit buttons
 - [ ] Sprint bob is faster than walk bob
-- [ ] Jump always uses `jumpForward` animation
+- [ ] Jump enters at lift-off (no wind-up in the air), lands without a hang; `__rbAnim(true)` clips all read ~0 clearance
 - [ ] TP mode: over-shoulder camera, no gun sway visible
 - [ ] FP mode: gun sway only when moving (not idle)
 - [ ] Cinematic mode: vignette, grain, no black bars
@@ -705,3 +769,36 @@ yaw.position.set(0, PLAYER_H, 135);  // just south of interior exit
 ## Interior art direction ? construction in progress
 
 The user wants the original interior map to resemble a building under active construction. Keep exposed cast concrete with formwork seams, unfinished blockwork, dusty dry slabs, plywood hoarding, timber shuttering, exposed reinforcement, and temporary site signs. Avoid finished office ceilings, polished floors, decorative metal wall trim, and glazed storefront styling in this area. The open top represents an unfinished roof, not a finished plaza. Materials live in `src/environment.js`; preserve the existing navigation/collision grid and three exits when doing surface passes.
+
+**Surface variation (anti-tiling).** Tiled textures alone read as early-2000s, so
+three layers sit on top, all in `environment.js`:
+- `patchConstructionSurface` (every `constructionMaterial`: formwork / block /
+  plywood) — `onBeforeCompile` patch keyed to WORLD position: per-panel / per-block
+  tone (ids match the texture seams: faces start on 4 m boundaries), non-repeating
+  mottling, clustered rain streaks off the cap, splash-back and damp at the foot,
+  efflorescence. Never bake large stains into the 512 px tiles — they repeat per cell.
+- `patchSiteFloor` + `buildSiteFloorMap` — floor texture bombing (second rotated
+  read blended by world noise) and a baked whole-slab DataTexture (4 px/m; RGB =
+  albedo ×0.5, A = wetness): wall contact shadows, dust, damp/cement patches,
+  puddles (glossy + flat normal), oil, exit mud, wheel ruts.
+- `buildConstructionDecals` — ONE merged mesh + one 4×4 canvas atlas (survey marks,
+  stencils, permits, rust runs hung off real form-tie holes, patches, tape; chalk
+  lines, spray marks, spills on the slab). One draw call; add art to the atlas, not
+  new meshes.
+Each patched material sets `customProgramCacheKey` (they share code text; without
+it three reuses one kind's program for another). WebGPU ignores the patches and
+falls back to the plain tiled look.
+
+## Desktop app (Electron shell)
+
+The game also ships as a native desktop app — no browser UI. `electron/main.cjs` loads the
+Vite build (`dist/`) through a privileged **`app://game/`** scheme (not `file://`, which blocks
+`fetch()` of FBX/GLB/WASM); the `../assets/...` runtime strings resolve to `app://game/assets/...`
+unchanged. Electron bundles the same Chromium the game is tuned on, so WebGL, pointer lock and
+`unadjustedMovement` raw input behave the same on Windows/macOS/Linux.
+- `npm run app` = build + launch. `npm run app:run` = launch existing `dist/`. `npm run app:dev` = launch against the Vite dev server (`npm run dev` first; F12 = devtools).
+- `npm run dist:win|mac|linux` = installer/portable in `release/` (gitignored; `asar:false` because of ~500MB of media).
+- F11 toggles fullscreen. Test: `src/tests/core/electron-shell.spec.cjs` (needs `npx vite build` first).
+- **Gotcha:** if `ELECTRON_RUN_AS_NODE` is set in the shell (VS Code hosts set it) Electron runs as plain Node and `require("electron")` APIs are undefined — unset it.
+- Mobile is not covered here (plan: Capacitor wrapping the same `dist/`). The LAN/internet `server.js` is still launched separately by the root .bat/.ps1 scripts.
+- **Android (Capacitor 8)**: `capacitor.config.json` (webDir `dist`, served as `https://localhost`), project in `android/`. `npm run mobile:sync` = build + copy `dist/` in; open in Android Studio with `npm run mobile:open`, or CLI: `cd android && gradlew assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk` (~500 MB). **Needs JDK 21** (17–21 only: JDK 20 fails "invalid source release: 21", JDK 26 breaks AGP's jlink) and `android/local.properties` with `sdk.dir`. Built but **not yet run on a device/emulator**. Play Store's base-size limit means the ~515 MB `assets/` must move to Play Asset Delivery packs before a store release; sideload/internal testing works as-is. iOS needs a Mac (`npx cap add ios`).

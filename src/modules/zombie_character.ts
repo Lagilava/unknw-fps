@@ -16,6 +16,11 @@
 // frame, the mixer rewrites them first and we compose a small offset after — no
 // accumulation. This makes turns feel weighty and organic rather than a rigid pivot.
 
+import { createBlendLayer, measureGait } from "./anim_blend";
+
+// Measured clip ground speeds, shared by every zombie built from the same clip set.
+const gaitCache = new WeakMap<object, Record<string, Record<string, number>>>();
+
 export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, skeletonClone: any, options: any = {}) {
   const targetHeight = options.targetHeight || 1.8;
   const onceStates = options.onceStates || new Set(["attack", "scream", "dying", "death"]);
@@ -114,6 +119,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   const lurchFreqB  = 1.7 + Math.random() * 0.9;     // …sines so it never reads mechanical
   const lurchPhase  = Math.random() * Math.PI * 2;
   const armDrift    = Math.random() * Math.PI * 2;   // dangling-arm sway phase
+  let armGain = 1;
   let gaitClock     = gaitPhase;                     // advances with stride, drives limp/bob
 
   // ── State ───────────────────────────────────────────────────────────────────
@@ -141,21 +147,50 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   const _q = new THREE.Quaternion();
 
   const LOCO_STATES = new Set(["idle", "walk", "run", "crawl", "runCrawl"]);
+  // Weight-normalised base layer (see anim_blend.ts): fadeIn/fadeOut restarted the
+  // incoming clip at weight 0, so a quick walk↔run↔idle flip dipped the total
+  // below 1 and the T-pose binding bled into the shamble.
+  const base = createBlendLayer(THREE);
   function fadeTo(name, fade = 0.22) {
     const action = actions[name] || actions.idle;
     if (!action || name === activeName) return;
-    action.enabled = true;
-    action.reset();
-    // Desync footfalls: start each looping locomotion clip at a per-instance phase so
-    // a crowd doesn't march in lockstep (reset() would pin everyone to time 0).
-    if (LOCO_STATES.has(name) && action.loop === THREE.LoopRepeat) {
-      action.time = (gaitPhase / (Math.PI * 2)) * action.getClip().duration;
-    }
-    action.fadeIn(fade);
-    action.play();
-    if (activeAction) activeAction.fadeOut(fade);
+    const loop = LOCO_STATES.has(name) && action.loop === THREE.LoopRepeat;
+    let fromLoop = false;
+    for (const [a] of base.entries()) if (a !== action && a.loop === THREE.LoopRepeat && a !== actions.idle) fromLoop = true;
+    // Walk→run keeps the stride phase; a fresh start uses this zombie's own gait
+    // phase so a crowd doesn't march in lockstep.
+    const startAt = loop && !fromLoop && base.weightOf(action) <= 0
+      ? (gaitPhase / (Math.PI * 2)) * action.getClip().duration : undefined;
+    base.play(action, { fade, sync: loop && fromLoop, startAt, restart: onceStates.has(name) });
     activeAction = action;
     activeName = name;
+  }
+
+  // Native ground speed of each locomotion clip at THIS rig's scale, measured
+  // from the planted foot's slide (anim_blend.measureGait). Replaces hard-coded
+  // guesses (walk 1.2, run 3.5 m/s) that didn't know the model is scaled to
+  // targetHeight — the source of the horde's foot-skate.
+  const cacheKey = `${targetHeight}`;
+  let nativeSpeed: Record<string, number> = gaitCache.get(clips)?.[cacheKey];
+  if (!nativeSpeed) {
+    nativeSpeed = {};
+    const lFoot = model.getObjectByName("mixamorigLeftFoot");
+    const rFoot = model.getObjectByName("mixamorigRightFoot");
+    if (lFoot && rFoot) {
+      const saved = [];
+      model.traverse(o => { if (o.isBone) saved.push([o, o.position.clone(), o.quaternion.clone()]); });
+      const scratch = new THREE.AnimationMixer(model);
+      for (const name of ["walk", "run", "crawl", "runCrawl"]) {
+        if (!clips[name]) continue;
+        const g = measureGait(THREE, scratch, clips[name], root, lFoot, rFoot, 36);
+        if (g.nativeSpeed > 0.15) nativeSpeed[name] = g.nativeSpeed;
+      }
+      scratch.stopAllAction();
+      scratch.uncacheRoot(model);
+      for (const [b, p, q] of saved) { b.position.copy(p); b.quaternion.copy(q); }
+      root.updateMatrixWorld(true);
+    }
+    gaitCache.set(clips, { ...(gaitCache.get(clips) || {}), [cacheKey]: nativeSpeed });
   }
 
   // Play a one-shot state (scream/death) and lock state selection until it ends.
@@ -176,6 +211,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   // cycle at full weight — no more frozen-legs glide when attacking mid-chase.
   let upperAction = null;
   let upperUntil = 0;
+  const UPPER_SWING_WEIGHT = 3;
   const UPPER_SWING_DUR = 0.5; // compress the (long, slow-windup) Mixamo attack clip
                                // into a snappy swing matching the 0.55s melee cadence
   function playUpper(name, fade = 0.08) {
@@ -184,7 +220,11 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     const dur = a.getClip().duration;
     a.reset();
     a.timeScale = Math.max(1, dur / UPPER_SWING_DUR);
-    a.setEffectiveWeight(1);
+    // Overlay on the upper body, whose tracks the locomotion clip also drives at
+    // weight 1. PropertyMixer normalises that sum, so at weight 1 the swing only
+    // ever reached 50% — a half-hearted slap. At 3 it peaks at 75% while the legs
+    // (not in this clip) keep the full run cycle. fadeIn/fadeOut scale this weight.
+    a.setEffectiveWeight(UPPER_SWING_WEIGHT);
     a.fadeIn(fade);
     a.play();
     upperAction = a;
@@ -205,6 +245,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
       upperUntil = 0;
       prevAttacking = false;
       mixer.stopAllAction();
+      base.clear();
       activeName = null;
       activeAction = null;
       prevHitFlash = 0;
@@ -243,7 +284,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
 
     // ── Death ──────────────────────────────────────────────────────────────
     if (!alive && !dead) setDead();
-    if (dead) { mixer.update(dt); offsetBones.forEach((b, i) => mixerPose[i].copy(b.quaternion)); model.position.y = baseModelY; return; }
+    if (dead) { base.update(dt); mixer.update(dt); offsetBones.forEach((b, i) => mixerPose[i].copy(b.quaternion)); model.position.y = baseModelY; return; }
 
     const hitFlash = enemyRef?.hitFlash || 0;
     if (hitFlash > prevHitFlash + 0.05) hitFlinch = Math.min(0.22, hitFlinch + 0.16);
@@ -300,7 +341,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
 
     // Scale animation playback speed to match actual movement speed.
     if (activeAction && LOCO_STATES.has(activeName)) {
-      const baseSpeed = activeName === "run" ? 3.5 : activeName === "walk" ? 1.2 : 1.0;
+      const baseSpeed = nativeSpeed[activeName] || (activeName === "run" ? 3.5 : activeName === "walk" ? 1.2 : 1.0);
       // Match stride to travel (no foot-sliding) then apply this zombie's personal
       // cadence jitter so identical-speed shamblers still differ. Idle keeps a tiny
       // breathing jitter rather than a dead-constant loop.
@@ -308,6 +349,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
         : clamp(visualSpeed / Math.max(0.001, baseSpeed), 0, 3.5);
     }
 
+    base.update(dt);
     mixer.update(dt);
     offsetBones.forEach((b, i) => mixerPose[i].copy(b.quaternion));
 
@@ -325,7 +367,11 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     const sway = lurch * (0.03 + speedN * 0.03);
 
     // gaitClock advances with actual stride so the limp/bob lock to footfalls.
-    gaitClock += dt * (1.4 + speedN * 5.0) * speedJitter;
+    const cycle = activeAction?.getClip().duration || 1;
+    if (activeAction && activeName !== "idle" && LOCO_STATES.has(activeName)) {
+      const phase = activeAction.time / cycle * Math.PI * 2;
+      gaitClock += Math.atan2(Math.sin(phase-gaitClock), Math.cos(phase-gaitClock));
+    } else gaitClock += dt * 1.4 * speedJitter;
     const step  = Math.sin(gaitClock);            // one cycle ≈ one stride pair
     const limp  = (0.5 - 0.5 * Math.cos(gaitClock * 2)) * speedN * limpAmt; // per-step dip weight
 
@@ -340,7 +386,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     addBoneOffset(hips, 0, 0, limpSide * limp * 0.08);
     // dangling arms: undead arms hang and swing loosely, damped hard while the attack
     // layer owns the arms so we never fight the swing.
-    const armGain = upperAction ? 0.15 : 1.0;
+    armGain += ((upperAction ? .15 : 1) - armGain) * -Math.expm1(-dt * (upperAction ? 32 : 16));
     const armSwing = Math.sin(gaitClock + armDrift) * (0.05 + speedN * 0.12) * armGain;
     const armHang  = (0.15 + speedN * 0.1) * armGain; // shoulders slump forward
     addBoneOffset(lShldr,  armHang * 0.4, 0,  armSwing);
@@ -368,6 +414,6 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     root, model, mixer, actions, update, playOnce, setDead, dispose,
     visualSize, scale,
     // diagnostics hook
-    _diag: () => ({ activeName, leanTurn, leadTurn, hunch, dead, elapsed, onceLockUntil }),
+    _diag: () => ({ activeName, leanTurn, leadTurn, hunch, dead, elapsed, onceLockUntil, nativeSpeed, stack: base.describe() }),
   };
 }

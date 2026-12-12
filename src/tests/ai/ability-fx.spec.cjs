@@ -22,3 +22,24 @@ test('ability FX render, stay bounded, and expire',async({page})=>{
  expect(await page.evaluate(()=>{window.fx.update(1);return window.fx.activeCount;})).toBe(0);
  expect(await page.evaluate(()=>{window.fx.spawn(0,0,0,0xffffff);window.fx.clear();return window.fx.activeCount;})).toBe(0);
 });
+
+test('drone impact fallback uses built-in materials and a stable shared light',async({page})=>{
+ await page.goto('http://127.0.0.1:8000/');
+ await page.setContent('<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>');
+ const result=await page.evaluate(async()=>{
+  const THREE=await import('three');
+  const {createAbilityImpacts}=await import('/src/modules/ability_fx');
+  const scene=new THREE.Scene();
+  const fx=createAbilityImpacts(THREE,scene,2,'webgpu');
+  const lights=scene.children.filter(x=>x.isLight).length;
+  fx.spawn(0,.08,0,0x62ffd6,4.4,'emp');fx.update(.15);
+  let shaders=0,points=0;
+  scene.traverse(obj=>{if(obj.material?.isShaderMaterial)shaders++;if(obj.isPoints)points++;});
+  const active=fx.activeCount,light=fx.lightIntensity;
+  fx.clear();const afterClear=fx.lightIntensity;
+  fx.dispose();
+  return {lights,shaders,points,active,light,afterClear,remainingLights:scene.children.filter(x=>x.isLight).length};
+ });
+ expect(result).toMatchObject({lights:1,shaders:0,points:2,active:1,afterClear:0,remainingLights:0});
+ expect(result.light).toBeGreaterThan(0);
+});

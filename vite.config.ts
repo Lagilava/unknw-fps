@@ -1,9 +1,42 @@
 import { defineConfig, type Plugin } from 'vite';
-import { cpSync, existsSync, statSync, createReadStream } from 'node:fs';
+import { cpSync, existsSync, statSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { createRequire } from 'node:module';
 
 const projectRoot = process.cwd();
 const srcRoot = resolve(projectRoot, 'src');
+// Windows restricted workspaces can permit ordinary file reads while rejecting
+// realpathSync.native with EPERM. Vite uses that call when resolving every asset.
+// Avoid the native lookup only in that specific environment; regular installs
+// retain Vite's usual symlink behavior.
+const preserveSymlinks = (() => {
+  try { realpathSync.native(srcRoot); return false; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EPERM') return true;
+    throw error;
+  }
+})();
+// Keep the CJS HTTP helper outside Vite's ESM config bundle.
+const assetServing = createRequire(import.meta.url)(resolve(projectRoot, 'src/http_assets.cjs'));
+
+// The HTTP launcher and desktop build use the same page, including HUD and menus.
+// Only module loading differs: the standalone server uses an import map; Vite bundles it.
+function canonicalGamePage(): Plugin {
+  return {
+    name: 'canonical-game-page',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html, context) {
+        if (resolve(context.filename) !== resolve(srcRoot, 'index.html')) return html;
+        return readFileSync(resolve(srcRoot, 'first_person_shooter_room_game (1).html'), 'utf8')
+          .replace(/<script type="importmap">[\s\S]*?<\/script>/, '')
+          .replace('href="/src/menu_halo.css"', 'href="./menu_halo.css"')
+          .replace(/<!-- Inject the game module[\s\S]*?<\/script>/,
+            '<script type="module" src="./three_fps_game.ts"></script>');
+      },
+    },
+  };
+}
 
 // The game keeps `environment.js`, `exterior_map.js`, and `modules/sjm.js` as
 // classic global scripts (not ES imports) and `assets/` as runtime URL strings,
@@ -27,7 +60,8 @@ function serveSiblingAssetsInDev(): Plugin {
         if (!filePath.startsWith(assetsDir) || !existsSync(filePath) || !statSync(filePath).isFile()) {
           return next();
         }
-        createReadStream(filePath).pipe(res);
+        const types: Record<string, string> = { glb: 'model/gltf-binary', json: 'application/json', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', svg: 'image/svg+xml', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav' };
+        assetServing.serveAsset(req, res, filePath, types[filePath.split('.').pop()!] || 'application/octet-stream');
       });
     },
   };
@@ -52,9 +86,12 @@ function copySiblingAssetsOnBuild(): Plugin {
 
 export default defineConfig({
   root: 'src',
-  plugins: [serveSiblingAssetsInDev(), copySiblingAssetsOnBuild()],
+  base: './',
+  resolve: { preserveSymlinks },
+  plugins: [canonicalGamePage(), serveSiblingAssetsInDev(), copySiblingAssetsOnBuild()],
   server: { port: 3000 },
   build: {
+    assetsDir: 'bundle',
     outDir: resolve(projectRoot, 'dist'),
     emptyOutDir: true,
     target: 'esnext',

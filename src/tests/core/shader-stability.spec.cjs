@@ -57,4 +57,14 @@ test("starting a mission compiles no new shaders and keeps the light count fixed
   expect(new Set(lightSamples).size).toBe(1);
   expect(lightSamples[0]).toBe(lightsAtMenu);
   expect(newPrograms).toBe(0);
+
+  // The three pooled drone effects also keep the prewarmed shader set and the
+  // single permanent impact light when their first real burst appears.
+  const programsBeforeImpacts = await page.evaluate(() => window.__progs);
+  for (const kind of ['strike', 'blink', 'emp']) {
+    await page.evaluate(kind => window.__rbTest.spawnDroneImpact(kind, 0, 36), kind);
+    await page.waitForTimeout(220);
+    expect(await page.evaluate(() => window.__rbCountLights().PointLight)).toBe(lightsAtMenu);
+  }
+  expect(await page.evaluate(() => window.__progs)).toBe(programsBeforeImpacts);
 });

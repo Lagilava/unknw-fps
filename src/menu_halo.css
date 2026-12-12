@@ -899,3 +899,9 @@ body.gameplay-view::after { display: none; }
 .intel-evidence img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; }
 .intel-evidence figcaption { padding: 10px 12px; color: #a9ccc9; font: 10px/1.5 monospace; letter-spacing: .06em; }
 .intel-doc { min-width: 0; }
+/* Keep transient help and captions above the compact mobile health/ammo row. */
+@media (max-width: 700px) {
+  #mission-help, #host-paused-notice { bottom: 235px !important; }
+  #announcer-subtitle { bottom: 170px !important; }
+  .beta-notice { font-size: 11px !important; padding: 10px 12px !important; }
+}

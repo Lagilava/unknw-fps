@@ -46,3 +46,13 @@ Thumbs.db
 
 # Scratch output from scripts/_grade_check.mjs (regenerated on demand)
 src/scripts/_grade_*.png
+
+# Packaged desktop builds
+release/
+
+# Capacitor: synced web bundle (a copy of dist/) + local SDK path
+android/app/src/main/assets/public/
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/

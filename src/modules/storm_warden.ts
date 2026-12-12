@@ -491,13 +491,16 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       mesh.geometry?.dispose?.();
     });
 
+    prepared.sort((a, b) => a.materialIndex - b.materialIndex);
     const merged = mergeGeometries(prepared.map((p) => p.geo), false);
     prepared.forEach((p) => p.geo.dispose?.());
     if (!merged) return null;
     let offset = 0;
     prepared.forEach((p) => {
       const count = p.geo.attributes.position.count;
-      merged.addGroup(offset, count, p.materialIndex);
+      const previous = merged.groups[merged.groups.length - 1];
+      if (previous && previous.materialIndex === p.materialIndex) previous.count += count;
+      else merged.addGroup(offset, count, p.materialIndex);
       offset += count;
     });
     const skinnedMesh = new THREE.SkinnedMesh(merged, uniqueMaterials);

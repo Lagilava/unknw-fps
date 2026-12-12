@@ -1,11 +1,12 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const {transformSync}=require('esbuild');
+const {buildSync}=require('esbuild');
 
 async function fixture() {
   const THREE=await import('three');
-  const code=transformSync(fs.readFileSync('src/modules/zombie_character.ts','utf8'),{loader:'ts',format:'esm'}).code;
+  // Bundled (not just transpiled): the module imports ./anim_blend, which a data: URL can't resolve.
+  const code=buildSync({entryPoints:['src/modules/zombie_character.ts'],bundle:true,format:'esm',write:false,external:['three']}).outputFiles[0].text;
   const {createZombieCharacter}=await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
   const source=new THREE.Group();
   const geometry=new THREE.BoxGeometry(.5,1.8,.3), material=new THREE.MeshBasicMaterial();

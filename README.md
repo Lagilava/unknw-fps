@@ -15,7 +15,7 @@ A browser-based third-person wave-survival shooter built on **Three.js r166**, w
 
 Five hostile types, each with its own AI brain rather than a shared chase routine: the **Siege Drone** phase-machine artillery, the **Blink Seraph** that phases out and re-arrives on your flank, the zone-denying **Null Cherub**, kiting **Cloned Ghost** riflemen that mirror your own movement mechanics, and the **Zombie** horde. Every hostile is awake and tracking you from the moment a wave starts — nothing waits offscreen to be discovered.
 
-Normal waves aren't a clear-the-room kill quota: reach the relay marker (shown on the HUD and radar) and hold it — 11 uncontested seconds within 3.5 m — to advance. A living enemy within 5 m stalls the upload, so killing everyone isn't required, but it isn't optional against pressure either. Each wave opens with a brief damage shield while the squad spawns in. Blackout waves keep their own distinct survive-and-fight rule instead.
+Normal waves aren't a clear-the-room kill quota: reach the relay marker (shown on the HUD and radar) and hold it — 7 uncontested seconds within 3.5 m — to advance. A living enemy within 5 m stalls the upload, so killing everyone isn't required, but it isn't optional against pressure either. Each wave opens with a brief damage shield while the squad spawns in. Blackout waves keep their own distinct survive-and-fight rule instead.
 
 ## The economy
 
@@ -35,7 +35,7 @@ Normal waves aren't a clear-the-room kill quota: reach the relay marker (shown o
 
 ![The intro cutscene draws the city in as a wireframe grid before revealing it](docs/screenshots/intro_cutscene.png)
 
-Starting a mission plays a directed intro cutscene — the district draws itself in as a Tron wireframe, the choir arrives, and the operator materialises into the arena. Blackout waves get their own cut.
+The first mission of a session plays a directed intro — the district draws itself in as a Tron wireframe, the choir arrives, and the operator materialises into the arena. Hold any key or tap to skip cinematics. Retries return directly to gameplay; blackout waves get their own cut.
 
 ## Quick start
 
@@ -43,7 +43,7 @@ Starting a mission plays a directed intro cutscene — the district draws itself
 
 - Node.js 20.19+ (or 22.12+) and npm
 - A Chromium-based browser with WebGL; WebGPU is used automatically where supported
-- About 150 MB of asset downloads on the first multiplayer load
+- About 38 MB of mission assets on a cold local HTTP load; assets are cached for repeat visits (hosting and compression affect transfer size)
 
 ```bash
 npm install
@@ -75,6 +75,8 @@ For internet multiplayer on Windows, run `Start Internet Multiplayer.bat`. It st
 
 Nine weapons: Assault Rifle, Combat Shotgun, Precision Rifle, Service Pistol, Hornet SMG, Bastion LMG, Verdict DMR, Gemini Machine Pistol, Mauler Auto-Shotgun. You start with the pistol — the rest come out of the box.
 
+Settings includes key rebinding, subtitles, camera-motion scale, inverted mouse Y, toggle aim, music volume and a shadow toggle. Performance Mode also reduces enemy animation work. The first mission shows a short controls/relay card. Close-range kills restore 8 HP in solo play; new waves refill your full maximum HP, including Vitality.
+
 ## Features
 
 - **Per-enemy AI brains** — a dispatcher hands each type its own brain, writing advance/lateral/retreat weights and a phase the character rig poses to. Every ability is telegraphed and dodgeable.
@@ -83,8 +85,8 @@ Nine weapons: Assault Rifle, Combat Shotgun, Precision Rifle, Service Pistol, Ho
 - **Golden-hour HDR world** — a single HDRI drives both the visible sky and the image-based lighting, with a fixed signature colour grade over it.
 - **Directed cutscenes** — an intro sequence for New Mission and a separate blackout cut, both tunable live from the developer console.
 - **Pooled GPU particles** — every effect in the game (sparks, smoke, blood, debris, explosions) runs through two draw calls total, with a WebGPU fallback path.
-- **Layered audio** — a Howler sample layer over a Web Audio synth fallback, mixed through real weapons/voices/world sub-buses.
-- **Multiplayer** — peer-to-peer co-op and PvP FFA via PeerJS/WebRTC. Run **`Start Internet Multiplayer.bat`** (needs [cloudflared](https://github.com/cloudflare/cloudflared): `winget install Cloudflare.cloudflared`): it starts the game server plus a free Cloudflare tunnel, opens the game in Chrome, and prints one link to send your friends — no port forwarding. Heads-up: a friend's **first load pulls ~150 MB** through the tunnel, so the loading screen can take a few minutes once. For friends on mobile data or strict networks, add a free TURN relay: copy `turn-config.example.txt` → `turn-config.txt` and follow the instructions inside.
+- **Layered audio** — a Howler sample layer over a Web Audio synth fallback, with movement samples, arena ambience and an original looping synth score, mixed through weapons/voices/world/music sub-buses.
+- **Multiplayer** — peer-to-peer co-op and PvP FFA via PeerJS/WebRTC. Run **`Start Internet Multiplayer.bat`** (needs [cloudflared](https://github.com/cloudflare/cloudflared): `winget install Cloudflare.cloudflared`): it starts the game server plus a free Cloudflare tunnel, opens the game in Chrome, and prints one link to send your friends — no port forwarding. Heads-up: a friend's **first load pulls mission assets** through the tunnel, so the loading screen can take a few minutes once. For friends on mobile data or strict networks, add a free TURN relay: copy `turn-config.example.txt` → `turn-config.txt` and follow the instructions inside.
 - **WebGL + WebGPU aware** — device-appropriate backend selection (desktop → WebGL, mobile → WebGPU) with automatic fallback if a session runs slow.
 
 ## Developer console
@@ -147,6 +149,8 @@ Playwright specs live in `src/tests/` — boot stability, shader-cache invariant
 ```bash
 npx playwright test
 ```
+
+Use `PLAYWRIGHT_CHANNEL=chrome` to run the specs with installed Chrome if the bundled browser is unavailable (PowerShell: `$env:PLAYWRIGHT_CHANNEL='chrome'`). The beta changes and validation results are recorded in [`docs/beta-review-implementation.md`](docs/beta-review-implementation.md). Rebuild the track-only player animation bank with `npm run optimize:animations` after changing source player FBXs.
 
 Loading the game with `?test=1` exposes the read-only `window.__rbTest` harness the specs drive. The README gallery above is generated by one of them:
 

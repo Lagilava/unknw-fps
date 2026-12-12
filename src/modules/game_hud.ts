@@ -5,6 +5,7 @@ import { RELAY_UPLOAD_SECONDS } from './gameplay_pacing';
 export interface GameHudState {
   hp: number; maxHp: number; unlimitedHealth: boolean;
   killed: number; total: number; grenadeCooldown: number;
+  grenadeKey?: string;
   relayProgress?: number; contested?: boolean; blackout?: boolean; objectiveDistance?: number; spawnShieldSeconds?: number; pvp: boolean;
 }
 
@@ -90,7 +91,7 @@ export function createGameHud(doc = document) {
     #hud.combat-hud #xp-val { color:#fff; font:700 22px/1 'Segoe UI',sans-serif; font-variant-numeric:tabular-nums; letter-spacing:0; }
     #hud.combat-hud #perk-row { grid-column:1 / -1; flex-wrap:wrap; }
     #hud.combat-hud #bottom-hud .weapon-readout { width:260px; min-width:0; background:linear-gradient(270deg,rgba(4,9,14,.72),rgba(4,9,14,.12))!important; }
-    #hud.combat-hud #kill-feed { position:absolute; top:204px; right:28px; left:auto; width:250px; text-align:right; align-items:flex-end; margin:0; font-size:12px; }
+    #hud.combat-hud #kill-feed { position:absolute; top:auto; bottom:170px; right:28px; left:auto; width:250px; max-width:calc(100vw - 48px); text-align:right; align-items:flex-end; margin:0; font-size:12px; }
     #hud.combat-hud #streak-block { position:absolute; top:26%; left:50%; transform:translateX(-50%); margin:0; font-size:13px; }
     #hud.combat-hud #pack-prompt { position:absolute; top:64%; left:50%; max-width:min(440px,85vw); transform:translate(-50%,0); margin:0; font-size:13px; }
     #hud.combat-hud #pack-prompt-key,#hud.combat-hud #pack-prompt.pop,#hud.combat-hud #streak-block.active { animation:none; }
@@ -133,7 +134,7 @@ export function createGameHud(doc = document) {
       #hud.combat-hud #bottom-hud .weapon-readout { width:56%; flex:0 1 56%; padding:8px; }
       #hud.combat-hud #hp-val { font-size:36px; }
       #health-condition { font-size:10px; }
-      #hud.combat-hud #kill-feed { top:178px; right:12px; width:180px; }
+      #hud.combat-hud #kill-feed { top:auto; bottom:150px; right:12px; width:180px; }
       #hud.combat-hud #sprint-status { display:none; }
       #hud.combat-hud #pack-prompt { top:55%; }
     }
@@ -143,7 +144,7 @@ export function createGameHud(doc = document) {
       #mission-header { margin-bottom:4px; }
       #hud.combat-hud #minimap-canvas { width:120px; height:120px; top:28px; }
       #tracker-caption { top:10px; width:120px; }
-      #hud.combat-hud #kill-feed { top:140px; }
+      #hud.combat-hud #kill-feed { top:auto; bottom:120px; }
       #hud.combat-hud #sprint-status { display:none; }
       body.touch-device #hud.combat-hud #bottom-hud { bottom:0; left:100px; right:100px; }
     }
@@ -157,7 +158,7 @@ export function createGameHud(doc = document) {
     setTextIfChanged(condition, conditionName === 'protected' && (state.spawnShieldSeconds || 0) > 0
       ? `Wave shield ${Math.ceil(state.spawnShieldSeconds!)}s`
       : { protected:'Invulnerable', down:'Downed', critical:'Find cover', wounded:'Wounded', stable:'Stable' }[conditionName]);
-    const grenadeKey = doc.body.classList.contains('touch-device') ? '' : '[G] ';
+    const grenadeKey = doc.body.classList.contains('touch-device') ? '' : `[${state.grenadeKey || 'G'}] `;
     setTextIfChanged(equipment, state.grenadeCooldown > 0 ? `${grenadeKey}UTILITY CHARGE  ${Math.ceil(state.grenadeCooldown)}s` : `${grenadeKey}UTILITY CHARGE  READY`);
     const relay = state.relayProgress !== undefined;
     setTextIfChanged(tracker, relay && Number.isFinite(state.objectiveDistance)

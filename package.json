@@ -11,9 +11,24 @@
     "preview": "vite preview",
     "multiplayer": "node src/server.js",
     "optimize:textures": "node src/scripts/optimize-textures.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "app": "vite build && electron .",
+    "app:run": "vite build && electron .",
+    "app:dev": "node -e \"process.env.ELECTRON_DEV=1;require('child_process').spawn(require('electron'),['.'],{stdio:'inherit'})\"",
+    "dist:win": "vite build && electron-builder --win",
+    "dist:mac": "vite build && electron-builder --mac",
+    "dist:linux": "vite build && electron-builder --linux",
+    "mobile:sync": "vite build && cap sync android",
+    "mobile:open": "cap open android",
+    "optimize:animations": "node src/scripts/build-player-animation-bank.mjs",
+    "test:startup": "playwright test --config playwright.startup.config.cjs",
+    "test:network-limits": "node --test src/tests/network/limits.test.cjs",
+    "test:source-modules": "node --test src/tests/startup/source-modules.test.cjs",
+    "textures:map": "node src/scripts/build-map-textures.mjs",
+    "photos:map": "node src/scripts/photograph-map.cjs"
   },
   "dependencies": {
+    "@capacitor/core": "^8.5.2",
     "@dimforge/rapier3d-compat": "^0.19.3",
     "express": "^4.22.2",
     "howler": "^2.2.4",
@@ -21,19 +36,57 @@
     "peer": "^1.0.2",
     "peerjs": "^1.5.4",
     "three": "^0.166.1",
-    "three-mesh-bvh": "0.9.15"
+    "three-mesh-bvh": "0.9.15",
+    "esbuild": "0.27.7"
   },
   "devDependencies": {
+    "@capacitor/android": "^8.5.2",
+    "@capacitor/cli": "^8.5.2",
     "@gltf-transform/core": "^4.4.0",
     "@gltf-transform/extensions": "^4.4.0",
     "@gltf-transform/functions": "^4.4.0",
     "@playwright/test": "^1.61.1",
     "@types/howler": "^2.2.13",
     "@types/three": "^0.166.0",
+    "electron": "^44.4.5",
+    "electron-builder": "^26.15.3",
     "fbx2gltf": "^0.9.7-p1",
     "meshoptimizer": "^1.1.1",
     "sharp": "^0.35.2",
     "typescript": "^5.7.0",
     "vite": "7.3.2"
+  },
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "com.unknw.game",
+    "productName": "UNKNW",
+    "directories": {
+      "output": "release"
+    },
+    "asar": false,
+    "files": [
+      "!node_modules/**",
+      "electron/**",
+      "dist/**",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.games"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Game"
+    }
   }
 }
