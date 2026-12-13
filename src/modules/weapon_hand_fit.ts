@@ -28,6 +28,18 @@ export function supportContact(t: number, type: string) {
     * (1-THREE.MathUtils.smootherstep(t,type === 'shotgun' ? .765 : .81,1));
 }
 
+// Gemini machine pistol reload choreography (radians; roll about the barrel, pitch up positive), over the reload 0..1.
+// Left pistol is reloaded first (model animation ~.13-.72), right second (~.6-.97), charging handle ~.85.
+const pulse = (t: number, a: number, b: number, e = .06) =>
+  THREE.MathUtils.smootherstep(t, a, a + e) * (1 - THREE.MathUtils.smootherstep(t, b - e, b));
+export function geminiReloadPose(t: number) {
+  return {
+    roll: GEMINI_ROLL * (pulse(t, .1, .5) - pulse(t, .56, .94)),
+    pitch: .2 * pulse(t, .0, .16) + .12 * pulse(t, .46, .56) + .2 * pulse(t, .82, .97),
+  };
+}
+const GEMINI_ROLL = .5;
+
 // Distance from p to segment a-b.
 function segmentDistance(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, tmp: THREE.Vector3) {
   tmp.subVectors(b, a);
@@ -166,7 +178,11 @@ export function createWeaponHandFitter() {
       pitchQ.setFromAxisAngle(axis.set(Math.cos(yaw),0,-Math.sin(yaw)),
         pitch * (1 - (RELOAD_PITCH_RELIEF[gunType] ?? RELOAD_PITCH_RELIEF.default) * reload) + pitchOffset);
       worldQ.premultiply(pitchQ);
-      worldQ.multiply(pitchQ.setFromAxisAngle(axis.set(1,0,0), reload * .3 + bank));
+      // Gemini: the two pistols swap magazines one after the other, so the pair is turned to present each
+      // one to the support hand in turn, then snapped level with a flick. Other guns keep the plain 0.3 rad roll.
+      const style = gunType === 'akimbo' ? geminiReloadPose(reloadPhase) : null;
+      if (style) worldQ.premultiply(pitchQ.setFromAxisAngle(axis.set(Math.cos(yaw),0,-Math.sin(yaw)), style.pitch * reload));
+      worldQ.multiply(pitchQ.setFromAxisAngle(axis.set(1,0,0), style ? style.roll * reload + bank : reload * .3 + bank));
       root.getWorldQuaternion(parentQ); gun.quaternion.copy(parentQ.invert()).multiply(worldQ);
       gun.scale.setScalar(scale);
       rightGrip.fromArray(fit.right); leftGrip.fromArray(fit.left);
