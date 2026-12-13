@@ -35,6 +35,7 @@ import { initPhysics, buildStaticWallColliders, buildExteriorColliders, physicsB
 import { createParticleFX, type ParticleFX } from "./modules/particle_fx";
 import { SURFACE_IMPACTS, getImpactSurface, normalizeImpactSurface, drawImpactDecal, type ImpactSurface } from "./modules/surface_impacts";
 import { celestialPlates } from "./modules/celestial_plates.js";
+import { celestialKind, createCelestialFX } from "./modules/celestial_fx.js";
 import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
 import { createZombieCharacter } from "./modules/zombie_character.js";
 import { createBlendLayer, measureGait } from "./modules/anim_blend";
@@ -43,6 +44,10 @@ import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PA
 import { LANDMARKS } from "./modules/landmarks.js";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
 import { installIntelGallery } from "./modules/intel_gallery";
+import { createAnimationLab } from "./modules/animation_lab";
+import { sampleAuthoredSkin, compareSolvedSkin } from "./modules/pose_skin_diagnostics";
+import { limitWeaponElevation } from "./modules/weapon_pose_limits";
+import { composeArmedLocomotion } from "./modules/weapon_locomotion";
 import { createWeaponHandFitter, WEAPON_HAND_FITS, supportContact, RELOAD_PITCH_RELIEF } from "./modules/weapon_hand_fit";
 import { SFX_MANIFEST, VO_MANIFEST, HOWLER_MANIFEST } from "./modules/audio_assets.js";
 import { audioEngine } from "./modules/audio_engine.js";
@@ -4323,10 +4328,12 @@ function createLightningEffect() {
     return target.set(1, 0, 0).transformDirection(source.matrixWorld).normalize();
   }
 
+  const aimCameraWorldQ = new THREE.Quaternion();
   function getAimCursorDirectionWorld(target, offsetX = 0, offsetY = 0) {
     camera.getWorldDirection(target);
-    shotMuzzleRightTmp.set(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
-    shotMuzzleUpTmp.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
+    const world = camera.getWorldQuaternion(aimCameraWorldQ);
+    shotMuzzleRightTmp.set(1,0,0).applyQuaternion(world);
+    shotMuzzleUpTmp.set(0,1,0).applyQuaternion(world);
     return target
       .addScaledVector(shotMuzzleRightTmp, offsetX)
       .addScaledVector(shotMuzzleUpTmp, offsetY)
@@ -4346,10 +4353,13 @@ function createLightningEffect() {
   }
 
   function getAimCursorOffset(target = fireAnglesTmp) {
-    return target.set(
-      crosshair.recoilX / Math.max(1, window.innerWidth * 0.5),
-      -crosshair.recoilY / Math.max(1, window.innerHeight * 0.5)
-    );
+    return projectAimOffset(target,crosshair.recoilX,crosshair.recoilY);
+  }
+
+  function projectAimOffset(target,x,y) {
+    // Read the projection actually used to draw the frame during ADS easing.
+    const m=camera.projectionMatrix.elements;
+    return target.set((2*x/window.innerWidth+m[8])/m[0],(-2*y/window.innerHeight+m[9])/m[5]);
   }
 
   function getPelletSpreadOffset(gunType, pelletIndex, pelletCount, spread, target) {
@@ -4525,6 +4535,8 @@ function createLightningEffect() {
   const particleViewportTmp = new THREE.Vector2();
 
   let abilityImpacts: ReturnType<typeof createAbilityImpacts> | null = null;
+  const celestialFX = createCelestialFX(THREE,scene,camera,lowEndMode);
+  const celestialContact = new THREE.Vector3();
   function prewarmEffectPools() {
     abilityImpacts ??= createAbilityImpacts(THREE, scene, lowEndMode ? 6 : 12, rendererBackend);
     // The two Points layers are permanent scene members and always visible (an
@@ -6160,6 +6172,7 @@ function createLightningEffect() {
   const TP_LOCO_SYNC = new Set([
     "walk", "walkBack", "strafe", "strafeAlt", "sprint", "sprintLeft", "sprintRight",
     "runBack", "rifleRun", "pistolRun", "pistolStrafe",
+    "armedStrafeLeft","armedStrafeRight","armedBack","pistolStrafeLeft","pistolStrafeRight","pistolBack",
   ]);
   const TP_JUMP_ACTIONS = new Set(["jump", "jumpRifle", "jumpNeutral", "jumpForward", "jumpBack", "pistolJump"]);
   // Clips that keep their own vertical handling: death retargets the source hips
@@ -6281,6 +6294,9 @@ function createLightningEffect() {
     // One-handed set: full-body pistol clips; direction comes from playback sign.
     // Full-body pistol clips first, the long-stride sprint clip once pistolRun
     // would have to scramble to keep up (its stride is only ~0.9 m per step).
+    const suffix=lateral?(s<0?'StrafeLeft':'StrafeRight'):f<-.1?'Back':'';
+    const directional=(pistol?'pistol':'armed')+suffix;
+    if(suffix && thirdPerson.actions[directional])return directional;
     if (pistol) {
       if (lateral && thirdPerson.actions.pistolStrafe) return tpPickBySpeed(["pistolStrafe", s < 0 ? "sprintLeft" : "sprintRight"], speed) || "pistolStrafe";
       if (f < -0.1) return "pistolRun";
@@ -6465,6 +6481,25 @@ function createLightningEffect() {
     // A frozen run frame leaves one foot lifted at rest. Combine the actual idle
     // hips/legs with the original animated aiming-idle arms for each grip style.
     // (From the grounded idle clip, so these stand on the floor too.)
+    // Preserve the authored directional legs, including while the upper
+    // body reloads. A reversed forward run is not a backpedal.
+    for (const [suffix,raw] of [
+      ['StrafeLeft',source.strafeAlt || source.strafe],
+      ['StrafeRight',source.strafe],
+      ['Back',source.runBack || source.walkBack],
+    ] as const) {
+      if(!raw)continue;
+      const lower=makeInPlaceClipForModel(raw,model);
+      for(const prefix of ['armed','pistol']) {
+        const upper=prefix==='pistol'?source.pistolRun:source.idle;
+        if(!upper)continue;
+        const name=prefix+suffix;
+        const clip=composeArmedLocomotion(lower,makeInPlaceClipForModel(upper,model),isUpperBodyTrack,name,prefix==='pistol');
+        thirdPerson.actions[name]=thirdPerson.mixer.clipAction(clip);
+        const legs=new THREE.AnimationClip(name+'_reloadLegs',clip.duration,clip.tracks.filter(isLegTrack));
+        if(legs.tracks.length)reloadLegActions[name]=thirdPerson.mixer.clipAction(legs);
+      }
+    }
     const groundedIdle = thirdPerson.actions.idle?.getClip();
     const standingLegs = groundedIdle && groundedIdle.tracks.filter(isLegTrack);
     if (standingLegs?.length) for (const [name, raw] of [['idlePistol', source.idle], ['idleRifle', source.idle]] as const) {
@@ -6735,7 +6770,7 @@ function createLightningEffect() {
     bone.parent.getWorldQuaternion(_aimParentQuat);
     _aimLocalAxis.copy(_aimWorldRight).applyQuaternion(_aimParentQuat.invert()).normalize();
     _aimOffsetQuat.setFromAxisAngle(_aimLocalAxis, angle);
-    bone.quaternion.premultiply(_aimOffsetQuat);
+    bone.quaternion.premultiply(_aimOffsetQuat.normalize()).normalize();
     recordAimOffset(bone, _aimOffsetQuat);
   }
 
@@ -6766,7 +6801,7 @@ function createLightningEffect() {
     bone.parent.getWorldQuaternion(_aimParentQuat);
     _aimParentInvQuat.copy(_aimParentQuat).invert();
     _aimOffsetQuat.copy(_aimParentInvQuat).multiply(worldDelta).multiply(_aimParentQuat);
-    bone.quaternion.premultiply(_aimOffsetQuat);
+    bone.quaternion.premultiply(_aimOffsetQuat.normalize()).normalize();
     if (trackPlayer) recordAimOffset(bone, _aimOffsetQuat);
   }
 
@@ -6938,6 +6973,15 @@ function createLightningEffect() {
   }
 
   function applyThirdPersonFootIK(dt) {
+    // Armed clips own the legs. World-space foot pinning repeatedly replanted
+    // during jog/strafe and fought the authored knees, producing the wiggle.
+    // Release immediately, including saved rb_foot_ik=1 preferences.
+    if (GUN_SPECS[currentGun] && !thirdPerson.cutsceneAction) {
+      for (const foot of [thirdPerson.footIK.left,thirdPerson.footIK.right]) {
+        foot.locked=false;foot.weight=0;
+      }
+      return;
+    }
     const turn = Math.abs(Math.atan2(Math.sin(yaw.rotation.y - footLockYaw), Math.cos(yaw.rotation.y - footLockYaw)));
     footLockYaw = yaw.rotation.y;
     // Mouse events arrive between rendered frames, not between physics substeps.
@@ -6946,7 +6990,7 @@ function createLightningEffect() {
       ? 0.12 : Math.max(0, footLockTurnHold - dt);
     // World-space plants only belong to locomotion. Idle mouse turns rotate the
     // entire rig; pinning its feet forces alternating knee corrections and snaps.
-    const moving = thirdPerson._wasMoving && player.grounded && !thirdPerson.lastMove?.jumping;
+    const moving = !thirdPerson.weapon?.gun && thirdPerson._wasMoving && player.grounded && !thirdPerson.lastMove?.jumping;
     if (!moving || footLockTurnHold > 0) {
       for (const foot of [thirdPerson.footIK.left, thirdPerson.footIK.right]) {
         foot.locked = false;
@@ -7764,7 +7808,7 @@ function createLightningEffect() {
       const compact = GUN_SPECS[currentGun]?.gripStyle === "oneHand";
       weaponHandFitter.update({ rig: thirdPerson.weapon, root: thirdPerson.root, bones: thirdPerson.aimBones,
         rightHand: thirdPerson.rightHand, leftHand: thirdPerson.leftHand, gunType: currentGun,
-        yaw: yaw.rotation.y, pitch: pitch.rotation.x, reload: reloadPresent, reloadPhase: reloadT,
+        yaw: yaw.rotation.y, pitch: limitWeaponElevation(pitch.rotation.x), reload: reloadPresent, reloadPhase: reloadT,
         dead: player.pvpDead || player.hp <= 0, applyRotation: applyWorldQuatToBone,
         support: player.meleeTimer <= 0, solveCarry: solveTwoBoneIK,
         yawOffset: thirdPerson.gunLag + inspectSpin * .6,
@@ -7862,7 +7906,7 @@ function createLightningEffect() {
       // Whole-model pitch bend — the clone's technique (ghost.model.rotation.x =
       // -aimPitch*0.18): with the procedural spine-pitch removed for two-handed guns,
       // this is what leans the operator's torso into the aim. Matches the clone's 0.18.
-      thirdPerson.model.rotation.x = -pitch.rotation.x * 0.18 - bodyRecoilPitch;
+      thirdPerson.model.rotation.x = -limitWeaponElevation(pitch.rotation.x) * 0.18 - bodyRecoilPitch;
       thirdPerson.model.rotation.z = bodyRecoilRoll;
     }
     thirdPerson.lastMove = moveState || thirdPerson.lastMove;
@@ -7971,6 +8015,9 @@ function createLightningEffect() {
       rifleHold = true;
     }
     // ── Anti-skate: stride matched to the ground ─────────────────────────────
+    if(animationLabMode && labClipOverride && thirdPerson.actions[labClipOverride]){
+      targetAction=labClipOverride; pistolHold=false; rifleHold=false;
+    }
     // Each locomotion clip's native ground speed is MEASURED at load (the planted
     // foot's slide in the in-place clip, at this model's scale — see
     // measureThirdPersonClips), so timeScale = real speed / clip speed puts the
@@ -8045,6 +8092,10 @@ function createLightningEffect() {
     thirdPerson.locoDiag = { speed: +groundSpeed.toFixed(2), moving: movingNow, f: +f.toFixed(2), s: +s.toFixed(2),
       target: targetAction, rate: +(thirdPerson.actions[targetAction]?.timeScale ?? 0).toFixed(2) };
 
+    const authoredSkin=animationLabMode && labMeasureSkin ? sampleAuthoredSkin(thirdPerson.model) : null;
+    if(animationLabMode) thirdPerson.authoredLegQuats=Object.fromEntries(
+      ['leftUpLeg','leftLeg','leftFoot','rightUpLeg','rightLeg','rightFoot'].map(name=>
+        [name,thirdPerson.aimBones[name]?.quaternion.toArray()]));
     // Apply procedural arm raise/lower on top of whatever the clip set.
     // Must run after mixer.update so we layer on top of the animation frame,
     // and before updateThirdPersonWeaponPose so hand bone world-positions are correct.
@@ -8069,6 +8120,7 @@ function createLightningEffect() {
     applyThirdPersonFootIK(dt);
 
     updateThirdPersonWeaponPose();
+    if(authoredSkin)thirdPerson.skinDiagnostic=compareSolvedSkin(authoredSkin);
   }
 
   // Pathfinding scratch buffers — pre-allocated, reused each call, no GC.
@@ -10441,7 +10493,10 @@ function createLightningEffect() {
       // existing `mixer` contract so all the per-frame `userData.mixer.update(dt)`
       // call sites (gameplay + warmup) drive it with zero further changes.
       root.userData.wardenAnim = warden;
-      root.userData.mixer = { update: (dt) => warden.update(dt, root.userData.enemyRef) };
+      root.userData.mixer = { update: (dt) => {
+        warden.update(dt,root.userData.enemyRef);
+        celestialFX.charge(warden.rig.reactorCore,root.userData.enemyRef);
+      }};
       root.userData.walkAction = null;
       root.userData.walkClipDuration = 0;
       root.userData.rig = rig;
@@ -11616,6 +11671,10 @@ async function spawnEnemies(wave, options: any = {}) {
     enemy.hitKnockX = (enemy.hitKnockX || 0) + nx * weaponHit.knock * (0.35 + damageT) * headshotBonus;
     enemy.hitKnockZ = (enemy.hitKnockZ || 0) + nz * weaponHit.knock * (0.35 + damageT) * headshotBonus;
     enemy.hitFlash = Math.max(enemy.hitFlash || 0, headshot ? 1 : 0.62);
+    if(enemy.mesh.userData.wardenAnim) {
+      const contact=options.point ?? getEnemyHitCenter(enemy,celestialContact);
+      celestialFX.burst(celestialKind(enemy.typeName),'hit',contact,headshot?.62:.43);
+    }
     enemy.attackPulse = Math.max(enemy.attackPulse, headshot ? 0.72 : 0.48);
 
     cameraFX.shake = Math.min(1, cameraFX.shake + weaponHit.shake * (headshot ? 1.2 : 1));
@@ -12966,6 +13025,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function impactFx(x, y, z, color, radius = 2, kind = "strike") {
     abilityImpacts ??= createAbilityImpacts(THREE, scene, lowEndMode ? 6 : 12, rendererBackend);
     abilityImpacts.spawn(x, y, z, color, radius, kind);
+    if(kind==='emp')celestialFX.burst('cherub','release',celestialContact.set(x,y,z),radius,true);
   }
 
   function spawnLightningEffect(start, end, power = 1, options: any = {}) {
@@ -12982,6 +13042,16 @@ async function spawnEnemies(wave, options: any = {}) {
     effect.reshuffleTimer = undefined;
     camera.getWorldPosition(cameraWorldTmp);
     if (options.rings === true) impactFx(end.x, end.y, end.z, tint.ring, Math.min(3.2, 0.8 + power), power < 1 ? "blink" : "strike");
+    if(options.rings && tint!==LIGHTNING_DEFAULT_TINT) {
+      const variant=tint.ring===LIGHTNING_TINTS["Null Cherub"].ring?'cherub':
+        tint.ring===LIGHTNING_TINTS["Blink Seraph"].ring?'seraph':'warden';
+      if(variant==='seraph' && power<1) {
+        celestialFX.burst('seraph','release',celestialContact.copy(start).setY(start.y+1.2),1.08);
+        celestialFX.burst('seraph','release',celestialContact.copy(end).setY(end.y+1.2),1.24);
+      } else {
+        celestialFX.burst(variant,'release',end,Math.min(2.5,power*1.1),end.y<.25);
+      }
+    }
     effect.core.material.color.setHex(tint.core);
     effect.glow.material.color.setHex(tint.glow);
     effect.outer.material.color.setHex(tint.outer);
@@ -13394,6 +13464,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const dist = Math.hypot(px - enemy.mesh.position.x, pz - enemy.mesh.position.z);
 
     spawnWardenCorona(enemy, nodes, 2);
+    celestialFX.burst(celestialKind(enemy.typeName),'release',getEnemyHitCenter(enemy,celestialContact),1.18);
 
     // Close → radial nova (punish crowding); otherwise → aimed arc lance.
     if (dist < 6.2) fireWardenStormNova(enemy, px, pz, spec, targetInfo, canDamagePlayer, nodes);
@@ -13755,6 +13826,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const origin = enemyShotOriginTmp.set(enemy.mesh.position.x, enemy.mesh.position.y + 0.45, enemy.mesh.position.z);
     const arcCount = deviceProfile.tier === "low" ? 3 : 4;
     const empTint = getLightningTint(enemy);
+    celestialFX.burst('cherub','release',getEnemyHitCenter(enemy,celestialContact),1.28);
     impactFx(origin.x, 0.1, origin.z, empTint.ring, spec.radius, "emp");
     broadcastCoopFx("abilityImpact", { x: origin.x, z: origin.z, radius: spec.radius, enemy: ensureCoopEnemyNetId(enemy) });
     for (let i = 0; i < arcCount; i++) {
@@ -13793,6 +13865,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function updateLightningEffects(dt) {
+    celestialFX.update(dt);
     abilityImpacts?.update(dt);
     camera.getWorldPosition(cameraWorldTmp);
     for (let i = lightningEffects.length - 1; i >= 0; i--) {
@@ -16694,6 +16767,10 @@ async function spawnEnemies(wave, options: any = {}) {
       return;
     }
     pendingWeaponSwitch = null;
+    gunState.reloadTimer = 0;
+    gunState.isAutoReloading = false;
+    thirdPerson.reloadTimer = 0;
+    if (thirdPerson.reloadClip) thirdPerson.reloadClip.visible = false;
     allGuns[currentGun] = gunState;
     audioEngine.stopFireLoop(true); // hard-cut any auto fire loop from the old weapon
     if (weapon?.gun) weapon.gun.visible = false;
@@ -17598,7 +17675,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function beginEnemyDeathVisual(enemy) {
     if (enemyRemovalQueue.includes(enemy)) return;
-    enemy.deathVisualRemaining = 1.2;
+    enemy.deathVisualRemaining = enemy.mesh.userData.wardenAnim ? 2.65 : 1.2;
     enemy.mesh.visible = true;
     const zombie = enemy.mesh.userData.zombieAnim;
     const warden = enemy.mesh.userData.wardenAnim;
@@ -19097,7 +19174,7 @@ async function spawnEnemies(wave, options: any = {}) {
     try {
       const spots = [[-16.4, 152, 0.92], [-13, 146.5, 1.0], [-9.8, 158, 0.85]];
       intro.choir = spots.map(([x, z, s]) => {
-        const w = createStormWarden(THREE, mergeGeometries, {});
+        const w = createStormWarden(THREE, mergeGeometries, {plates:celestialPlates["Storm Warden"]});
         w.root.position.set(x, 0, z);
         w.root.rotation.y = Math.PI; // face -z (toward the interior/player)
         w.root.scale.setScalar(s);
@@ -24426,6 +24503,8 @@ async function spawnEnemies(wave, options: any = {}) {
     grenadeMesh.instanceMatrix.needsUpdate = true;
   }
 
+  const animationLabMode = new URLSearchParams(window.location.search).has("animationLab");
+  let labClipOverride = "", labMeasureSkin = false;
   let animationReviewPaused = false;
   function animate(now) {
     if (animationReviewPaused) { game.lastTime = now; requestAnimationFrame(animate); return; }
@@ -24645,7 +24724,8 @@ async function spawnEnemies(wave, options: any = {}) {
     try {
       particleFX?.clear();
       flameJetFX?.clearResidue();
-      abilityImpacts?.clear();
+    abilityImpacts?.clear();
+    celestialFX.clear();
 
       for (const t of tracers) {
         recycleTracer(t);
@@ -24681,7 +24761,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   // Read-only test harness hook. Inert unless the page is loaded with ?test=1,
   // so it can never affect normal gameplay.
-  if (typeof window !== "undefined" && window.location?.search?.includes("test=1")) {
+  if (typeof window !== "undefined" && (window.location?.search?.includes("test=1") || animationLabMode)) {
     const testNetMessages: any[] = [];
     window.__rbTest = {
       getBetaState: () => ({ maxHp: player.maxHp, shield: player.waveInvulnerabilityTimer, packCost: getPackCost(), animationKeys: Object.keys(PLAYER_CHARACTER_ANIMS), performanceMode: performanceModeEnabled, hostPaused: hostCoopPaused, heartbeatTime: lastEnemySnapshotTime }),
@@ -24701,6 +24781,50 @@ async function spawnEnemies(wave, options: any = {}) {
         updateThirdPersonCharacter(dt, { f: 0, s: 0, sprinting: false, jumping: false });
         updateHUD(dt);
         return window.__rbReload();
+      },
+      tickHandlingForTest: (dt = 1 / 60, render = false) => {
+        updateWeaponSwitch(dt);
+        updateThirdPersonCharacter(dt, thirdPerson.lastMove);
+        updateWeapon(dt);
+        updateCameraFX(dt);
+        updateHUD(dt);
+        if (render) renderScene();
+        return { view: window.__rbView(), reload: window.__rbReload(), fit: {...weaponHandFitter.diag} };
+      },
+      renderWeaponFitForTest: () => {
+        const review = new THREE.PerspectiveCamera(48, camera.aspect, .05, 1000);
+        const origin = thirdPerson.root.getWorldPosition(new THREE.Vector3());
+        const forward = new THREE.Vector3(-Math.sin(yaw.rotation.y),0,-Math.cos(yaw.rotation.y));
+        const right = new THREE.Vector3(Math.cos(yaw.rotation.y),0,-Math.sin(yaw.rotation.y));
+        review.position.copy(origin).addScaledVector(right,2.4).addScaledVector(forward,1.5);
+        review.position.y += 1.65;
+        review.lookAt(origin.clone().add(new THREE.Vector3(0,1.05,0)));
+        // Scope view hides the local body. The external review camera must show
+        // it, then restore gameplay visibility without changing the aim state.
+        const bodyVisible = thirdPerson.root.visible;
+        const gunVisible = thirdPerson.weapon.gun.visible;
+        try {
+          thirdPerson.root.visible = true;
+          thirdPerson.weapon.gun.visible = true;
+          renderer.render(scene,review);
+        } finally {
+          thirdPerson.root.visible = bodyVisible;
+          thirdPerson.weapon.gun.visible = gunVisible;
+        }
+      },
+      probeAimProjectionForTest: (heading, elevation) => {
+        const oldYaw = yaw.rotation.y, oldPitch = pitch.rotation.x;
+        try {
+          yaw.rotation.y = heading; pitch.rotation.x = elevation;
+          camera.updateWorldMatrix(true,false);
+          const offsets = projectAimOffset(new THREE.Vector2(),17,-11);
+          const direction = getAimCursorDirectionWorld(new THREE.Vector3(),offsets.x,offsets.y);
+          const point = camera.getWorldPosition(new THREE.Vector3()).addScaledVector(direction,10).project(camera);
+          return {x:point.x*window.innerWidth*.5,y:-point.y*window.innerHeight*.5};
+        } finally {
+          yaw.rotation.y = oldYaw; pitch.rotation.x = oldPitch;
+          camera.updateWorldMatrix(true,false);
+        }
       },
       getWeaponHandFit: () => ({...weaponHandFitter.diag}),
       setReloadPitchRelief: (gun: string, value: number) => { RELOAD_PITCH_RELIEF[gun] = value; },
@@ -25468,6 +25592,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   window.addEventListener("keydown", e => {
+    if(animationLabMode)return;
     const code = e.ctrlKey || e.metaKey ? e.code : inputCode(e.code);
     if (commandPrompt.open) {
       if (code === "Backquote") {
@@ -25655,6 +25780,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   canvas.addEventListener("mousedown", e => {
+    if(animationLabMode)return;
     if (!document.pointerLockElement) requestCanvasPointerLock();
     if (e.button === 2) {
       mouse.aiming = game.state === "playing" && (toggleAds ? !mouse.aiming : true);
@@ -26339,6 +26465,87 @@ async function spawnEnemies(wave, options: any = {}) {
 
   async function bootGame() {
     try {
+      if (animationLabMode) {
+        setLoadingProgress("Loading animation laboratory", .04);
+        await initPhysics();
+        await loadPlayerCharacterAssets();
+        if (!PLAYER_CHARACTER_FBX) throw new Error("Animation lab requires the real player rig.");
+        createThirdPersonCharacter();
+        thirdPerson.enabled=true;game.state="playing";game.transitioning=false;
+        player.hp=player.maxHp;player.unlimitedHealth=true;player.jumpOffset=0;player.grounded=true;
+        yaw.position.set(0,PLAYER_H,0);pitch.rotation.x=0;yaw.rotation.y=0;
+        cutscene.active=false;cutscene.introPlayerHidden=false;
+        for(const gun of Object.values(GUNS)) grantWeapon(gun);
+        createAnimationLab({
+          scene,renderer,canvas,weapons:GUN_SPECS,clips:Object.keys(thirdPerson.actions),
+          getPlayerCamera:()=>camera,
+          getSubject:()=>thirdPerson.root,
+          onWeapon:(gun)=>{
+            clearThirdPersonAimOffsets();
+            switchGun(gun,{fromBox:true});
+            thirdPerson.equip=0;weaponAnim.switchBlend=0;
+            thirdPerson.inspecting=false;thirdPerson.gunLag=0;thirdPerson.gunLagVel=0;
+            // createThirdPersonWeapon supplies canonical neutral wrist offsets.
+          },
+          onReload:()=>{gunState.mag=Math.max(0,gunState.mag-1);tryReload();},
+          onReset:()=>{
+            clearThirdPersonAimOffsets();
+            for(const [type,state] of Object.entries(allGuns) as any) {
+              state.reloadTimer=0;state.mag=state.magSize;state.ammo=GUN_SPECS[type].ammo;
+            }
+            thirdPerson.reloadTimer=0;thirdPerson.equip=0;weaponAnim.switchBlend=0;
+            if(thirdPerson.reloadClip)thirdPerson.reloadClip.visible=false;
+            for(const action of Object.values(thirdPerson.actions) as any)action.time=0;
+            yaw.position.set(0,PLAYER_H,0);player.velX=0;player.velZ=0;
+          },
+          onStep:(state,dt)=>{
+            labClipOverride=state.clip;labMeasureSkin=!!state.measureSkin;
+            // The lab slider represents the narrow pose range. Replays may
+            // additionally request the full gameplay camera angle.
+            pitch.rotation.x=clamp(state.cameraPitch ?? state.pitch,-1.15,1.15);
+            yaw.rotation.y=state.yaw;
+            const inputs={idle:[0,0],jog:[1,0],sprint:[1,0],left:[0,-1],right:[0,1],back:[-1,0],diagonal:[1,1]};
+            const [f,s]=inputs[state.motion]||[0,0];
+            const sprinting=state.motion==="sprint"&&!state.ads;
+            const spec=GUN_SPECS[currentGun];
+            const speed=(sprinting?player.sprintSpeed:player.speed)*(spec.moveSpeedMul||1)
+              *(1-(spec.adsMovePenalty??.14)*(state.ads?1:0));
+            const len=Math.hypot(f,s)||1;
+            // Match gameplay acceleration/braking so starts and reversals can be
+            // reviewed here, rather than teleporting immediately to full speed.
+            player.velX=dampValue(player.velX||0,(Math.cos(state.yaw)*s-Math.sin(state.yaw)*f)*speed/len,f||s?15:13,dt);
+            player.velZ=dampValue(player.velZ||0,(-Math.sin(state.yaw)*s-Math.cos(state.yaw)*f)*speed/len,f||s?15:13,dt);
+            yaw.position.x+=player.velX*dt;yaw.position.z+=player.velZ*dt;
+            mouse.aiming=state.ads;viewState.ads=state.ads?1:0;
+            updateHUD(dt);
+            updateThirdPersonCharacter(dt,{f,s,sprinting,jumping:false});
+            updateWeapon(dt);
+            updateCameraFX(dt);
+            thirdPerson.root.visible=true;if(thirdPerson.weapon?.gun)thirdPerson.weapon.gun.visible=true;
+            const armBones={rightUpper:thirdPerson.aimBones.rightUpperArm,rightFore:thirdPerson.aimBones.rightForeArm,
+              rightHand:thirdPerson.rightHand,leftUpper:thirdPerson.aimBones.leftUpperArm,
+              leftFore:thirdPerson.aimBones.leftForeArm,leftHand:thirdPerson.leftHand};
+            const quaternions=Object.fromEntries(Object.entries(armBones).map(([name,bone]:[string,any])=>
+              [name,bone.getWorldQuaternion(new THREE.Quaternion()).toArray()]));
+            const handCenter=new THREE.Vector3().addVectors(thirdPerson.rightHand.getWorldPosition(new THREE.Vector3()),thirdPerson.leftHand.getWorldPosition(new THREE.Vector3())).multiplyScalar(.5).toArray();
+            return {handCenter,weapon:currentGun,modelReady:!!thirdPerson.weapon?.gun?.userData.blenderReload,pistolCarry:thirdPerson.pistolCarry||0,
+              pelvis:thirdPerson.aimBones.hips?.position.toArray(),velocity:[player.velX,player.velZ],
+              playerCamera:{position:camera.getWorldPosition(new THREE.Vector3()).toArray(),quaternion:camera.getWorldQuaternion(new THREE.Quaternion()).toArray(),fov:camera.fov},
+              fit:{...weaponHandFitter.diag},action:thirdPerson.activeActionName,rate:thirdPerson.activeAction?.timeScale,warp:thirdPerson.warp||0,
+              phase:thirdPerson.activeAction?.time/Math.max(.001,thirdPerson.activeAction?.getClip().duration||1),
+              reloading:gunState.reloadTimer>0,quaternions,
+              skin:thirdPerson.skinDiagnostic,authoredLegQuats:thirdPerson.authoredLegQuats,
+              legs:Object.fromEntries(['leftUpLeg','leftLeg','leftFoot','rightUpLeg','rightLeg','rightFoot'].map(name=>[name,thirdPerson.aimBones[name]?.quaternion.toArray()])),
+              footLocks:{left:{...thirdPerson.footIK.left},right:{...thirdPerson.footIK.right}},
+              finite:Object.values(quaternions).every((q:any)=>q.every(Number.isFinite)),
+              feet:{left:thirdPerson.aimBones.leftFoot?.getWorldPosition(new THREE.Vector3()).toArray(),
+                right:thirdPerson.aimBones.rightFoot?.getWorldPosition(new THREE.Vector3()).toArray()}};
+          }
+        });
+        bootComplete=true;document.body.dataset.rbReady="1";
+        hideLoadingScreen();
+        return;
+      }
       setLoadingProgress("Initializing renderer", 0.04);
       // Phase 3: bring up the Rapier physics runtime (WASM). Foundation only —
       // the world exists but does not drive gameplay yet (collision still runs

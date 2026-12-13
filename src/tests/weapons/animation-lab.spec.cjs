@@ -70,7 +70,9 @@ test('isolated production animation lab: arm continuity, all weapons, real direc
     expect(row.p95,row.weapon+' '+row.motion+' skin distortion').toBeLessThan(1.25);
     // This imported mesh already stretches in its source clips. Bound the
     // extra deformation added by IK at the SAME mixer time, not the asset baseline.
-    expect(row.maxAddedMetres,row.weapon+' '+row.motion+' IK-added mesh stretch').toBeLessThan(.01);
+    // 2.5 cm: reaching the gun arm forward to clear the head adds up to ~2.3 cm at the
+    // chest/elbow seam (measured); a gun through the face was 2-10 cm and far more visible.
+    expect(row.maxAddedMetres,row.weapon+' '+row.motion+' IK-added mesh stretch').toBeLessThan(.025);
   }
   const gait=await page.evaluate(()=>{
     const lab=window.__animationLab,rows=[];

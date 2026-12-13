@@ -12,16 +12,26 @@ test('drone fragments fall in world space, land, settle, and reset on pool reuse
  const ctx=new Proxy({createLinearGradient:()=>({addColorStop(){}}),createRadialGradient:()=>({addColorStop(){}})},
    {get:(target,key)=>target[key] || (()=>{})});
  global.document={createElement:()=>({getContext:()=>ctx})};
- for(const scale of [.6,1,1.5]) {
+ const data=transformSync(fs.readFileSync('src/modules/celestial_plates.ts','utf8'),{loader:'ts',format:'esm'}).code;
+ const {celestialPlates}=await import('data:text/javascript;base64,'+Buffer.from(data).toString('base64'));
+ for(const [scale,name] of [[.6,'Blink Seraph'],[1,'Null Cherub'],[1.5,'Storm Warden']]) {
   const scene=new THREE.Scene(),parent=new THREE.Group();scene.add(parent);
-  parent.position.set(3,0,-4);parent.rotation.y=.8;parent.scale.setScalar(scale);
+  parent.position.set(3,0,-4);parent.rotation.y=.8;
+  const factors=name==='Blink Seraph'?[.9,1.12,.88]:name==='Null Cherub'?[1.08,.9,1.04]:[1,1,1];
+  parent.scale.fromArray(factors).multiplyScalar(scale);
   const ground=.25;
-  const drone=createStormWarden(THREE,mergeGeometries,{groundHeight:()=>ground});parent.add(drone.root);
-  for(let i=0;i<60;i++)drone.update(1/60,{alive:true,visualSpeed:6,typeName:'Blink Seraph'});
+  const plates=celestialPlates[name];
+  assert.ok(plates.length);
+  const drone=createStormWarden(THREE,mergeGeometries,{plates,groundHeight:()=>ground});parent.add(drone.root);
+  assert.equal(drone.rig.wings.size,8);
+  for(let i=0;i<60;i++)drone.update(1/60,{alive:true,visualSpeed:6,typeName:name==='Storm Warden'?'Siege Drone':name});
   scene.updateMatrixWorld(true);
   const parts=[drone.rig.pelvis,drone.rig.chest,drone.rig.head,drone.rig.crown,drone.rig.shoulderL,drone.rig.shoulderR,...drone.rig.rods.map(r=>r.group),...drone.rig.crownShards];
   const positions=()=>{scene.updateMatrixWorld(true);return parts.map(p=>p.getWorldPosition(new THREE.Vector3()));};
-  const before=positions();drone.setDead();drone.update(0,{alive:false});
+  // Change yaw without rendering again. The skin still has its old inverse bind.
+  drone.root.rotation.y+=Math.PI;
+  const before=parts.map(p=>p.getWorldPosition(new THREE.Vector3()));
+  drone.setDead();drone.update(0,{alive:false});
   positions().forEach((p,i)=>assert.ok(p.distanceTo(before[i])<1e-6,'death begins at the current pose'));
   for(let i=0;i<45;i++)drone.update(1/60,{alive:false});
   const falling=positions();
@@ -32,9 +42,14 @@ test('drone fragments fall in world space, land, settle, and reset on pool reuse
   positions().forEach((p,i)=>assert.ok(p.distanceTo(landed[i])<1e-5,'debris stops on the ground'));
   scene.updateMatrixWorld(true);drone.skeleton.update();
   const v=new THREE.Vector3();let lowest=Infinity;
+  const wingBottoms=new Map();
   for(let i=0;i<drone.body.geometry.attributes.position.count;i++) {
     drone.body.getVertexPosition(i,v).applyMatrix4(drone.body.matrixWorld);lowest=Math.min(lowest,v.y);
+    const bone=drone.skeleton.bones[drone.body.geometry.attributes.skinIndex.getX(i)];
+    if(drone.rig.wings.has(bone.name))wingBottoms.set(bone.name,Math.min(v.y,wingBottoms.get(bone.name)??Infinity));
   }
+  assert.equal(wingBottoms.size,8);
+  for(const y of wingBottoms.values())assert.ok(Math.abs(y-ground)<.012,'each separated panel lands flat');
   assert.ok(lowest>=ground-.001,'metal pieces do not penetrate the floor');
   assert.ok(lowest<ground+.15,'metal debris rests near the floor');
   drone.setDead(false);

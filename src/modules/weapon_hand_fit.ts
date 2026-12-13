@@ -5,10 +5,10 @@ import * as THREE from 'three';
 export const WEAPON_HAND_FITS = {
   rifle:  { length: .86, right: [-.12,-.20,.02], left: [.37,-.03,0] },
   shotgun:{ length: .98, right: [-.08,-.22,.02], left: [.36,-.01,0] },
-  sniper: { length: 1.10,right: [-.12,-.17,.02], left: [.45,-.01,0] },
+  sniper: { length: .96,right: [-.12,-.17,.02], left: [.45,-.01,0] },
   pistol: { length: .25, right: [-.07,-.17,.02], left: [-.02,-.14,-.02] },
   smg:    { length: .56, right: [-.10,-.20,.02], left: [.32,-.01,0] },
-  lmg:    { length: 1.02,right: [-.24,-.20,.02], left: [.36,-.03,0] },
+  lmg:    { length: .90,right: [-.24,-.20,.02], left: [.36,-.03,0] },
   dmr:    { length: .94, right: [-.12,-.18,.02], left: [.45,-.01,0] },
   akimbo: { length: .32, right: [-.08,-.20,.02], left: [-.02,-.16,-.02] },
   flak:   { length: .72, right: [.16,-.19,.02], left: [.48,-.08,0] },
@@ -44,7 +44,7 @@ function closestOnSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, 
 // about this far from the spine line.
 const TORSO_RADIUS = .17, ARM_CLEARANCE = .02, HAND_CLEARANCE = .12;
 // The head (helmet) as a sphere above the head bone. Guns are pushed forward, i.e. the arms extend, until clear of it.
-const HEAD_RADIUS = .12, HEAD_RISE = .07, HEAD_MARGIN = .03, HEAD_MAX_PUSH = .3;
+const HEAD_RADIUS = .12, HEAD_RISE = .07, HEAD_MARGIN = .03, HEAD_MAX_PUSH = .3, COLLAR_SHARE = .25, COLLAR_MAX = .12;
 
 export function createWeaponHandFitter() {
   const worldQ = new THREE.Quaternion(), parentQ = new THREE.Quaternion(), pitchQ = new THREE.Quaternion();
@@ -57,6 +57,7 @@ export function createWeaponHandFitter() {
   const rotation = new THREE.Quaternion(), handQ = new THREE.Quaternion(), currentQ = new THREE.Quaternion();
   const bounds = new THREE.Box3(), localBox = new THREE.Box3(), inverse = new THREE.Matrix4(), matrix = new THREE.Matrix4();
   const carryWrist = new THREE.Vector3(), carryGoal = new THREE.Vector3();
+  const rightStart = new THREE.Quaternion(), leftStart = new THREE.Quaternion();
   const carryQ = new THREE.Quaternion(), displacement = new THREE.Vector3();
   const torsoA = new THREE.Vector3(), torsoB = new THREE.Vector3(), poleTry = new THREE.Vector3(), poleSide = new THREE.Vector3();
   const elbowTry = new THREE.Vector3(), foreMid = new THREE.Vector3(), shoulderPos = new THREE.Vector3(), shoulderRot = new THREE.Quaternion();
@@ -64,25 +65,28 @@ export function createWeaponHandFitter() {
   const middleBones = new WeakMap<any, any>();
   const headBones = new WeakMap<any, any>();
   const headCenter = new THREE.Vector3(), samplePoint = new THREE.Vector3(), nearest = new THREE.Vector3(), pushDir = new THREE.Vector3();
-  const sampleMatrix = new THREE.Matrix4();
-  // Vertices of the gun (in the gun's own frame), sampled once per model, to test against the head.
+
+  // Child transforms change during dual-pistol reloads and after async asset
+  // replacement. Rebuild once per pose, reusing the buffer for all IK passes.
+  const samples: number[] = [];
+  let headActive=false;
   function headSamples(gun) {
-    if (gun.userData.handFitSamples) return gun.userData.handFitSamples;
-    gun.updateMatrixWorld(true); inverse.copy(gun.matrixWorld).invert(); const pts: number[] = [];
+    samples.length=0;
+    gun.updateMatrixWorld(true); inverse.copy(gun.matrixWorld).invert(); const pts=samples;
     gun.traverse(o => {
       if (!o.isMesh || !o.geometry?.attributes?.position) return;
       for (let parent = o; parent && parent !== gun; parent = parent.parent) {
         if (!parent.visible || parent === gun.userData.fpHands?.left || parent === gun.userData.fpHands?.right) return;
       }
-      const pos = o.geometry.attributes.position, step = Math.max(1, Math.floor(pos.count / 120));
+      const pos = o.geometry.attributes.position, step = Math.max(1, Math.floor(pos.count / 400));
       matrix.multiplyMatrices(inverse, o.matrixWorld);
       for (let i = 0; i < pos.count; i += step) { samplePoint.fromBufferAttribute(pos, i).applyMatrix4(matrix); pts.push(samplePoint.x, samplePoint.y, samplePoint.z); }
     });
-    return gun.userData.handFitSamples = new Float32Array(pts);
+    return pts;
   }
   // Deepest penetration of the gun into the head sphere (0 when clear) and the gun point that is deepest.
   function headPenetration(gun, head) {
-    const pts = headSamples(gun); let deepest = 0;
+    const pts = samples; let deepest = 0;
     for (let i = 0; i < pts.length; i += 3) {
       samplePoint.set(pts[i], pts[i + 1], pts[i + 2]).applyMatrix4(gun.matrixWorld);
       const depth = HEAD_RADIUS + HEAD_MARGIN - samplePoint.distanceTo(head);
@@ -130,6 +134,13 @@ export function createWeaponHandFitter() {
         return;
       }
       rig.deathHandFit = null;
+      // Keep the body close to its authored reload rather than inheriting
+      // the full camera tilt during the handoff. Never constrain the camera.
+      rightHand.getWorldQuaternion(rightStart);
+      leftHand.getWorldQuaternion(leftStart);
+      diag.elevation=pitch;
+      const transition = THREE.MathUtils.smootherstep(reload,0,.48);
+      pitch *= 1 - transition * (gunType === 'akimbo' ? .85 : .65);
       const scale = fit.length / modelLength(gun);
       if (gun.parent !== root) root.add(gun);
       root.updateMatrixWorld(true);
@@ -172,6 +183,8 @@ export function createWeaponHandFitter() {
       // detachable part. Pulling the gun toward the support wrist made every
       // reload detach the receiver from the trigger hand.
       gun.updateMatrixWorld(true);
+      headActive=false;
+      diag.headBefore=diag.headAfter=diag.headFinal=diag.headPush=0;
       // Head clearance: a shouldered gun (stock/optic/receiver) must not enter the head. Extend the gun arm
       // forward along the barrel (and a little away from the head) until it clears, then re-seat the gun on the palm.
       if (solveCarry && bones?.spine && bones?.rightUpperArm && bones?.rightForeArm) {
@@ -182,7 +195,7 @@ export function createWeaponHandFitter() {
         const headBone = headBones.get(bones.spine);
         if (headBone) {
           headBone.getWorldPosition(headCenter); headCenter.y += HEAD_RISE;
-          diag.headBefore = 0; diag.headPush = 0;
+          headSamples(gun); headActive=true;
           for (let pass = 0; pass < 4; pass++) {
             const depth = headPenetration(gun, headCenter);
             if (pass === 0) diag.headBefore = depth;
@@ -193,6 +206,22 @@ export function createWeaponHandFitter() {
             if (amount <= 0.002) break;
             rightHand.getWorldPosition(carryWrist); rightHand.getWorldQuaternion(carryQ);
             carryGoal.copy(carryWrist).addScaledVector(pushDir, amount);
+            // Let the collar take part of the reach. Pushing the whole distance through the upper arm
+            // alone twists the skinned shoulder (measured 1-2 cm of added mesh stretch).
+            const pivot = bones.rightUpperArm.parent;
+            if (pivot && pivot !== bones.spine) {
+              pivot.getWorldPosition(shoulderPos);
+              from.subVectors(carryWrist, shoulderPos); to.subVectors(carryGoal, shoulderPos);
+              if (from.lengthSq() > 1e-8 && to.lengthSq() > 1e-8) {
+                from.normalize(); to.normalize();
+                shoulderRot.setFromUnitVectors(from, to);
+                const ang = 2 * Math.acos(THREE.MathUtils.clamp(shoulderRot.w, 0, 1));
+                if (ang > 1e-4) {
+                  shoulderRot.identity().slerp(currentQ.setFromUnitVectors(from, to), Math.min(ang * COLLAR_SHARE, COLLAR_MAX) / ang);
+                  applyRotation(pivot, shoulderRot); pivot.updateMatrixWorld(true);
+                }
+              }
+            }
             solveCarry(bones.rightUpperArm,bones.rightForeArm,rightHand,carryGoal,1);
             rightHand.getWorldQuaternion(currentQ);
             applyRotation(rightHand,rotation.copy(carryQ).multiply(currentQ.invert()));
@@ -231,8 +260,14 @@ export function createWeaponHandFitter() {
         const upper = bones.leftUpperArm, fore = bones.leftForeArm;
         // The collar follows a reach: turn the shoulder part-way toward the target
         // (capped) so the upper arm doesn't start from a locked shoulder.
+        // Capture orientation at the same pose as palmOffset. Letting collar
+        // rotation leak into the final hand pose displaces the palm at contact.
+        leftHand.getWorldQuaternion(handQ);
         const collar = upper.parent;
-        if (collar && collar !== bones.spine && contact > 0) {
+        const reachDemand = target.distanceTo(upper.getWorldPosition(a)) -
+          a.distanceTo(fore.getWorldPosition(b)) - b.distanceTo(leftHand.getWorldPosition(c));
+        const follow = Math.max(contact, THREE.MathUtils.smootherstep(reachDemand,-.02,.075));
+        if (collar && collar !== bones.spine && follow > 0) {
           collar.getWorldPosition(shoulderPos); upper.getWorldPosition(a);
           from.subVectors(a, shoulderPos);
           to.subVectors(target, shoulderPos);
@@ -240,7 +275,7 @@ export function createWeaponHandFitter() {
             from.normalize(); to.normalize();
             shoulderRot.setFromUnitVectors(from, to);
             const ang = 2 * Math.acos(THREE.MathUtils.clamp(shoulderRot.w, 0, 1));
-            const want = Math.min(ang * .3, .35) * contact;
+            const want = Math.min(ang * .38, .41) * follow;
             if (ang > 1e-4) {
               shoulderRot.identity().slerp(currentQ.setFromUnitVectors(from, to), want / ang);
               applyRotation(collar, shoulderRot); collar.updateMatrixWorld(true);
@@ -248,7 +283,6 @@ export function createWeaponHandFitter() {
           }
         }
         upper.getWorldPosition(a); fore.getWorldPosition(b); leftHand.getWorldPosition(c);
-        leftHand.getWorldQuaternion(handQ);
         const upperLength = a.distanceTo(b), foreLength = b.distanceTo(c);
         direction.subVectors(target,a);
         // A support grip can slide along a long gun's handguard as the muzzle
@@ -274,7 +308,7 @@ export function createWeaponHandFitter() {
           from.copy(palmOffset).normalize();
           to.copy(direction).add(palmOffset).normalize();
           rotation.setFromUnitVectors(from,to);
-          const limit = .58 * THREE.MathUtils.smootherstep(excess,0,.045);
+          const limit = (reload>0?.58:.235) * THREE.MathUtils.smootherstep(excess,0,.045);
           const angle = 2 * Math.acos(THREE.MathUtils.clamp(rotation.w,0,1));
           if (angle > limit) rotation.slerp(currentQ.identity(),1-limit/angle);
           handQ.premultiply(rotation);
@@ -298,7 +332,9 @@ export function createWeaponHandFitter() {
           const gap = actual.distanceTo(from), need = TORSO_RADIUS + HAND_CLEARANCE;
           if (gap < need) {
             const amount = Math.min(.2, need - gap) * THREE.MathUtils.smootherstep(reload,0,.35) * clearWeight;
-            to.subVectors(actual, from); to.y = 0;
+            // Keep the carry on the front of the rig even at the midpoint
+            // of a strafe, where the nearest radial exit can point sideways.
+            to.set(-Math.sin(yaw),0,-Math.cos(yaw));
             if (to.lengthSq() < 1e-8) to.copy(axis.set(0,0,-1).transformDirection(gun.matrixWorld)).setY(0);
             rightHand.getWorldPosition(carryWrist); rightHand.getWorldQuaternion(carryQ);
             to.normalize();
@@ -335,10 +371,72 @@ export function createWeaponHandFitter() {
             gun.updateMatrixWorld(true);
           }
         }
+        // Recheck the actual pose after torso and support reach corrections.
+        // Move the support goal by the same measured wrist displacement. At
+        // full extension, slide around the head instead of pitching farther up.
+        if (headActive && solveCarry) {
+          for(let i=0;i<3;i++){
+            const depth=headPenetration(gun,headCenter);
+            if(depth<.002)break;
+            pushDir.set(-Math.sin(yaw),0,-Math.cos(yaw));
+            from.subVectors(nearest,headCenter).normalize();
+            // The shortest exit is often below the helmet on a steep
+            // downward aim. Pushing forward alone can deepen that overlap.
+            if(from.lengthSq()>.5)pushDir.copy(from);
+            rightHand.getWorldQuaternion(carryQ);
+            const shoulder=bones.rightUpperArm;
+            const pivot=shoulder.parent;
+            if(pivot && pivot!==bones.spine && depth>.008){
+              rightHand.getWorldPosition(carryWrist);
+              pivot.getWorldPosition(shoulderPos);
+              from.subVectors(shoulder.getWorldPosition(to),shoulderPos);
+              to.copy(from).addScaledVector(pushDir,Math.min(.035,depth*.6));
+              if(from.lengthSq()>1e-8 && to.lengthSq()>1e-8){
+                shoulderRot.setFromUnitVectors(from.normalize(),to.normalize());
+                applyRotation(pivot,shoulderRot);
+                pivot.updateMatrixWorld(true);
+                rightHand.getWorldPosition(displacement).sub(carryWrist);
+                target.add(displacement);
+                direction.subVectors(target,a);
+                gun.getWorldPosition(actual).add(displacement);
+                gun.position.copy(root.worldToLocal(actual));
+                gun.updateMatrixWorld(true);
+              }
+            }
+            rightHand.getWorldPosition(carryWrist);
+            carryGoal.copy(carryWrist).addScaledVector(pushDir,Math.min(.13,depth*1.2+.002));
+            solveCarry(bones.rightUpperArm,bones.rightForeArm,rightHand,carryGoal,1);
+            rightHand.getWorldQuaternion(currentQ);
+            applyRotation(rightHand,rotation.copy(carryQ).multiply(currentQ.invert()));
+            rightHand.updateMatrixWorld(true);
+            rightHand.getWorldPosition(displacement).sub(carryWrist);
+            if(displacement.lengthSq()<1e-10)break;
+            target.add(displacement);
+            direction.subVectors(target,a);
+            gun.getWorldPosition(actual).add(displacement);
+            gun.position.copy(root.worldToLocal(actual));
+            gun.updateMatrixWorld(true);
+          }
+        }
+        // The final carry may have changed reach. Allow the grip to slide
+        // only on the fore-end, never while attached to a magazine.
+        if (contact===0 && fit.left[0]-fit.right[0]>.15 && direction.lengthSq()>reach*reach) {
+          axis.set(1,0,0).applyQuaternion(worldQ);
+          const along=direction.dot(axis);
+          const slide=Math.min(Math.max(0,(leftGrip.x-fit.right[0]-.12)*scale),
+            Math.max(0,along-Math.sqrt(Math.max(0,along*along+reach*reach-direction.lengthSq()))));
+          leftGrip.x-=slide/scale;
+          target.addScaledVector(axis,-slide);
+          direction.subVectors(target,a);
+        }
         const distance = THREE.MathUtils.clamp(direction.length(), Math.abs(upperLength-foreLength)+.001, reach);
         direction.normalize();
         const along = (upperLength*upperLength + distance*distance - foreLength*foreLength)/(2*distance);
-        pole.subVectors(b,a).addScaledVector(direction,-pole.dot(direction));
+        // Transport the captured bend plane to the solved ray. Projecting
+        // directly onto the new ray flips at near-straight arm poses.
+        from.subVectors(c,a).normalize();
+        pole.subVectors(b,a).addScaledVector(from,-pole.dot(from));
+        pole.applyQuaternion(rotation.setFromUnitVectors(from,direction));
         if (pole.lengthSq() < 1e-8) pole.set(0,-1,0).addScaledVector(direction,direction.y);
         if (pole.lengthSq() < 1e-8) pole.set(1,0,0).addScaledVector(direction,-direction.x);
         pole.normalize();
@@ -353,7 +451,7 @@ export function createWeaponHandFitter() {
           const clearance = (e) => Math.min(segmentDistance(e, torsoA, torsoB, offset),
             segmentDistance(foreMid.addVectors(e, target).multiplyScalar(.5), torsoA, torsoB, offset) + .02);
           diag.elbowGuard = true; diag.elbowBefore = clearance(elbow); diag.elbowSearched = false;
-          if (clearance(elbow) < need) {
+          if (clearance(elbow) < need && reload>0) {
             diag.elbowSearched = true;
             poleSide.crossVectors(direction, pole);
             let best = -1, bestScore = clearance(elbow);
@@ -364,7 +462,10 @@ export function createWeaponHandFitter() {
               const score = clearance(elbowTry);
               if (score > bestScore + 1e-4) { bestScore = score; best = ang; if (score >= need) break search; }
             }
-            if (best !== -1) pole.multiplyScalar(Math.cos(best)).addScaledVector(poleSide, Math.sin(best));
+            if (best !== -1) {
+              best *= THREE.MathUtils.smootherstep(reload,0,.28);
+              pole.multiplyScalar(Math.cos(best)).addScaledVector(poleSide, Math.sin(best));
+            }
             elbow.copy(a).addScaledVector(direction,along).addScaledVector(pole,elbowOut);
           }
           diag.elbowAfter = clearance(elbow);
@@ -383,6 +484,9 @@ export function createWeaponHandFitter() {
       diag.rightError = actual.distanceTo(rightGrip);
       palmPoint(leftHand,actual); leftGrip.applyMatrix4(gun.matrixWorld);
       diag.leftError = actual.distanceTo(leftGrip);
+      diag.rightWristDelta=rightStart.angleTo(rightHand.getWorldQuaternion(currentQ));
+      diag.leftWristDelta=leftStart.angleTo(leftHand.getWorldQuaternion(currentQ));
+      if(headActive)diag.headFinal=headPenetration(gun,headCenter);
       diag.length = fit.length; diag.scale = scale; diag.valid = true;
     },
   };

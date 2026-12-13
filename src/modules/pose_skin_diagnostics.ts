@@ -39,13 +39,20 @@ export function sampleAuthoredSkin(root) {
   return edges;
 }
 export function compareSolvedSkin(edges) {
-  let worstRest:any=null,maxAddedMetres=0,maxAddedRatio=0;
+  let worstRest:any=null,worstAdded:any=null,maxAddedMetres=0,maxAddedRatio=0;
   const ratios:number[]=[],restRatios:number[]=[],authoredRestRatios:number[]=[],a=new THREE.Vector3(),b=new THREE.Vector3();
   for(const mesh of new Set<any>(edges.map(e=>e.mesh))){mesh.updateMatrixWorld(true);mesh.skeleton.update();}
   for(const edge of edges) {
     point(edge.mesh,edge.a,a);point(edge.mesh,edge.b,b);
     const length=a.distanceTo(b);
-    maxAddedMetres=Math.max(maxAddedMetres,(length-edge.length)*edge.meshScale);
+    const added=(length-edge.length)*edge.meshScale;
+    if(added>maxAddedMetres){
+      maxAddedMetres=added;
+      const names=(id)=>{const g=edge.mesh.geometry,si=g.attributes.skinIndex,sw=g.attributes.skinWeight;let best=0;
+        for(let k=1;k<4;k++)if(sw.getComponent(id,k)>sw.getComponent(id,best))best=k;
+        return edge.mesh.skeleton.bones[si.getComponent(id,best)]?.name;};
+      worstAdded={a:names(edge.a),b:names(edge.b),metres:added};
+    }
     maxAddedRatio=Math.max(maxAddedRatio,(length-edge.length)/edge.restLength);
     ratios.push(length/edge.length);
     if(edge.restLength>1e-5){
@@ -57,5 +64,5 @@ export function compareSolvedSkin(edges) {
   ratios.sort((a,b)=>a-b);restRatios.sort((a,b)=>a-b);authoredRestRatios.sort((a,b)=>a-b);
   return {samples:ratios.length,p95:ratios[Math.floor(ratios.length*.95)]||1,max:ratios.at(-1)||1,
     restP95:restRatios[Math.floor(restRatios.length*.95)]||1,restMax:restRatios.at(-1)||1,
-    authoredRestMax:authoredRestRatios.at(-1)||1,worstRest,maxAddedMetres,maxAddedRatio,finite:ratios.every(Number.isFinite)};
+    authoredRestMax:authoredRestRatios.at(-1)||1,worstRest,worstAdded,maxAddedMetres,maxAddedRatio,finite:ratios.every(Number.isFinite)};
 }

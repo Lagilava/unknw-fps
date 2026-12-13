@@ -85,7 +85,17 @@ function getSharedWardenTextures(THREE) {
   detailMap.repeat.set(2, 2);
   detailMap.anisotropy = 4;
   detailMap.needsUpdate = true;
-  _sharedWardenTex = { detailMap };
+  const haze=document.createElement("canvas");
+  haze.width=haze.height=96;
+  const brush=haze.getContext("2d");
+  const light=brush.createRadialGradient(48,48,0,48,48,48);
+  light.addColorStop(0,"white");
+  light.addColorStop(.23,"rgba(255,255,255,.52)");
+  light.addColorStop(.58,"rgba(255,255,255,.12)");
+  light.addColorStop(1,"rgba(255,255,255,0)");
+  brush.fillStyle=light;
+  brush.fillRect(0,0,96,96);
+  _sharedWardenTex = { detailMap, hazeMap:new THREE.CanvasTexture(haze) };
   return _sharedWardenTex;
 }
 
@@ -100,7 +110,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   const accent = new THREE.Color(palette.accent ?? 0x4fc3ff);
   const accent2 = new THREE.Color(palette.accent2 ?? 0x66d4ff);
   const accent3 = new THREE.Color(palette.accent3 ?? 0xb266ff);
-  const { detailMap } = getSharedWardenTextures(THREE);
+  const { detailMap,hazeMap } = getSharedWardenTextures(THREE);
 
   // ── Materials (per instance) ────────────────────────────────────────────────
   // roughnessMap + bumpMap add scratch/wear micro-detail on top of the flat
@@ -241,10 +251,11 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
 
   // Reactor core (energy)
   const reactorGroup = new THREE.Group();
-  reactorGroup.position.set(0, 0.18, 0.24);
+  reactorGroup.position.set(0, 0.18, 0.368);
+  addMesh(reactorGroup,new THREE.CylinderGeometry(.15,.15,.07,24),matMetalScorch,[0,0,-.034],[Math.PI/2,0,0]);
   chest.add(reactorGroup);
   addMesh(reactorGroup, new THREE.TorusGeometry(0.14, 0.025, 8, 20), matMetalGold);
-  addMesh(reactorGroup, new THREE.TorusGeometry(0.1, 0.018, 8, 20), matMetalSteel, [0, 0, 0], [Math.PI / 2, 0, 0]);
+  addMesh(reactorGroup, new THREE.TorusGeometry(0.1, 0.012, 8, 24), matMetalSteel);
   rig.reactorCore = addMesh(reactorGroup, new THREE.IcosahedronGeometry(0.085, 1), matCoreGlow, [0, 0, 0.02]);
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
@@ -439,6 +450,34 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     if (parent) { parent.add(bone); parent.remove(obj); }
     return bone;
   }
+  // Bake the Blender reliefs into the same skin and material batches as the host.
+  const wings = new Map<string,any>();
+  rig.wings = wings;
+  const shellMats = [matMetalDark,matMetalSteel,matMetalScorch,matMetalGold,matCoreGlow];
+  for (const [joint, slot, vertices, triangles] of options.plates ?? []) {
+    let anchor=rig[joint];
+    if(joint.startsWith("wing")) {
+      if(!wings.has(joint)) {
+        const [side,index]=joint.slice(4).split(":").map(Number);
+        const bone=new THREE.Bone();
+        bone.name=joint;
+        bone.position.set(0,.21,-.29);
+        chest.add(bone);
+        wings.set(joint,{bone,side,index});
+      }
+      anchor=wings.get(joint).bone;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+    geo.setIndex(triangles);
+    if(wings.has(joint)) geo.translate(0,-.21,.29);
+    geo.computeVertexNormals();
+    const uv = [];
+    for (let i=0;i<vertices.length;i+=3) uv.push(vertices[i]*2,vertices[i+1]*2);
+    geo.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
+    addMesh(anchor,geo,shellMats[slot]).userData.relief=true;
+  }
+
   const boneKeys = [
     "pelvis", "spine", "chest", "head", "crown",
     "shoulderL", "upperArmL", "elbowL", "forearmL", "handL",
@@ -460,7 +499,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   rig.crownShards.forEach((s) => excludeFromSkin.add(s));
   backRig.traverse((o) => { if (o.isMesh) excludeFromSkin.add(o); });
   const energySet = new Set([matCoreGlow, matVeinGlow, matCrownGlow]);
-  warden.traverse((o) => { if (o.isMesh && energySet.has(o.material)) excludeFromSkin.add(o); });
+  warden.traverse((o) => { if (o.isMesh && !o.userData.relief && energySet.has(o.material)) excludeFromSkin.add(o); });
   // Also exclude individually-cloned rod tip materials
   rig.rods.forEach((r) => { if (r.tipMesh) excludeFromSkin.add(r.tipMesh); });
 
@@ -520,6 +559,14 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     return skinnedMesh;
   }
   const body = buildSkinnedBody();
+  // Soft emission without adding a per-enemy shadow or light pass.
+  const auraMat=new THREE.SpriteMaterial({map:hazeMap,color:accent,transparent:true,
+    blending:THREE.AdditiveBlending,depthWrite:false,toneMapped:false});
+  const aura=new THREE.Sprite(auraMat);
+  aura.position.set(0,.18,.48);
+  aura.scale.setScalar(.56);
+  rig.chest.add(aura);
+  allMaterials.push(auraMat);
 
   // ── Ground the model so feet sit at y≈0 (callers stand it on the floor) ──────
   warden.updateMatrixWorld(true);
@@ -531,13 +578,22 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   // Discharge ring: flat horizontal ring parented to the chest bone.
   // On every lightning fire it blasts outward from scale 0 to ~6, then fades.
   const dischargeRingMat = new THREE.MeshBasicMaterial({
-    color: 0xdd66ff, transparent: true, opacity: 0,
+    color: accent, transparent: true, opacity: 0,
     blending: THREE.AdditiveBlending, depthWrite: false,
     side: THREE.DoubleSide, toneMapped: false,
   });
   allMaterials.push(dischargeRingMat);
   const dischargeRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.05, 0.90, 36), dischargeRingMat);
+    new THREE.RingGeometry(0.84, 0.90, 64), dischargeRingMat);
+  const dial = new THREE.Group();
+  rig.chest.add(dial);
+  dial.position.set(0,.18,.407);
+  const dialMat = dischargeRingMat.clone();
+  allMaterials.push(dialMat);
+  for (let i=0;i<3;i++) {
+    const arc = new THREE.Mesh(new THREE.RingGeometry(.151,.16,20,1,i*2*Math.PI/3,1.68),dialMat);
+    dial.add(arc);
+  }
   dischargeRing.rotation.x = Math.PI / 2; // lie flat
   dischargeRing.frustumCulled = false;
   rig.chest.add(dischargeRing);
@@ -667,6 +723,57 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   let _captured = false;
   const sepParts = [];
   let deathParts = null;
+  let trails, smoke, impactTime=-1;
+  const burstOrigin=new THREE.Vector3(), impactOrigin=new THREE.Vector3();
+  function beginBurst() {
+    impactTime=-1;
+    rig.reactorCore.getWorldPosition(burstOrigin);
+    if(trails)return;
+    // Two compact batches, created only for enemies that actually die.
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute("position",new THREE.BufferAttribute(new Float32Array(48*6),3));
+    const sparkMat=new THREE.LineBasicMaterial({color:accent.clone().lerp(new THREE.Color(0xffe2ae),.56),
+      transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,toneMapped:false});
+    trails=new THREE.LineSegments(geo,sparkMat);
+    trails.frustumCulled=false;
+    const vapor=new THREE.SpriteMaterial({map:hazeMap,color:0x8594ab,transparent:true,depthWrite:false});
+    smoke=new THREE.Sprite(vapor);
+    allMaterials.push(sparkMat,vapor);
+    warden.add(trails,smoke);
+    trails.visible=smoke.visible=false;
+  }
+  const inverseRoot=new THREE.Matrix4();
+  function updateBurst() {
+    inverseRoot.copy(warden.matrixWorld).invert();
+    const age=deadTime-impactTime;
+    const impact=impactTime>=0;
+    const t=impact?age:deadTime;
+    const origin=impact?impactOrigin:burstOrigin;
+    trails.visible=t<.52;
+    if(trails.visible) {
+      const pos=trails.geometry.attributes.position;
+      for(let j=0;j<48;j++) {
+        const angle=j*2.39996+seed.p1, speed=1.1+(j%7)*.45;
+        const vy=impact ? .6+(j%9)*.21 : Math.sin(j*13.31)*3;
+        for(let end=0;end<2;end++) {
+          const u=Math.max(0,t-end*.036);
+          deathPoint.set(origin.x+Math.cos(angle)*speed*u,
+            Math.max(impact?origin.y:.01,origin.y+vy*u-4.905*u*u),
+            origin.z+Math.sin(angle)*speed*u).applyMatrix4(inverseRoot);
+          pos.setXYZ(j*2+end,deathPoint.x,deathPoint.y,deathPoint.z);
+        }
+      }
+      pos.needsUpdate=true;
+      trails.material.opacity=1-t/.52;
+    }
+    smoke.visible=impact && age<1.15;
+    if(smoke.visible) {
+      smoke.position.copy(impactOrigin).applyMatrix4(inverseRoot);
+      smoke.position.y+=.1+age*.46;
+      smoke.scale.set(1+age*2,.45+age,1);
+      smoke.material.opacity=.63*(1-age/1.15);
+    }
+  }
   const deathPoint=new THREE.Vector3(),deathScale=new THREE.Vector3();
   const deathParentQ=new THREE.Quaternion();
   const deathEuler=new THREE.Euler();
@@ -675,22 +782,31 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     if(!_captured)captureParts();
     dead=true;deadTime=0;
     warden.updateWorldMatrix(true,true);
+    beginBurst();
     // Simulate in metres/world space: enemy variants have different rig scales.
     // Parent parts are applied first; children keep their own world trajectory.
-    const objects=[rig.pelvis,rig.chest,...sepParts.map(p=>p.obj)];
+    const objects=[rig.pelvis,rig.chest,...sepParts.map(p=>p.obj),...[...wings.values()].map(w=>w.bone)];
     deathParts=objects.map((obj,i)=>({obj,position:obj.getWorldPosition(new THREE.Vector3()),
-      quaternion:obj.getWorldQuaternion(new THREE.Quaternion()),
+      quaternion:obj.getWorldQuaternion(new THREE.Quaternion()).normalize(),
       localPosition:obj.position.clone(),localQuaternion:obj.quaternion.clone(),
       bounds:new THREE.Box3(),corners:[],
       velocity:new THREE.Vector3(Math.sin(i*2.4)*1.2,.3+(i%3)*.15,Math.cos(i*2.4)*1.2),
       spin:new THREE.Vector3(.7+(i%3)*.3,(i%2?1:-1)*1.2,.5),settled:false}));
     const owner=new Map(deathParts.map(p=>[p.obj,p]));
+    for(const {bone,index,side} of wings.values()) {
+      const part=deathParts.find(p=>p.obj===bone);
+      part.velocity.set(side*(.78+index*.24),.28+index*.21,-.35-index*.25).applyQuaternion(part.quaternion);
+      part.spin.set(2+index*.54,side*1.4,side*(1.9+index*.3));
+    }
     const boneOwners=skeleton.bones.map(bone=>{
       for(let node=bone;node;node=node.parent)if(owner.has(node))return owner.get(node);
       return null;
     });
     // The body is one rigid-weighted SkinnedMesh. Measure each fragment's actual
     // posed vertices instead of colliding the shared body box at hover height.
+    // SkinnedMesh refreshes bindMatrixInverse in updateMatrixWorld. The root
+    // may have turned since the last render, even on the very last frame.
+    body.updateMatrixWorld(true);
     skeleton.update();
     const indices=body.geometry.attributes.skinIndex;
     for(let i=0;i<body.geometry.attributes.position.count;i++) {
@@ -700,7 +816,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     }
     for(const p of deathParts) {
       p.obj.traverse(obj=>{
-        if(!obj.isMesh || obj===body)return;
+        if(!obj.isMesh || obj===body || obj===dischargeRing || obj.parent===dial)return;
         for(let node=obj;node && node!==p.obj;node=node.parent)if(owner.has(node))return;
         obj.geometry.computeBoundingBox();
         const box=obj.geometry.boundingBox;
@@ -710,8 +826,16 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
         }
       });
       if(p.bounds.isEmpty())p.bounds.set(new THREE.Vector3(-.06,-.06,-.06),new THREE.Vector3(.06,.06,.06));
+      // Keep the whole bind transform, including the nonuniform scale of the
+      // Seraph and Cherub. Rotating under a scaled parent otherwise shears debris.
+      const center=p.bounds.getCenter(new THREE.Vector3());
+      p.position.copy(center).applyMatrix4(p.obj.matrixWorld);
+      p.shape=new THREE.Matrix4().makeRotationFromQuaternion(p.quaternion.clone().invert())
+        .multiply(p.obj.matrixWorld.clone().setPosition(0,0,0));
+      p.center=center.clone().applyMatrix4(p.shape);
       for(let i=0;i<8;i++)p.corners.push(new THREE.Vector3(
-        i&1?p.bounds.max.x:p.bounds.min.x,i&2?p.bounds.max.y:p.bounds.min.y,i&4?p.bounds.max.z:p.bounds.min.z));
+        i&1?p.bounds.max.x:p.bounds.min.x,i&2?p.bounds.max.y:p.bounds.min.y,i&4?p.bounds.max.z:p.bounds.min.z).applyMatrix4(p.shape).sub(p.center));
+      p.obj.matrixAutoUpdate=false;
     }
   }
   function captureParts() {
@@ -1037,7 +1161,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     }
 
     // ── Energy glow ─────────────────────────────────────────────────────────
-    const glow = clamp01(0.5 + 0.4 * Math.sin(reactorPulsePhase) + charge * 0.6 + attackFireFlash * 0.5);
+    const glow = clamp01(0.78 + 0.19 * Math.sin(reactorPulsePhase) + charge * 0.6 + attackFireFlash * 0.5);
     energyMats.forEach((m) => { if (!m.userData.isRodTip && !m.userData.isVisor) m.opacity = damp(m.opacity, glow, 10, dt); });
     rig.rods.forEach((r) => { if (r.tipMat) r.tipMat.opacity = damp(r.tipMat.opacity, glow, 10, dt); });
     // Visor slit: quick-pulses on attacks/EMP (fast attack, slower settle).
@@ -1067,6 +1191,23 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     }
 
     // ── Discharge ring on fire ──────────────────────────────────────────────
+    const dialCharge = Math.max(windUpProgress,channelBlend,empCharge,empFlash,arrivalWhip,atkPulse);
+    for(const {bone,side,index} of wings.values()) {
+      const wave=Math.sin(elapsed*2.5-index*.68+seed.p1);
+      const spread=isSeraph ? .16*wave+.4*blinkCrouch-.18*arrivalWhip :
+        isCherub ? .11*wave+.21*contract : .032*wave+.15*charge;
+      bone.rotation.y=side*(spread+.045*index);
+      bone.rotation.z=isCherub ? .27*Math.sin(elapsed*.95)+side*(.035*wave+.12*empFlash)
+        : side*(spread*.48-.04*index+flinch*.06);
+      bone.position.x=side*(isCherub ? .06*wave+.21*empFlash : .055*attackFireFlash);
+      bone.position.z=-.29-index*.026-(isCherub ? .1*(1+wave) : .08*blinkCrouch);
+    }
+    dial.rotation.z += dt*(isSeraph ? -1 : 1)*(.65+dialCharge*6);
+    dial.scale.setScalar(1+.32*dialCharge);
+    dialMat.opacity = (.46+.14*Math.sin(elapsed*4)+.5*dialCharge)*(1-phaseOut);
+    auraMat.opacity=(.66+.25*glow)*(1-phaseOut);
+    aura.scale.set(.58+dialCharge*1.12,.52+dialCharge*.26,1);
+    dischargeRing.rotation.x = isSeraph ? 0 : Math.PI/2;
     if (ringPulseOpacity > 0.01) {
       ringPulseScale += (2.5 + ringPulseScale * 2.8) * dt;
       ringPulseOpacity = damp(ringPulseOpacity, 0, 2.6, dt);
@@ -1093,33 +1234,58 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     const t = clamp01(deadTime / 1.4);
     // reactor swells then implodes
     if (rig.reactorCore) {
-      const rs = deadTime < 0.4 ? 1 + (deadTime / 0.4) * 3.5 : Math.max(0, 1 - (deadTime - 0.4) * 5);
+      const rs = deadTime < .18 ? 1 + deadTime*10 : Math.max(0,2.8-(deadTime-.18)*10);
       rig.reactorCore.scale.setScalar(Math.max(0, rs));
     }
     if (rig.faceCore) rig.faceCore.scale.setScalar(Math.max(0, 1 - t * 1.5));
     for(const p of deathParts || []) {
-      if(!p.settled) {
-        p.velocity.y-=9.81*dt;p.position.addScaledVector(p.velocity,dt);
-        deathParentQ.setFromEuler(deathEuler.set(p.spin.x*dt,p.spin.y*dt,p.spin.z*dt));
+      const steps=Math.ceil(dt*120);
+      for(let step=0;step<steps && !p.settled;step++) {
+        const h=dt/steps;
+        p.velocity.y-=9.81*h;p.position.addScaledVector(p.velocity,h);
+        deathParentQ.setFromEuler(deathEuler.set(p.spin.x*h,p.spin.y*h,p.spin.z*h));
         p.quaternion.premultiply(deathParentQ).normalize();
-        p.obj.getWorldScale(deathScale);
+        if(p.resting) p.quaternion.slerp(p.resting,1-Math.exp(-12*h));
         let bottom=Infinity;
-        for(const corner of p.corners)bottom=Math.min(bottom,deathPoint.copy(corner).multiply(deathScale).applyQuaternion(p.quaternion).y);
+        for(const corner of p.corners)bottom=Math.min(bottom,deathPoint.copy(corner).applyQuaternion(p.quaternion).y);
         const floor=options.groundHeight?.(p.position.x,p.position.z,p.position.y) ?? 0;
         if(p.position.y+bottom<floor) {
           p.position.y=floor-bottom;
-          p.velocity.y=Math.abs(p.velocity.y)*.18;
-          p.velocity.x*=.55;p.velocity.z*=.55;p.spin.multiplyScalar(.45);
-          if(p.velocity.y<.35){p.velocity.set(0,0,0);p.settled=true;}
+          const heavy=p.obj===rig.chest || p.obj===rig.pelvis;
+          if(heavy && impactTime<0 && p.velocity.y<-.85) {
+            impactTime=deadTime;
+            impactOrigin.set(p.position.x,floor+.025,p.position.z);
+          }
+          if(!p.resting && (wings.has(p.obj.name) || heavy || p.obj===rig.shoulderL || p.obj===rig.shoulderR)) {
+            const normal=deathPoint.set(0,0,1).applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(p.shape)).applyQuaternion(p.quaternion);
+            p.resting=new THREE.Quaternion().setFromUnitVectors(normal,deathScale.set(0,Math.sign(normal.y)||1,0)).multiply(p.quaternion);
+            p.spin.set(0,0,0);
+          }
+          if(p.velocity.y<-.85) {
+            p.velocity.y*=heavy ? -.13 : -.26;
+            p.spin.multiplyScalar(.56);
+            p.velocity.x*=.69;p.velocity.z*=.69;
+          } else {
+            p.velocity.y=Math.max(0,p.velocity.y);
+            const friction=Math.exp(-(heavy?14:9)*h);
+            p.velocity.x*=friction;p.velocity.z*=friction;
+            p.spin.multiplyScalar(friction);
+            p.settled=p.velocity.lengthSq()<.001 && p.spin.lengthSq()<.002;
+          }
         }
       }
-      p.obj.position.copy(p.obj.parent.worldToLocal(deathPoint.copy(p.position)));
-      p.obj.parent.getWorldQuaternion(deathParentQ);
-      p.obj.quaternion.copy(deathParentQ.invert()).multiply(p.quaternion);
+      deathPoint.copy(p.center).applyQuaternion(p.quaternion).negate().add(p.position);
+      p.obj.matrix.makeRotationFromQuaternion(p.quaternion).multiply(p.shape).setPosition(deathPoint);
+      p.obj.matrix.premultiply(inverseRoot.copy(p.obj.parent.matrixWorld).invert());
       p.obj.updateMatrixWorld(true);
     }
     energyMats.forEach((m) => { m.opacity = damp(m.opacity, Math.max(0, 1 - t * 1.3), 8, dt); });
-    if (dischargeRingMat) dischargeRingMat.opacity = 0;
+    updateBurst();
+    auraMat.opacity=Math.max(0,1-deadTime*2.6);
+    aura.scale.setScalar(.6+deadTime*3);
+    dischargeRingMat.opacity = 0;
+    dial.scale.setScalar(1+deadTime*5);
+    dialMat.opacity=Math.max(0,1-deadTime*3);
     rig.arcLines?.forEach(({ mat }) => { mat.opacity = 0; });
   }
 
@@ -1127,8 +1293,17 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     if(v){startDeath();return;}
     dead = false;
     if (!v) {
-      for(const p of deathParts || []){p.obj.position.copy(p.localPosition);p.obj.quaternion.copy(p.localQuaternion);}
+      for(const p of deathParts || []) {
+        p.obj.matrixAutoUpdate=true;
+        p.obj.position.copy(p.localPosition);
+        p.obj.quaternion.copy(p.localQuaternion);
+        p.obj.updateMatrix();
+      }
       deathParts=null;
+      if(trails)trails.visible=smoke.visible=false;
+      aura.scale.setScalar(.56);
+      auraMat.opacity=.72;
+      dial.scale.setScalar(1);
       deadTime = 0; separation = 0; attackWindUp = 0; attackFireFlash = 0;
       prevIsAttacking = false; fireHoldTimer = 0;
       bodyPitch = 0; bodyBank = 0; ringPulseOpacity = 0; rageBlend = 0; crownSpin = 0;
@@ -1155,6 +1330,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     }
   }
   function dispose() {
+    trails?.geometry.dispose();
     warden.traverse((o) => { if (o.isMesh || o.isSkinnedMesh) o.geometry?.dispose?.(); });
     allMaterials.forEach((m) => m.dispose?.());
     rig.rods.forEach((r) => r.tipMat?.dispose?.());
