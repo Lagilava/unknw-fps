@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
-import { cpSync, existsSync, statSync, readFileSync, realpathSync } from 'node:fs';
-import { resolve, join } from 'node:path';
+import { cpSync, existsSync, statSync, readFileSync, realpathSync, readdirSync, createReadStream } from 'node:fs';
+import { resolve, join, extname, basename, relative, sep } from 'node:path';
 import { createRequire } from 'node:module';
 
 const projectRoot = process.cwd();
@@ -79,22 +79,72 @@ function copySiblingAssetsOnBuild(): Plugin {
         const from = resolve(srcRoot, entry);
         if (existsSync(from)) cpSync(from, resolve(out, entry), { recursive: true });
       }
-      if (existsSync(assetsDir)) cpSync(assetsDir, resolve(out, 'assets'), { recursive: true });
+      if (existsSync(assetsDir)) {
+        // Every runtime loader tries the .glb first and only falls back to the
+        // .fbx (see asset_paths.ts / loadPlayerCharacterAssets), so an .fbx with
+        // a same-named sibling .glb is ~355 MB of dead weight on Pages. Skip it
+        // unless KEEP_FBX=1. The source files in assets/ are never touched, and
+        // the dev server (serveSiblingAssetsInDev) still serves them.
+        const keepFbx = process.env.KEEP_FBX === '1';
+        // Also never requested at runtime: the zombie BASE MESH FBX (legacy FBX 6100,
+        // already converted to parasite_zombie.glb) and FBX2glTF's extracted-texture
+        // folders (*.fbm). KEEP_ALL_ASSETS=1 disables just these never-requested/orphan filters (KEEP_FBX covers the shadowed FBX).
+        const keepAll = process.env.KEEP_ALL_ASSETS === '1';
+        const NEVER_REQUESTED_FILES = new Set(['Parasite L Starkie.fbx']);
+        // Orphans: no file in the repo (src/, html, js, mjs, cjs, ts, json) mentions them.
+        // Matched by path under assets/ so same-named files elsewhere are unaffected.
+        const ORPHAN_PATHS = [
+          /^models\/player\/editor-generated_[^/]*\.png$/,
+          /^landmarks\/(GlassVaseFlowers|ScatteringSkull|ToyCar|AntiqueCamera|Lantern)\.glb$/,
+        ];
+        const relToAssets = (p: string) => relative(assetsDir, p).split(sep).join('/');
+        let skipped = 0;
+        let skippedBytes = 0;
+        const skipSize = (p: string) => {
+          const st = statSync(p);
+          if (st.isFile()) return st.size;
+          return readdirSync(p).reduce((n, f) => n + skipSize(join(p, f)), 0);
+        };
+        cpSync(assetsDir, resolve(out, 'assets'), {
+          recursive: true,
+          filter(src) {
+            const base = basename(src);
+            if (!keepAll && (base.toLowerCase().endsWith('.fbm') || NEVER_REQUESTED_FILES.has(base) || ORPHAN_PATHS.some(re => re.test(relToAssets(src))))) {
+              skipped++;
+              skippedBytes += skipSize(src);
+              return false;
+            }
+            if (keepFbx || extname(src).toLowerCase() !== '.fbx') return true;
+            if (!existsSync(src.slice(0, -4) + '.glb')) return true;
+            skipped++;
+            skippedBytes += statSync(src).size;
+            return false;
+          },
+        });
+        if (skipped) {
+          console.log(`[copy-sibling-assets] skipped ${skipped} never-requested/shadowed entries (${(skippedBytes / 1048576).toFixed(1)} MB); KEEP_FBX=1 / KEEP_ALL_ASSETS=1 to keep`);
+        }
+      }
     },
   };
 }
 
 export default defineConfig({
   root: 'src',
+  // Relative URLs so the build works from any sub-path (GitHub Pages serves the
+  // game under /<repo>/play/, see .github/workflows/deploy-pages.yml).
   base: './',
   resolve: { preserveSymlinks },
   plugins: [canonicalGamePage(), serveSiblingAssetsInDev(), copySiblingAssetsOnBuild()],
   server: { port: 3000 },
   build: {
-    assetsDir: 'bundle',
     outDir: resolve(projectRoot, 'dist'),
     emptyOutDir: true,
     target: 'esnext',
+    // Vite's own chunks go to bundle/, so dist/assets/ holds only the game's
+    // runtime assets and can be hoisted to a sibling of the page on deploy
+    // (the game loads them as '../assets/...' relative to the page URL).
+    assetsDir: 'bundle',
     // Three.js + the ~13.5k-line game file produce large chunks by design;
     // silence the default 500 kB warning rather than chasing artificial splits.
     chunkSizeWarningLimit: 4000,

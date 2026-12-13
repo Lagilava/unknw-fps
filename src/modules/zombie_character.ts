@@ -335,6 +335,10 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
       else if (visualSpeed > 1.2 && actions.run) want = "run";
       else if (visualSpeed > 0.25 && actions.walk) want = "walk";
       else want = "idle";
+      // The shamble loop only covers ~0.5 m/s; a zombie prowling or staggering faster
+      // than it can step would skate, so it jogs (slowly) on the run loop instead.
+      if (want === "walk" && actions.run && nativeSpeed.walk && nativeSpeed.run
+        && visualSpeed > nativeSpeed.walk * (activeName === "run" ? 1.6 : 2.0)) want = "run";
       if (!actions[want]) want = "idle";
       fadeTo(want, 0.18);
     }
@@ -346,7 +350,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
       // cadence jitter so identical-speed shamblers still differ. Idle keeps a tiny
       // breathing jitter rather than a dead-constant loop.
       activeAction.timeScale = activeName === "idle" ? speedJitter
-        : clamp(visualSpeed / Math.max(0.001, baseSpeed), 0, 3.5);
+        : clamp(visualSpeed / Math.max(0.001, baseSpeed), 0, 2.6); // past this the legs blur; accept some skate instead
     }
 
     base.update(dt);

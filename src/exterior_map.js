@@ -167,7 +167,9 @@
       const canvas = document.createElement("canvas");
       canvas.width = W; canvas.height = H;
       const ctx = canvas.getContext("2d");
-      // Dark wet asphalt base
+      // Asphalt base. Kept at a physically plausible albedo (~0.08 once multiplied by
+      // the material colour): the HDRI is the only sky light, and the old rgb(60) base
+      // x grey tint came to ~0.02 albedo, so the street rendered near-black in shade.
       const grad = ctx.createLinearGradient(0, 0, 0, H);
       grad.addColorStop(0, "rgb(105,108,110)"); grad.addColorStop(1, "rgb(98,101,103)");
       ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
@@ -539,9 +541,9 @@
       neon3:     std({ color:0x001020, roughness:0.10, metalness:0,   emissive:new THREE.Color(0x4488ff), emissiveIntensity:0.55 }),
       white:     std({ color:white_c,  roughness:0.60, metalness:0 }),
       yellow:    std({ color:yellow_c, roughness:0.60, metalness:0 }),
-      rust:      std({ color:0x8b4513, roughness:0.95, metalness:0.2 }),
+      rust:      std({ color:0x7a4a2c, roughness:0.95, metalness:0 }),
       water:     std({ color:0x3366aa, roughness:0.05, metalness:0.3, transparent:true, opacity:0.75, normalMap:T.waterNormals, normalScale:new THREE.Vector2(0.8,0.8) }),
-      manhole:   std({ color:0x2a2a2a, roughness:0.55, metalness:0.70 }),
+      manhole:   std({ color:0x5a5650, roughness:0.60, metalness:0.60 }),
       tireTrack: std({ color:0x0a0a0a, roughness:0.95, metalness:0, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-1 }),
     };
 
@@ -743,7 +745,7 @@
       // + IBL environment map AFTER the exterior (buildSkyEnvironment in three_fps_game.js),
       // which overrides this background and supplies the visible sun — so there is no
       // separate sun sprite here (a second sun would double up).
-      scene.background = new THREE.Color(0xd8c2a4);
+      scene.background = new THREE.Color(0xa4978e);
     }
 
 
@@ -1277,12 +1279,109 @@
     }
 
     // ── GLTF loaders ─────────────────────────────────────────────────────
+    // The built page has no importmap, so a bare "three/examples/..." import from this classic
+    // script fails there. three_fps_game.ts publishes its configured loader (MeshoptDecoder set;
+    // assets/ GLBs are meshopt-compressed) as window.__rbCreateGLTFLoader; the dynamic import is
+    // only the path for pages without it.
+    async function createExteriorGLTFLoader() {
+      if (typeof window.__rbCreateGLTFLoader === "function") return window.__rbCreateGLTFLoader();
+      const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
+      const { MeshoptDecoder } = await import("three/examples/jsm/libs/meshopt_decoder.module.js");
+      const loader = new GLTFLoader();
+      loader.setMeshoptDecoder(MeshoptDecoder);
+      return loader;
+    }
+
+    // Geometry uuids of the car/tree GLB templates. The game's collapseStaticDrawCalls turns the
+    // shared-material clones of these into InstancedMeshes that are never frustum-culled; the game
+    // reads this set afterwards (cullExteriorInstancedGroups) to give just those batches a bounding
+    // sphere over all their instances.
+    window.__extCullGeometries = window.__extCullGeometries || new Set();
+    const markCullable = root => root.traverse(o => { if (o.isMesh) window.__extCullGeometries.add(o.geometry.uuid); });
+
+    async function loadAndPlaceCars() {
+      try {
+        const loader = await createExteriorGLTFLoader();
+        const gltf = await new Promise((res, rej) => loader.load(
+          "../assets/models/ferrari.glb",
+          res, undefined, rej
+        ));
+        const templateScene = gltf.scene;
+        markCullable(templateScene);
+        const box = new THREE.Box3().setFromObject(templateScene);
+        const sz = new THREE.Vector3(); box.getSize(sz);
+        const scaleFactor = 3.8 / Math.max(sz.x, sz.z);
+        const yOff = -box.min.y * scaleFactor;
+        const CAR_SPOTS = [
+          { cx:-28, cz:138, ry:0,         color:0xc0392b },
+          { cx:-28, cz:154, ry:0,         color:0x2980b9 },
+          { cx: 28, cz:142, ry:Math.PI,   color:0x27ae60 },
+          { cx: 28, cz:160, ry:Math.PI,   color:0x8e44ad },
+          { cx:-28, cz:170, ry:0,         color:0xe67e22 },
+          { cx: 28, cz:178, ry:Math.PI,   color:0x1abc9c },
+          { cx:-28, cz:196, ry:0,         color:0xe74c3c },
+        ];
+        for (const { cx, cz, ry, color } of CAR_SPOTS) {
+          const clone = templateScene.clone(true);
+          clone.scale.setScalar(scaleFactor);
+          clone.position.set(cx, yOff, cz);
+          // ferrari.glb is long along Z with its nose at -Z; the procedural car (and the
+          // 4.2 x 2.2 collider below) is long along X with its nose at +X, so turn it -90deg.
+          clone.rotation.y = ry - Math.PI / 2;
+          // Per-car lamp materials so the KeyE car alarm (window.__extCarAlarms, which the
+          // procedural cars register in buildCar) can flash them without lighting every car.
+          const lampMats = [];
+          clone.traverse(c => {
+            if (!c.isMesh) return;
+            c.receiveShadow = true;
+            if (c.material?.isMeshBasicMaterial) c.material = new THREE.MeshStandardMaterial({ color: c.material.color });
+            const matName = c.material && c.material.name ? c.material.name.toLowerCase() : "";
+            if (matName.includes("body")) {
+              c.material = c.material.clone(); c.material.color.setHex(color);
+            } else if (/taillight|turn_signal|projector/.test(matName)) {
+              c.material = c.material.clone();
+              c.material.emissive = new THREE.Color(matName.includes("taillight") ? 0xcc0010 : 0xff6010);
+              c.material.emissiveIntensity = 0;
+              lampMats.push({ mat: c.material, base: 0, scale: 1 });
+            }
+          });
+          window.__extCarAlarms = window.__extCarAlarms || [];
+          window.__extCarAlarms.push({ x: cx, z: cz, cooldownUntil: 0, mats: lampMats });
+          scene.add(clone); addCollider(cx, cz, 4.2, 2.2); extWallMeshes.push(clone);
+        }
+        // The GLB cars do not cast shadows (40 meshes x 7 cars would triple the shadow pass), so
+        // a single instanced 24-triangle hull (lower body + cabin) casts for all of them. Its
+        // material writes neither colour nor depth, so it is invisible in the main pass; the
+        // shadow pass uses its own depth material and ignores that.
+        const hullParts = [[3.7, 0.55, 1.85, 0.5, 0], [1.9, 0.5, 1.55, 0.98, -0.2]].map(([w, h, d, y, x]) => {
+          const g = new THREE.BoxGeometry(w, h, d).toNonIndexed(); g.translate(x, y, 0); return g;
+        });
+        const hull = new THREE.BufferGeometry();
+        for (const name of ["position", "normal", "uv"]) {
+          const parts = hullParts.map(g => g.attributes[name].array), len = parts.reduce((n, a) => n + a.length, 0);
+          const merged = new Float32Array(len); let off = 0;
+          for (const a of parts) { merged.set(a, off); off += a.length; }
+          hull.setAttribute(name, new THREE.BufferAttribute(merged, hullParts[0].attributes[name].itemSize));
+        }
+        const proxy = new THREE.InstancedMesh(hull, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }), CAR_SPOTS.length);
+        proxy.name = "car-shadow-proxy";
+        proxy.castShadow = true;
+        const m4 = new THREE.Matrix4();
+        CAR_SPOTS.forEach(({ cx, cz, ry }, i) => { m4.makeRotationY(ry); m4.setPosition(cx, 0, cz); proxy.setMatrixAt(i, m4); });
+        proxy.computeBoundingSphere();   // over all 7 instances, so it culls with the rest of the exterior
+        scene.add(proxy);
+      } catch (err) {
+        console.warn("[Exterior] ferrari.glb could not be loaded; using procedural parked cars.", err);
+        placeParkedCars();
+      }
+    }
+
     async function loadAndPlaceTrees() {
       try {
-        const GLTFLoader = window.__extGLTFLoader || (await import("three/examples/jsm/loaders/GLTFLoader.js")).GLTFLoader;
-        const loader = new GLTFLoader();
+        const loader = await createExteriorGLTFLoader();
         const gltf = await new Promise((res, rej) => loader.load("../assets/models/tree.glb", res, undefined, rej));
         const template = gltf.scene;
+        markCullable(template);
         const box = new THREE.Box3().setFromObject(template);
         const sz = new THREE.Vector3(); box.getSize(sz);
         if (sz.y < 0.1) { buildTrees(TREE_SPOTS); return; }
@@ -1302,7 +1401,8 @@
           });
           scene.add(clone); addCollider(cx, cz, Math.max(2, cr), Math.max(2, cr));
         }
-      } catch (_) {
+      } catch (err) {
+        console.warn("[Exterior] tree.glb could not be loaded; using procedural trees.", err);
         buildTrees(TREE_SPOTS);
       }
     }

@@ -62,7 +62,7 @@ test('Player animation and grip audit', async ({ page }) => {
       if(state.includes('jump')) expect(row.action).toMatch(/jump/i);
       if(state==='land') expect(row.action).not.toMatch(/jump/i);
       if(state==='death') expect(row.action).toBe('death');
-      if(gun==='rifle' && state==='walk') expect(row.action).toBe('walk');
+      if(gun==='rifle' && state==='walk') expect(row.action).toBe('armedJog');
       if(state==='idle'){
         const samples=await page.evaluate(()=>{
           const t=window.__rbTest, samples=[];

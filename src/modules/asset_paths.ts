@@ -1,5 +1,8 @@
 const MODEL_ASSET_ROOT = "../assets/models";
 const PLAYER_MODEL_ASSET_ROOT = `${MODEL_ASSET_ROOT}/player`;
+// DEAD for the game: assets/drones/angel/ is not in the repo and nothing in
+// three_fps_game.ts loads it any more (drones are the procedural Storm Warden).
+// These constants remain only because the standalone model_preview.html imports them.
 const ANGEL_DRONE_ASSET_ROOT = "../assets/drones/angel";
 
 export const SIEGE_DRONE_MODEL_PATH = `${ANGEL_DRONE_ASSET_ROOT}/source/skeleton.fbx`;
@@ -57,32 +60,19 @@ export const PLAYER_ANIMATION_PATHS = {
 };
 
 export const PLAYER_MODEL_GLTF_PATH = PLAYER_MODEL_PATH.replace(/\.fbx$/i, ".glb");
-const PLAYER_ANIMATION_GLB_KEYS = new Set([
-  "idle",
-  "walk",
-  "strafe",
-  "sprint",
-  "sprintLeft",
-  "sprintRight",
-  "jump",
-  "fallbackJump",
-  "fire",
-  "reload",
-]);
+// Every player clip has an animation-only GLB beside its FBX (the FBX is the
+// fallback): src/scripts/convert-pistol-anims.mjs for the pistol set (their FBXs
+// embed a full ~52 MB character), src/scripts/convert-fbx-anims.mjs for the rest.
 export const PLAYER_ANIMATION_GLTF_PATHS = Object.fromEntries(
-  Object.entries(PLAYER_ANIMATION_PATHS)
-    .filter(([key]) => PLAYER_ANIMATION_GLB_KEYS.has(key))
-    .map(([key, path]) => [key, path.replace(/\.fbx$/i, ".glb")])
+  Object.entries(PLAYER_ANIMATION_PATHS).map(([key, path]) => [key, path.replace(/\.fbx$/i, ".glb")])
 );
+// The reload clip's arm motion is reworked in Blender (src/scripts/reload-authoring/): the gun hand no longer
+// swings out to the right, so the support hand isn't dragged across the body. Same clip, arm channels replaced.
+PLAYER_ANIMATION_GLTF_PATHS.reload = `${PLAYER_MODEL_ASSET_ROOT}/Reloading Authored.glb`;
 
+// Only the slab's maps are downloaded; walls are generated procedurally in
+// environment.js (constructionMaterial), so there is nothing else to prefetch.
 export const STARTUP_TEXTURE_ASSETS = [
-  "../assets/textures/ceiling/OfficeCeiling001_1K-JPG_Color.jpg",
-  "../assets/textures/ceiling/OfficeCeiling001_1K-JPG_NormalGL.jpg",
-  "../assets/textures/ceiling/OfficeCeiling001_1K-JPG_Roughness.jpg",
   "../assets/textures/floor/Concrete034_1K-JPG_Color.jpg",
   "../assets/textures/floor/Concrete034_1K-JPG_NormalGL.jpg",
-  "../assets/textures/floor/Concrete034_1K-JPG_Roughness.jpg",
-  "../assets/textures/wall/Metal063_1K-JPG_Color.jpg",
-  "../assets/textures/wall/Metal063_1K-JPG_NormalGL.jpg",
-  "../assets/textures/wall/Metal063_1K-JPG_Roughness.jpg",
 ];

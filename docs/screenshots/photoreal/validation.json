@@ -1,7 +1,7 @@
 {
   "surfaces": [
     {
-      "name": "",
+      "name": "Construction / slab",
       "set": "slab",
       "colorSpace": "srgb",
       "dataSpace": "",
@@ -25,8 +25,40 @@
       "packed": true
     },
     {
-      "name": "Construction / block",
-      "set": "block",
+      "name": "Construction / brick",
+      "set": "brick",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Construction / plywood",
+      "set": "wood",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Construction / kicker",
+      "set": "concrete",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Construction / plywood",
+      "set": "wood",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "Construction / plywood",
+      "set": "wood",
       "colorSpace": "srgb",
       "dataSpace": "",
       "normalSize": 512,
@@ -49,39 +81,7 @@
       "packed": true
     },
     {
-      "name": "Construction / plywood",
-      "set": "wood",
-      "colorSpace": "srgb",
-      "dataSpace": "",
-      "normalSize": 512,
-      "packed": true
-    },
-    {
-      "name": "Construction / plywood",
-      "set": "wood",
-      "colorSpace": "srgb",
-      "dataSpace": "",
-      "normalSize": 512,
-      "packed": true
-    },
-    {
-      "name": "Construction / concrete cover",
-      "set": "concrete",
-      "colorSpace": "srgb",
-      "dataSpace": "",
-      "normalSize": 512,
-      "packed": true
-    },
-    {
-      "name": "Construction / timber crates",
-      "set": "wood",
-      "colorSpace": "srgb",
-      "dataSpace": "",
-      "normalSize": 512,
-      "packed": true
-    },
-    {
-      "name": "Exterior / ground",
+      "name": "",
       "set": "asphalt",
       "colorSpace": "srgb",
       "dataSpace": "",
@@ -89,7 +89,7 @@
       "packed": true
     },
     {
-      "name": "Exterior / asphalt",
+      "name": "",
       "set": "asphalt",
       "colorSpace": "srgb",
       "dataSpace": "",
@@ -97,7 +97,7 @@
       "packed": true
     },
     {
-      "name": "Exterior / sidewalk",
+      "name": "",
       "set": "paving",
       "colorSpace": "srgb",
       "dataSpace": "",
@@ -105,7 +105,23 @@
       "packed": true
     },
     {
-      "name": "Exterior / concrete",
+      "name": "",
+      "set": "metal",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "",
+      "set": "brick",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "",
       "set": "concrete",
       "colorSpace": "srgb",
       "dataSpace": "",
@@ -113,15 +129,7 @@
       "packed": true
     },
     {
-      "name": "Exterior / stone",
-      "set": "slab",
-      "colorSpace": "srgb",
-      "dataSpace": "",
-      "normalSize": 512,
-      "packed": true
-    },
-    {
-      "name": "Exterior / metalDark",
+      "name": "",
       "set": "metal",
       "colorSpace": "srgb",
       "dataSpace": "",
@@ -129,39 +137,7 @@
       "packed": true
     },
     {
-      "name": "Exterior / metal",
-      "set": "metal",
-      "colorSpace": "srgb",
-      "dataSpace": "",
-      "normalSize": 512,
-      "packed": true
-    },
-    {
-      "name": "Exterior / manhole",
-      "set": "metal",
-      "colorSpace": "srgb",
-      "dataSpace": "",
-      "normalSize": 512,
-      "packed": true
-    },
-    {
-      "name": "Exterior / brick",
-      "set": "brick",
-      "colorSpace": "srgb",
-      "dataSpace": "",
-      "normalSize": 512,
-      "packed": true
-    },
-    {
-      "name": "Exterior / metalBase",
-      "set": "metal",
-      "colorSpace": "srgb",
-      "dataSpace": "",
-      "normalSize": 512,
-      "packed": true
-    },
-    {
-      "name": "Exterior / roof",
+      "name": "",
       "set": "asphalt",
       "colorSpace": "srgb",
       "dataSpace": "",
@@ -169,15 +145,7 @@
       "packed": true
     },
     {
-      "name": "Exterior / brickDark",
-      "set": "brick",
-      "colorSpace": "srgb",
-      "dataSpace": "",
-      "normalSize": 512,
-      "packed": true
-    },
-    {
-      "name": "Exterior / wood",
+      "name": "",
       "set": "wood",
       "colorSpace": "srgb",
       "dataSpace": "",
@@ -185,7 +153,23 @@
       "packed": true
     },
     {
-      "name": "Exterior / lampPole",
+      "name": "",
+      "set": "slab",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "",
+      "set": "brick",
+      "colorSpace": "srgb",
+      "dataSpace": "",
+      "normalSize": 512,
+      "packed": true
+    },
+    {
+      "name": "",
       "set": "metal",
       "colorSpace": "srgb",
       "dataSpace": "",
@@ -193,8 +177,8 @@
       "packed": true
     }
   ],
-  "drawCalls": 162,
-  "triangles": 256188,
-  "textures": 38,
+  "drawCalls": 190,
+  "triangles": 291758,
+  "textures": 35,
   "errors": []
 }

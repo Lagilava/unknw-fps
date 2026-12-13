@@ -11,16 +11,12 @@ import { createGameHud } from "./modules/game_hud";
 import { createWeaponHud } from "./modules/weapon_hud";
 import { AIM_PROFILES, getWeaponAdsFov, createAimSight } from "./modules/weapon_ads";
 ﻿﻿import {
-  ANGEL_DRONE_TEXTURE_PATHS,
   EXTERIOR_CITY_MODEL_PATH,
   PLAYER_ANIMATION_GLTF_PATHS,
   PLAYER_ANIMATION_BANK_PATH,
   PLAYER_ANIMATION_PATHS,
   PLAYER_MODEL_GLTF_PATH,
   PLAYER_MODEL_PATH,
-  SIEGE_DRONE_MODEL_PATH,
-  SIEGE_DRONE_MODEL_GLB_PATH,
-  SIEGE_DRONE_WALK_ANIMATION_PATH,
   STARTUP_TEXTURE_ASSETS,
 } from "./modules/asset_paths.js";
 import {
@@ -42,7 +38,7 @@ import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js
 import { createZombieCharacter } from "./modules/zombie_character.js";
 import { createBlendLayer, measureGait } from "./modules/anim_blend";
 import { groundClip, measureFootRest } from "./modules/anim_grounding";
-import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ONCE_ANIMATIONS } from "./modules/zombie_assets.js";
+import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS } from "./modules/zombie_assets.js";
 import { LANDMARKS } from "./modules/landmarks.js";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
 import { installIntelGallery } from "./modules/intel_gallery";
@@ -111,7 +107,10 @@ declare module "three" {
   const THREE = await import("three");
   const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
   const { RGBELoader } = await import("three/examples/jsm/loaders/RGBELoader.js");
-  const { FBXLoader } = await import("three/examples/jsm/loaders/FBXLoader.js");
+  // FBXLoader is only a fallback (every asset has a GLB), so it is imported on first
+  // use instead of being fetched at boot. Shared so all fallbacks reuse one instance.
+  let fbxLoaderPromise: Promise<any> | null = null;
+  const getFbxLoader = () => (fbxLoaderPromise ||= import("three/examples/jsm/loaders/FBXLoader.js").then(m => new m.FBXLoader()));
   const { clone: skeletonClone } = await import("three/examples/jsm/utils/SkeletonUtils.js");
   const { mergeGeometries } = await import("three/examples/jsm/utils/BufferGeometryUtils.js");
   const { RectAreaLightUniformsLib } = await import("three/examples/jsm/lights/RectAreaLightUniformsLib.js");
@@ -126,6 +125,10 @@ declare module "three" {
   RectAreaLightUniformsLib.init();
 
   const createGLTFLoader = () => createConfiguredGLTFLoader(THREE, GLTFLoader);
+  // exterior_map.js is a classic script (outside Vite's module graph, no importmap in the
+  // built page), so it cannot import GLTFLoader by bare specifier. It borrows the configured
+  // loader (MeshoptDecoder set) from here instead.
+  (window as any).__rbCreateGLTFLoader = createGLTFLoader;
 
   function withStartupTimeout(promise, ms, label) {
     let timeoutId: any = 0;
@@ -1421,9 +1424,6 @@ declare module "three" {
   const damageNumbers = [];
   const lightningEffects = [];
   const lightningPool = [];
-  let SIEGE_DRONE_MODEL_GLTF = null;
-  let SIEGE_DRONE_WALK_FBX = null;
-  let ANGEL_DRONE_MATERIALS = null;
   let PLAYER_CHARACTER_FBX = null;
   const PLAYER_CHARACTER_ANIMS: Record<string, any> = {};
   let ZOMBIE_CHARACTER_GLB = null;       // shared base scene; per-enemy clones via SkeletonUtils
@@ -8271,205 +8271,10 @@ function createLightningEffect() {
     await Promise.all(Array.from({ length: Math.min(concurrency, paths.length) }, worker));
   }
 
-  function loadTexture(path, options: any = {}) {
-    const texture = new THREE.TextureLoader().load(new URL(path, window.location.href).href);
-    texture.colorSpace = options.color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    texture.flipY = false;
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.wrapT = THREE.RepeatWrapping;
-    return texture;
-  }
-
-  function createAngelDroneMaterials() {
-    const skeletonBaseColor = loadTexture(ANGEL_DRONE_TEXTURE_PATHS.skeletonBaseColor, { color: true });
-    const skeletonNormal = loadTexture(ANGEL_DRONE_TEXTURE_PATHS.skeletonNormal);
-    const skeletonRoughness = loadTexture(ANGEL_DRONE_TEXTURE_PATHS.skeletonRoughness);
-    const skeletonMetallic = loadTexture(ANGEL_DRONE_TEXTURE_PATHS.skeletonMetallic);
-    const skeletonAo = loadTexture(ANGEL_DRONE_TEXTURE_PATHS.skeletonAo);
-
-    const armBaseColor = loadTexture(ANGEL_DRONE_TEXTURE_PATHS.armBaseColor, { color: true });
-    const armNormal = loadTexture(ANGEL_DRONE_TEXTURE_PATHS.armNormal);
-    const armRoughness = loadTexture(ANGEL_DRONE_TEXTURE_PATHS.armRoughness);
-    const armMetallic = loadTexture(ANGEL_DRONE_TEXTURE_PATHS.armMetallic);
-    const armAo = loadTexture(ANGEL_DRONE_TEXTURE_PATHS.armAo);
-
-    const glowAlpha = loadTexture(ANGEL_DRONE_TEXTURE_PATHS.glowAlpha);
-
-    return {
-      skeleton: new THREE.MeshStandardMaterial({
-        name: "angel_skeleton_pbr",
-        map: skeletonBaseColor,
-        normalMap: skeletonNormal,
-        normalScale: new THREE.Vector2(1.12, -1.12),
-        roughnessMap: skeletonRoughness,
-        metalnessMap: skeletonMetallic,
-        aoMap: skeletonAo,
-        color: 0xf1f7ff,
-        emissive: 0x07101a,
-        emissiveIntensity: 0.12,
-        roughness: 0.54,
-        metalness: 0.62,
-        envMapIntensity: 0.95,
-      }),
-      arm: new THREE.MeshStandardMaterial({
-        name: "angel_arm_pbr",
-        map: armBaseColor,
-        normalMap: armNormal,
-        roughnessMap: armRoughness,
-        metalnessMap: armMetallic,
-        aoMap: armAo,
-        color: 0xdbe9f5,
-        emissive: 0x08111a,
-        emissiveIntensity: 0.1,
-        roughness: 0.48,
-        metalness: 0.5,
-        envMapIntensity: 0.82,
-      }),
-      glow: new THREE.MeshBasicMaterial({
-        name: "angel_glow",
-        color: 0x9eeaff,
-        alphaMap: glowAlpha,
-        transparent: true,
-        opacity: 0.2,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    };
-  }
-
-  function prepareAngelDroneModel(model) {
-    const materials = ANGEL_DRONE_MATERIALS || (ANGEL_DRONE_MATERIALS = createAngelDroneMaterials());
-    const removableNames = /^(bg_plane|halo_outer_ring|blood_drops_|inner_torus|outter_torus|glow|halo|aura)/i;
-    // The source FBX ships its animation rig's control gizmos as renderable meshes
-    // (per-finger "*_control" shapes, joint controls, etc.) — ~150 invisible-intent
-    // meshes per drone, each a draw call that scales with enemy count. The body is
-    // skinned to bones, not these controls, so stripping them is purely a render
-    // win. This was the dominant draw-call cost at higher waves.
-    const rigControlNames = /(control|_ctrl)\b|_control_|_control$/i;
-    const removals = [];
-    let keptHandMesh = false;
-
-    model.traverse(obj => {
-      // Rig-control gizmos render as Line/LineSegments/Points (NURBS control
-      // curves), not just Mesh — so we must catch all renderable types here.
-      // Bones are isBone (non-renderable) and are left intact, so skinning works.
-      const renderable = obj.isMesh || obj.isLine || obj.isLineSegments || obj.isPoints;
-      if (!renderable) return;
-      if (removableNames.test(obj.name || "") || rigControlNames.test(obj.name || "")) {
-        removals.push(obj);
-        return;
-      }
-      if (!obj.isMesh) return; // only true meshes get the material/uv treatment below
-
-      if (/^hand\d*arm_mesh$/i.test(obj.name || "")) {
-        if (keptHandMesh) {
-          removals.push(obj);
-          return;
-        }
-        keptHandMesh = true;
-      }
-
-      obj.castShadow = true;
-      obj.receiveShadow = true;
-      obj.frustumCulled = false;
-
-      if (!obj.geometry.attributes.uv2 && obj.geometry.attributes.uv) {
-        obj.geometry.setAttribute("uv2", obj.geometry.attributes.uv);
-      }
-
-      const name = `${obj.name || ""} ${Array.isArray(obj.material) ? obj.material.map(mat => mat?.name || "").join(" ") : obj.material?.name || ""}`.toLowerCase();
-      if (name.includes("arm_mat") || name.includes("arm_mesh")) {
-        obj.material = materials.arm;
-      } else if (name.includes("glow")) {
-        obj.material = materials.glow;
-      } else {
-        obj.material = materials.skeleton;
-      }
-
-      const materialList = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const material of materialList) {
-        if (!material) continue;
-        material.flatShading = false;
-        material.morphNormals = true;
-        material.roughness = Math.min(0.88, (material.roughness ?? 0.6) + 0.015);
-        material.metalness = Math.min(0.78, (material.metalness ?? 0.35) + 0.06);
-        if (typeof material.emissiveIntensity === "number") material.emissiveIntensity *= 0.88;
-        if (typeof material.envMapIntensity === "number") material.envMapIntensity *= 1.14;
-        material.needsUpdate = true;
-      }
-    });
-
-    let removed = 0;
-    for (const obj of removals) {
-      // Safety: never strip something that contains the skinned body (guards
-      // against a rig where a control is an ancestor of the deforming mesh).
-      let holdsSkin = false;
-      obj.traverse(c => { if (c.isSkinnedMesh) holdsSkin = true; });
-      if (holdsSkin) continue;
-      obj.parent?.remove(obj);
-      obj.geometry?.dispose?.();
-      if (Array.isArray(obj.material)) obj.material.forEach(mat => mat?.dispose?.());
-      else obj.material?.dispose?.();
-      removed++;
-    }
-    console.log(`[drone] prepareAngelDroneModel: removed ${removed} rig/junk objects from source model`);
-  }
-
-  async function loadSiegeDroneModel() {
-    if (window.location.protocol === "file:") {
-      console.warn("angel drone model is not loaded from file:// pages");
-      return null;
-    }
-    // Prefer the decimated glb (~53k tris) — vastly cheaper than the ~1M-tri FBX.
-    // Falls back to the original FBX if the glb is missing.
-    try {
-      const gltfLoader = createGLTFLoader();
-      const glbUrl = new URL(SIEGE_DRONE_MODEL_GLB_PATH, window.location.href);
-      const gltf = await gltfLoader.loadAsync(glbUrl.href);
-      const model = gltf.scene;
-      prepareAngelDroneModel(model);
-      model.userData.modelEditorHeight = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).y;
-      registerModelEditorRoot(model, "angel");
-      console.log(`[drone] loaded optimized glb (${(gltf.animations || []).length} clips)`);
-      return { scene: model, animations: gltf.animations || [] };
-    } catch (glbErr) {
-      console.warn("angel skeleton.glb unavailable; falling back to the FBX.", glbErr);
-    }
-    try {
-      const loader = new FBXLoader();
-      const modelUrl = new URL(SIEGE_DRONE_MODEL_PATH, window.location.href);
-      loader.setResourcePath(new URL("../textures/", modelUrl).href);
-      const model = await withFilteredFbxWarnings(() => loader.loadAsync(modelUrl.href));
-      prepareAngelDroneModel(model);
-      model.userData.modelEditorHeight = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).y;
-      registerModelEditorRoot(model, "angel");
-      return { scene: model, animations: model.animations || [] };
-    } catch (err) {
-      console.warn("angel skeleton.fbx could not be loaded; Siege Drone character rig unavailable.", err);
-      return null;
-    }
-  }
-
-  async function loadSiegeDroneWalkAnimation() {
-    try {
-      if (window.location.protocol === "file:") {
-        console.warn("angel skeleton.fbx animation is not loaded from file:// pages");
-        return null;
-      }
-      const loader = new FBXLoader();
-      const animationUrl = new URL(SIEGE_DRONE_WALK_ANIMATION_PATH, window.location.href);
-      loader.setResourcePath(new URL("../textures/", animationUrl).href);
-      const fbx = await withFilteredFbxWarnings(() => loader.loadAsync(animationUrl.href));
-      if (!fbx.animations || fbx.animations.length === 0) {
-        console.warn("angel skeleton.fbx loaded but contains no animation clips.");
-        return null;
-      }
-      return fbx;
-    } catch (err) {
-      console.warn("angel skeleton.fbx animation could not be loaded; Siege Drone will walk without the FBX animation.", err);
-      return null;
-    }
-  }
+  // The pre-Storm-Warden angel drone loaders (loadSiegeDroneModel, loadSiegeDroneWalkAnimation,
+  // prepareAngelDroneModel, createAngelDroneMaterials) were unreachable — drones are the
+  // procedural Storm Warden — and pointed at assets/drones/angel/, which is not in the repo
+  // (it would 404 in production). Removed; see git history before this note to restore.
 
   async function loadPlayerCharacterAssets() {
     PLAYER_CHARACTER_FBX = null;
@@ -8481,14 +8286,13 @@ function createLightningEffect() {
     }
 
     const gltfLoader = createGLTFLoader();
-    const fbxLoader = new FBXLoader();
     try {
       try {
         const gltf = await gltfLoader.loadAsync(new URL(PLAYER_MODEL_GLTF_PATH, window.location.href).href);
         PLAYER_CHARACTER_FBX = gltf.scene;
       } catch (glbErr) {
         console.warn("Pete.glb could not be loaded; trying the original FBX.", glbErr);
-        PLAYER_CHARACTER_FBX = await withFilteredFbxWarnings(() => fbxLoader.loadAsync(new URL(PLAYER_MODEL_PATH, window.location.href).href));
+        PLAYER_CHARACTER_FBX = await withFilteredFbxWarnings(async () => (await getFbxLoader()).loadAsync(new URL(PLAYER_MODEL_PATH, window.location.href).href));
       }
       // FBX2glTF (used to convert Pete's raw FBX into a scale-consistent GLB — see
       // scripts/convert-pete.mjs) dedupes bone names on conversion, turning
@@ -8559,7 +8363,7 @@ function createLightningEffect() {
           console.warn(`${PLAYER_ANIMATION_GLTF_PATHS[key]} could not be loaded; trying FBX animation.`, glbErr);
         }
         if (!clip) {
-          const animFbx = await withFilteredFbxWarnings(() => fbxLoader.loadAsync(new URL(path, window.location.href).href));
+          const animFbx = await withFilteredFbxWarnings(async () => (await getFbxLoader()).loadAsync(new URL(path, window.location.href).href));
           clip = animFbx.animations?.[0] ?? null;
         }
         if (clip) PLAYER_CHARACTER_ANIMS[key] = clip;
@@ -8578,7 +8382,6 @@ function createLightningEffect() {
       return;
     }
     const gltfLoader = createGLTFLoader();
-    const fbxLoader = new FBXLoader();
     try {
       const gltf = await gltfLoader.loadAsync(new URL(ZOMBIE_MODEL_GLB_PATH, window.location.href).href);
       ZOMBIE_CHARACTER_GLB = gltf.scene;
@@ -8609,26 +8412,42 @@ function createLightningEffect() {
     }
     // Skeleton-only Mixamo clips (bind 1:1 to the GLB skeleton — verified by
     // modules/zombie_diagnostics.mjs). Bites are excluded by the asset list.
+    // GLB first, FBX only as a fallback — same as the player clips. The two sources
+    // use different units (glTF metres, FBX centimetres) and the crawl clips are
+    // re-scaled against the idle clip's hips height below, so if ANY clip is missing
+    // as GLB the whole set is re-read from FBX rather than mixing units.
     const entries = Object.entries(ZOMBIE_ANIMATION_PATHS);
-    const rawZombieClips: Record<string, any> = {};
-    await Promise.all(entries.map(async ([key, path]) => {
-      try {
-        const fbx = await withFilteredFbxWarnings(() => fbxLoader.loadAsync(new URL(path, window.location.href).href));
-        const rawClip = fbx.animations?.[0] ?? null;
-        if (!rawClip) return;
-        rawZombieClips[key] = rawClip;
-        // CRITICAL: Mixamo clips carry a Hips.position track in CENTIMETRES (~100),
-        // but the GLB skeleton is in metres (~1). Played as-is, the mixer teleports the
-        // skinned mesh ~100 units into the air (invisible) while collision stays at the
-        // bind-pose box. Stripping the .position tracks (in-place clip) keeps it grounded
-        // and visible — exactly what the player/ghost rigs already do.
-        ZOMBIE_CHARACTER_ANIMS[key] = ZOMBIE_CHARACTER_GLB
-          ? makeInPlaceClipForModel(rawClip, ZOMBIE_CHARACTER_GLB, { preserveHipsHeight: key === 'death' || key === 'dying' })
-          : rawClip;
-      } catch (err) {
-        console.warn(`${path} could not be loaded; skipping zombie animation.`, err);
-      }
-    }));
+    const loadRawClips = async (viaGlb: boolean) => {
+      const clips: Record<string, any> = {};
+      await Promise.all(entries.map(async ([key, path]) => {
+        try {
+          let clip = null;
+          if (viaGlb) {
+            const animGltf = await gltfLoader.loadAsync(new URL(ZOMBIE_ANIMATION_GLTF_PATHS[key], window.location.href).href);
+            clip = animGltf.animations?.[0] ?? null;
+          } else {
+            const fbx = await withFilteredFbxWarnings(async () => (await getFbxLoader()).loadAsync(new URL(path, window.location.href).href));
+            clip = fbx.animations?.[0] ?? null;
+          }
+          if (clip) clips[key] = clip;
+        } catch (err) {
+          console.warn(`${viaGlb ? ZOMBIE_ANIMATION_GLTF_PATHS[key] : path} could not be loaded; ${viaGlb ? "will fall back to the FBX set" : "skipping zombie animation"}.`, err);
+        }
+      }));
+      return clips;
+    };
+    let rawZombieClips: Record<string, any> = await loadRawClips(true);
+    if (Object.keys(rawZombieClips).length < entries.length) rawZombieClips = await loadRawClips(false);
+    for (const [key, rawClip] of Object.entries(rawZombieClips)) {
+      // CRITICAL: Mixamo clips carry a Hips.position track in CENTIMETRES (~100),
+      // but the GLB skeleton is in metres (~1). Played as-is, the mixer teleports the
+      // skinned mesh ~100 units into the air (invisible) while collision stays at the
+      // bind-pose box. Stripping the .position tracks (in-place clip) keeps it grounded
+      // and visible — exactly what the player/ghost rigs already do.
+      ZOMBIE_CHARACTER_ANIMS[key] = ZOMBIE_CHARACTER_GLB
+        ? makeInPlaceClipForModel(rawClip, ZOMBIE_CHARACTER_GLB, { preserveHipsHeight: key === 'death' || key === 'dying' })
+        : rawClip;
+    }
     // Crawling starts below standing height. Use the idle clip's source-unit
     // reference rather than mapping the crawl's first crouched frame to standing.
     const standingHeight = rawZombieClips.idle?.tracks.find(t => /Hips\.position$/.test(t.name))?.values[1];
@@ -8654,8 +8473,6 @@ function createLightningEffect() {
     // Drones are now the procedural Storm Warden (modules/storm_warden.js), built
     // in code with no external assets — so the old ~60MB angel FBX + textures are
     // no longer loaded at all. Only the player rig needs downloading here.
-    SIEGE_DRONE_MODEL_GLTF = null;
-    SIEGE_DRONE_WALK_FBX = null;
     setLoadingProgress("Loading player rig", 0.2);
     await loadPlayerCharacterAssets();
     setLoadingProgress("Loading zombie rig", 0.34);
@@ -11675,6 +11492,51 @@ async function spawnEnemies(wave, options: any = {}) {
   let weapon = cacheFirstPersonWeapon(currentGun, createWeaponViewModel(currentGun));
   let weaponAnim: any = initializeWeaponAnimation(currentGun);
   captureWeaponAnimationBases(weaponAnim, weapon);
+
+  // ── Camera feel (every number the camera shake / dynamics use) ──────────────
+  // Shake is TRAUMA-based: hits, shots, blasts and damage add to a 0..1 trauma
+  // value that decays on its own; the visible shake is trauma^shakeExp, driven by
+  // smooth band-limited noise (not a bare sine), so small events are barely
+  // there and big ones are heavy but never jittery or seasick.
+  // Live-tune in the console, e.g. __rbCamera({ shakeRot: 0.004, bobAmp: 0.008 });
+  // __rbCamera() prints the values. Settings > Camera motion scales all of it.
+  const CAMERA_FEEL: Record<string, number> = {
+    shakeExp: 2,            // trauma curve: 1 = linear, 2-3 = small hits vanish, big ones bite
+    shakeFreq: 7,           // noise rate in Hz (low = rumble, high = buzz)
+    shakePos: 0.045,        // m of camera offset at full trauma
+    shakeRot: 0.012,        // rad of pitch/yaw wobble at full trauma
+    shakeRoll: 0.016,       // rad of roll wobble at full trauma
+    damageWeight: 1.3,      // how much damage trauma counts versus fire/blast trauma
+    adsShakeCut: 0.6,       // fraction of shake removed while fully aimed
+    bobAmp: 0.011,          // sprint/run figure-8 sway, metres at full speed
+    bobBounce: 0.008,       // vertical footfall bounce at full speed
+    bobRot: 0.004,          // rad of run nod
+    strafeRoll: 0.04,       // rad of lean into a full-speed strafe
+    strafeLag: 0.025,       // m the camera trails a strafe
+    speedPull: 0.03,        // m of pull-back at full speed
+    landKick: 2.4,          // landing dip impulse (m/s at full-height landing)
+    landStiffness: 150,     // landing spring stiffness
+    landDamping: 15,        // landing spring damping (higher = no bounce)
+    landPitch: 0.5,         // rad of nod per metre of landing dip
+    landFov: 18,            // deg of FOV pop per metre of landing dip
+    sprintFovLag: 4,        // how quickly the sprint FOV widen eases in/out
+    recoilFov: 0.35         // deg of FOV punch per unit of recoil
+  };
+  (window as any).__rbCamera = (patch?: Record<string, number>) => {
+    if (patch) for (const k of Object.keys(patch)) if (k in CAMERA_FEEL && Number.isFinite(patch[k])) CAMERA_FEEL[k] = patch[k];
+    return { ...CAMERA_FEEL };
+  };
+  const camHash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+  // Smooth 1-D value noise in -1..1 (smoothstep-interpolated lattice, 2 octaves).
+  function camNoise(t: number, seed: number) {
+    let sum = 0, amp = 1, norm = 0;
+    for (let o = 0; o < 2; o++) {
+      const x = t * (o ? 2.13 : 1) + seed * 17.31 + o * 5.7, i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
+      sum += ((camHash(i + seed * 91.7) + (camHash(i + 1 + seed * 91.7) - camHash(i + seed * 91.7)) * u) * 2 - 1) * amp;
+      norm += amp; amp *= 0.45;
+    }
+    return sum / norm;
+  }
 
   const cameraFX: any = { shake: 0, damageShake: 0, recoil: 0, recoilVel: 0, roll: 0, rollVel: 0, targetFov: 74,
     // ── Cinematic locomotion camera (Steadicam feel) ─────────────────────────
@@ -21080,11 +20942,17 @@ async function spawnEnemies(wave, options: any = {}) {
     const hipFov = baseFov + cinFovOffset + userFovOffset;
     const aimFov = Math.min(hipFov, getWeaponAdsFov(gunSpec.adsFov, inTP));
     cameraFX.targetFov = hipFov + (aimFov - hipFov) * viewState.ads;
+    {
+      // Subtle FOV punch: recoil and landing widen the view for a few frames, scaled
+      // down while aiming so scopes stay true. Sprint widen already rides baseFov.
+      const punch = Math.max(0, cameraFX.recoil) * CAMERA_FEEL.recoilFov - Math.min(0, cameraFX.landY || 0) * CAMERA_FEEL.landFov;
+      cameraFX.targetFov += Math.min(3, punch) * (1 - viewState.ads) * cameraMotionScale;
+    }
     // Zoom-matched look speed: same on-screen angular speed hip and ADS (floor keeps a sniper usable).
     const rad = Math.PI / 360;
     adsLookScale = Math.max(0.2, Math.tan(cameraFX.targetFov * rad) / Math.tan(hipFov * rad));
     const prevFov = camera.fov;
-    camera.fov += (cameraFX.targetFov - camera.fov) * Math.min(1, dt * 6);
+    camera.fov += (cameraFX.targetFov - camera.fov) * Math.min(1, dt * (sprinting ? CAMERA_FEEL.sprintFovLag : 6));
     if (Math.abs(camera.fov - prevFov) > 0.01) camera.updateProjectionMatrix();
 
     // Near clip: FP needs small near for weapon; TP needs larger to avoid wall clipping.
@@ -21112,11 +20980,23 @@ async function spawnEnemies(wave, options: any = {}) {
     cameraFX.shake = Math.max(0, cameraFX.shake - dt * 2.6);
     cameraFX.damageShake = Math.max(0, cameraFX.damageShake - dt * 1.65);
 
-    const noiseT = performance.now() * 0.03;
-    const shakeAmp = cameraFX.shake * 0.02 + cameraFX.damageShake * 0.035;
-    let shakeX = Math.sin(noiseT * 1.2) * shakeAmp;
-    let shakeY = Math.cos(noiseT * 0.9) * shakeAmp * 0.8;
-    let shakeZ = -Math.max(0, cameraFX.recoil) * 0.008 + Math.sin(noiseT * 1.8) * shakeAmp * 0.35;
+    const CF = CAMERA_FEEL;
+    const noiseT = performance.now() * 0.03;                       // sniper scope drift only
+    const shakeClock = performance.now() * 0.001 * CF.shakeFreq;
+    const trauma = Math.min(1, cameraFX.shake + cameraFX.damageShake * CF.damageWeight);
+    const shakeAmt = Math.pow(trauma, CF.shakeExp) * (1 - viewState.ads * CF.adsShakeCut);
+    cameraFX.shakeAmt = shakeAmt;
+    let shakeX = camNoise(shakeClock, 1) * shakeAmt * CF.shakePos;
+    let shakeY = camNoise(shakeClock, 2) * shakeAmt * CF.shakePos * 0.8;
+    let shakeZ = -Math.max(0, cameraFX.recoil) * 0.008 + camNoise(shakeClock, 3) * shakeAmt * CF.shakePos * 0.35;
+    // Landing: the body drops and the camera follows through a damped spring.
+    if ((player.landSerial || 0) !== (cameraFX.landSerialSeen || 0)) {
+      cameraFX.landSerialSeen = player.landSerial || 0;
+      cameraFX.landVel = (cameraFX.landVel || 0) - CF.landKick * (0.3 + 0.7 * (player.landImpact ?? 1));
+    }
+    cameraFX.landVel = (cameraFX.landVel || 0) + (-(cameraFX.landY || 0) * CF.landStiffness - (cameraFX.landVel || 0) * CF.landDamping) * dt;
+    cameraFX.landY = Math.max(-0.35, Math.min(0.1, (cameraFX.landY || 0) + cameraFX.landVel * dt));
+    shakeY += cameraFX.landY * (1 - viewState.ads * 0.5);
 
     // ── Cinematic locomotion camera (Steadicam feel) ─────────────────────────────
     // Movie-like motion while moving/running: a speed-scaled figure-8 float (X at the
@@ -21140,15 +21020,15 @@ async function spawnEnemies(wave, options: any = {}) {
       const atten = (1 - viewState.ads * 0.85) * (game.state === "playing" ? 1 : 0);
       const sp = cameraFX.cineSpeed;
       // Figure-8 float (camera-local: +x right, +y up, +z back).
-      shakeX += Math.sin(ph)     * (sp * 0.016) * atten;
-      shakeY += Math.sin(ph * 2) * (sp * 0.010) * atten;
+      shakeX += Math.sin(ph)     * (sp * CF.bobAmp) * atten;
+      shakeY += (Math.sin(ph * 2) * 0.5 - Math.abs(Math.sin(ph)) * 0.5) * (sp * CF.bobBounce * 2) * atten;
       // Lateral whip: the camera trails the strafe, then catches up (spring lag).
-      shakeX += -cameraFX.cineLatLag * 0.03 * atten;
+      shakeX += -cameraFX.cineLatLag * CF.strafeLag * atten;
       // Slight pull-back at speed — reads as urgency without touching FOV.
-      shakeZ += sp * 0.03 * atten;
+      shakeZ += sp * CF.speedPull * atten;
       // Rotation cadence (roll into the strafe + a gentle run nod), applied below.
-      cameraFX.cineRoll  = (cameraFX.cineLean * 0.05 + Math.sin(ph) * sp * 0.006) * atten;
-      cameraFX.cinePitch = Math.sin(ph * 2) * sp * 0.005 * atten;
+      cameraFX.cineRoll  = (cameraFX.cineLean * CF.strafeRoll + Math.sin(ph) * sp * 0.005) * atten;
+      cameraFX.cinePitch = Math.sin(ph * 2) * sp * CF.bobRot * atten;
     }
     const useThirdPersonCamera = thirdPerson.enabled && thirdPerson.ready && !shouldUseFirstPersonAdsView();
     thirdPerson.viewBlend = useThirdPersonCamera ? 1 : 0;
@@ -21176,9 +21056,15 @@ async function spawnEnemies(wave, options: any = {}) {
     const strafeLean = (weaponAnim?.strafeTilt || 0) * 0.32 * (1 - viewState.ads * 0.6);
     const landJoltPitch = (weaponAnim?.landJolt || 0) * 0.018 * (1 - viewState.ads * 0.5);
 
-    camera.rotation.x = scopeSwayX - Math.max(0, cameraFX.recoil) * 0.012 - landJoltPitch + (cameraFX.cinePitch || 0);
-    camera.rotation.y = Math.PI * viewState.lookBack + scopeSwayY + bobLat * 0.012;
-    camera.rotation.z = cameraMotionScale * (cameraFX.roll * 0.035 + Math.sin(noiseT * 0.7) * cameraFX.shake * 0.015 + viewState.lookBack * 0.045 + strafeLean + (cameraFX.cineRoll || 0));
+    const shakeAmtNow = cameraFX.shakeAmt || 0;
+    const shakePitch = camNoise(shakeClock, 4) * shakeAmtNow * CF.shakeRot;
+    const shakeYaw = camNoise(shakeClock, 5) * shakeAmtNow * CF.shakeRot;
+    const shakeRollNow = camNoise(shakeClock, 6) * shakeAmtNow * CF.shakeRoll;
+    const landNod = (cameraFX.landY || 0) * CF.landPitch;   // dip = nod down
+
+    camera.rotation.x = scopeSwayX - Math.max(0, cameraFX.recoil) * 0.012 - landJoltPitch + landNod + cameraMotionScale * shakePitch + (cameraFX.cinePitch || 0);
+    camera.rotation.y = Math.PI * viewState.lookBack + scopeSwayY + bobLat * 0.012 + cameraMotionScale * shakeYaw;
+    camera.rotation.z = cameraMotionScale * (cameraFX.roll * 0.035 + shakeRollNow + viewState.lookBack * 0.045 + strafeLean + (cameraFX.cineRoll || 0));
   }
 
   // ── Interact prompt pill ─────────────────────────────────────────────────────
@@ -24066,6 +23952,12 @@ async function spawnEnemies(wave, options: any = {}) {
       targetFov: cameraFX.targetFov,
       sight: AIM_PROFILES[currentGun].sight,
       gun: currentGun,
+      // Per player clip: "bound/total" tracks that resolved to a bone on the rig.
+      playerAnims: Object.fromEntries(Object.entries(thirdPerson.actions || {}).map(([key, action]: [string, any]) => {
+        const bindings = action?._propertyBindings || [];
+        const bound = bindings.filter((b: any) => b?.binding?.node).length;
+        return [key, `${bound}/${action?.getClip?.().tracks.length ?? 0}`];
+      })),
     };
   };
 
@@ -26164,6 +26056,20 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  // collapseStaticDrawCalls leaves every instanced batch frustumCulled=false (its instances are
+  // spread across the map, so a one-instance sphere would cull them wrongly). The exterior car and
+  // tree batches are the heavy ones (~250k tris) and all live in the exterior, so give just those
+  // a bounding sphere over all their instances and let three cull them, e.g. while the player is
+  // inside. exterior_map.js registers their geometry uuids in window.__extCullGeometries.
+  function cullExteriorInstancedGroups() {
+    const geos = (window as any).__extCullGeometries as Set<string> | undefined;
+    if (!geos || !geos.size) return;
+    scene.traverse(o => {
+      const inst = o as any;
+      if (inst.isInstancedMesh && geos.has(inst.geometry.uuid)) { inst.computeBoundingSphere(); inst.frustumCulled = true; }
+    });
+  }
+
   // Load GLTF landmark models listed in modules/landmarks.js and place them in the
   // world. Imported PBR materials pick up scene.environment (IBL) automatically. Each
   // item is guarded so one bad/missing model can't break boot. No-op if the manifest
@@ -26202,7 +26108,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   async function loadWorldLandmarks() {
     if (!Array.isArray(LANDMARKS) || LANDMARKS.length === 0) return;
-    const loader = new GLTFLoader();
+    const loader = createGLTFLoader();
     const group = new THREE.Group();
     group.name = "WorldLandmarks";
     scene.add(group);
@@ -26331,6 +26237,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Collapse the now-fully-built static world into instanced draw calls
       // before warming combat effects (enemies/weapons are added after this).
       collapseStaticDrawCalls();
+      cullExteriorInstancedGroups();
       // Build spatial indexes while loading; shots retain exact surface hits.
       accelerateStaticRaycasts(wallMeshes);
 

@@ -16,7 +16,9 @@ const sets = [
 ];
 const report = { colorSize: 1024, dataSize: 512, sets: [], sourceBytes: 0, outputBytes: 0 };
 for (const [name, id, local] of sets) {
-  const prefix = path.join(local || path.join(source, id + '_1K-JPG'), id + '_1K-JPG_');
+  let prefix = path.join(local || path.join(source, id + '_1K-JPG'), id + '_1K-JPG_');
+  try { for (const suffix of ['Color','NormalGL','Roughness']) await fs.access(prefix + suffix + '.jpg'); }
+  catch { prefix = path.join(source, id + '_1K-JPG', id + '_1K-JPG_'); }
   const inputs = ['Color', 'NormalGL', 'Roughness'].map(suffix => prefix + suffix + '.jpg');
   let before = 0;
   for (const file of inputs) before += (await fs.stat(file)).size;

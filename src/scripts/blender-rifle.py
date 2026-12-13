@@ -50,13 +50,12 @@ def cube(name, size, pos, mat, parent=None, bevel=.008):
         obj.matrix_parent_inverse = parent.matrix_world.inverted()
     return obj
 
-def cyl(name, radius, length, pos, mat, vertices=32):
+def cyl(name, radius, length, pos, mat, vertices=16):
     bpy.ops.mesh.primitive_cylinder_add(vertices=vertices, radius=radius, depth=length,
                                         location=point(*pos), rotation=(0, pi/2, 0))
     obj = bpy.context.object
     obj.name = name
     obj.data.materials.append(mat)
-    bpy.ops.object.shade_smooth_by_angle(angle=.52)  # round barrel, crisp end caps
     obj.modifiers.new('Weighted face normals', 'WEIGHTED_NORMAL')
     return obj
 
@@ -75,7 +74,6 @@ for i in range(14):
     cube('Rail lug', (.025,.018,.082), (-.08+i*.048,.115,0), edge, bevel=.003)
 cyl('Free floated barrel', .029, .64, (.68,.025,0), steel)
 cyl('Muzzle brake', .041, .093, (.95,.025,0), edge)
-cyl('Muzzle bore', .0254, .004, (.9975,.025,0), material('Bore black', (.004,.004,.005), 0, .95), 24)
 for x in (.928,.953):
     cube('Brake port', (.012,.017,.086), (x,.056,0), steel, bevel=.002)
 cube('Front sight base', (.042,.05,.05), (.76,.071,0), steel)
@@ -83,9 +81,7 @@ cube('Front sight post', (.012,.055,.015), (.76,.121,0), edge)
 cube('Grip', (.095,.29,.11), (-.15,-.245,0), polymer, bevel=.016)
 for i in range(4):
     cube('Grip texture', (.006,.014,.115), (-.165,-.18-i*.035,0), edge, bevel=.001)
-cube('Trigger guard floor', (.16,.014,.014), (-.06,-.19,0), steel, bevel=.003)
-cube('Trigger guard front', (.014,.04,.014), (.015,-.17,0), steel, bevel=.003)
-cube('Trigger guard rear', (.014,.04,.014), (-.135,-.17,0), steel, bevel=.003)
+cube('Trigger guard', (.16,.018,.014), (-.06,-.17,-.06), steel)
 cube('Trigger', (.013,.065,.014), (-.025,-.14,0), edge)
 cube('Stock tube', (.37,.055,.08), (-.45,.002,0), steel)
 cube('Stock cheek', (.25,.085,.12), (-.54,.055,0), polymer)

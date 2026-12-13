@@ -55,7 +55,7 @@ setInterval(() => {
 
 // ── Express app ───────────────────────────────────────────────────────────────
 const app = express();
-app.get('/', (_req, res) => res.redirect('/src/first_person_shooter_room_game%20(1).html'));
+app.get("/", (req,res) => res.redirect("/src/first_person_shooter_room_game%20(1).html" + (req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "")));
 
 app.use((req, res, next) => {
   const headerSize = JSON.stringify(req.headers).length;

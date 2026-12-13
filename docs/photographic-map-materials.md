@@ -19,11 +19,10 @@ The scans come from ambientCG under CC0. Exact source links and licensing are in
 - Materials retain physical tiling scales. World-space damp and colour variation
   soften obvious repetition without extra lights, geometry, or decal draws.
 - Concrete and timber roughness has a dry lower bound; damp asphalt retains its
-  separate sheen. Window reflections, car paint, cover blocks, crates, and metal
+  separate sheen. Window reflections, car paint, and metal
   fixtures have been refined as part of the material pass.
-- The default cinematic grade now retains shadow detail and natural colour instead
-  of stacking heavy exposure reduction, black crush, desaturation, and CSS dimming.
-  Existing player brightness and explicit developer overrides still apply.
+- The newer cinematic pipeline on main, player brightness, and explicit developer
+  overrides are retained rather than replaced by the older checkout's defaults.
 
 The package is compressed for transfer. WebP does **not** provide GPU block
 compression; decoded dimensions and mipmaps still determine GPU memory use.
@@ -32,8 +31,9 @@ compression; decoded dimensions and mipmaps still determine GPU memory use.
 
 Download and extract the ambientCG 1K-JPG archives for Asphalt012, PavingStones036,
 Bricks026, Concrete023, and Wood049 into one source directory. Keep their original
-archive folder names. Concrete034 and Metal063 use the existing source maps in
-`assets/textures/floor` and `assets/textures/wall`.
+archive folder names. Also extract Concrete034 and Metal063 into that directory. The builder uses existing
+source maps when available and falls back to these archives when main has removed
+unused original JPG files.
 
 ```powershell
 npm run textures:map -- E:/workspace/unknw-texture-sources
@@ -49,7 +49,7 @@ and overlay elements hidden. Captures live in `docs/screenshots/photoreal/`.
 
 ## Verification
 
-The material preview rendered 162 draw calls and 256,188 triangles, with 38 live
+The material preview rendered 190 draw calls and 291,758 triangles, with 35 live
 textures. Every photographic material decoded successfully; colour maps were
 sRGB, data maps linear, and packed textures shared AO/roughness inputs. No browser
 JavaScript or shader errors were recorded. These are scene diagnostics, not an FPS
@@ -57,3 +57,6 @@ benchmark. Game-mode photography also reached gameplay and captured three views.
 
 The underlying building, tree, and car geometry remains stylised. This pass improves
 surface realism; it does not turn the entire scene into a photogrammetry environment.
+
+Publication note: materials were merged onto current main without replacing its newer
+world-space surfacing, map layout, animation work, GLB optimisations, or cinematic pipeline.

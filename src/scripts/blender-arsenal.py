@@ -56,14 +56,13 @@ def box(name, size, pos, material, parent=None, bevel=.006):
         o.matrix_parent_inverse = parent.matrix_world.inverted()
     return o
 
-def cylinder(name, radius, length, pos, material, parent=None, axis='x', verts=32):
+def cylinder(name, radius, length, pos, material, parent=None, axis='x', verts=16):
     rotations = {'x': (0,pi/2,0), 'y': (0,0,0), 'z': (pi/2,0,0)}
     bpy.ops.mesh.primitive_cylinder_add(vertices=verts,radius=radius,depth=length,
                                         location=xyz(*pos),rotation=rotations[axis])
     o = bpy.context.object
     o.name = name
     o.data.materials.append(material)
-    bpy.ops.object.shade_smooth_by_angle(angle=.52)  # round barrels, crisp end caps
     o.modifiers.new('Weighted normals','WEIGHTED_NORMAL')
     if parent:
         o.parent = parent
@@ -206,44 +205,6 @@ def finishing_details(kind, body, metal, edge, poly):
         for i in range(4):
             box('Textured grip ridge',(.009,.007,.104),(-.17+i*.014,-.25,-.057),edge,None,.002)
 
-# kind: (muzzle end x, muzzle y, muzzle radius, [muzzle z], trigger x,
-#        receiver bottom y, guard bottom y, [side z])
-UPGRADES = {
-    'pistol': (.285,.035,.023,(0,),-.02,-.0425,-.095,(0,)),
-    'smg':    (.565,.015,.055,(0,),-.03,-.07,-.12,(0,)),
-    'akimbo': (.355,.04,.032,(-.125,.125),.0,-.06,-.11,(-.125,.125)),
-    'shotgun':(.895,.035,.041,(-.055,.055),-.03,-.075,-.125,(0,)),
-    'sniper': (1.285,.035,.053,(0,),-.10,-.06,-.11,(0,)),
-    'dmr':    (1.0875,.025,.046,(0,),-.12,-.0575,-.11,(0,)),
-    'lmg':    (1.24,.045,.065,(0,),-.13,-.085,-.135,(0,)),
-    'flak':   (1.07,.035,.083,(0,),.08,-.09,-.14,(0,)),
-}
-
-def upgrade_details(kind, metal, edge):
-    """Trigger group, dark muzzle bores and iron sights the first pass lacked.
-    All static meshes inside the existing bounds, so the hand-fit contact
-    points and the game's length-based scaling are unchanged."""
-    mx, my, mr, mzs, tx, rb, gb, sides = UPGRADES[kind]
-    bore = mat('Bore black', (.004,.004,.005), 0, .95)
-    def owner(z):
-        # Akimbo pistols dip during the reload, so their parts ride along.
-        if kind != 'akimbo': return None
-        return bpy.data.objects.get('AkimboLeftGun' if z < 0 else 'AkimboRightGun')
-    for mz in mzs:
-        cylinder('Muzzle bore', mr*.62, .004, (mx+.001, my, mz), bore, owner(mz), 'x', 24)
-    for sz in sides:
-        h = rb - gb
-        o = owner(sz)
-        box('Trigger guard floor', (.105, .012, .014), (tx+.005, gb, sz), metal, o, .003)
-        box('Trigger guard front', (.014, h, .014), (tx+.052, (rb+gb)/2, sz), metal, o, .003)
-        box('Trigger guard rear', (.014, h, .014), (tx-.043, (rb+gb)/2, sz), metal, o, .003)
-        box('Trigger', (.011, .046, .012), (tx, rb-.028, sz), edge, o, .003)
-    if kind == 'lmg':
-        box('Front sight post', (.016, .05, .014), (.66,.135,0), edge)
-        box('Rear aperture sight', (.03, .04, .05), (-.22,.205,0), edge)
-    elif kind == 'shotgun':
-        box('Bead sight', (.014, .016, .014), (.87,.084,0), edge, None, .003)
-
 def build(kind):
     body,metal,edge,poly,glass=begin(kind)
     if kind=='pistol':
@@ -307,8 +268,8 @@ def build(kind):
         box('Slide catch',(.06,.025,.04),(.02,.12,-.125),edge,handle)
     elif kind=='shotgun':
         box('Pump shotgun receiver',(.56,.18,.19),(-.03,.02,0),body)
-        box('Stock spine',(.155,.085,.14),(-.3375,.035,0),poly)
-        box('Recoil pad',(.045,.19,.15),(-.42,-.01,0),poly)
+        box('Stock spine',(.43,.085,.14),(-.48,.035,0),poly)
+        box('Recoil pad',(.045,.19,.15),(-.69,-.01,0),poly)
         box('Pistol grip',(.105,.24,.13),(-.13,-.20,0),poly)
         for z in (-.055,.055):cylinder('Twin barrel',.041,.65,(.57,.035,z),metal)
         cylinder('Underbarrel tube',.051,.53,(.45,-.065,0),edge)
@@ -388,11 +349,7 @@ def build(kind):
         slide=action('ChargingHandle',(.10,.10,-.12),-.13)
         box('Action lever',(.10,.035,.08),(.10,.10,-.12),edge,slide)
     finishing_details(kind,body,metal,edge,poly)
-    upgrade_details(kind,metal,edge)
     finish(kind)
 
-import sys
-selected = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
 for weapon in ('pistol','smg','akimbo','shotgun','sniper','dmr','lmg','flak'):
-    if not selected or weapon in selected:
-        build(weapon)
+    build(weapon)

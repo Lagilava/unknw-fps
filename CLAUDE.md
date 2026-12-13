@@ -77,7 +77,7 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
 
 - **Sky**: ONE HDR skybox (`assets/hdri/kloppenheim_06_puresky_2k.hdr`, golden hour) on a
   camera-locked dome (`buildSkyDome`, works on WebGL+WebGPU). `SKY_DOME_DAMP = 0.35`
-  prevents ACES bleaching the clouds; sun/fog/horizon colours are matched to the HDR.
+  prevents the tone mapper bleaching the clouds; sun/fog/horizon colours are matched to the HDR.
   `?sky=<basename>` URL param previews any hdr in assets/hdri.
 - **Blackout waves (wave%10)**: sky dome hidden, background/fog black, sun/hemi starved,
   and an animated **fire sky dome** (`buildFireSkyDome`) shows a burning horizon.
@@ -646,7 +646,27 @@ actually was.
 See **"The visible-light count is a shader-cache invariant"** above before adding,
 removing, or toggling any light.
 
-**Interior** (environment.js `setupEnvironmentLighting`):
+**Daylight is lit by the HDRI (image-based lighting).** The PMREM-prefiltered
+sky HDR (`scene.environment`, `HDRI_ENV_INTENSITY = 1.1` in three_fps_game.ts) is
+the only sky/ambient light, and the exterior sun DirectionalLight (aimed at the
+HDR's sun) is the only direct light. No Ambient/Hemisphere fills in daylight: the
+exterior hemisphere stays in the scene at intensity 0 (blackout + cutscene fill,
+and the stand-in if the HDR fails), and `setupEnvironmentLighting` returns early
+in `OUTDOOR_MODE`. In three r166 a material's `envMapIntensity` is IGNORED when it
+lights from `scene.environment`; `scene.environmentIntensity` is the one knob.
+Keep albedos physically plausible (asphalt ~0.08) or sky-lit shade goes black.
+The cinematic grade is tuned toward a photographic, near-neutral look (desat 0.08,
+faint warm highlight tint, gloss 0.4, CSS saturate 1.0); fog and the clear colour
+(`0xa4978e`) are the HDR horizon's measured colour at the dome's 0.35 damp, so
+distant geometry fades into the sky it sits against.
+
+**Tone mapping is AgX** (`TONE_MAPPER` in three_fps_game.ts, applied by OutputPass), not
+ACES: ACES skews hues (skies cyan, oranges red, saturated colour clips flat), AgX keeps
+material colour and rolls highlights to white like a camera. AgX is flatter, so the
+base exposure is ×1.3 (`TONE_MAPPER_EXPOSURE_MUL`). `?tonemap=aces|neutral` and
+`?tmExposure=<mul>` compare. `fx_lab.html` mirrors AgX and the exposure.
+
+**Interior** (environment.js `setupEnvironmentLighting`, indoor build only):
 - `AmbientLight(0xfff4e4, 0.55)` — warm floor for all tiers
 - `HemisphereLight(sky, ground)` — gradient fill
 - `DirectionalLight` — ceiling fill
@@ -684,10 +704,46 @@ Backend is chosen in the renderer-selection block (~line 280) and is **device-aw
 - Diagnostics: `window.__rbDraws()` logs per-group draw counts; `src/tests/perf/perf-probe.spec.cjs`
   dumps the steady-state breakdown.
 
+## Anti-aliasing (read before touching the composer)
+
+- The WebGL canvas is created with `antialias: false` **on purpose**: post FX render
+  the scene into the composer's offscreen targets, so canvas MSAA only ever saw the
+  final full-screen triangle (cost, no smoothing).
+- Medium/high tiers: **`MsaaRenderPass`** renders the scene into a private 4× MSAA
+  half-float target and copies the resolve into the composer (only the scene is
+  multisampled, not every post pass). The copy also zeroes NaN and clamps to
+  `MSAA_HDR_CAP`, because bloom spreads one bad pixel over the frame.
+- Low tier: FXAA, and it must stay the **last** pass (after `OutputPass`). FXAA
+  needs tone-mapped sRGB luma; before OutputPass it ran on linear HDR and missed
+  dark edges / smeared bright ones / crawled on the film grain.
+- Pass order: Render(MSAA) → Bloom → Output → Grade → FXAA. The grade is display-referred
+  (after tone mapping); before OutputPass its clamp cut every highlight at 1.0 pre-tonemap.
+- Film grain is keyed to `gl_FragCoord` (real target pixels), not `uv * resolution`
+  (CSS pixels, which stair-stepped at non-1 pixel ratios).
+- There is **no motion blur**. The afterimage pass was removed: its frame-feedback
+  trail read as input lag, and it cost two full-screen half-float passes per frame.
+- Diagnose with `window.__rbAA()` (pass list, MSAA/FXAA state; `{msaa, fxaa}` toggles).
+
+## Deployment (GitHub Pages)
+
+`.github/workflows/deploy-pages.yml` builds on every push to `main` and publishes
+`/play/` (the Vite build, `base: './'`, chunks in `bundle/`) with `assets/` as its
+sibling, because runtime paths are `../assets/...`. Keep entry-point script/link
+URLs relative (`./environment.js`, not `/environment.js`) or the sub-path breaks.
+
 ## Post-Processing / Cinematic Mode
 
-Custom `CinematicGradeShader` (GLSL in three_fps_game.js ~line 575):
-- Vignette, film grain, halation, tone mapping, teal shadow push
+Custom `CinematicGradeShader` (GLSL in three_fps_game.ts ~line 1706), running AFTER
+OutputPass on tone-mapped sRGB, so its numbers are grading-suite numbers:
+- Levels (black point `blackCrush` 0.06, `whitePoint` 0.95) → midtone `gamma` 1.12 →
+  filmic S-curve (`contrast` 1.5; 1 = none) on luminance, 30% per channel → saturation
+  (`desaturate` −0.06 = boost) → teal-shadow / warm-highlight split tone → lens vignette
+  0.3 → mid-weighted grain. Halation only above display luma 0.72.
+- Exposure ×0.85 and CSS filter neutral (1/1/1) on WebGL; the shader owns contrast.
+  `CINEMATIC_BLACKOUT_GRADE` uses a gentler curve (black 0.07, S 1.28, gamma 1.0).
+- `#cinematic-overlay` is a vignette shown only on WebGPU (no shader); it used to be a
+  cream wash that lifted every black by ~0.1. `#grade-overlay` blends soft-light so it
+  tints without lifting blacks.
 - Toggled by `cinematicState.enabled`
 - Cinematic FP FOV offset: `-4°` (slightly narrower feel)
 
