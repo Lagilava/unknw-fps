@@ -509,7 +509,24 @@ void main() {
   p = mat2(cs, -sn, sn, cs) * p;
   if (max(abs(p.x), abs(p.y)) > 0.49) discard;
   vec2 tile = vec2(mod(vStyle.x, 4.0), floor(vStyle.x / 4.0));
+  // Fire is never one shape: each sprite writhes as it ages. The sample point is
+  // swirled by a per-particle phase (so neighbours move differently), and the two
+  // ragged blob masks (9 and 11) cross-fade, so a billow visibly re-forms into a
+  // different silhouette instead of holding one. Stays inside the tile.
+  bool fireMask = vStyle.x > 7.5 && abs(vStyle.x - 10.0) > 0.5;
+  float seed = vStyle.y * 3.7;
+  float ph = vAge * 11.0 + seed;
+  if (fireMask) {
+    p += (0.035 + 0.05 * vAge) * vec2(sin(p.y * 10.0 + ph), cos(p.x * 9.0 + ph * 1.3));
+    p.y *= 1.0 + 0.22 * sin(ph * 0.8 + 1.0);
+    p = clamp(p, vec2(-0.47), vec2(0.47));
+  }
   float a = texture2D(uAtlas, (tile + p + 0.5) / vec2(4.0, 3.0)).a;
+  if (fireMask && (abs(vStyle.x - 9.0) < 0.5 || abs(vStyle.x - 11.0) < 0.5)) {
+    vec2 otherTile = abs(vStyle.x - 9.0) < 0.5 ? vec2(3.0, 2.0) : vec2(1.0, 2.0);
+    float other = texture2D(uAtlas, (otherTile + vec2(-p.y, p.x) + 0.5) / vec2(4.0, 3.0)).a;
+    a = mix(a, other, 0.5 + 0.5 * sin(ph * 0.7));
+  }
   // The hard falloff exponent applies to the plain puff and to the fire masks;
   // the authored masks (ring, arc, spray...) own their own edge. NOTE: no
   // backticks in this shader source, it lives in a template literal.
@@ -528,6 +545,7 @@ void main() {
     col *= mix(0.55, 1.25, core);
     col.g += core * core * 0.1 * vColor.r;
   }
+  if (fireMask) col *= 0.82 + 0.3 * sin(vAge * 23.0 + seed * 1.7);
   gl_FragColor = vec4(col, a * vAlpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
