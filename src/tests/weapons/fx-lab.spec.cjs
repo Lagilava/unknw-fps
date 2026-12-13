@@ -51,7 +51,7 @@ test("fx lab drives the shared flame jet against the real particle system", asyn
   }
 
   // Releasing the trigger drains the pool — no stuck slots.
-  await page.evaluate(() => { window.__fxLab.setThrottle(0); window.__fxLab.step(200); });
+  await page.evaluate(() => { window.__fxLab.setThrottle(0); window.__fxLab.step(900); });
   expect((await page.evaluate(() => window.__fxLab.stats())).particles).toBe(0);
   await page.evaluate(() => window.__fxLab.setThrottle(1));
 

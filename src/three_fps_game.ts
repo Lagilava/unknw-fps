@@ -34,6 +34,7 @@ import { initPhysics, buildStaticWallColliders, buildExteriorColliders, physicsB
          initGrenadePool, throwGrenade, grenadeTranslation, grenadeRotation, despawnGrenade, GRENADE_POOL_SIZE } from "./modules/physics";
 import { createParticleFX, type ParticleFX } from "./modules/particle_fx";
 import { SURFACE_IMPACTS, getImpactSurface, normalizeImpactSurface, drawImpactDecal, type ImpactSurface } from "./modules/surface_impacts";
+import { celestialPlates } from "./modules/celestial_plates.js";
 import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
 import { createZombieCharacter } from "./modules/zombie_character.js";
 import { createBlendLayer, measureGait } from "./modules/anim_blend";
@@ -4624,6 +4625,7 @@ function createLightningEffect() {
         }
       }
     });
+    syncIncineratorModel();
     const atmosphere = scene.getObjectByName("BlackoutAtmosphere");
     if (atmosphere && !shouldDarken) atmosphere.visible = false;
 
@@ -10340,6 +10342,7 @@ function createLightningEffect() {
       // Procedural Storm Warden character (replaces the old angel FBX). Built in
       // code: WebGPU-safe, low-poly, self-animating — no external assets.
       const warden = createStormWarden(THREE, mergeGeometries, {
+        plates: celestialPlates[type.name] ?? celestialPlates["Storm Warden"],
         palette: { accent: type.color || 0x4fc3ff, accent2: type.emissive || 0x66d4ff, accent3: 0xb266ff },
       });
       const siegeModel = warden.root;
@@ -16727,10 +16730,72 @@ async function spawnEnemies(wave, options: any = {}) {
   // so the stream starts narrow and hot and widens, cools and breaks up
   // downstream. Gameplay does NOT follow the particles: damage is one cone
   // test on a fixed 15 Hz tick (applyFlameTick), whatever the effect does.
+  // The blackout weapon is a real model: assets/models/weapons/flamethrower.glb, authored in
+  // Blender by src/scripts/blender-flamethrower.py (X = muzzle direction, "FlameNozzle" empty =
+  // where the fire leaves). While a blackout runs, each live weapon rig hides its own parts and
+  // shows this model instead, and its muzzle moves to the nozzle; afterwards everything is put
+  // back exactly. The hand fitter re-measures the visible model, so the hands follow it.
+  let incineratorAsset: Promise<any> | null = null;
+  let incineratorGltf: any = null;
+  function syncIncineratorModel() {
+    const rigs = [weapon, thirdPerson?.weapon].filter(r => r?.gun && r?.muzzle);
+    if (darkWaveActive && !incineratorAsset) {
+      incineratorAsset = createGLTFLoader().loadAsync(new URL("../assets/models/weapons/flamethrower.glb", import.meta.url).href)
+        .then(gltf => { incineratorGltf = gltf; syncIncineratorModel(); return gltf; })
+        .catch(error => { console.warn("Incinerator model unavailable; keeping the weapon's own model", error); return null; });
+    }
+    for (const rig of rigs) {
+      const gun = rig.gun, muzzle = rig.muzzle, ud = gun.userData;
+      if (darkWaveActive) {
+        const loaded = incineratorGltf;
+        if (!ud.incinerator) {
+          if (!loaded) continue;
+          const model = loaded.scene.clone(true);
+          model.name = "IncineratorModel";
+          model.traverse((part: any) => {
+            if (!part.isMesh || !part.material) return;
+            part.material = part.material.clone();
+            part.castShadow = false;
+          });
+          gun.add(model);
+          const nozzle = model.getObjectByName("FlameNozzle");
+          model.updateMatrixWorld(true);
+          const nozzlePos = new THREE.Vector3();
+          if (nozzle) { gun.updateMatrixWorld(true); nozzle.getWorldPosition(nozzlePos); gun.worldToLocal(nozzlePos); }
+          ud.incinerator = { model, nozzlePos: nozzle ? nozzlePos : null, hidden: [] as any[], muzzleRest: null as any };
+        }
+        const inc = ud.incinerator;
+        if (inc.active) continue;
+        inc.active = true;
+        const hands = ud.fpHands;
+        inc.hidden = gun.children.filter((c: any) => c !== inc.model && c !== muzzle && c !== hands?.left && c !== hands?.right && c.visible);
+        inc.hidden.forEach((c: any) => { c.visible = false; });
+        inc.model.visible = true;
+        if (inc.nozzlePos) {
+          inc.muzzleRest = muzzle.position.clone();
+          muzzle.position.set(inc.nozzlePos.x - 0.12, inc.nozzlePos.y, inc.nozzlePos.z); // the flash sprite sits 0.12 ahead of the muzzle
+        }
+        delete ud.handFitLength;
+      } else if (ud.incinerator?.active) {
+        const inc = ud.incinerator;
+        inc.active = false;
+        inc.model.visible = false;
+        inc.hidden.forEach((c: any) => { c.visible = true; });
+        inc.hidden = [];
+        if (inc.muzzleRest) muzzle.position.copy(inc.muzzleRest);
+        delete ud.handFitLength;
+      }
+    }
+  }
+
   const FLAME_RANGE = FLAMETHROWER_CONFIG.range;
-  const FLAME_DPS = 150;           // point-blank damage per second
-  const FLAME_BURN_DPS = 30;       // lingering burn after contact
-  const FLAME_BURN_SECONDS = 3.2;
+  const FLAME_DPS = 250;           // point-blank damage per second
+  const FLAME_BURN_DPS = 60;       // lingering burn after contact
+  const FLAME_BURN_SECONDS = 6;    // fire clings to whatever it touches
+  const FLAME_CONE_BASE = 1.05, FLAME_CONE_GROW = 0.32;   // cone radius = base + grow * metres downrange
+  const FLAME_SPREAD_RADIUS = 3.2; // a burning enemy ignites others this close
+  const FLAME_FAN_RAYS = 7;        // extra surface probes per tick so fire sticks across the whole cone
+  const FLAME_FAN_HALF_ANGLE = 0.3;
   const FLAME_TICK = 1 / 15;       // damage/ignite resolution rate
   const FLAME_SPINUP = 7;          // throttle units/sec on trigger pull
   const FLAME_SPINDOWN = 3.2;      // ...and on release (fuel keeps burning a beat)
@@ -16754,6 +16819,7 @@ async function spawnEnemies(wave, options: any = {}) {
   let flameImpactValid = false;
   const flameBurnPosTmp = { x: 0, y: 0, z: 0 };
   const flameUpNormal = { x: 0, y: 1, z: 0 };
+  const flameFuelPos = { x: 0, y: 0, z: 0 };
 
   function flameTriggerHeld() {
     return darkWaveActive && mouse.down && game.state === "playing" && !player.pvpDead
@@ -16815,6 +16881,19 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       // DoT lands on the same 15 Hz grid as the jet, so a burn reads as a steady
       // drip of damage numbers rather than one per frame.
+      // Fire clings and spreads: a burning body ignites anything standing close to it and
+      // leaves burning fuel on the ground wherever it goes.
+      enemy.burnSpreadAccum = (enemy.burnSpreadAccum || 0) + dt;
+      if (enemy.burnSpreadAccum >= 0.3) {
+        enemy.burnSpreadAccum = 0;
+        for (const other of liveEnemies) {
+          if (other === enemy || !other.alive || other.burnTimer > 0) continue;
+          const dx = other.mesh.position.x - enemy.mesh.position.x, dz = other.mesh.position.z - enemy.mesh.position.z;
+          if (dx * dx + dz * dz < FLAME_SPREAD_RADIUS * FLAME_SPREAD_RADIUS) igniteEnemy(other);
+        }
+        flameFuelPos.x = enemy.mesh.position.x; flameFuelPos.y = (enemy.mesh.position.y || 0) + 0.05; flameFuelPos.z = enemy.mesh.position.z;
+        if (enemy.mesh.position.y < 1.2) flameJetFX?.stick(flameFuelPos, flameUpNormal, 0.7);
+      }
       enemy.burnTickAccum = (enemy.burnTickAccum || 0) + dt;
       while (enemy.burnTickAccum >= FLAME_TICK) {
         enemy.burnTickAccum -= FLAME_TICK;
@@ -16825,6 +16904,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function updateFlamethrower(dt) {
+    syncIncineratorModel();
     updateBurningEnemies(dt);
     // Fuel left burning where the jet landed keeps going after release (and past
     // the end of the blackout), so it runs before any early-out below.
@@ -16942,6 +17022,40 @@ async function spawnEnemies(wave, options: any = {}) {
     while (flameState.tick >= FLAME_TICK) {
       flameState.tick -= FLAME_TICK;
       applyFlameTick(FLAME_TICK * throttle, reach);
+      stickFireAcrossCone(throttle, reach);
+    }
+  }
+
+  const flameFanDirTmp = new THREE.Vector3();
+  const flameFanRightTmp = new THREE.Vector3();
+  const flameFanUpTmp = new THREE.Vector3();
+  const flameFanNormalTmp = new THREE.Vector3();
+  const flameFanNormalMatrix = new THREE.Matrix3();
+  const WORLD_UP = new THREE.Vector3(0, 1, 0);
+  /** Fire sticks to EVERYTHING the stream touches, not just the point under the crosshair:
+   *  probe a fan of rays across the cone and leave burning fuel on each wall, prop and bit of
+   *  ground they land on (one extra raycast per ray per 15 Hz tick). */
+  function stickFireAcrossCone(throttle, reach) {
+    if (!flameJetFX) return;
+    flameFanRightTmp.crossVectors(flameDirTmp, WORLD_UP);
+    if (flameFanRightTmp.lengthSq() < 1e-4) flameFanRightTmp.set(1, 0, 0);
+    flameFanRightTmp.normalize();
+    flameFanUpTmp.crossVectors(flameFanRightTmp, flameDirTmp).normalize();
+    const floorMesh = scene.userData.environmentSurfaces?.floor || null;
+    for (let i = 0; i < FLAME_FAN_RAYS; i++) {
+      const ang = Math.random() * Math.PI * 2, spread = Math.sqrt(Math.random()) * FLAME_FAN_HALF_ANGLE;
+      flameFanDirTmp.copy(flameDirTmp)
+        .addScaledVector(flameFanRightTmp, Math.cos(ang) * spread)
+        .addScaledVector(flameFanUpTmp, Math.sin(ang) * spread).normalize();
+      raycaster.set(flameMuzzleTmp, flameFanDirTmp);
+      raycaster.far = Math.min(FLAME_RANGE, reach + 2);
+      const hit = getShotSurfaceHit(floorMesh);
+      if (!hit || hit.distance > FLAME_RANGE) continue;
+      if (hit.face) {
+        flameFanNormalMatrix.getNormalMatrix(hit.object.matrixWorld);
+        flameFanNormalTmp.copy(hit.face.normal).applyMatrix3(flameFanNormalMatrix).normalize();
+      } else flameFanNormalTmp.copy(flameFanDirTmp).multiplyScalar(-1);
+      flameJetFX.stick(hit.point, flameFanNormalTmp, throttle * 0.75);
     }
   }
 
@@ -16965,7 +17079,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (along < -0.5 || along > reach) continue;
       // Perpendicular distance to the jet axis vs. the cone's radius there.
       const perp = Math.sqrt(Math.max(0, flameToEnemyTmp.lengthSq() - along * along));
-      const coneRadius = 0.75 + Math.max(0, along) * 0.17;
+      const coneRadius = FLAME_CONE_BASE + Math.max(0, along) * FLAME_CONE_GROW;
       if (perp > coneRadius) continue;
       // Falloff: full damage over the first third of the throw, then down to 45%.
       const falloff = 1 - Math.min(1, Math.max(0, along - reach * 0.33) / Math.max(0.001, reach * 0.67)) * 0.55;

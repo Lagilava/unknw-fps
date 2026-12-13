@@ -85,15 +85,15 @@ export const FLAME_TAG = { core: 1, flame: 2, smoke: 3, ember: 4, impact: 5, res
 // ─────────────────────────────────────────────────────────────────────────────
 export const FLAMETHROWER_CONFIG = {
   /** Metres of usable throw: the aim ray-cast and damage cone reach this far. */
-  range: 15,
+  range: 17,
 
   /** Live-particle budgets per quality tier. Spawn rates are derived as
    *  budget / mean life, so these ARE the steady-state counts in open air
    *  (fewer when the stream is cut short by a wall). */
   quality: {
-    low:    { flames: 60,  core: 10, smoke: 8,  embers: 10, residuePatches: 3, impactRate: 7 },
-    medium: { flames: 110, core: 18, smoke: 16, embers: 25, residuePatches: 5, impactRate: 10 },
-    high:   { flames: 180, core: 25, smoke: 25, embers: 40, residuePatches: 8, impactRate: 14 },
+    low:    { flames: 60,  core: 10, smoke: 8,  embers: 10, residuePatches: 6, impactRate: 7 },
+    medium: { flames: 110, core: 18, smoke: 16, embers: 25, residuePatches: 10, impactRate: 10 },
+    high:   { flames: 180, core: 25, smoke: 25, embers: 40, residuePatches: 16, impactRate: 14 },
   } as Record<FireQuality, { flames: number; core: number; smoke: number; embers: number; residuePatches: number; impactRate: number }>,
 
   /** Shared stream behaviour. */
@@ -122,7 +122,7 @@ export const FLAMETHROWER_CONFIG = {
   core: {
     speed: [27, 31] as [number, number],
     /** Direction jitter, radians (≈ gaussian, so this is a soft half-angle). */
-    spread: 0.012,
+    spread: 0.02,
     rise: 0,
     /** Nozzle radius, metres. */
     radius: 0.02,
@@ -142,7 +142,7 @@ export const FLAMETHROWER_CONFIG = {
   /** B. Main stream: velocity-aligned flame tongues, the dominant layer. */
   flame: {
     speed: [24, 29] as [number, number],
-    spread: 0.06,
+    spread: 0.11,
     /** Upward bias on the throw direction. 0: pressurised fuel flies flat;
      *  any lift reads as a campfire column from the over-shoulder camera. */
     rise: 0,
@@ -173,7 +173,7 @@ export const FLAMETHROWER_CONFIG = {
    *  opened up (invisible for the first ~2 m). They fill the turbulent body. */
   billow: {
     speed: [19, 25] as [number, number],
-    spread: 0.08,
+    spread: 0.14,
     rise: 0,
     radius: 0.05,
     particle: {
@@ -192,7 +192,7 @@ export const FLAMETHROWER_CONFIG = {
   /** C. Smoke: slower than flame, so it lags; invisible until ~6 m out; rises. */
   smoke: {
     speed: [15, 21] as [number, number],
-    spread: 0.1,
+    spread: 0.16,
     rise: 0.04,
     radius: 0.05,
     particle: {
@@ -209,7 +209,7 @@ export const FLAMETHROWER_CONFIG = {
   /** D. Embers: cheap bright points that break away, drift up and linger. */
   embers: {
     speed: [17, 25] as [number, number],
-    spread: 0.11,
+    spread: 0.18,
     rise: 0.05,
     radius: 0.05,
     particle: {
@@ -277,13 +277,13 @@ export const FLAMETHROWER_CONFIG = {
    *  live cap per tier is quality.residuePatches. Never on ceilings. */
   residue: {
     /** [min,max] seconds a patch keeps burning after the jet last touched it. */
-    life: [1.2, 2.0] as [number, number],
+    life: [4, 6.5] as [number, number],
     /** Hits closer than this (m) feed an existing patch instead of starting one. */
-    merge: 0.9,
+    merge: 1.1,
     /** Emissions per second per patch at full strength. */
-    rate: 12,
+    rate: 16,
     /** Metres of surface each patch spreads its flames across. */
-    spread: 1.0,
+    spread: 1.6,
     effect: [["flameLick", 1], ["flamePool", 0.5], ["flameResidueEmber", 0.25], ["flameResidueSmoke", 0.15]] as Array<[string, number]>,
     presets: {
       // Shape 8 is velocity-aligned and these leave with a slow upward
@@ -680,6 +680,11 @@ export function createFlameJet(THREE: any, particleFX: any, opts: { quality?: Fi
     particleFX.emit("flameWall", point, emitDir, { intensity: throttle * 0.7 * near, scale: 0.8 + near * 0.35 });
   }
 
+  /** Fire clinging to a surface the stream touches that is NOT the aim point (fan probes). */
+  function stick(point: Vec3, normal: Vec3, strength: number): void {
+    deposit(point, normal, Math.min(1, strength));
+  }
+
   /**
    * Where the shared fire light goes this frame. It sits a few metres down the
    * stream — lighting the ground and whatever stands in the fire — rather than
@@ -727,7 +732,7 @@ export function createFlameJet(THREE: any, particleFX: any, opts: { quality?: Fi
   applyConfig();
 
   return {
-    emit, stop, emitSurface, lightSample, updateResidue, clearResidue, residueCount,
+    emit, stop, emitSurface, stick, lightSample, updateResidue, clearResidue, residueCount,
     stats, setQuality, applyConfig, getQuality: () => quality,
   };
 }
