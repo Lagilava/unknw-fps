@@ -128,12 +128,12 @@ export const FLAMETHROWER_CONFIG = {
     radius: 0.02,
     particle: {
       layer: "add" as const, shape: 8, life: [0.07, 0.12] as [number, number],
-      size: [0.16, 0.55] as [number, number],
+      size: [0.12, 0.4] as [number, number],
       // Saturated gold, not white: pale yellow over black tone-maps to a
       // greenish cream. The white comes from the sprite shader's heat
       // gradient, in each sprite's centre only.
-      color: [0xffd878, 0xff7a18] as [number, number], colorMid: 0xffb030,
-      alpha: 0.8, gravity: 0, drag: 1.0, hard: 2.8, attack: 0,
+      color: [0xff9a30, 0xff5018] as [number, number], colorMid: 0xff3c08,
+      alpha: 0.3, gravity: 0, drag: 1.0, hard: 2.8, attack: 0,
       // Low occlusion: the core is the one part meant to sum hot and bloom.
       occlusion: 0.35, cutKeep: 0, cutLife: 0.3, tag: FLAME_TAG.core,
     },
@@ -155,10 +155,10 @@ export const FLAMETHROWER_CONFIG = {
       /** Ease-out growth: the stream opens up within a few metres of the
        *  nozzle (linear growth left the first 4 m a thin fuse), then settles. */
       sizePow: 0.55,
-      color: [0xffb445, 0x6e1403] as [number, number], colorMid: 0xff7a14,
+      color: [0xff7a1a, 0x640e03] as [number, number], colorMid: 0xff3c08,
       // Barely buoyant: the jet stays on its line and only the dying tail
       // (billows, smoke) rises.
-      alpha: 0.45, gravity: -0.3, drag: 1.35, hard: 2.3, attack: 0.03,
+      alpha: 0.7, gravity: -0.3, drag: 1.35, hard: 2.3, attack: 0.03,
       // Full occlusion is what keeps the colour in the GAME: it renders through
       // an HDR composer, where overlapping additive flames sum past 1 and the
       // cinematic grade's clamp + bleach-bypass + halation wash them to
@@ -179,8 +179,8 @@ export const FLAMETHROWER_CONFIG = {
     particle: {
       layer: "add" as const, shape: 9, shapeAlt: 11, life: [0.6, 0.9] as [number, number],
       size: [0.3, 1.9] as [number, number], sizePow: 0.7,
-      color: [0xffb04c, 0x4a0e03] as [number, number], colorMid: 0xf05a0c,
-      alpha: 0.22, gravity: -0.9, drag: 1.5, hard: 2.1, attack: 0.12, fadeInAt: 0.12,
+      color: [0xff641c, 0x4a0e03] as [number, number], colorMid: 0xe0300c,
+      alpha: 0.3, gravity: -0.9, drag: 1.5, hard: 2.1, attack: 0.12, fadeInAt: 0.12,
       occlusion: 1, cutKeep: 0.12, cutLife: 0.5, tag: FLAME_TAG.flame,
     },
   },
