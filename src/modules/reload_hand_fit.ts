@@ -248,7 +248,7 @@ export function createReloadFitter() {
           bones.hips.getWorldPosition(torsoA); bones.spine.getWorldPosition(torsoB); torsoB.y += .14;
           actual.copy(target).add(palmOffset);
           closestOnSegment(actual, torsoA, torsoB, closest);
-          const gap = actual.distanceTo(closest), need = TORSO_RADIUS + HAND_CLEARANCE;
+          const gap = actual.distanceTo(closest), need = TORSO_RADIUS + .06;
           if (gap < need) {
             to.subVectors(actual, closest);
             if (to.lengthSq() < 1e-8) to.copy(axis.set(0,0,-1).transformDirection(gun.matrixWorld));
