@@ -11961,62 +11961,145 @@ async function spawnEnemies(wave, options: any = {}) {
   // the session, and driven entirely by the trigger throttle each frame -- which
   // is exactly how the visual jet is driven, so picture and sound stay locked.
   //
-  // One looping noise buffer feeds three bands, each doing a different job:
-  //   roar    - lowpass ~300 Hz, the body/weight of the burn
-  //   flutter - bandpass whose cutoff is swept by a slow LFO. This is the part
-  //             that makes fire sound ALIVE instead of like static; real flame is
-  //             a noise band wobbling around, not a fixed hiss.
-  //   hiss    - highpass ~3.5 kHz for the nozzle jet, modulated faster so the
-  //             top end crackles.
-  // Throttle opens all three and pushes the cutoffs up, so a light tap sounds
-  // like a puff and a held trigger sounds like a torch.
+  // Two looping sources feed everything: white noise, and a baked CRACKLE buffer
+  // (sparse Poisson pops -- the tiny ones are fuel droplets flashing, the rare
+  // big ones are the "pop" of a vapour pocket). Layers on the jet bus (`out`):
+  //   rumble  - noise lowpass ~150 Hz + a 52 Hz sine, both through `throb`, a
+  //             gain pumped by a ~6 Hz LFO: the fuel pump / pressure pulse.
+  //   mid     - two bandpasses with LFO-swept cutoffs: turbulent combustion, the
+  //             part that makes fire sound ALIVE instead of like static.
+  //   rasp    - bandpassed noise amplitude-modulated at ~30/43 Hz (throaty,
+  //             fluttering roar). Grows with reach: a long throw sounds ragged.
+  //   hiss    - highpass ~4.5 kHz, the pressurised gas leaving the nozzle (and,
+  //             with no throttle, the pilot light).
+  //   crackle - crackle buffer highpassed; swells faster than the body.
+  //   sizzle  - crackle at 1.6x rate, bright: fuel frying on a surface / enemy.
+  // A separate `fx` bus (NOT under `out`, so it survives the release fade) holds
+  // the one-shot-scheduled whoosh and tail crackle; `ember` is the quiet panned
+  // crackle of residue and burning enemies, alive after the jet (and blackout) end.
+  // Everything is built once and only parameters move afterwards.
   let flameAudio: any = null;
+  let flameAudioHitAt = -1e9; // performance.now() of the last jet tick that hit an enemy
+  function buildFlameCrackleBuffer(ctx) {
+    const sr = ctx.sampleRate, len = Math.floor(sr * 3);
+    const buf = ctx.createBuffer(1, len, sr);
+    const d = buf.getChannelData(0);
+    let i = 0;
+    for (;;) {
+      i += 1 + Math.floor(sr * (-Math.log(1 - Math.random()) / 70)); // ~70 pops/s
+      if (i >= len) break;
+      const big = Math.random() < 0.1;
+      const amp = (big ? 0.65 + Math.random() * 0.35 : 0.12 + Math.random() * Math.random() * 0.6) * (Math.random() < 0.5 ? -1 : 1);
+      const tau = sr * (big ? 0.003 + Math.random() * 0.006 : 0.0003 + Math.random() * 0.0012);
+      const n = Math.min(len - i, Math.floor(tau * 5));
+      d[i] += amp;
+      for (let k = 1; k < n; k++) d[i + k] += amp * Math.exp(-k / tau) * (Math.random() * 1.6 - 0.8);
+    }
+    for (let k = 0; k < len; k++) d[k] = Math.max(-1, Math.min(1, d[k]));
+    return buf;
+  }
   function ensureFlameAudio() {
     if (flameAudio !== null) return flameAudio;
     try {
       const ctx = getAudioCtx();
       const out = ctx.createGain();
       out.gain.value = 0;
-      inSfxCategory("weapons", () => connectWithPan(ctx, out, 0));
+      const fx = ctx.createGain();
+      inSfxCategory("weapons", () => { connectWithPan(ctx, out, 0); connectWithPan(ctx, fx, 0); });
 
-      const src = ctx.createBufferSource();
-      src.buffer = getNoiseBuffer(ctx, 2.5);
-      src.loop = true;
+      const noise = ctx.createBufferSource();
+      noise.buffer = getNoiseBuffer(ctx, 2.5);
+      noise.loop = true;
+      const crackleBuf = buildFlameCrackleBuffer(ctx);
+      const crackle = ctx.createBufferSource();
+      crackle.buffer = crackleBuf;
+      crackle.loop = true;
+      const fry = ctx.createBufferSource();      // same pops, faster: denser + brighter
+      fry.buffer = crackleBuf;
+      fry.loop = true;
+      fry.playbackRate.value = 1.6;
+      const embers = ctx.createBufferSource();   // slower, offset: uncorrelated with the jet
+      embers.buffer = crackleBuf;
+      embers.loop = true;
+      embers.playbackRate.value = 0.72;
 
-      const band = (type: BiquadFilterType, freq: number, q: number, gain: number) => {
-        const filter = ctx.createBiquadFilter();
-        filter.type = type;
-        filter.frequency.value = freq;
-        filter.Q.value = q;
-        const g = ctx.createGain();
-        g.gain.value = gain;
-        src.connect(filter);
-        filter.connect(g);
-        g.connect(out);
-        return { filter, gain: g };
+      const gain = (v: number, dest: AudioNode) => { const g = ctx.createGain(); g.gain.value = v; g.connect(dest); return g; };
+      const filt = (src: AudioNode, type: BiquadFilterType, freq: number, q: number, dest: AudioNode) => {
+        const f = ctx.createBiquadFilter();
+        f.type = type; f.frequency.value = freq; f.Q.value = q;
+        src.connect(f); f.connect(dest);
+        return f;
       };
-      const roar = band("lowpass", 300, 0.8, 0.9);
-      const flutter = band("bandpass", 900, 1.1, 0.55);
-      const hiss = band("highpass", 3500, 0.7, 0.28);
-
-      // LFO wiring. Each oscillator drives a parameter through a depth gain; the
-      // rates are deliberately coprime-ish so the texture never audibly repeats.
-      const lfo = (rate: number, depth: number, param: AudioParam) => {
+      // LFO -> depth gain -> param. Rates are coprime-ish so nothing audibly loops.
+      const lfo = (rate: number, depth: number, param: AudioParam, type: OscillatorType = "sine") => {
         const o = ctx.createOscillator();
-        o.type = "sine";
+        o.type = type;
         o.frequency.value = rate;
-        const d = ctx.createGain();
-        d.gain.value = depth;
-        o.connect(d);
-        d.connect(param);
+        const dg = ctx.createGain();
+        dg.gain.value = depth;
+        o.connect(dg); dg.connect(param);
         o.start();
-        return o;
+        return { osc: o, depth: dg };
       };
-      lfo(3.1, 520, flutter.filter.frequency);   // the wobble
-      lfo(7.7, 0.16, hiss.gain.gain);            // top-end crackle
-      lfo(1.7, 0.22, roar.gain.gain);            // slow breathing in the body
-      src.start();
-      flameAudio = { ctx, out, roar, flutter, hiss, level: 0 };
+
+      // Rumble + sub, pumped by the pressure throb.
+      const throb = gain(1, out);
+      const rumbleG = gain(0.5, throb);
+      const rumbleF = filt(noise, "lowpass", 150, 0.7, rumbleG);
+      const sub = ctx.createOscillator();
+      sub.type = "sine"; sub.frequency.value = 52;
+      const subG = gain(0.05, throb);
+      sub.connect(subG);
+      const throbLfo = lfo(6.1, 0.1, throb.gain, "triangle");
+      lfo(1.3, 0.12, rumbleG.gain);
+
+      // Turbulent mid body.
+      const midG = gain(0.2, out);
+      const midA = filt(noise, "bandpass", 650, 0.9, midG);
+      const midB = filt(noise, "bandpass", 1350, 1.4, midG);
+      lfo(3.1, 300, midA.frequency);
+      lfo(4.7, 480, midB.frequency);
+
+      // Rasp: noise AM'd at audio-ish rates.
+      const raspG = gain(0, out);
+      const raspAM = gain(0.5, raspG);
+      const raspF = filt(noise, "bandpass", 1600, 0.8, raspAM);
+      lfo(29, 0.3, raspAM.gain, "triangle");
+      lfo(43, 0.2, raspAM.gain);
+
+      // Nozzle gas / pilot hiss.
+      const hissG = gain(0.5, out);
+      filt(noise, "highpass", 4500, 0.7, hissG);
+      lfo(7.7, 0.08, hissG.gain);
+
+      // Jet crackle and impact sizzle.
+      const crackleG = gain(0, out);
+      const crackleF = filt(crackle, "highpass", 800, 0.7, crackleG);
+      const sizzleG = gain(0, out);
+      filt(fry, "highpass", 3000, 0.6, sizzleG);
+
+      // fx bus: release whoosh + tail crackle (scheduled by ignite/release only).
+      const whooshG = gain(0, fx);
+      const whooshF = filt(noise, "bandpass", 900, 1.2, whooshG);
+      const tailG = gain(0, fx);
+      crackleF.connect(tailG);
+
+      // Ember bed: residue + burning enemies, panned toward where they burn.
+      const emberG = ctx.createGain();
+      emberG.gain.value = 0;
+      let emberPan = null;
+      const weaponsIn = getCategoryInput("weapons");
+      if (ctx.createStereoPanner) { emberPan = ctx.createStereoPanner(); emberG.connect(emberPan); emberPan.connect(weaponsIn); }
+      else emberG.connect(weaponsIn);
+      filt(embers, "bandpass", 1500, 0.5, emberG);
+      filt(noise, "lowpass", 380, 0.7, gain(0.2, emberG));   // soft breath under the pops
+
+      noise.start(); crackle.start(); fry.start(0, 0.7); embers.start(0, 1.9); sub.start();
+      flameAudio = {
+        ctx, out, fx, level: 0, th: 0, far: 0, sizzle: 0, ember: 0, emberPanV: 0,
+        throb: throbLfo, rumbleG, rumbleF, subG, midG, midA, midB, raspG, raspF, hissG,
+        crackleG, crackleF, sizzleG, whooshG, whooshF, tailG, emberG, emberPan,
+      };
     } catch (_e) {
       flameAudio = false; // permanently give up rather than retry every frame
     }
@@ -12024,43 +12107,124 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   /** Drive the sustained flame voice. `throttle` is the jet's 0..1 output;
-   *  `idle` keeps a quiet pilot-light hiss alive while the weapon is holstered-hot. */
+   *  `idle` keeps a quiet pilot-light hiss alive while the weapon is holstered-hot.
+   *  Called every frame by updateFlamethrower (also outside a blackout, so the
+   *  ember bed tracks enemies still burning after the lights return). */
   function setFlameAudio(throttle, idle) {
-    const target = throttle > 0.001 ? 0.2 + throttle * 0.5 : (idle && darkWaveActive ? 0.035 : 0);
+    const firing = throttle > 0.001;
+    const target = firing ? 0.16 + throttle * 0.52 : (idle && darkWaveActive ? 0.035 : 0);
     // Never build the graph just to silence it -- a wave with no blackout, or a
     // menu session, should allocate no audio nodes at all.
     if (target <= 0 && !flameAudio) return;
     const a = ensureFlameAudio();
     if (!a) return;
-    if (Math.abs(target - a.level) < 0.002) return;
-    a.level = target;
+
+    // Ember bed: burning enemies (distance-weighted, panned per the positional
+    // convention) plus burning residue patches (no positions: centred).
+    let emberT = 0, panT = 0;
+    if (game.state === "playing" && !cutscene.active) {
+      let ew = 0, ep = 0;
+      for (const e of liveEnemies) {
+        if (!e.alive || !(e.burnTimer > 0)) continue;
+        const dx = e.mesh.position.x - yaw.position.x, dz = e.mesh.position.z - yaw.position.z;
+        const dist = Math.max(1, Math.hypot(dx, dz));
+        const w = Math.min(1, e.burnTimer / 1.5) / (1 + dist / 7);
+        ew += w;
+        ep += w * Math.max(-0.9, Math.min(0.9, dx / Math.max(5, dist)));
+      }
+      const res = (flameJetFX?.residueCount() ?? 0) * 0.08;
+      const sum = ew * 0.6 + res;
+      emberT = Math.min(1, sum) * 0.26;
+      panT = ew > 0 ? (ep / ew) * (ew * 0.6 / Math.max(1e-4, sum)) : 0;
+    }
+
+    const far = firing ? Math.min(1, Math.max(0, (flameFrame.reach || 0) / FLAME_RANGE)) : 0;
+    const enemyHit = firing && performance.now() - flameAudioHitAt < 260;
+    const sizzle = firing ? Math.min(0.7,((flameFrame.surface ? 0.5 * (1 - far * 0.5) : 0) + (enemyHit ? 0.55 : 0)) * throttle) : 0;
+
+    // Skip the param writes when nothing moved (most idle frames).
+    if (Math.abs(target - a.level) < 0.002 && Math.abs(throttle - a.th) < 0.01 && Math.abs(far - a.far) < 0.02
+      && Math.abs(sizzle - a.sizzle) < 0.01 && Math.abs(emberT - a.ember) < 0.004 && Math.abs(panT - a.emberPanV) < 0.03) return;
+    a.level = target; a.th = throttle; a.far = far; a.sizzle = sizzle; a.ember = emberT; a.emberPanV = panT;
     const t = a.ctx.currentTime;
+    const th = throttle;
     try {
-      a.out.gain.cancelScheduledValues(t);
-      a.out.gain.setTargetAtTime(target, t, target > 0 ? 0.05 : 0.12);
-      // Opening the throttle also opens the filters -- the burn gets brighter and
-      // bigger, not just louder.
-      a.roar.filter.frequency.setTargetAtTime(240 + throttle * 220, t, 0.08);
-      a.flutter.filter.frequency.setTargetAtTime(700 + throttle * 900, t, 0.08);
-      a.hiss.gain.gain.setTargetAtTime(0.14 + throttle * 0.3, t, 0.08);
+      a.out.gain.setTargetAtTime(target, t, target > 0 ? 0.035 : 0.1);
+      // Opening the throttle opens the filters too -- the burn gets bigger and
+      // brighter, not just louder -- and the pump labours faster and harder.
+      a.rumbleF.frequency.setTargetAtTime(120 + th * 110, t, 0.06);
+      a.rumbleG.gain.setTargetAtTime(firing ? 0.6 + th * 0.6 : 0.15, t, 0.06);
+      a.subG.gain.setTargetAtTime(firing ? 0.03 + th * 0.09 : 0, t, 0.06);
+      a.throb.depth.gain.setTargetAtTime(0.06 + th * 0.22, t, 0.08);
+      a.throb.osc.frequency.setTargetAtTime(5.2 + th * 1.6, t, 0.2);
+      a.midG.gain.setTargetAtTime(firing ? 0.15 + th * 0.45 : 0.08, t, 0.05);
+      a.midA.frequency.setTargetAtTime(600 + th * 500, t, 0.08);
+      a.midB.frequency.setTargetAtTime(1300 + th * 700, t, 0.08);
+      a.raspG.gain.setTargetAtTime(th * (0.08 + far * 0.34), t, 0.1);
+      a.raspF.frequency.setTargetAtTime(1500 + far * 900, t, 0.1);
+      a.hissG.gain.setTargetAtTime(firing ? 0.08 + th * 0.12 : 0.55, t, 0.05);
+      a.crackleG.gain.setTargetAtTime(Math.pow(th, 1.5) * 0.55, t, 0.05);
+      a.crackleF.frequency.setTargetAtTime(800 + far * 1200, t, 0.1);
+      a.sizzleG.gain.setTargetAtTime(sizzle, t, 0.06);
+      a.emberG.gain.setTargetAtTime(emberT, t, 0.25);
+      if (a.emberPan) a.emberPan.pan.setTargetAtTime(panT, t, 0.2);
     } catch (_e) {}
   }
 
-  /** Trigger pull: the fuel catching. A click, then a downward whoomp. */
-  function sfxFlameIgnite() {
-    inSfxCategory("weapons", () => {
-      playDistorted(0.06, 0.16, 2600, "highpass", 0, 0, 0.9, "hard");   // striker
-      playSweep(520, 90, 0.34, 0.2, "sawtooth", 0.02, 0);               // whoomp
-      playDistorted(0.3, 0.2, 700, "lowpass", 0.02, 0, 0.7, "med");     // ignition body
-    });
+  /** Restart a persistent gain/frequency envelope from wherever it currently is. */
+  function flameEnvFrom(param: AudioParam, t: number) {
+    param.cancelScheduledValues(t);
+    param.setValueAtTime(param.value, t);
   }
 
-  /** Trigger release: pressure bleeding off the nozzle. */
+  /** Trigger pull: valve cracks (pilot click + gas hiss), then ~30 ms later the
+   *  gas catches -- a sharp low pressure "whump" with a fwoom opening upward. */
+  function sfxFlameIgnite() {
+    inSfxCategory("weapons", () => {
+      playDistorted(0.008, 0.2, 3800, "bandpass", 0, 0, 1.2, "hard");   // pilot/valve click
+      playNoise(0.14, 0.1, 5200, "highpass", 0, 0, 0.7);                 // gas hiss leading the flame
+      playSweep(150, 42, 0.32, 0.36, "sine", 0.028, 0);                  // pressure whump
+      playNoise(0.22, 0.32, 260, "lowpass", 0.028, 0, 0.9);              // whump body
+      playDistorted(0.12, 0.13, 900, "lowpass", 0.03, 0, 0.8, "med");    // combustion push
+    });
+    const a = ensureFlameAudio();
+    if (!a) return;
+    try {
+      const t = a.ctx.currentTime;
+      // Fwoom: the persistent whoosh band swept upward as the cloud lights.
+      flameEnvFrom(a.whooshF.frequency, t);
+      a.whooshF.frequency.exponentialRampToValueAtTime(2400, t + 0.18);
+      flameEnvFrom(a.whooshG.gain, t);
+      a.whooshG.gain.linearRampToValueAtTime(0.32, t + 0.045);
+      a.whooshG.gain.setTargetAtTime(0, t + 0.12, 0.1);
+      // A fresh pull cuts any release tail still crackling.
+      flameEnvFrom(a.tailG.gain, t);
+      a.tailG.gain.setTargetAtTime(0, t, 0.03);
+    } catch (_e) {}
+  }
+
+  /** Trigger release: valve shuts, the pressure collapses with a falling whoosh,
+   *  and the fuel already in the air keeps crackling out over ~1.5 s. */
   function sfxFlameRelease() {
     inSfxCategory("weapons", () => {
-      playDistorted(0.42, 0.09, 2400, "highpass", 0, 0, 0.6, "soft");
-      playSweep(180, 70, 0.26, 0.06, "sine", 0.01, 0);
+      playDistorted(0.01, 0.1, 2600, "bandpass", 0, 0, 1.4, "hard");    // valve shut
+      playSweep(110, 40, 0.28, 0.14, "sine", 0.01, 0);                  // pressure collapse
     });
+    const a = flameAudio;
+    if (!a) return;
+    try {
+      const t = a.ctx.currentTime;
+      const lvl = Math.max(0.3, a.th);
+      flameEnvFrom(a.whooshF.frequency, t);
+      a.whooshF.frequency.setValueAtTime(2200, t);
+      a.whooshF.frequency.exponentialRampToValueAtTime(260, t + 0.55);
+      flameEnvFrom(a.whooshG.gain, t);
+      a.whooshG.gain.linearRampToValueAtTime(0.08 + 0.26 * lvl, t + 0.015);
+      a.whooshG.gain.setTargetAtTime(0, t + 0.04, 0.16);
+      flameEnvFrom(a.tailG.gain, t);
+      a.tailG.gain.linearRampToValueAtTime(0.1 + 0.4 * lvl, t + 0.03);
+      a.tailG.gain.setTargetAtTime(0, t + 0.1, 0.45);
+    } catch (_e) {}
   }
 
   // Pre-baked soft-clipping curves — inject into WaveShaper for crunch/saturation
@@ -16826,13 +16990,17 @@ async function spawnEnemies(wave, options: any = {}) {
   // back exactly. The hand fitter re-measures the visible model, so the hands follow it.
   let incineratorAsset: Promise<any> | null = null;
   let incineratorGltf: any = null;
-  function syncIncineratorModel() {
-    const rigs = [weapon, thirdPerson?.weapon].filter(r => r?.gun && r?.muzzle);
-    if (darkWaveActive && !incineratorAsset) {
+  function loadIncineratorAsset() {
+    if (!incineratorAsset) {
       incineratorAsset = createGLTFLoader().loadAsync(new URL("../assets/models/weapons/flamethrower.glb", import.meta.url).href)
-        .then(gltf => { incineratorGltf = gltf; syncIncineratorModel(); return gltf; })
+        .then(gltf => { incineratorGltf = gltf; if (darkWaveActive) syncIncineratorModel(); return gltf; })
         .catch(error => { console.warn("Incinerator model unavailable; keeping the weapon's own model", error); return null; });
     }
+    return incineratorAsset;
+  }
+  function syncIncineratorModel() {
+    const rigs = [weapon, thirdPerson?.weapon].filter(r => r?.gun && r?.muzzle);
+    if (darkWaveActive) loadIncineratorAsset();
     for (const rig of rigs) {
       const gun = rig.gun, muzzle = rig.muzzle, ud = gun.userData;
       if (darkWaveActive) {
@@ -17004,8 +17172,10 @@ async function spawnEnemies(wave, options: any = {}) {
         flameState.wasFiring = false;
         flameState.lightActive = false;
         flameJetFX?.stop();
-        setFlameAudio(0, false);
       }
+      // Every frame (cheap no-op once silent): the ember bed keeps crackling on
+      // enemies still burning after the blackout ends.
+      setFlameAudio(0, false);
       return;
     }
 
@@ -17179,7 +17349,7 @@ async function spawnEnemies(wave, options: any = {}) {
       igniteEnemy(enemy);
       applyFlameDamage(enemy, damage, flameDirTmp);
     }
-    if (hitAny) showHitMarker();
+    if (hitAny) { showHitMarker(); flameAudioHitAt = performance.now(); } // sizzle layer
   }
 
   function fireGun() {
@@ -17734,6 +17904,87 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  // ── Blackout payoff ────────────────────────────────────────────────────
+  // After the last blackout enemy falls the player is not thrown into the next wave:
+  // they hold E to restart the grid. The hold fills a ring, then the power surges
+  // back — a flicker, a white pulse, the sky returning, a reward — and only then does
+  // the next wave begin. Returns false if the run ended while waiting.
+  function ensurePayoffDom() {
+    let el = document.getElementById("rb-grid-prompt");
+    if (el) return el;
+    const style = document.createElement("style");
+    style.textContent = `
+      #rb-grid-prompt { position: fixed; left: 50%; bottom: 22vh; transform: translateX(-50%); z-index: 55; display: none; text-align: center;
+        font: 600 15px/1.3 "Share Tech Mono", ui-monospace, monospace; letter-spacing: .24em; color: #ffc27a; text-shadow: 0 0 14px rgba(255,120,30,.7); pointer-events: none; }
+      #rb-grid-prompt small { display: block; margin-top: 6px; opacity: .7; font-size: 11px; letter-spacing: .3em; }
+      #rb-grid-prompt .bar { width: 260px; height: 4px; margin: 12px auto 0; background: rgba(255,170,90,.18); border: 1px solid rgba(255,170,90,.45); }
+      #rb-grid-prompt .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg,#ff7a1a,#ffd48a); box-shadow: 0 0 10px #ff8a2a; }
+      #rb-grid-flash { position: fixed; inset: 0; z-index: 62; background: radial-gradient(circle at 50% 55%, #fff6e0, #ffb060 55%, transparent 85%); opacity: 0; pointer-events: none; }
+      #rb-grid-flash.go { animation: rbGridFlash 1.1s ease-out; }
+      @keyframes rbGridFlash { 0% { opacity: 0 } 12% { opacity: .95 } 100% { opacity: 0 } }`;
+    document.head.appendChild(style);
+    el = document.createElement("div");
+    el.id = "rb-grid-prompt";
+    el.innerHTML = `<div>BLACKOUT CLEARED</div><small>HOLD <b class="k">E</b> — RESTART THE GRID</small><div class="bar"><i></i></div>`;
+    document.body.appendChild(el);
+    const flash = document.createElement("div");
+    flash.id = "rb-grid-flash";
+    document.body.appendChild(flash);
+    return el;
+  }
+
+  async function runBlackoutPayoff() {
+    const prompt = ensurePayoffDom();
+    const bar = prompt.querySelector(".bar i") as HTMLElement;
+    (prompt.querySelector(".k") as HTMLElement).textContent = (inputBindings.KeyE || "KeyE").replace("Key", "");
+    game.state = "playing"; // the player keeps control while they decide
+    syncGameplayBodyClass();
+    addKillFeed("BLACKOUT CLEARED");
+    playEventSound("wave_clear", { volume: 0.6 });
+    prompt.style.display = "block";
+    const NEED = 1.6;
+    let hold = 0, last = performance.now();
+    const t0 = last;
+    await new Promise<void>(resolve => {
+      const tick = () => {
+        const now = performance.now();
+        const dt = Math.min(0.1, (now - last) / 1000);
+        last = now;
+        if (game.state !== "playing") return resolve();
+        hold = keys.has(inputBindings.KeyE || "KeyE") ? Math.min(NEED, hold + dt) : Math.max(0, hold - dt * 1.5);
+        bar.style.width = `${(hold / NEED * 100).toFixed(1)}%`;
+        cameraFX.shake = Math.max(cameraFX.shake, 0.05 + 0.25 * (hold / NEED));
+        if (hold >= NEED || now - t0 > 45000) return resolve();
+        requestAnimationFrame(tick);
+      };
+      tick();
+    });
+    prompt.style.display = "none";
+    if (game.state !== "playing") return false;
+    // The surge: stutter back to daylight, white pulse, shake, reward.
+    game.state = "transition";
+    syncGameplayBodyClass();
+    const flash = document.getElementById("rb-grid-flash");
+    flash?.classList.remove("go"); void flash?.offsetWidth; flash?.classList.add("go");
+    sfxCutsceneHit();
+    cameraFX.shake = 1;
+    lightingState.shootFlash = Math.max(lightingState.shootFlash, 0.9);
+    for (const [wait, day] of [[0, true], [130, false], [110, true], [90, false], [150, true]] as Array<[number, boolean]>) {
+      if (wait) await new Promise(r => setTimeout(r, wait));
+      applyWaveLighting(day ? game.wave + 1 : game.wave, false);
+      sfxCutsceneCut();
+    }
+    sfxCutsceneRiser();
+    const reward = 300;
+    player.xp += reward;
+    game.score += 1000;
+    player.hp = player.maxHp;
+    addKillFeed(`GRID RESTORED — +${reward} XP · +1000`);
+    updateScoreHud();
+    await new Promise(r => setTimeout(r, 1100));
+    return game.state === "transition";
+  }
+
   async function nextWave() {
     if (isCoopGuest()) return; // host drives wave progression in co-op
     if (game.state !== "playing" || game.waveSpawning || game.transitioning) return;
@@ -17759,17 +18010,28 @@ async function spawnEnemies(wave, options: any = {}) {
         updateScoreHud();
       }
       if (isCoopHost() && speedBonus > 0) pendingSpeedBonus = speedBonus;
+      // The blackout is beaten: don't snap to the next wave — the player gets to
+      // act first (hold E to restart the grid), and the power comes back as a payoff.
+      if (darkWaveActive && game.wave % 10 === 0 && !net?.active) {
+        const finished = await runBlackoutPayoff();
+        if (!finished) return;
+      }
       announce('vo_wave_clear');
       playEventSound('wave_clear', { volume: 0.6 });
       game.wave++;
       addKillFeed(`WAVE ${game.wave} INCOMING`);
+      // A blackout that opens with its cutscene keeps the world lit until the cutscene
+      // turns the power off on camera; only fall back to an instant switch without one.
+      const deferDark = game.wave % 10 === 0 && game.wave >= 10 && devVal("cutscenes", "blackoutEnabled", true);
       if (game.wave % 10 === 0) {
         // Blackout: the flashlight is the rule now — but it doesn't just snap on.
         // Arm the boot flicker (stays dark through the cutscene's establishing/hero
         // shots, then guttering-to-life on the final pack-advance beat). Cleared to
         // steady-on below if no cutscene plays.
-        lightingState.flashlightOn = true;
-        lightingState.flashlightBoot = { active: false, t: 0 };
+        if (!deferDark) {
+          lightingState.flashlightOn = true;
+          lightingState.flashlightBoot = { active: false, t: 0 };
+        }
         addKillFeed("INCINERATOR ONLINE — UNLIMITED FUEL");
         addKillFeed("BLACKOUT — THEY HUNT FASTER. ×2 XP.");
         announce("vo_wave_start_final"); // the ominous announcer read
@@ -17777,7 +18039,7 @@ async function spawnEnemies(wave, options: any = {}) {
         // The blackout is over — power returns, kill the flashlight with it.
         lightingState.flashlightOn = false;
       }
-      applyWaveLighting(game.wave, true);
+      if (!deferDark) applyWaveLighting(game.wave, true);
       const waveAmmoBonus = 24 + Math.min(26, game.wave * 2);
       for (const gun of Object.values(allGuns)) gun.ammo = Math.min(gun.ammo + waveAmmoBonus, 240);
       player.hp = player.maxHp;
@@ -17793,7 +18055,10 @@ async function spawnEnemies(wave, options: any = {}) {
       if (game.wave % 10 === 0) {
         // If the cutscene is disabled/blocked, don't leave the beam armed-dark —
         // clear the boot so the flashlight is simply on for gameplay.
-        if (!startBlackoutCutscene()) lightingState.flashlightBoot = null;
+        if (!startBlackoutCutscene()) {
+          lightingState.flashlightBoot = null;
+          if (deferDark) { lightingState.flashlightOn = true; applyWaveLighting(game.wave, true); }
+        }
       }
       announce('vo_wave_start');
       playEventSound('wave_start', { volume: 0.6 });
@@ -18483,9 +18748,18 @@ async function spawnEnemies(wave, options: any = {}) {
     cutscene.phaseT = 0;
     // Timings + FOV are dev-tunable (modules/dev_engine.js "cutscenes" category);
     // re-read every run so a live preset edit takes effect on the next trigger.
-    cutscene.durA = devVal("cutscenes", "blackoutDurA", 5.1);
-    cutscene.durB = devVal("cutscenes", "blackoutDurB", 6.0);
-    cutscene.durC = devVal("cutscenes", "blackoutHandoffDur", 0.45); // settle-behind handoff, not a long ease-blend
+    // New cut: golden-hour wide -> the power dies (flicker) -> the sky ignites ->
+    // the incinerator lying on the floor -> cut to black -> the wave begins. No enemies.
+    cutscene.durA = 8.5;
+    cutscene.durB = 3.6;
+    cutscene.durC = 1.0;
+    // Only choreograph the power-down when the world is still lit; a forced/test run
+    // that is already dark just plays the shots.
+    cutscene.relight = !darkWaveActive;
+    cutscene.flickerIdx = 0;
+    cutscene.propReady = false;
+    cutscene.pilotAcc = 0;
+    loadIncineratorAsset();
     cutscene.sunTiltFov = devVal("cutscenes", "blackoutSunTiltFov", 83);
     cutscene.cutFired = false;
     cutscene.cutFired2 = false;
@@ -18507,9 +18781,48 @@ async function spawnEnemies(wave, options: any = {}) {
     return true;
   }
 
+  // Everything the blackout cutscene borrows is put back here, whether it ended
+  // naturally or was skipped: the world must be dark, the enemies visible, the prop gone.
+  function finishBlackoutCutsceneWorld() {
+    if (cutscene.relight && game.wave % 10 === 0 && game.wave >= 10 && !darkWaveActive) {
+      applyWaveLighting(game.wave, false);
+      lightingState.flashlightOn = true;
+    }
+    cutscene.relight = false;
+    if (cutscene.prop) { scene.remove(cutscene.prop); cutscene.prop = null; }
+    cutscene.propReady = false;
+    for (const e of liveEnemies) if (e.mesh && e.alive) e.mesh.visible = true;
+    if (cutscene.blackEl && !cutscene.introMode && cutscene.phase !== 0) cutscene.blackEl.style.opacity = "0";
+  }
+
+  function setCutsceneProp() {
+    cutscene.propReady = true;
+    const gltf = incineratorGltf;
+    const f = { x: -Math.sin(yaw.rotation.y), z: -Math.cos(yaw.rotation.y) };
+    cutsceneEyeTmp.set(yaw.position.x, 1.2, yaw.position.z);
+    cutsceneSunDirTmp.set(f.x, 0, f.z);
+    const wall = firstWallHitDistance(cutsceneEyeTmp, cutsceneSunDirTmp, 4.4);
+    const dist = Number.isFinite(wall) ? Math.max(2.2, Math.min(3.4, wall - 1.1)) : 3.4;
+    const px = yaw.position.x + f.x * dist, pz = yaw.position.z + f.z * dist;
+    const right = { x: -f.z, z: f.x };
+    cutscene.propPos = { x: px, z: pz, fx: f.x, fz: f.z, rx: right.x, rz: right.z };
+    if (!gltf) return;
+    const prop = new THREE.Group();
+    const model = gltf.scene.clone(true);
+    model.traverse((part: any) => { if (part.isMesh && part.material) { part.material = part.material.clone(); part.castShadow = false; } });
+    prop.add(model);
+    prop.scale.setScalar(1.35);
+    prop.position.set(px, 0.27, pz);
+    prop.rotation.set(0.1, Math.atan2(-right.z, right.x) + 0.35, 0);
+    scene.add(prop);
+    cutscene.prop = prop;
+    cutscene.propNozzle = model.getObjectByName("FlameNozzle") || null;
+  }
+
   function cancelCutscene() {
     if (!cutscene.active && !document.body.classList.contains("rb-cutscene")) return;
     cutscene.active = false;
+    finishBlackoutCutsceneWorld();
     // The cutscene owns the flashlight boot flicker; once it ends the beam is steady
     // on for gameplay (clearing the boot returns the flashlight to normal behaviour).
     lightingState.flashlightBoot = null;
@@ -18640,6 +18953,8 @@ async function spawnEnemies(wave, options: any = {}) {
 
     cutscene.t += dt;
     cutscene.phaseT += dt;
+    // The blackout opener never shows the enemies: the story is the world changing.
+    if (cutscene.phase < 2) for (const e of liveEnemies) if (e.mesh) e.mesh.visible = false;
 
     // Advance the flashlight boot flicker while it's powering up; once it stabilises
     // clear the boot so the beam holds steady-on for the rest of the fight.
@@ -18671,37 +18986,25 @@ async function spawnEnemies(wave, options: any = {}) {
     if (cutscene.phase === 0 && cutscene.phaseT >= cutscene.durA) {
       cutscene.phase = 1;
       cutscene.phaseT = 0;
-      captureCutsceneBlendFrom(cutscene.lastPos, cutscene.lastQuat, cutscene.lastFov);
-      computeCutsceneEnemyFocus();
+      // The world is dark now whatever happened to the flicker schedule.
+      if (cutscene.relight && !darkWaveActive) { applyWaveLighting(game.wave, false); lightingState.flashlightOn = true; }
       boostCutsceneKeyLight(true);
-      // Pick an arc with breathing room. Interior rooms are only 4-8 units wide,
-      // so a blind 130° orbit at r≥5.5 spends most of its sweep clamped against
-      // walls (point-blank framing). Scan azimuths around the hero and centre a
-      // shorter ~80° sweep on the clearest direction instead.
-      cutsceneTargetTmp.set(cutscene.focus.x, cutscene.focusY + 1.35, cutscene.focus.z);
-      let bestAz = 0, bestClear = -1;
-      for (let i = 0; i < 16; i++) {
-        const scanAz = (i / 16) * Math.PI * 2;
-        cutsceneSunDirTmp.set(Math.cos(scanAz), 0, Math.sin(scanAz));
-        const d = firstWallHitDistance(cutsceneTargetTmp, cutsceneSunDirTmp, cutscene.orbitR + 1.5);
-        const clear = Number.isFinite(d) ? d : cutscene.orbitR + 1.5;
-        if (clear > bestClear) { bestClear = clear; bestAz = scanAz; }
-      }
-      cutscene.orbitR = Math.max(3.0, Math.min(cutscene.orbitR, bestClear - 1.0));
-      cutscene.orbitSweep = 1.4;
-      cutscene.orbitA0 = bestAz - cutscene.orbitSweep / 2;
-      sfxCutsceneCut(); // hard cut into the threat reveal
+      // The beam catches on the dark floor.
+      if (lightingState.flashlightBoot) { lightingState.flashlightBoot.active = true; lightingState.flashlightBoot.t = 0; }
+      else lightingState.flashlightBoot = { active: true, t: 0 };
+      sfxFlashlightBoot();
+      sfxCutsceneCut();
+      setCutsceneProp();
     } else if (cutscene.phase === 1 && cutscene.phaseT >= cutscene.durB) {
       cutscene.phase = 2;
       cutscene.phaseT = 0;
-      captureCutsceneBlendFrom(cutscene.lastPos, cutscene.lastQuat, cutscene.lastFov);
       boostCutsceneKeyLight(false);
+      if (cutscene.prop) { scene.remove(cutscene.prop); cutscene.prop = null; }
+      for (const e of liveEnemies) if (e.mesh && e.alive) e.mesh.visible = true;
       sfxCutsceneRiser();
-      // Letterbox releases ON the cut (0.38s CSS), input goes live now (phase 2)
-      // — control returns before the camera finishes settling.
+      // Letterbox releases while the screen is still black; input goes live now.
       setCutsceneDomActive(false);
       betaNotice("cutscene-skip-hint", "");
-      // Blackout forced the flashlight ON — tell the player how to toggle it.
       if (darkWaveActive) addKillFeed("FLASHLIGHT ON — PRESS F TO TOGGLE");
     }
 
@@ -18712,7 +19015,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // low WIDE (player small, thirds-left, stillness reads confident) → HARD
       // CUT close-up push-in (now motivated: the world just changed around them,
       // ease-out only, cut before it settles) → HARD CUT sun tilt-up.
-      const T_BLACK = 0.25, T_WIDE = 1.4, T_CLOSE = 1.3;
+      const T_BLACK = 0.35, T_WIDE = 2.6, T_CLOSE = 2.9;
       const cutAt = T_BLACK + T_WIDE + T_CLOSE; // sun shot begins here
       const fx = -Math.sin(yaw.rotation.y), fz = -Math.cos(yaw.rotation.y);
       const rx = Math.cos(yaw.rotation.y), rz = -Math.sin(yaw.rotation.y);
@@ -18743,6 +19046,23 @@ async function spawnEnemies(wave, options: any = {}) {
         // SHOT 2 — close-up push-in (hard cut from the wide). Ease-OUT only:
         // starts moving, never decelerates into mush — the next cut interrupts it.
         if (!cutscene.cutFired2) { cutscene.cutFired2 = true; sfxCutsceneCut(); }
+        // THE POWER DIES: the lit world stutters off. Each beat flips the same
+        // lighting switch the wave uses (intensities only — no light-count change).
+        if (cutscene.relight) {
+          const steps = [[0.30, true], [0.52, false], [0.72, true], [0.90, false], [1.25, true]] as Array<[number, boolean]>;
+          const c = cutscene.phaseT - T_BLACK - T_WIDE;
+          while (cutscene.flickerIdx < steps.length && c >= steps[cutscene.flickerIdx][0]) {
+            const dark = steps[cutscene.flickerIdx][1];
+            cutscene.flickerIdx++;
+            applyWaveLighting(dark ? game.wave : game.wave - 1, false);
+            sfxCutsceneCut();
+            if (dark && cutscene.flickerIdx === steps.length) {
+              lightingState.flashlightOn = true;
+              lightingState.flashlightBoot = { active: false, t: 0 };
+              sfxCutsceneHit();
+            }
+          }
+        }
         const t = (cutscene.phaseT - T_BLACK - T_WIDE) / T_CLOSE;
         const k = 1 - (1 - Math.min(1, t)) * (1 - Math.min(1, t));
         const dist = 3.0 - 0.55 * k;
@@ -18781,122 +19101,46 @@ async function spawnEnemies(wave, options: any = {}) {
         // reveal (subtle zoom INTO the sun disc as the tilt-up completes).
         applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, (cutscene.sunTiltFov ?? 46) - 2 * k);
       }
-    } else if (cutscene.phase === 1 && cutscene.phaseT >= 2.3) {
-      // PHASE B2 — THE HUNT BEGINS: low over-shoulder frame of the pack closing
-      // in (blackout enemies hunt from the first second — this shot IS the rule).
-      if (!cutscene.advanceLatch) {
-        cutscene.advanceLatch = true;
-        sfxCutsceneCut();
-        // THE BEAM CATCHES: the operator's flashlight finally guttering to life as
-        // the pack closes. Activate the armed boot (or spin up a fresh one if this
-        // cutscene was forced without arming, e.g. the dev-console trigger).
-        if (lightingState.flashlightBoot) { lightingState.flashlightBoot.active = true; lightingState.flashlightBoot.t = 0; }
-        else if (darkWaveActive) lightingState.flashlightBoot = { active: true, t: 0 };
-        sfxFlashlightBoot();
-        // Enemy centroid at beat entry frames the shot.
-        let cx = 0, cz = 0, n = 0;
-        for (const e of liveEnemies) { if (e.mesh) { cx += e.mesh.position.x; cz += e.mesh.position.z; n++; } }
-        if (n > 0) { cx /= n; cz /= n; } else { cx = yaw.position.x; cz = yaw.position.z - 10; }
-        cutscene.advX = cx; cutscene.advZ = cz;
-      }
-      // The pack ADVANCES for real (they are already aggroed — see spawn).
-      for (const e of liveEnemies) {
-        if (!e.mesh) continue;
-        const dx = yaw.position.x - e.mesh.position.x, dz = yaw.position.z - e.mesh.position.z;
-        const d = Math.hypot(dx, dz);
-        if (d > 3.2) {
-          const step = (e.speed || 4) * 0.55 * dt;
-          const nx2 = e.mesh.position.x + (dx / d) * step, nz2 = e.mesh.position.z + (dz / d) * step;
-          if (!enemyBlockedAt(e, nx2, nz2)) { e.mesh.position.x = nx2; e.mesh.position.z = nz2; }
-        }
-      }
-      const b2 = (cutscene.phaseT - 2.3) / (cutscene.durB - 2.3);
-      // Camera low behind the player's shoulder, facing the oncoming pack; a
-      // slow push toward them as they close (the dread builds into the handoff).
-      cutsceneSunDirTmp.set(cutscene.advX - yaw.position.x, 0, cutscene.advZ - yaw.position.z);
-      if (cutsceneSunDirTmp.lengthSq() < 0.01) cutsceneSunDirTmp.set(0, 0, -1);
-      cutsceneSunDirTmp.normalize();
-      cutsceneEyeTmp.set(
-        yaw.position.x - cutsceneSunDirTmp.x * (2.8 - b2 * 0.5) + breatheX * 0.3,
-        1.9 + breatheY * 0.3,
-        yaw.position.z - cutsceneSunDirTmp.z * (2.8 - b2 * 0.5)
-      );
-      cutsceneTargetTmp.set(
-        yaw.position.x + cutsceneSunDirTmp.x * 8,
-        1.25,
-        yaw.position.z + cutsceneSunDirTmp.z * 8
-      );
-      cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
-      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 46);
     } else if (cutscene.phase === 1) {
-      // PHASE B — LOW hero-enemy arc. Aerials show nothing in a blacked-out
-      // world; the readable shot is near-ground, close, arcing around the enemy
-      // nearest the pack's centre so it silhouettes against the fire horizon /
-      // shows its glowing emissives, with packmates catching the frame edges.
-      const u = cutsceneEaseCine(Math.min(1, cutscene.phaseT / 2.3));
-      const ang = cutscene.orbitA0 + cutscene.orbitSweep * u;
-      // Crane down through the arc: 2.8 → 1.5 (drops to eye level as it circles).
-      const h = 2.8 - 1.3 * u;
-      // Slow dolly-in: radius eases from 1.12× to 0.9× across the sweep so the
-      // shot gains momentum, pressing toward the hero as it settles.
-      const dollyR = cutscene.orbitR * (1.12 - 0.22 * u);
+      // THE FLAMETHROWER ON THE FLOOR. Low camera, slow push-in, the pilot light
+      // and nozzle ember the only warm things in a world that just went dark. It
+      // fades to black at the end; the wave starts out of the black.
+      if (!cutscene.propReady) setCutsceneProp();
+      const pp = cutscene.propPos;
+      const u = cutsceneEaseCine(Math.min(1, cutscene.phaseT / cutscene.durB));
       cutsceneEyeTmp.set(
-        cutscene.focus.x + Math.cos(ang) * dollyR + breatheX,
-        Math.max(1.1, cutscene.focusY + h - 1.6 + breatheY),
-        cutscene.focus.z + Math.sin(ang) * dollyR
+        pp.x - pp.fx * (2.5 - 0.9 * u) + pp.rx * (0.55 - 0.35 * u) + breatheX * 0.2,
+        0.34 + 0.12 * u + breatheY * 0.2,
+        pp.z - pp.fz * (2.5 - 0.9 * u) + pp.rz * (0.55 - 0.35 * u)
       );
-      // Look slightly UP at the hero (chest/head height) — low angle against the
-      // sky reads menacing and puts the fire horizon behind it when outdoors.
-      cutsceneTargetTmp.set(cutscene.focus.x, cutscene.focusY + 1.35, cutscene.focus.z);
-      // Rule-of-thirds: nudge the aim point sideways so the hero sits off-centre
-      // (aim along the view's right axis → subject shifts to the left third).
-      cutsceneUpTmp.set(0, 1, 0);
-      cutsceneSunDirTmp.copy(cutsceneTargetTmp).sub(cutsceneEyeTmp).normalize();
-      cutsceneSunDirTmp.cross(cutsceneUpTmp).normalize(); // camera-right
-      cutsceneTargetTmp.addScaledVector(cutsceneSunDirTmp, 0.7);
-      // Keep the arc out of walls: grid-march from the hero toward the desired
-      // eye (cheap MAP walk, same as the TP camera — no raycasts) and pull the
-      // eye in front of the first wall. Outdoors this is a no-op.
-      {
-        cutsceneSunDirTmp.copy(cutsceneEyeTmp).sub(cutsceneTargetTmp);
-        const reach = cutsceneSunDirTmp.length();
-        if (reach > 0.001) {
-          cutsceneSunDirTmp.multiplyScalar(1 / reach);
-          const wallDist = firstWallHitDistance(cutsceneTargetTmp, cutsceneSunDirTmp, reach);
-          if (Number.isFinite(wallDist)) {
-            const clamped = Math.max(2.6, wallDist - 0.9);
-            cutsceneEyeTmp.copy(cutsceneTargetTmp).addScaledVector(cutsceneSunDirTmp, Math.min(reach, clamped));
-          }
+      cutsceneTargetTmp.set(pp.x, 0.2, pp.z);
+      cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
+      cutsceneQuatTmp.multiply(cutsceneRollQuatTmp.setFromAxisAngle(CUTSCENE_ROLL_AXIS, 0.05 * (1 - u)));
+      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 36 - 4 * u);
+      // Pilot flame + a smouldering nozzle (existing particle presets; no lights).
+      if (cutscene.propNozzle && particleFX) {
+        cutscene.pilotAcc += dt;
+        if (cutscene.pilotAcc >= 0.07) {
+          cutscene.pilotAcc = 0;
+          cutscene.propNozzle.getWorldPosition(flameMuzzleTmp);
+          flameDirTmp.set(pp.rx, 0.35, pp.rz).normalize();
+          particleFX.emit("flamePilotLight", flameMuzzleTmp, flameDirTmp, { intensity: 0.9, scale: 1.1 });
+          if (Math.random() < 0.3) particleFX.emit("flameBurn", flameMuzzleTmp, flameUpNormal, { scale: 0.22 });
         }
       }
-      cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
-      // Dutch tilt (~4°) easing level across the first half of the arc — the
-      // unease of the reveal resolving as the dolly presses in.
-      cutsceneQuatTmp.multiply(cutsceneRollQuatTmp.setFromAxisAngle(CUTSCENE_ROLL_AXIS, -0.07 * (1 - Math.min(1, u * 2))));
-      // HARD CUT into this shot (no cross-blend — film grammar; accent plays at entry).
-      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 50);
+      // Fade to black over the closing beat; hold black until the phase ends.
+      if (cutscene.blackEl) {
+        const fo = cutsceneEase((cutscene.phaseT - (cutscene.durB - 0.8)) / 0.7);
+        cutscene.blackEl.style.opacity = fo.toFixed(3);
+      }
     } else {
-      // PHASE C — cut-on-action SETTLE (per critique: "nobody blends in film").
-      // HARD CUT to a camera slightly behind/above/wide of the LIVE gameplay
-      // pose, settling into it in ~0.45s with a small FOV kick that overshoots
-      // and lands. Input is already live (phase 2), so the player's own motion
-      // finishes the shot — the modern control handoff.
+      // PHASE C — out of the black, straight onto the live gameplay camera (no blend:
+      // the wave begins as the picture returns). Input is already live.
+      applyCutsceneWorldPose(cutsceneLivePosTmp, cutsceneLiveQuatTmp, liveFov);
       const st = Math.min(1, cutscene.phaseT / cutscene.durC);
-      const k = 1 - Math.pow(1 - st, 3); // ease-out settle
-      // Offset in the live camera's own axes (back + up), decaying to zero.
-      _aimFwdTmp.set(0, 0, 1).applyQuaternion(cutsceneLiveQuatTmp);   // camera-backward
-      _aimWantDirTmp.set(0, 1, 0).applyQuaternion(cutsceneLiveQuatTmp); // camera-up
-      cutsceneEyeTmp.copy(cutsceneLivePosTmp)
-        .addScaledVector(_aimFwdTmp, 0.55 * (1 - k))
-        .addScaledVector(_aimWantDirTmp, 0.32 * (1 - k));
-      // ~6° high looking down onto the shoulder, easing level.
-      cutsceneQuatTmp.copy(cutsceneLiveQuatTmp)
-        .multiply(cutsceneRollQuatTmp.setFromAxisAngle(_aimRightAxisTmp.set(1, 0, 0), -0.1 * (1 - k)));
-      // FOV: start 5 tighter, overshoot +1.2 mid-settle, land exact.
-      const fov = liveFov - 5 * (1 - k) + Math.sin(st * Math.PI) * 1.2;
-      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, fov);
+      if (cutscene.blackEl) cutscene.blackEl.style.opacity = (1 - cutsceneEase(st / 0.85)).toFixed(3);
       if (st >= 1) {
-        applyCutsceneWorldPose(cutsceneLivePosTmp, cutsceneLiveQuatTmp, liveFov);
+        if (cutscene.blackEl) cutscene.blackEl.style.opacity = "0";
         cancelCutscene();
       }
     }
@@ -25072,6 +25316,13 @@ async function spawnEnemies(wave, options: any = {}) {
         applyWaveLighting(10, false);
         return startBlackoutCutscene(true);
       },
+      // Same, but from a LIT world at wave 10, so the on-camera power-down plays.
+      startBlackoutCutsceneLit: () => {
+        game.wave = 10; applyWaveLighting(9, false);
+        return startBlackoutCutscene(true);
+      },
+      isDark: () => darkWaveActive,
+      runBlackoutPayoff: () => { game.wave = 10; applyWaveLighting(10, false); const p = runBlackoutPayoff(); game.state = 'playing'; return p; },
       skipCutscene: () => { requestCutsceneSkip(); return cutscene.phase; },
       // Distance between the camera's world position and the expected TP camera
       // world position (resolver local → world via pitch). ~0 after a clean landing.

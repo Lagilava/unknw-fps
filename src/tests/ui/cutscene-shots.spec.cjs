@@ -33,12 +33,15 @@ test("intro beats", async ({ page }) => {
 test("blackout beats", async ({ page }) => {
   test.setTimeout(540000);
   await boot(page);
-  await page.evaluate(() => window.__rbTest.startBlackoutCutscene());
-  const at = async (t, path) => { await page.waitForFunction((tt) => window.__rbTest.getCutsceneState().t > tt, t, { timeout: 90000 }); await page.screenshot({ path }); };
-  await at(0.9, "test-results/cs-bo-wide.png");
-  await at(2.3, "test-results/cs-bo-close.png");
-  await page.waitForFunction((tt) => window.__rbTest.getCutsceneState().t > tt, 8.1, { timeout: 300000 }); await page.screenshot({ path: "test-results/cs-bo-advance.png" });
+  await page.evaluate(() => window.__rbTest.startBlackoutCutsceneLit());
+  const at = async (t, path) => { await page.waitForFunction((tt) => window.__rbTest.getCutsceneState().t > tt, t, { timeout: 120000 }); await page.screenshot({ path }); };
+  await at(1.2, "test-results/cs-bo-wide.png");           // golden hour, still lit
+  await at(4.0, "test-results/cs-bo-poweroff.png");       // the power stutters out
+  await at(7.0, "test-results/cs-bo-sun.png");            // the sky is on fire
+  await at(10.4, "test-results/cs-bo-floor.png");         // the incinerator on the floor
   await page.waitForFunction(() => !window.__rbTest.getCutsceneState().active, { timeout: 180000 });
+  const dark = await page.evaluate(() => window.__rbTest.isDark());
+  if (!dark) throw new Error("the world must be dark when the cutscene ends");
   await page.waitForTimeout(300);
   await page.screenshot({ path: "test-results/cs-bo-end.png" });
 });
