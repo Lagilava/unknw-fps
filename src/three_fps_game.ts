@@ -6365,7 +6365,7 @@ function createLightningEffect() {
     thirdPerson.clipInfo = {};
     thirdPerson.mixer = new THREE.AnimationMixer(model);
 
-    const ONCE = new Set(["fire", "reload", "jump", "jumpRifle", "jumpNeutral", "jumpForward", "jumpBack", "startWalk", "stopWalk", "startWalkBack", "stopWalkBack", "death", "pistolJump", "grabPistol"]);
+    const ONCE = new Set(["fire", "reload", "reload_pistol", "reload_smg", "reload_akimbo", "jump", "jumpRifle", "jumpNeutral", "jumpForward", "jumpBack", "startWalk", "stopWalk", "startWalkBack", "stopWalkBack", "death", "pistolJump", "grabPistol"]);
     const source = {
       idle:         PLAYER_CHARACTER_ANIMS.idle,
       walk:         PLAYER_CHARACTER_ANIMS.walk,
@@ -6397,6 +6397,11 @@ function createLightningEffect() {
       pistolJump:   PLAYER_CHARACTER_ANIMS.pistolJump || PLAYER_CHARACTER_ANIMS.jumpForward,
       grabPistol:   PLAYER_CHARACTER_ANIMS.grabPistol,
       fallenIdle:   PLAYER_CHARACTER_ANIMS.fallenIdle,
+      // Bespoke reloads for the small guns (authored in Blender, src/scripts/reload-authoring/): gun held in front of
+      // the chest, support hand working from the left, nothing crossing the torso. Other guns use the shared "reload".
+      reload_pistol: PLAYER_CHARACTER_ANIMS.reload_pistol,
+      reload_smg:    PLAYER_CHARACTER_ANIMS.reload_smg,
+      reload_akimbo: PLAYER_CHARACTER_ANIMS.reload_akimbo,
     };
 
     const groundRig = makeGroundRig(model);
@@ -6418,7 +6423,7 @@ function createLightningEffect() {
           humanoidClipCache.set(rawClip, clip);
         }
       }
-      if (name === "reload") {
+      if (name === "reload" || name.startsWith("reload_")) {
         // The source reload counter-rotates the chest against its own hips.
         // We replace those hips with locomotion, so retain only part of that
         // twist relative to the ready stance. Never edit the shared clip.
@@ -6435,7 +6440,7 @@ function createLightningEffect() {
           }
           return copy;
         });
-        clip = new THREE.AnimationClip("reloadUpper", clip.duration, upper);
+        clip = new THREE.AnimationClip(name === "reload" ? "reloadUpper" : "reloadUpper_" + name.slice(7), clip.duration, upper);
       } else if (name === "idle" || TP_LOCO_SYNC.has(name)) {
         const legs = new THREE.AnimationClip(`${name}_reloadLegs`, clip.duration, clip.tracks.filter(isLegTrack));
         if (legs.tracks.length) reloadLegActions[name] = thirdPerson.mixer.clipAction(legs);
@@ -6469,6 +6474,7 @@ function createLightningEffect() {
       action.clampWhenFinished = ONCE.has(name);
       action.enabled = true;
       thirdPerson.actions[name] = action;
+      if (name === "reload") thirdPerson.reloadDefault = action;
       // Arm-stripped clips: the carry layer owns their upper body (see stepThirdPersonMixer).
       if (TP_UNARMED_ACTIONS.has(name) && clip.name.endsWith("_legs")) thirdPerson.unarmedActions.add(action);
       if (swing) thirdPerson.armSwingByAction.set(action, swing);
@@ -6621,7 +6627,7 @@ function createLightningEffect() {
 
   function createHumanoidEnemyActions(model) {
     const mixer = new THREE.AnimationMixer(model);
-    const ONCE = new Set(["fire", "reload", "jump", "jumpRifle", "jumpNeutral", "jumpForward", "jumpBack", "startWalk", "stopWalk", "startWalkBack", "stopWalkBack", "death"]);
+    const ONCE = new Set(["fire", "reload", "reload_pistol", "reload_smg", "reload_akimbo", "jump", "jumpRifle", "jumpNeutral", "jumpForward", "jumpBack", "startWalk", "stopWalk", "startWalkBack", "stopWalkBack", "death"]);
     const source = {
       idle:         PLAYER_CHARACTER_ANIMS.idle,
       walk:         PLAYER_CHARACTER_ANIMS.walk,
@@ -8072,6 +8078,11 @@ function createLightningEffect() {
     // Reload owns torso/arms while a nested leg layer owns hips and legs, scaled by
     // the reload clip's own blend weight (stepThirdPersonMixer), so legs and arms
     // enter and leave the reload together. Legs keep their phase on direction changes.
+    // Small guns have their own authored reload; swap which clip the shared "reload" slot points at while idle.
+    if (thirdPerson.reloadTimer <= 0 && thirdPerson.reloadDefault) {
+      const own = thirdPerson.actions["reload_" + currentGun];
+      thirdPerson.actions.reload = own || thirdPerson.reloadDefault;
+    }
     const reloading = thirdPerson.reloadTimer > 0 && targetAction === "reload";
     const reloadLegName = !movingNow ? "idle" : tpPickLocomotion(f, s, groundSpeed, !!pistolMoveSet);
     if (reloading) {

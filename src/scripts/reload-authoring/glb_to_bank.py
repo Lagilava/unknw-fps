@@ -1,7 +1,7 @@
 """Merges the arm rotation tracks of a Blender-exported glb (from rework_reload_arms.py) into the player animation
 bank clip, replacing that clip's tracks for the same bones. Backs the bank up first.
   python glb_to_bank.py <reworked.glb> [clip=reload]"""
-import gzip, json, struct, sys, re, shutil, numpy as np
+import gzip, json, struct, sys, re, shutil, os, numpy as np
 src = sys.argv[1]; clip_name = sys.argv[2] if len(sys.argv) > 2 else 'reload'
 BANK = 'assets/models/player/animation-bank.json.gz'
 raw = open(src, 'rb').read()
@@ -23,7 +23,9 @@ for ch in anim['channels']:
     new['mixamorig' + name + '.quaternion'] = {'name': 'mixamorig' + name + '.quaternion', 'type': 'quaternion',
         'times': [round(float(x), 6) for x in t], 'values': [round(float(x), 6) for x in q.reshape(-1)]}
 bank = json.load(gzip.open(BANK))
-shutil.copy(BANK, BANK + '.bak-' + clip_name)
+if not os.path.exists(BANK + '.bak-' + clip_name): shutil.copy(BANK, BANK + '.bak-' + clip_name)
+import copy
+if clip_name not in bank['clips']: bank['clips'][clip_name] = copy.deepcopy(bank['clips']['reload'])
 c = bank['clips'][clip_name]
 c['tracks'] = [t for t in c['tracks'] if t['name'] not in new] + list(new.values())
 json.dump(bank, gzip.open(BANK, 'wt', compresslevel=9), separators=(',', ':'))
