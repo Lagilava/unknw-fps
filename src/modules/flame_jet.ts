@@ -128,12 +128,12 @@ export const FLAMETHROWER_CONFIG = {
     radius: 0.02,
     particle: {
       layer: "add" as const, shape: 8, life: [0.07, 0.12] as [number, number],
-      size: [0.12, 0.4] as [number, number],
+      size: [0.14, 0.5] as [number, number],
       // Saturated gold, not white: pale yellow over black tone-maps to a
       // greenish cream. The white comes from the sprite shader's heat
       // gradient, in each sprite's centre only.
-      color: [0xff9a30, 0xff5018] as [number, number], colorMid: 0xff3c08,
-      alpha: 0.3, gravity: 0, drag: 1.0, hard: 2.8, attack: 0,
+      color: [0xffc850, 0xff6a18] as [number, number], colorMid: 0xffa020,
+      alpha: 0.55, gravity: 0, drag: 1.0, hard: 2.8, attack: 0,
       // Low occlusion: the core is the one part meant to sum hot and bloom.
       occlusion: 0.35, cutKeep: 0, cutLife: 0.3, tag: FLAME_TAG.core,
     },
@@ -154,11 +154,11 @@ export const FLAMETHROWER_CONFIG = {
       size: [0.3, 1.6] as [number, number],
       /** Ease-out growth: the stream opens up within a few metres of the
        *  nozzle (linear growth left the first 4 m a thin fuse), then settles. */
-      sizePow: 0.55,
-      color: [0xff7a1a, 0x640e03] as [number, number], colorMid: 0xff3c08,
+      sizePow: 0.5,
+      color: [0xffa030, 0x640e03] as [number, number], colorMid: 0xff5a10,
       // Barely buoyant: the jet stays on its line and only the dying tail
       // (billows, smoke) rises.
-      alpha: 0.7, gravity: -0.3, drag: 1.35, hard: 2.3, attack: 0.03,
+      alpha: 0.7, gravity: -1.4, drag: 1.35, hard: 2.3, attack: 0.03,
       // Full occlusion is what keeps the colour in the GAME: it renders through
       // an HDR composer, where overlapping additive flames sum past 1 and the
       // cinematic grade's clamp + bleach-bypass + halation wash them to
@@ -179,15 +179,15 @@ export const FLAMETHROWER_CONFIG = {
     particle: {
       layer: "add" as const, shape: 9, shapeAlt: 11, life: [0.6, 0.9] as [number, number],
       size: [0.3, 1.9] as [number, number], sizePow: 0.7,
-      color: [0xff641c, 0x4a0e03] as [number, number], colorMid: 0xe0300c,
-      alpha: 0.3, gravity: -0.9, drag: 1.5, hard: 2.1, attack: 0.12, fadeInAt: 0.12,
+      color: [0xffa020, 0x4a0e03] as [number, number], colorMid: 0xe73a0c,
+      alpha: 0.34, gravity: -3.2, drag: 1.5, hard: 2.1, attack: 0.12, fadeInAt: 0.12,
       occlusion: 1, cutKeep: 0.12, cutLife: 0.5, tag: FLAME_TAG.flame,
     },
   },
 
   /** Turbulence acceleration (m/s²) per component, scaled by each particle's
    *  life fraction — smooth at the nozzle, churning downstream. */
-  turbulence: { core: 0, flame: 34, billow: 44, smoke: 10, embers: 9 },
+  turbulence: { core: 0, flame: 46, billow: 58, smoke: 10, embers: 9 },
 
   /** C. Smoke: slower than flame, so it lags; invisible until ~6 m out; rises. */
   smoke: {
@@ -224,14 +224,14 @@ export const FLAMETHROWER_CONFIG = {
   /** The one fire light (the game's permanent gunFlash, re-purposed). */
   lighting: {
     color: 0xff7a26,
-    distance: 22,
+    distance: 28,
     /** Peak intensity at full throttle. Never casts shadows. */
-    intensity: 32,
+    intensity: 55,
     /** Metres down the stream the light sits (clamped to 45% of reach). */
     along: 3.0,
     lift: 0.2,
     /** ± flicker fraction. Small on purpose: big swings read as strobing. */
-    flicker: 0.07,
+    flicker: 0.2,
     /** Tone-mapping exposure lift at full throttle (game only). Keep small:
      *  exposure lifts the fire itself too, and that is what whites it out. */
     exposureBump: 0.07,
