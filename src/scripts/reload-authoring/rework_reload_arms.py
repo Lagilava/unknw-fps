@@ -11,7 +11,7 @@ src, dst = args[0], args[1]
 
 CONFIG = dict(
     right_lateral_keep=0.0,   # fraction of the right hand's sideways excursion (beyond its hold position) that is kept
-    hand_clear=0.30,           # wrist target stays this far from the spine line (m)
+    hand_clear=0.37,           # wrist target stays this far from the spine line (m)
     elbow_clear=0.27,          # elbow / forearm-mid stay this far from the spine line (m)
     follow_range=0.40,         # left hand follows the right hand's shift when the hands are closer than this (m)
 )
@@ -47,6 +47,8 @@ def clear_point(p, hips, chest, need):
     c = seg_closest(p, a, b); d = p - c
     if d.length >= need: return p
     if d.length < 1e-5: d = Vector((-RIGHT_SIGN, -1, 0))
+    # push mostly FORWARD (character faces -Y), a little sideways: a sideways push is what swings the gun out to the right
+    d.z = 0; d = d.normalized() * .35 + Vector((0, -1, 0)) * .65
     return c + d.normalized() * need
 
 def rot_between(a, b):
