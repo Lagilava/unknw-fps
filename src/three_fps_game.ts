@@ -8343,12 +8343,12 @@ function createLightningEffect() {
     return [PLAYER_ANIMATION_BANK_PATH];
   }
 
-  async function preloadFileAsset(path) {
+  async function preloadFileAsset(path, cacheMode: RequestCache = "no-cache") {
     if (!path || window.location.protocol === "file:") return null;
     const url = new URL(path, window.location.href).href;
     if (startupAssetCache.has(url)) return startupAssetCache.get(url);
 
-    const promise = fetch(url, { cache: "force-cache" })
+    const promise = fetch(url, { cache: cacheMode })
       .then(response => {
         if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
         return response.arrayBuffer();
@@ -8449,6 +8449,7 @@ function createLightningEffect() {
     }
 
     try {
+      // "no-cache" = revalidate (cheap 304): with "force-cache" a browser kept serving an OLD animation bank after it was rebaked.
       const data = await preloadFileAsset(PLAYER_ANIMATION_BANK_PATH);
       if (!data) throw new Error("Animation bank unavailable");
       const bank = await readPlayerAnimationBank(data, THREE);
