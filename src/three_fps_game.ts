@@ -631,6 +631,8 @@ declare module "three" {
   // The HDR's sky values are hot; this damps the visible dome so ACES doesn't bleach
   // the clouds to white. IBL (scene.environment) uses the undamped texture.
   const SKY_DOME_DAMP = 0.35;
+  // Sky grade defaults (see buildSkyDome): trim toward the sun/fog colours the scene is lit with.
+  const SKY_GRADE: Record<string, number> = { exposure: 1.05, saturation: 0.8, sunTint: 0.4, horizonBlend: 0.55, horizonTop: 0.3 };
 
   // The one visible skybox: a camera-locked sphere textured with the real HDR equirect
   // (same image driving the IBL below), so what you see matches what lights the scene —
@@ -656,7 +658,50 @@ declare module "three" {
     const geo = new THREE.SphereGeometry(460, 48, 24);
     // toneMapped:true — the HDR has real >1 highlight values (sun, lit clouds); ACES
     // rolls them off. With tone mapping off they hard-clip to white and the sky burns out.
-    dome = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map, color: new THREE.Color().setScalar(SKY_DOME_DAMP), side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: true }));
+    const domeMat = new THREE.MeshBasicMaterial({ map, color: new THREE.Color().setScalar(SKY_DOME_DAMP), side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: true });
+    // Live sky grade (WebGL; WebGPU keeps the plain damped dome). Pulls the HDR toward the
+    // in-game lighting: the exterior sun is 0xffcf88, the fog/horizon colour is 0xd8c4a8, so
+    // the sky is warmed a touch toward the sun, the lowest band blends into the horizon colour
+    // distant geometry fades into, and exposure/saturation can be trimmed. Live-tune:
+    //   __rbSky({ exposure: 1.1, saturation: 0.9, sunTint: 0.2, horizonBlend: 0.5 })
+    const skyGradeU = {
+      uSkyExposure: { value: SKY_GRADE.exposure }, uSkySat: { value: SKY_GRADE.saturation },
+      uSkySunTint: { value: SKY_GRADE.sunTint }, uSkySunColor: { value: new THREE.Color(0xffcf88) },
+      uSkyHorizon: { value: new THREE.Color(0xd8c4a8) }, uSkyHorizonBlend: { value: SKY_GRADE.horizonBlend },
+      uSkyHorizonTop: { value: SKY_GRADE.horizonTop },
+    };
+    domeMat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, skyGradeU);
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vSkyDir;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSkyDir = normalize(position);");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", `#include <common>
+          varying vec3 vSkyDir;
+          uniform float uSkyExposure, uSkySat, uSkySunTint, uSkyHorizonBlend, uSkyHorizonTop;
+          uniform vec3 uSkySunColor, uSkyHorizon;`)
+        .replace("#include <map_fragment>", `#include <map_fragment>
+          {
+            vec3 c = diffuseColor.rgb * uSkyExposure;
+            float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+            c = mix(vec3(l), c, uSkySat);
+            vec3 sunN = uSkySunColor / max(max(uSkySunColor.r, uSkySunColor.g), uSkySunColor.b);
+            c *= mix(vec3(1.0), sunN, uSkySunTint);
+            float el = vSkyDir.y;   // 0 = horizon, 1 = zenith
+            float band = 1.0 - smoothstep(-0.05, uSkyHorizonTop, el);
+            c = mix(c, uSkyHorizon * ${SKY_DOME_DAMP.toFixed(3)} * 1.9, band * uSkyHorizonBlend);
+            diffuseColor.rgb = c;
+          }`);
+    };
+    domeMat.customProgramCacheKey = () => "rb-sky-grade";
+    (window as any).__rbSky = (patch?: Record<string, number>) => {
+      if (patch) for (const k of Object.keys(patch)) if (k in SKY_GRADE && Number.isFinite(patch[k])) SKY_GRADE[k] = patch[k];
+      skyGradeU.uSkyExposure.value = SKY_GRADE.exposure; skyGradeU.uSkySat.value = SKY_GRADE.saturation;
+      skyGradeU.uSkySunTint.value = SKY_GRADE.sunTint; skyGradeU.uSkyHorizonBlend.value = SKY_GRADE.horizonBlend;
+      skyGradeU.uSkyHorizonTop.value = SKY_GRADE.horizonTop;
+      return { ...SKY_GRADE };
+    };
+    dome = new THREE.Mesh(geo, domeMat);
     dome.name = "DaySkyDome"; dome.renderOrder = -10; dome.frustumCulled = false;
     dome.onBeforeRender = (_r, _s, cam) => dome.position.setFromMatrixPosition(cam.matrixWorld); // world pos — cam.position is local
     scene.add(dome);
