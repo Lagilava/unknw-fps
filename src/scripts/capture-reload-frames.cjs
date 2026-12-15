@@ -32,7 +32,7 @@ const mime = { '.html':'text/html','.js':'text/javascript','.css':'text/css','.j
   for (let i = 0; i < count && done < fractions.length; i++) {
     await page.evaluate(() => window.__animationLab.step(1, false));
     if (i + 1 >= Math.round(fractions[done] * count)) {
-      const url = await page.evaluate(() => { window.__rbTest.renderWeaponFitForTest(); return document.querySelector('canvas').toDataURL('image/png'); });
+      const url = await page.evaluate((v) => { window.__rbTest.renderWeaponFitForTest(v); return document.querySelector('canvas').toDataURL('image/png'); }, process.env.REVIEW_VIEW || '');
       fs.writeFileSync(path.join(outDir, `${gun}-${String(Math.round(fractions[done] * 100)).padStart(3, '0')}.png`), Buffer.from(url.split(',')[1], 'base64'));
       done++;
     }

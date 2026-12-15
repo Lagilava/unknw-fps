@@ -25286,14 +25286,21 @@ async function spawnEnemies(wave, options: any = {}) {
         if (render) renderScene();
         return { view: window.__rbView(), reload: window.__rbReload(), fit: {...weaponHandFitter.diag} };
       },
-      renderWeaponFitForTest: () => {
+      renderWeaponFitForTest: (view?: string) => {
         const review = new THREE.PerspectiveCamera(48, camera.aspect, .05, 1000);
         const origin = thirdPerson.root.getWorldPosition(new THREE.Vector3());
         const forward = new THREE.Vector3(-Math.sin(yaw.rotation.y),0,-Math.cos(yaw.rotation.y));
         const right = new THREE.Vector3(Math.cos(yaw.rotation.y),0,-Math.sin(yaw.rotation.y));
-        review.position.copy(origin).addScaledVector(right,2.4).addScaledVector(forward,1.5);
-        review.position.y += 1.65;
-        review.lookAt(origin.clone().add(new THREE.Vector3(0,1.05,0)));
+        if (view === 'back') {
+          // The gameplay over-the-shoulder view: behind and slightly right of the operator.
+          review.position.copy(origin).addScaledVector(forward,-2.4).addScaledVector(right,.55);
+          review.position.y += 1.95;
+          review.lookAt(origin.clone().addScaledVector(forward,2).add(new THREE.Vector3(0,1.2,0)));
+        } else {
+          review.position.copy(origin).addScaledVector(right,2.4).addScaledVector(forward,1.5);
+          review.position.y += 1.65;
+          review.lookAt(origin.clone().add(new THREE.Vector3(0,1.05,0)));
+        }
         // Scope view hides the local body. The external review camera must show
         // it, then restore gameplay visibility without changing the aim state.
         const bodyVisible = thirdPerson.root.visible;
