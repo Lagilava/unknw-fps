@@ -6576,6 +6576,7 @@ function createLightningEffect() {
       obj.castShadow = !lowEndMode;
       obj.receiveShadow = false;
       obj.frustumCulled = false;
+      patchPlayerShadeMaterial(obj.material);
     });
 
     prepareThirdPersonActions(model);
@@ -18272,6 +18273,76 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  // ── Player shade ────────────────────────────────────────────────────────
+  // The sun is one global DirectionalLight, so standing behind a wall does not dim the
+  // character by itself (the player does not receive shadow maps: self-shadow acne on a
+  // skinned rig). Instead a smoothed 0..1 "in shade" factor drives ONE shared uniform
+  // that the character's materials multiply into their final colour. No lights are
+  // added or toggled, and the uniform is compiled in when the model loads, so the
+  // shader-cache invariant (light count / program count) is untouched.
+  const playerShadeUniform = { value: 0 };
+  const PLAYER_SHADE_TINT = { value: new THREE.Vector3(0.50, 0.58, 0.74) }; // cool, dimmer
+  const PLAYER_SHADE_WALL_H = 5;        // walls are full-height 5 m (environment.js WALL_H)
+  const PLAYER_SHADE_MAX_REACH = 16;    // cap shadow length at very low sun
+  let playerShadeTarget = 0;
+  let playerShadeLastMs = 0;
+  const playerShadeDir = new THREE.Vector3();
+  const playerShadeOrigin = new THREE.Vector3();
+  const playerShadeSide = new THREE.Vector3();
+  function patchPlayerShadeMaterial(mat) {
+    const mats = Array.isArray(mat) ? mat : [mat];
+    for (const m of mats) {
+      if (!m || m.userData?.rbShadePatched) continue;
+      m.userData = m.userData || {};
+      m.userData.rbShadePatched = true;
+      const prev = m.onBeforeCompile;
+      m.onBeforeCompile = (shader, renderer) => {
+        if (prev) prev(shader, renderer);
+        shader.uniforms.uPlayerShade = playerShadeUniform;
+        shader.uniforms.uPlayerShadeTint = PLAYER_SHADE_TINT;
+        shader.fragmentShader = "uniform float uPlayerShade;\nuniform vec3 uPlayerShadeTint;\n" +
+          shader.fragmentShader.replace(
+            "#include <opaque_fragment>",
+            "outgoingLight *= mix(vec3(1.0), uPlayerShadeTint, uPlayerShade);\n#include <opaque_fragment>"
+          );
+      };
+      const prevKey = m.customProgramCacheKey;
+      m.customProgramCacheKey = () => (prevKey ? prevKey.call(m) : "") + "|rbPlayerShade";
+      m.needsUpdate = true;
+    }
+  }
+  // Is the player's chest hidden from the sun by a wall / building? Marches the MAP grid
+  // (same cheap march as the third-person camera) along the sun's horizontal bearing,
+  // out to the length a 5 m wall would actually cast at the sun's elevation. Three
+  // parallel rays give soft edges (0, 1/3, 2/3, 1).
+  function updatePlayerShade() {
+    const now = performance.now();
+    const dt = Math.min(0.1, Math.max(0, (now - (playerShadeLastMs || now)) / 1000));
+    playerShadeLastMs = now;
+    const sun = window.__extSun;
+    let target = 0;
+    if (sun && !darkWaveActive && player.hp > 0 && thirdPerson.ready) {
+      playerShadeDir.set(sun.position.x - sun.target.position.x, sun.position.y - sun.target.position.y, sun.position.z - sun.target.position.z);
+      const horiz = Math.hypot(playerShadeDir.x, playerShadeDir.z);
+      if (horiz > 1e-4 && playerShadeDir.y > 0) {
+        const tanEl = playerShadeDir.y / horiz;
+        const reach = Math.min(PLAYER_SHADE_MAX_REACH, PLAYER_SHADE_WALL_H / Math.max(0.15, tanEl));
+        const ux = playerShadeDir.x / horiz, uz = playerShadeDir.z / horiz;
+        playerShadeDir.set(ux, 0, uz);
+        playerShadeSide.set(-uz, 0, ux);
+        let hits = 0;
+        for (const off of [-0.35, 0, 0.35]) {
+          playerShadeOrigin.set(yaw.position.x + playerShadeSide.x * off, yaw.position.y, yaw.position.z + playerShadeSide.z * off);
+          if (firstWallHitDistance(playerShadeOrigin, playerShadeDir, reach) !== Infinity) hits++;
+        }
+        target = hits / 3;
+      }
+    }
+    playerShadeTarget = target;
+    playerShadeUniform.value = THREE.MathUtils.damp(playerShadeUniform.value, target, 6, dt || 0.016);
+  }
+  window.__rbPlayerShade = () => ({ shade: playerShadeUniform.value, target: playerShadeTarget });
+
   // Returns true if the player's upright body intersects any prop AABB.
   // Dim the (global, non-occluding) exterior sun + sky by the player's zone so the
   // roofed interior reads darker than the sunny outside — this is what fixes "player lit
@@ -20076,6 +20147,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
 
     updateZoneLighting();
+    updatePlayerShade();
     if (game.state === "playing" && player.hp > 0 && player.hp < 25) {
       const _now = performance.now() / 1000;
       if (_now - (player.lowHpVoAt || -999) > 12) { player.lowHpVoAt = _now; announce('vo_low_health'); }
