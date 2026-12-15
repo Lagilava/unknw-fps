@@ -8240,6 +8240,7 @@ function createLightningEffect() {
   }
 
   function getTacticalGoalCell(enemy, playerCell, dirX, dirZ, dist) {
+    if (enemy.searching || enemy.relayRushTimer > 0) return playerCell;
     const tactics = enemy.tactics;
     let offX = 0;
     let offY = 0;
@@ -8259,11 +8260,131 @@ function createLightningEffect() {
     return goal || playerCell;
   }
 
-  // Squad coordination: groups currently-aggroed enemies by the target they're
-  // engaging and assigns each a wedge angle around it, so the generic orbit/strafe
-  // sign-flip (see updateEnemies) spreads them into a ring instead of a coin flip
-  // per enemy. Deliberately sign-only — never touches per-type aiPhase/aiLateralMul/
-  // aiAdvanceMul, so no type's tuned animation timing changes, only which side it's on.
+  // Compute neighbours at a fixed cadence. Process each nearby pair once,
+  // then keep applying its steering continuously between decisions.
+  let formationClock = 0;
+  const neighbourGrid = new Map<number, any[]>();
+  const spareCells: any[][] = [];
+  // Wall radii include outstretched limbs. Use shoulder width in a crowd.
+  function crowdGap(a, b) {
+    return Math.max(.92, Math.min(.65, getEnemyCollisionRadius(a)) + Math.min(.65, getEnemyCollisionRadius(b)));
+  }
+
+  function separateBody(e, nx, nz, distance) {
+    const p = e.mesh.position;
+    const x = p.x, z = p.z;
+    if (nx && !enemyBlockedAt(e, x + nx*distance, z)) p.x += nx*distance;
+    if (nz && !enemyBlockedAt(e, p.x, z + nz*distance)) p.z += nz*distance;
+    return (p.x-x)*nx + (p.z-z)*nz;
+  }
+
+  function resolveCrowdContacts() {
+    // Rebuild after movement so a blink or a spawn cannot miss contacts.
+    for (let pass = 0; pass < 2; pass++) {
+      let crowded = false;
+      for (const cell of neighbourGrid.values()) {
+        cell.length = 0;
+        spareCells.push(cell);
+      }
+      neighbourGrid.clear();
+      for (const e of liveEnemies) {
+        if (!e.alive) continue;
+        const p = e.mesh.position;
+        const key = Math.floor(p.x/3) + 65536*Math.floor(p.z/3);
+        for (let z=-1; z<=1; z++) for (let x=-1; x<=1; x++) {
+          const cell = neighbourGrid.get(key+x+65536*z);
+          if (!cell) continue;
+          for (const other of cell) {
+            const dx = p.x-other.mesh.position.x, dz = p.z-other.mesh.position.z;
+            const gap = crowdGap(e, other);
+            const d2 = dx*dx+dz*dz;
+            if (d2 >= gap*gap) continue;
+            const d = Math.sqrt(d2);
+            const nx = d > .001 ? dx/d : Math.cos(e.animSeed || 0);
+            const nz = d > .001 ? dz/d : Math.sin(e.animSeed || 0);
+            const overlap = Math.min(.32, gap-d);
+            if (overlap < .001) continue;
+            crowded ||= overlap > .04;
+            const first = separateBody(e, nx, nz, overlap*.5);
+            const second = separateBody(other, -nx, -nz, overlap-first);
+            if (overlap-first-second > .001) separateBody(e, nx, nz, overlap-first-second);
+          }
+        }
+        let bucket = neighbourGrid.get(key);
+        if (!bucket) neighbourGrid.set(key, bucket = spareCells.pop() || []);
+        bucket.push(e);
+      }
+      if (!crowded) break;
+    }
+  }
+
+  // Only the follower yields. Pick a passing side once per encounter and
+  // queue behind the leader when neither shoulder has room.
+  function considerLeader(e, other, dx, dz, distance) {
+    if (!e.travelX && !e.travelZ) return;
+    const ahead = dx*e.travelX + dz*e.travelZ;
+    if (ahead < .05 || ahead >= e.leaderGap) return;
+    const cross = dz*e.travelX - dx*e.travelZ;
+    const width = crowdGap(e, other);
+    if (Math.abs(cross) >= width || distance > width + 1.05) return;
+    e.leaderGap = ahead;
+    e.leader = other;
+    e.leaderCross = cross;
+    e.laneWidth = width;
+  }
+
+  function updateCrowdSpacing() {
+    for (const cell of neighbourGrid.values()) {
+      cell.length = 0;
+      spareCells.push(cell);
+    }
+    neighbourGrid.clear();
+    const radius = 2.2;
+    for (const enemy of liveEnemies) {
+      if (!enemy.alive) continue;
+      enemy.spacingX = enemy.spacingZ = 0;
+      enemy.leader = null;
+      enemy.leaderGap = Infinity;
+      const p = enemy.mesh.position;
+      const x = Math.floor(p.x / radius), z = Math.floor(p.z / radius);
+      const key = x + 65536 * z;
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        const cell = neighbourGrid.get(key + dx + 65536 * dz);
+        if (!cell) continue;
+        for (const other of cell) {
+          let ax = p.x - other.mesh.position.x, az = p.z - other.mesh.position.z;
+          const d2 = ax*ax + az*az;
+          if (d2 >= radius*radius) continue;
+          const d = Math.sqrt(d2);
+          considerLeader(enemy, other, -ax, -az, d);
+          considerLeader(other, enemy, ax, az, d);
+          if (d < .001) {
+            ax = Math.cos(enemy.animSeed);
+            az = Math.sin(enemy.animSeed);
+          } else { ax /= d; az /= d; }
+          const force = (1 - d/radius) * (d < 1 ? 1.25 : .75);
+          enemy.spacingX += ax*force; enemy.spacingZ += az*force;
+          other.spacingX -= ax*force; other.spacingZ -= az*force;
+        }
+      }
+      let bucket = neighbourGrid.get(key);
+      if (!bucket) neighbourGrid.set(key, bucket = spareCells.pop() || []);
+      bucket.push(enemy);
+    }
+  }
+
+  function choosePassingLane(e) {
+    if (!e.leader) { e.passSide = 0; return; }
+    const p = e.mesh.position;
+    const side = e.passSide || (Math.abs(e.leaderCross) > .08
+      ? -Math.sign(e.leaderCross) : e.orbitDir || 1);
+    const forward = Math.min(.7, e.leaderGap);
+    const clear = sign => !enemyPathBlocked(e, p.x, p.z,
+      p.x + forward*e.travelX - sign*e.travelZ*e.laneWidth,
+      p.z + forward*e.travelZ + sign*e.travelX*e.laneWidth, .42);
+    e.passSide = clear(side) ? side : clear(-side) ? -side : 0;
+  }
+
   function updateSquadFormations() {
     const groups = new Map();
     for (const enemy of liveEnemies) {
@@ -8273,7 +8394,7 @@ function createLightningEffect() {
       if (!group) groups.set(target.id, group = { list: [], tx: target.x, tz: target.z });
       group.list.push(enemy);
     }
-    const phase = performance.now() * 0.00015; // slow ring rotation
+    // Align the ring to the group rather than rotating slots with wall time.
     for (const { list, tx, tz } of groups.values()) {
       if (list.length < 2) { if (list[0]) list[0].squadSize = 1; continue; }
       // Sort by current angle-to-target so slot assignment is minimal-rotation
@@ -8281,10 +8402,18 @@ function createLightningEffect() {
       list.sort((a, b) =>
         Math.atan2(a.mesh.position.z - tz, a.mesh.position.x - tx) -
         Math.atan2(b.mesh.position.z - tz, b.mesh.position.x - tx));
+      const step = Math.PI * 2 / list.length;
+      let sumX = 0, sumZ = 0;
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i].mesh.position;
+        const offset = Math.atan2(p.z - tz,p.x - tx) - i * step;
+        sumX += Math.cos(offset); sumZ += Math.sin(offset);
+      }
+      const phase = Math.atan2(sumZ,sumX);
       list.forEach((enemy, i) => {
         enemy.squadSlot = i;
         enemy.squadSize = list.length;
-        enemy.squadAngle = phase + (i / list.length) * Math.PI * 2;
+        enemy.squadAngle = phase + i * step;
       });
     }
   }
@@ -8294,7 +8423,9 @@ function createLightningEffect() {
       const curAngle = Math.atan2(enemy.mesh.position.z - refZ, enemy.mesh.position.x - refX);
       let delta = enemy.squadAngle - curAngle;
       delta = Math.atan2(Math.sin(delta), Math.cos(delta)); // wrap to [-PI, PI]
-      return delta >= 0 ? 1 : -1;
+      // The movement tangent is relative to the inward direction.
+      if (Math.abs(delta) < .18) return enemy.orbitDir || 1;
+      return delta > 0 ? -1 : 1;
     }
     return Math.random() > 0.5 ? 1 : -1;
   }
@@ -9141,7 +9272,7 @@ function createLightningEffect() {
       const movedX = enemy.mesh.position.x - startX;
       const movedZ = enemy.mesh.position.z - startZ;
       const moved = Math.hypot(movedX, movedZ);
-      if (moved <= 0.002) return moved;
+      if (moved < len * .01) return moved;
 
       let score = moved;
       if (Number.isFinite(options.targetX) && Number.isFinite(options.targetZ)) {
@@ -9158,9 +9289,9 @@ function createLightningEffect() {
     }
 
     const primaryMoved = testMove(dx, dz);
-    if (primaryMoved > 0.006 || !options.detour) {
+    if (primaryMoved >= len * .25 || !options.detour) {
       enemy.mesh.position.set(bestX, startY, bestZ);
-      return primaryMoved > 0.006;
+      return primaryMoved >= len * .25;
     }
 
     const baseAngle = Math.atan2(dz, dx);
@@ -9174,7 +9305,7 @@ function createLightningEffect() {
 
     enemy.mesh.position.set(bestX, startY, bestZ);
     const moved = Math.hypot(bestX - startX, bestZ - startZ);
-    if (moved <= 0.006) {
+    if (moved < len * .25) {
       enemy.unstuckTurnDir = -side;
       return false;
     }
@@ -9280,7 +9411,7 @@ function createLightningEffect() {
       enemy.aiLateralMul = 0; enemy.aiRetreat = false; enemy.aiPhase = "scream";
       return;
     }
-    const hunting = los || (enemy.lastSeenTimer || 0) > 0;
+    const hunting = los || (enemy.lastSeenTimer || 0) > 0 || dist > DRONE_LOD_NEAR;
     const staggered = (enemy.hitStagger || 0) > 0.4;
     // Just got shot while closing in the mid band → juke sideways for a beat.
     if (hunting && !staggered && dist < 13 && dist > 3.2 && enemy.zombieWeaveCooldown <= 0 && (enemy.hitFlash || 0) > 0.05) {
@@ -9290,7 +9421,7 @@ function createLightningEffect() {
       enemy.strafeDir = enemy.orbitDir;
     }
     const weaving = enemy.zombieWeaveTimer > 0;
-    const atMelee = dist <= 1.45; // mover halts at 1.28 — idle the legs so they don't treadmill under the attack swing
+    const atMelee = dist <= .85;
     enemy.aiLateralMul = weaving ? 4.2 : 0;
     enemy.aiRetreat = false;
     enemy.zombieLocoMul = staggered ? 0.5 : hunting ? 1.28 : 0.55;
@@ -9494,7 +9625,7 @@ function createLightningEffect() {
     const movedDist = Math.hypot(enemy.mesh.position.x - enemy.lastRepathX, enemy.mesh.position.z - enemy.lastRepathZ);
     const siegeTooClose = enemy.lightning && los && dist < 5.2;
     const tacticalGoal = getTacticalGoalCell(enemy, playerCell, dirNormX, dirNormZ, dist);
-    const directPathClear = !enemyPathBlocked(enemy, enemy.mesh.position.x, enemy.mesh.position.z, enemy.lastSeenX, enemy.lastSeenZ);
+    const directPathClear = los && dist < tactics.directRange && !enemyPathBlocked(enemy, enemy.mesh.position.x, enemy.mesh.position.z, enemy.lastSeenX, enemy.lastSeenZ);
     const canDirectChase = los && dist < tactics.directRange && !wallAtWorldRadius(enemy.lastSeenX, enemy.lastSeenZ, 0.34) && directPathClear;
     const needRepath = !canDirectChase && (!enemy.navPath || enemy.navPath.length === 0 || !enemy.navGoal || enemy.navGoal.mx !== tacticalGoal.mx || enemy.navGoal.my !== tacticalGoal.my || enemy.navTimer <= 0 || movedDist > 2.1);
 
@@ -11214,6 +11345,14 @@ function createLightningEffect() {
     enemy.liftPhase = 0;
     enemy.liftDuration = 0;
     enemy.orbitDir = Math.random() > 0.5 ? 1 : -1;
+    formationClock = 0;
+    enemy.travelX = enemy.travelZ = enemy.passSide = enemy.motionTime = enemy.motionLength = 0;
+    enemy.leader = null;
+    enemy.spacingX = enemy.spacingZ = 0;
+    enemy.relayRouteTimer = 0;
+    enemy.focusId = null;
+    enemy.searchTime = 0;
+    enemy.searching = false;
     enemy.squadSlot = -1;
     enemy.squadSize = 1;
     enemy.squadAngle = 0;
@@ -13407,15 +13546,19 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!isCoopHost() || remotePlayers.size === 0) return localTarget;
 
     let best = localTarget;
-    let bestDist = Math.hypot(localPx - enemy.mesh.position.x, localPz - enemy.mesh.position.z);
+    // Keep the current player when distances are nearly tied.
+    let bestDist = player.hp <= 0 || player.pvpDead ? Infinity :
+      Math.hypot(localPx - enemy.mesh.position.x, localPz - enemy.mesh.position.z) -
+      (enemy.focusId === localTarget.id ? 1.5 : 0);
     for (const avatar of remotePlayers.values()) {
       if (!avatar || avatar.hp <= 0) continue;
       const x = avatar.root?.position?.x ?? avatar.target?.x;
       const z = avatar.root?.position?.z ?? avatar.target?.z;
       if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
       const dist = Math.hypot(x - enemy.mesh.position.x, z - enemy.mesh.position.z);
-      if (dist >= bestDist) continue;
-      bestDist = dist;
+      const priority = dist - (enemy.focusId === avatar.id ? 1.5 : 0);
+      if (priority >= bestDist) continue;
+      bestDist = priority;
       best = {
         id: avatar.id,
         local: false,
@@ -20191,16 +20334,8 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     const localPx = yaw.position.x;
     const localPz = yaw.position.z;
-    // No more straggler hunts: every living enemy has the player's current
-    // position and actively pressures it from the opening frame of every wave.
-    // Individual brains may still flank, telegraph, or briefly establish range,
-    // but they can never remain asleep on the far side of the map.
-    for (const enemy of liveEnemies) {
-      enemy.aggroed = true;
-      enemy.lastSeenX = localPx; enemy.lastSeenZ = localPz;
-      enemy.lastSeenTimer = Math.max(enemy.lastSeenTimer || 0, 2);
-      enemy.directChaseTimer = Math.max(enemy.directChaseTimer || 0, 0.35);
-    }
+    // Stay active from spawn, but keep target memory per enemy.
+    for (const enemy of liveEnemies) enemy.aggroed = true;
     if (!ai.initialized) {
       ai.playerPrevX = localPx;
       ai.playerPrevZ = localPz;
@@ -20218,11 +20353,21 @@ async function spawnEnemies(wave, options: any = {}) {
     const lowEndWaveBudget = lowEndMode && game.wave >= 6 ? 3 : lowEndMode ? 2 : 1;
     let enemyIndex = 0;
 
-    updateSquadFormations();
+    formationClock -= dt;
+    if (formationClock <= 0) {
+      formationClock = .1;
+      updateSquadFormations();
+      updateCrowdSpacing();
+      for (const e of liveEnemies) if (e.alive) choosePassingLane(e);
+    }
 
     for (const enemy of liveEnemies) {
       ensureLiveEnemyVisible(enemy);
-      const farEnemy = lowEndMode && game.wave >= 6 && enemyIndex > 2;
+      const isCharacterSiege = enemy.mesh.userData.siegeCharacterModel === true;
+      const isClonedGhost = enemy.mesh.userData.clonedGhostModel === true;
+      const isZombie = enemy.mesh.userData.zombieCharacterModel === true;
+      const isCharacterEnemy = isCharacterSiege || isClonedGhost || isZombie;
+      const farEnemy = !isCharacterEnemy && lowEndMode && game.wave >= 6 && enemyIndex > 2;
       enemyIndex++;
 
       enemy.hitStagger = Math.max(0, (enemy.hitStagger || 0) - dt);
@@ -20273,7 +20418,19 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       const px = enemyTarget.x;
       const pz = enemyTarget.z;
-      const playerCell = worldToMap(px, pz);
+      const focusId = enemyTarget.id ?? "alarm";
+      if (enemy.focusId !== focusId) {
+        enemy.focusId = focusId;
+        enemy._losPrev = enemy._lastLosResult = false;
+        enemy.searchTime = enemy.navTimer = enemy.relayRouteTimer = 0;
+        enemy.smartPlanValid = false;
+      }
+      enemy.searchTime = Math.max(0, (enemy.searchTime || 0) - dt);
+      if (!enemy.searchTime || enemy.relayRushTimer > 0) {
+        enemy.lastSeenX = px;
+        enemy.lastSeenZ = pz;
+      }
+      let playerCell = worldToMap(px, pz);
 
       enemy.attackCooldown = Math.max(0, enemy.attackCooldown - dt);
       enemy.navTimer = Math.max(0, enemy.navTimer - dt);
@@ -20324,10 +20481,6 @@ async function spawnEnemies(wave, options: any = {}) {
       const lodUpdate = ((game.frame + enemy.lodPhase) % lodStep) === 0;
       const profile = enemy.animProfile;
       const tactics = enemy.tactics;
-      const isCharacterSiege = enemy.mesh.userData.siegeCharacterModel === true;
-      const isClonedGhost = enemy.mesh.userData.clonedGhostModel === true;
-      const isZombie = enemy.mesh.userData.zombieCharacterModel === true;
-      const isCharacterEnemy = isCharacterSiege || isClonedGhost || isZombie;
       const isSmartSiege = enemy.typeName === "Siege Drone";
       // All three angel rigs are built with their front on -Z, so aiming them at the player needs +PI (Seraph/Cherub used to show their backs).
       const angelFrontFlip = isSmartSiege || enemy.typeName === "Blink Seraph" || enemy.typeName === "Null Cherub";
@@ -20352,7 +20505,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (!Number.isFinite(enemy.visualYaw)) enemy.visualYaw = enemy.mesh.rotation.y;
 
       enemy.visualDt = (enemy.visualDt || 0) + dt;
-      const poseInterval = performanceModeEnabled ? (lod === 0 ? 1 / 30 : lod === 1 ? 1 / 15 : 1 / 8) : 1 / 60;
+      const poseInterval = isCharacterEnemy && lod === 2 ? (lowEndMode ? 1/15 : 1/24) : performanceModeEnabled ? (lod === 0 ? 1 / 30 : lod === 1 ? 1 / 15 : 1 / 8) : 1 / 60;
       const updatePose = enemy.visualDt >= poseInterval;
       const poseDt = updatePose ? enemy.visualDt : 0;
       const poseMovedX = enemy.poseMovedX, poseMovedZ = enemy.poseMovedZ;
@@ -20362,7 +20515,8 @@ async function spawnEnemies(wave, options: any = {}) {
         enemy.mesh.userData.mixer?.update(poseDt);
       }
 
-      if (lod === 2) {
+      // Ground rigs need continuous navigation and gait selection at every distance.
+      if (lod === 2 && !isCharacterEnemy) {
         if (enemy.aggroed && lodUpdate) {
           const targetX = enemy.lastSeenTimer > 0 ? enemy.lastSeenX : px;
           const targetZ = enemy.lastSeenTimer > 0 ? enemy.lastSeenZ : pz;
@@ -20412,6 +20566,8 @@ async function spawnEnemies(wave, options: any = {}) {
         }
       }
       if (los) {
+        enemy.searchTime = 1.35;
+        enemy.searchX = px; enemy.searchZ = pz;
         enemy.lastSeenX = px + (enemyTarget.vx || 0) * tactics.predict;
         enemy.lastSeenZ = pz + (enemyTarget.vz || 0) * tactics.predict;
         enemy.lastSeenTimer = 3.2;
@@ -20432,16 +20588,18 @@ async function spawnEnemies(wave, options: any = {}) {
             enemy.aimTrackZ = dampValue(enemy.aimTrackZ ?? pz, pz, 5.5, dt);
           }
         }
-      } else if (!enemy.aggroed) {
-        for (const ally of liveEnemies) {
-          if (ally === enemy || !ally.aggroed) continue;
-          if (Math.hypot(ally.mesh.position.x - enemy.mesh.position.x, ally.mesh.position.z - enemy.mesh.position.z) > 13) continue;
-          enemy.aggroed = true;
-          enemy.lastSeenX = ally.lastSeenX ?? px;
-          enemy.lastSeenZ = ally.lastSeenZ ?? pz;
-          enemy.lastSeenTimer = 1.8;
-          break;
-        }
+      }
+      const searching = !los && enemy.searchTime > 0 && !(enemy.relayRushTimer > 0);
+      if (searching) {
+        enemy.lastSeenX = enemy.searchX;
+        enemy.lastSeenZ = enemy.searchZ;
+        playerCell = worldToMap(enemy.searchX, enemy.searchZ);
+        if (Math.hypot(enemy.mesh.position.x - enemy.searchX, enemy.mesh.position.z - enemy.searchZ) < .85) enemy.searchTime = 0;
+      }
+      if (enemy.searching !== searching) {
+        enemy.searching = searching;
+        enemy.smartPlanValid = false;
+        enemy.navTimer = 0;
       }
       if (isClonedGhost && !los) enemy.reactionTimer = 0;
       enemy._losPrev = los;
@@ -20650,7 +20808,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (dist < enemy.aggroRange || enemy.lastSeenTimer > 0) enemy.aggroed = true;
       updateEnemyBrain(enemy, dist, los, dt, isZombie, isClonedGhost);
       const relayRush = (enemy.relayRushTimer || 0) > 0;
-      if (relayRush) {
+      if (relayRush && !enemy.zombieAnimLocked) {
         enemy.aiRetreat = false;
         enemy.aiLateralMul = isZombie ? 0.08 : 0.18;
         enemy.aiAdvanceMul = isZombie ? 1.22 : 1.18;
@@ -20806,7 +20964,16 @@ async function spawnEnemies(wave, options: any = {}) {
         let canDirectChase = false;
         let target = null;
 
-          if (relayRush) {
+        // A visible relay can still be behind a low obstacle. Use normal
+        // navigation until the whole route is clear for this character.
+        if (relayRush && los) {
+          enemy.relayRouteTimer = (enemy.relayRouteTimer || 0) - dt;
+          if (enemy.relayRouteTimer <= 0) {
+            enemy.relayRouteClear = !enemyPathBlocked(enemy, enemy.mesh.position.x, enemy.mesh.position.z, px, pz);
+            enemy.relayRouteTimer = .16;
+          }
+        } else enemy.relayRouteTimer = 0;
+        if (relayRush && los && enemy.relayRouteClear) {
             target = { x: px, z: pz };
             canDirectChase = true;
             siegeTooClose = false;
@@ -20879,8 +21046,8 @@ async function spawnEnemies(wave, options: any = {}) {
           const adjustedMoveDist = Math.hypot(moveDirX, moveDirZ) || 1;
           const fx = moveDirX / adjustedMoveDist;
           const fz = moveDirZ / adjustedMoveDist;
-          const sx = -dirNormZ || -fz;
-          const sz = dirNormX || fx;
+          const sx = dist > .001 ? -dirNormZ : -fz;
+          const sz = dist > .001 ? dirNormX : fx;
           // Lateral gain: brains publish aiLateralMul; obstacle-avoidance windows force a
           // minimum so an avoiding enemy can always slide sideways past the blockage.
           const brainLateral = isClonedGhost ? (enemy.cloneLateralMul ?? 0.08)
@@ -20911,6 +21078,26 @@ async function spawnEnemies(wave, options: any = {}) {
           const lateral = strafeAmount * enemy.strafeDir + zigzag + orbitAmount;
           let rawVelX = (fx * enemy.speed * speedWave * rushBoost * advanceMul + sx * lateral) * staggerMul;
           let rawVelZ = (fz * enemy.speed * speedWave * rushBoost * advanceMul + sz * lateral) * staggerMul;
+          // Avoid stacking while approaching; respect stationary animation cues.
+          const spacingX = enemy.spacingX || 0, spacingZ = enemy.spacingZ || 0;
+          const pressure = Math.hypot(spacingX, spacingZ);
+          if (pressure > .001 && advanceMul > 0) {
+            const gain = Math.min(1, enemy.speed * .48 / pressure);
+            rawVelX += spacingX * gain;
+            rawVelZ += spacingZ * gain;
+          }
+          const yielding = advanceMul > 0 && enemy.leader?.alive && enemy.avoidTimer <= 0
+            && fx*enemy.travelX + fz*enemy.travelZ > .7;
+          enemy.travelX = advanceMul > 0 ? fx : 0;
+          enemy.travelZ = advanceMul > 0 ? fz : 0;
+          if (yielding) {
+            const speed = Math.hypot(rawVelX, rawVelZ);
+            const room = Math.max(0, Math.min(1, (enemy.leaderGap - enemy.laneWidth) / .95));
+            const forward = Math.max(0, rawVelX*fx + rawVelZ*fz) * room;
+            const sideways = enemy.passSide * speed * (1 - room) * .82;
+            rawVelX = fx*forward - fz*sideways;
+            rawVelZ = fz*forward + fx*sideways;
+          }
           // Angels: advance + strafe + orbit + zigzag add up as vectors, which let a
           // drone drift at ~1.4× its configured speed. Cap the sum so they stay slow.
           if (enemy.angelModel) {
@@ -20919,26 +21106,6 @@ async function spawnEnemies(wave, options: any = {}) {
             if (mag > cap) { rawVelX *= cap / mag; rawVelZ *= cap / mag; }
           }
 
-          // Enemy separation: push apart enemies that are too close to each other.
-          // Runs every 4 frames per enemy (staggered by index) to stay O(n) per frame.
-          if ((game.frame + enemyIndex) % 4 === 0 && enemies.length > 1) {
-            const SEP_RADIUS = 2.2;
-            const SEP_RADIUS2 = SEP_RADIUS * SEP_RADIUS;
-            const SEP_STRENGTH = 0.7 * 4; // ×4 because applied once per 4 frames
-            for (let j = 0; j < enemies.length; j++) {
-              const other = enemies[j];
-              if (other === enemy || !other.alive) continue;
-              const dx = enemy.mesh.position.x - other.mesh.position.x;
-              const dz = enemy.mesh.position.z - other.mesh.position.z;
-              const d2 = dx * dx + dz * dz;
-              if (d2 < SEP_RADIUS2 && d2 > 0.0001) {
-                const d = Math.sqrt(d2);
-                const push = (SEP_RADIUS - d) / SEP_RADIUS * SEP_STRENGTH;
-                rawVelX += (dx / d) * push;
-                rawVelZ += (dz / d) * push;
-              }
-            }
-          }
           if (isClonedGhost) {
             const aimYaw = yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z);
             const controls = resolveClonedGhostPlayerControls(enemy, rawVelX, rawVelZ, aimYaw, dist, los, dt);
@@ -20951,6 +21118,7 @@ async function spawnEnemies(wave, options: any = {}) {
             enemy.smoothVelX = dampValue(enemy.smoothVelX || 0, rawVelX, smoothLambda, dt);
             enemy.smoothVelZ = dampValue(enemy.smoothVelZ || 0, rawVelZ, smoothLambda, dt);
           }
+          if (isZombie && enemy.zombieAnimLocked) enemy.smoothVelX = enemy.smoothVelZ = 0;
           const vx = (isSmartBot ? enemy.smoothVelX : rawVelX) * dt;
           const vz = (isSmartBot ? enemy.smoothVelZ : rawVelZ) * dt;
           const tx = enemy.mesh.position.x + vx;
@@ -20963,11 +21131,33 @@ async function spawnEnemies(wave, options: any = {}) {
             targetZ: target.z,
           });
 
-          const frameMove = Math.hypot(enemy.mesh.position.x - enemy.lastMoveX, enemy.mesh.position.z - enemy.lastMoveZ);
-          enemy.stuckTimer = frameMove < 0.025 && !movedAxis ? enemy.stuckTimer + dt : Math.max(0, enemy.stuckTimer - dt * 2);
+          // Compare actual progress with requested motion, independent of FPS.
+          // Standing still during a cast is intentional and needs no detour.
+          const requested = Math.hypot(vx,vz);
+          const travelled = Math.hypot(enemy.mesh.position.x - beforeX,enemy.mesh.position.z - beforeZ);
+          const stalled = requested > dt * .12 && advanceMul > 0 && (!movedAxis || travelled < requested * .25);
+          enemy.stuckTimer = stalled ? enemy.stuckTimer + dt : Math.max(0,enemy.stuckTimer - dt * 2);
           enemy.lastMoveX = enemy.mesh.position.x;
           enemy.lastMoveZ = enemy.mesh.position.z;
-          if (enemy.stuckTimer > 0.35 || (Math.hypot(enemy.mesh.position.x - beforeX, enemy.mesh.position.z - beforeZ) < 0.01 && movedDist < 0.15 && enemy.navTimer <= 0.05)) {
+          // A wall slide can alternate left/right and still look like full
+          // speed each frame. Measure net displacement across multiple steps.
+          if (!enemy.motionTime) {
+            enemy.motionX = beforeX;
+            enemy.motionZ = beforeZ;
+          }
+          if (advanceMul > 0 && requested > dt*.12 && !(yielding && !enemy.passSide)) {
+            enemy.motionTime += dt;
+            enemy.motionLength += requested;
+            if (enemy.motionTime >= .65) {
+              const net = Math.hypot(enemy.mesh.position.x - enemy.motionX, enemy.mesh.position.z - enemy.motionZ);
+              if (net < enemy.motionLength * .22) enemy.stuckTimer = .4;
+              enemy.motionTime = enemy.motionLength = 0;
+            }
+          } else enemy.motionTime = enemy.motionLength = 0;
+          if (enemy.stuckTimer > .35) {
+            enemy.motionTime = enemy.motionLength = 0;
+            enemy.relayRouteTimer = 0;
+            enemy.smartPlanValid = false;
             if (isSmartBot && enemy.smartUnstuckTimer <= 0) {
               runSiegeSmartUnstuckScan(enemy, target.x, target.z, dirNormX, dirNormZ);
             } else if (!isSmartBot) {
@@ -21068,33 +21258,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     }
 
-    for (let i = 0; i < enemies.length; i++) {
-      if (!enemies[i].alive) continue;
-      for (let j = i + 1; j < enemies.length; j++) {
-        if (!enemies[j].alive) continue;
-        const dx = enemies[j].mesh.position.x - enemies[i].mesh.position.x;
-        const dz = enemies[j].mesh.position.z - enemies[i].mesh.position.z;
-        // Early distance-square cutoff to avoid expensive sqrt for distant pairs
-        const distSq = dx * dx + dz * dz;
-        const minDist = Math.max(0.82, (getEnemyCollisionRadius(enemies[i]) + getEnemyCollisionRadius(enemies[j])) * 0.82);
-        const earlyCut = (minDist * 2) * (minDist * 2);
-        if (distSq > earlyCut) continue;
-        const d = Math.sqrt(distSq);
-        if (d < minDist && d > 0.01) {
-          const overlap = (minDist - d) * 0.5;
-          const nx = dx / d;
-          const nz = dz / d;
-          const ix = enemies[i].mesh.position.x - nx * overlap;
-          const iz = enemies[i].mesh.position.z - nz * overlap;
-          const jx = enemies[j].mesh.position.x + nx * overlap;
-          const jz = enemies[j].mesh.position.z + nz * overlap;
-          if (!enemyBlockedAt(enemies[i], ix, enemies[i].mesh.position.z)) enemies[i].mesh.position.x = ix;
-          if (!enemyBlockedAt(enemies[i], enemies[i].mesh.position.x, iz)) enemies[i].mesh.position.z = iz;
-          if (!enemyBlockedAt(enemies[j], jx, enemies[j].mesh.position.z)) enemies[j].mesh.position.x = jx;
-          if (!enemyBlockedAt(enemies[j], enemies[j].mesh.position.x, jz)) enemies[j].mesh.position.z = jz;
-        }
-      }
-    }
+    resolveCrowdContacts();
 
     player.effectSpeedMul = auraSpeedMul;
     player.auraTimer = Math.max(0, player.auraTimer - dt);
