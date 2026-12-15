@@ -18611,7 +18611,7 @@ async function spawnEnemies(wave, options: any = {}) {
         font: 800 clamp(40px, 7.4vw, 96px)/1 "Segoe UI", system-ui, sans-serif; letter-spacing: .17em; text-transform: uppercase; color: #ffe6c6;
         text-shadow: 0 0 26px rgba(255,96,24,.72), 0 0 70px rgba(255,42,0,.5), 0 3px 10px rgba(0,0,0,.92); }
       #rb-cut-sub { position: fixed; left: 0; right: 0; top: calc(34% + clamp(50px, 8.6vw, 118px)); text-align: center; z-index: 62; pointer-events: none; opacity: 0;
-        font: 600 clamp(13px, 1.7vw, 21px)/1 "Segoe UI", system-ui, sans-serif; letter-spacing: .46em; text-transform: uppercase; color: rgba(255,176,128,.92); text-shadow: 0 2px 8px rgba(0,0,0,.92); }
+        font: 600 clamp(13px, 1.7vw, 21px)/1 "Segoe UI", system-ui, sans-serif; letter-spacing: .46em; text-transform: uppercase; color: #ffe2c8; padding: 12px 0; background: linear-gradient(90deg, rgba(3,8,14,0) 0%, rgba(3,8,14,.66) 22%, rgba(3,8,14,.66) 78%, rgba(3,8,14,0) 100%); text-shadow: 0 0 10px rgba(0,0,0,.95), 0 2px 8px rgba(0,0,0,.95); }
       #hud { transition: opacity .4s; }
       body.rb-cutscene #hud { opacity: 0 !important; }
     `;
@@ -19190,12 +19190,12 @@ async function spawnEnemies(wave, options: any = {}) {
     INTRO_T_ZOOM = INTRO_T_GRAB + INTRO_DUR_GRAB;
     INTRO_T_D = INTRO_T_ZOOM + INTRO_DUR_ZOOM;
     intro.teleportFov = devVal("cutscenes", "introTeleportFov", 37);
-    intro.overheadH = devVal("cutscenes", "introGrabOverheadHeight", 40);
+    intro.overheadH = devVal("cutscenes", "introGrabOverheadHeight", 12); // 40 m made the operator a dot with the Wardens out of frame
   }
   const intro: any = {
     fxBuilt: false, wireGroup: null, wireMat: null, clipPlane: null,
     frontierSoft: null, frontierCore: null,
-    choir: null,           // [{ root, update }] ×3 visual-only Choir actors
+    choir: null,           // [{ root, update }] ×2 visual-only Choir actors
     beam: null, beamCore: null, beamRing: null,
     revealed: false, sweepDone: false,
     blackQuad: null, gunFloorActive: false, gunFloorPos: new THREE.Vector3(),
@@ -19428,7 +19428,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function buildIntroChoir() {
     if (intro.choir) return;
     try {
-      const spots = [[-16.4, 152, 0.92], [-13, 146.5, 1.0], [-9.8, 158, 0.85]];
+      const spots = [[-15.2, 150.5, 0.96], [-11.4, 154, 0.9]]; // two, matching the two Wardens wave 1 actually spawns
       intro.choir = spots.map(([x, z, s]) => {
         const w = createStormWarden(THREE, mergeGeometries, {plates:celestialPlates["Storm Warden"]});
         w.root.position.set(x, 0, z);
@@ -19604,10 +19604,11 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       intro.stepT = (intro.stepT || 0) + dt;
       if (intro.stepT >= 0.55) { intro.stepT -= 0.55; playTone(46, "sine", 0.24, 0.3, 0, 0, 0, 34); }
-      cutsceneEyeTmp.set(-15.6 + breatheHelperX(now) * 0.2, 0.82, 130.2 - b * 0.5);
-      cutsceneTargetTmp.set(-13.2, 1.7, 148.5);
+      // Low and close enough that the pair fills the frame (it was ~20 m away, two small shapes), pushing in slowly so the shot is not a still.
+      cutsceneEyeTmp.set(-14.7 + breatheHelperX(now) * 0.2, 0.95, 139.4 - b * 1.1);
+      cutsceneTargetTmp.set(-13.3, 2.5 + b * 0.15, 150.2);
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
-      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 36);
+      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 38 - b * 3);
     } else if (t < INTRO_T_C2) {
       // BEAT C — Halo teleport at the EMPTY spawn (unchanged grammar).
       const c = (t - INTRO_T_C) / INTRO_DUR_C;
@@ -19744,11 +19745,11 @@ async function spawnEnemies(wave, options: any = {}) {
         // Stage the three off-sun from the player, lateral spread, and show them.
         const latX = intro.sunH.z, latZ = -intro.sunH.x;
         if (intro.choir) intro.choir.forEach((w, i) => {
-          const lat = (i - 1) * 2.6;
+          const lat = (i - 0.5) * 2.6;
           w.root.position.set(
-            yaw.position.x + intro.sunH.x * (10.5 + (i === 1 ? 0 : 1.6)) + latX * lat,
+            yaw.position.x + intro.sunH.x * (10.5 + (i === 0 ? 0 : 1.6)) + latX * lat,
             0,
-            yaw.position.z + intro.sunH.z * (10.5 + (i === 1 ? 0 : 1.6)) + latZ * lat
+            yaw.position.z + intro.sunH.z * (10.5 + (i === 0 ? 0 : 1.6)) + latZ * lat
           );
           w.root.rotation.y = Math.atan2(-intro.sunH.x, -intro.sunH.z); // face the operator
           w.root.visible = true;
@@ -19794,11 +19795,11 @@ async function spawnEnemies(wave, options: any = {}) {
         const cx2 = intro.faceDir.x, cz2 = intro.faceDir.z;
         const px2 = cz2, pz2 = -cx2; // perpendicular
         if (intro.choir) intro.choir.forEach((w, i) => {
-          const lat = (i - 1) * 2.3;
+          const lat = (i - 0.5) * 2.3;
           w.root.position.set(
-            yaw.position.x + cx2 * (3.3 + (i === 1 ? 0.7 : 0)) + px2 * lat,
+            yaw.position.x + cx2 * (3.3 + (i === 0 ? 0.7 : 0)) + px2 * lat,
             0,
-            yaw.position.z + cz2 * (3.3 + (i === 1 ? 0.7 : 0)) + pz2 * lat
+            yaw.position.z + cz2 * (3.3 + (i === 0 ? 0.7 : 0)) + pz2 * lat
           );
           w.root.rotation.y = Math.atan2(-(-cx2), -(-cz2)); // face the operator
           w.root.visible = true;
@@ -20256,6 +20257,8 @@ async function spawnEnemies(wave, options: any = {}) {
       const isZombie = enemy.mesh.userData.zombieCharacterModel === true;
       const isCharacterEnemy = isCharacterSiege || isClonedGhost || isZombie;
       const isSmartSiege = enemy.typeName === "Siege Drone";
+      // All three angel rigs are built with their front on -Z, so aiming them at the player needs +PI (Seraph/Cherub used to show their backs).
+      const angelFrontFlip = isSmartSiege || enemy.typeName === "Blink Seraph" || enemy.typeName === "Null Cherub";
       const isSmartBot = true; // isSmartSiege || isClonedGhost;
       const frameStartX = enemy.mesh.position.x;
       const frameStartZ = enemy.mesh.position.z;
@@ -20314,10 +20317,10 @@ async function spawnEnemies(wave, options: any = {}) {
         if (lodUpdate) {
           const movedX = enemy.mesh.position.x - frameStartX;
           const movedZ = enemy.mesh.position.z - frameStartZ;
-          const faceMove = isCharacterEnemy && !isSmartSiege && Math.hypot(movedX, movedZ) > 0.004;
+          const faceMove = isCharacterEnemy && !angelFrontFlip && Math.hypot(movedX, movedZ) > 0.004;
           const targetYaw = faceMove
             ? yawFromDirection(movedX, movedZ)
-            : yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z) + (isSmartSiege ? Math.PI : 0);
+            : yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z) + (angelFrontFlip ? Math.PI : 0);
           const prevYaw = enemy.visualYaw;
           enemy.visualYaw = dampValue(enemy.visualYaw, enemy.visualYaw + angleDelta(enemy.visualYaw, targetYaw), isCharacterEnemy ? 4.5 : 8, dt * lodStep);
           enemy.visualTurn = angleDelta(prevYaw, enemy.visualYaw) / Math.max(0.001, dt * lodStep);
@@ -20981,10 +20984,10 @@ async function spawnEnemies(wave, options: any = {}) {
         // The Warden is a hunter — it always faces the player, so it never wobbles to
         // chase its own drift. Grounded character enemies still face their movement.
         // The Warden model's built front points -Z, so add π when we aim it at the player.
-        const faceMove = isCharacterEnemy && !isSmartSiege && Math.hypot(movedX, movedZ) > 0.004;
+        const faceMove = isCharacterEnemy && !angelFrontFlip && Math.hypot(movedX, movedZ) > 0.004;
         const targetYaw = faceMove
           ? yawFromDirection(movedX, movedZ)
-          : yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z) + (isSmartSiege ? Math.PI : 0);
+          : yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z) + (angelFrontFlip ? Math.PI : 0);
         const prevYaw = enemy.visualYaw;
         enemy.visualYaw = dampValue(enemy.visualYaw, enemy.visualYaw + angleDelta(enemy.visualYaw, targetYaw), isCharacterEnemy ? 5.2 : 12, dt);
         enemy.visualTurn = angleDelta(prevYaw, enemy.visualYaw) / Math.max(0.001, dt);
@@ -25323,6 +25326,8 @@ async function spawnEnemies(wave, options: any = {}) {
       },
       isDark: () => darkWaveActive,
       runBlackoutPayoff: () => { game.wave = 10; applyWaveLighting(10, false); const p = runBlackoutPayoff(); game.state = 'playing'; return p; },
+      // Step the blackout cutscene by fixed 1/30 s frames (headless runs at ~1 fps, so waiting real time to review a shot takes minutes).
+      advanceCutscene: (seconds: number) => { for (let k = 0, n = Math.round(seconds * 30); k < n && cutscene.active && !cutscene.introMode; k++) updateCutsceneCamera(1 / 30); return { t: cutscene.t, phase: cutscene.phase, phaseT: cutscene.phaseT, active: cutscene.active }; },
       skipCutscene: () => { requestCutsceneSkip(); return cutscene.phase; },
       // Distance between the camera's world position and the expected TP camera
       // world position (resolver local → world via pitch). ~0 after a clean landing.
