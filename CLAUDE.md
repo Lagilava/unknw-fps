@@ -49,6 +49,7 @@ Room breach fps11/
 │   │   ├── dev_presets.ts                      ← Built-in preset library for the dev console
 │   │   ├── landmarks.ts                        ← GLB landmark manifest (city skyline, statue)
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
+│   │   ├── burn_marks.ts                      ← Burning fuel, soot and glow drawn on surfaces
 │   │   ├── zombie_character.ts                 ← Skinned Mixamo zombie controller (clip layering)
 │   │   ├── zombie_assets.ts                    ← Zombie model/animation asset list
 │   │   ├── color_grade.ts                      ← Tone map + colour: standard look and Cinematic Mode
@@ -141,11 +142,16 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   (`.render`). Tests: `src/tests/weapons/blackout-flamethrower.spec.cjs`,
   `src/tests/weapons/fx-lab.spec.cjs` (asserts the stream travels, stays
   attached to the nozzle, keeps smoke downstream, and respects tier budgets).
-- **Residue fire**: every surface contact deposits a burn patch (`flame_jet.ts`
-  `deposit`/`updateResidue`, pooled, `FLAMETHROWER_CONFIG.residue`, live cap per
-  quality tier) that keeps emitting
-  `flameResidue` (standing looped flames, shape 13) for ~4–6 s after the jet leaves; ceilings excluded, no lights.
-  `updateResidue` runs at the top of `updateFlamethrower`, before any early-out.
+- **Residue fire** has two halves that only work together. `modules/burn_marks.ts` draws what
+  happens ON the surface (crawling fuel, glow, soot, coals) as one instanced quad per patch: one
+  draw call, no lights, pattern keyed to WORLD position so patches join up, WebGL only.
+  `flame_jet.ts` stands flames in it: `flameBed` on the ground, `flameWallLick` on walls and props.
+  A patch burns 4–6 s, then leaves soot that fades over ~20 s. `hasSurface` (game:
+  `flameHasSurface`) is asked twice a frame at most, so a mark stops at the edge of a crate.
+  Keep the mark dimmer than the flames: bright and opaque it reads as lava or orange paint.
+- **Burning enemies**: `emitEnemyBurn` picks a point along the bones (`getBurnLimbs`), or on the
+  mesh surface for the boneless drones (`getBurnPoints`), and `flame_jet.emitBody` lights a
+  `flameBody` there that rides with the body. See one with `__fxLab.burnBody(true, { speed })`.
 - **Muzzle flashes** (`modules/muzzle_flash.ts`): one mesh per gun, two cards (plume along
   the barrel + star facing the camera) from `muzzle-blast.webp`, crossfaded by view angle.
   Per-gun style/size/gain/smoke is `MUZZLE_BLASTS`. Gas and sparks are particles
@@ -195,10 +201,10 @@ Earned the hard way on the flamethrower:
    grow an effect along its length — it accelerates the far end into an
    exploding cloud.
 2. `hard` is a falloff **exponent** (`pow(a, hard*0.5)`) and applies to shape 0 only.
-3. **Shapes 12 (burning fuel), 13 (standing flame), 14 (smoke) play the simulated
-   flipbook.** `clip` picks the part of the clip, `heat` scales temperature over life,
-   `gain` brightness, `stretch` > 1 draws the sprite out along its velocity. Shape 13
-   is upright in world space and rooted at its position. Do not draw fire by hand: the
+3. **Shapes 12 (burning fuel), 13 (standing flame), 14 (smoke), 15 (wide ground fire,
+   1.7x as wide as `size`), 16 (fire clinging to a body or wall) play the simulated flipbook.** `clip` picks the part of the clip, `heat` scales temperature over life,
+   `gain` brightness, `stretch` > 1 draws the sprite out along its velocity. 13, 15 and 16
+   are upright in world space and rooted at their position. Do not draw fire by hand: the
    old mask-based flames read as torn paper however they were tuned.
 4. Hand-drawn masks (0–7) keep a 190 px size cap; past that you see the drawing.
    Shape 1 (streak) always follows the particle's screen-space velocity.

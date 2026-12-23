@@ -42,8 +42,10 @@ export interface Preset {
   layer: LayerName;
   /** Atlas tile: puff, streak, ring, arc, smoke, spray, flare, shard (0-7).
    *  12-14 play the simulated flipbook (fire_shading.ts) instead of a mask:
-   *  12 burning fuel, 13 standing flame (upright, `pos` is its base), 14 smoke.
-   *  12/13 get their colour from temperature; `color` is only their WebGPU
+   *  12 burning fuel, 13 standing flame (upright, `pos` is its base), 14 smoke,
+   *  15 a wide line of ground fire (upright, 1.7x as wide as `size`),
+   *  16 fire wrapped round something (upright, `pos` is low inside it).
+   *  All but 14 get their colour from temperature; `color` is only their WebGPU
    *  stand-in. 14 is `color` shaded by the simulation. */
   shape: number;
   /** Optional second mask; each particle picks between the two at birth. One
@@ -116,7 +118,7 @@ export interface Preset {
    *  which at occlusion 0 is exactly the old additive result. */
   occlusion: number;
   /** Flipbook shapes: part of the clip played over the particle's life, 0..1.
-   *  Shape 13 loops the whole clip in real time and ignores this. */
+   *  Shapes 13, 15 and 16 loop the whole clip in real time and ignores this. */
   clip: [number, number];
   /** Fire shapes: temperature multiplier at birth → at death. */
   heat: [number, number];
@@ -423,13 +425,15 @@ void main() {
   vec2 up = vec2(-sin(aStyle.y), cos(aStyle.y));
   float len = 1.0;
   vec2 corner = position.xy;
-  if (shape > 12.5 && shape < 13.5) {
-    // Standing flame: rooted at its position, always upright in the WORLD, and
-    // shorter when seen from above.
-    vec3 w = mat3(viewMatrix) * normalize(vec3(aMotion.x * 0.12, 1.0, aMotion.z * 0.12));
+  if (shape > 12.5 && (shape < 13.5 || shape > 14.5)) {
+    // Standing flames: rooted at their position, always upright in the WORLD,
+    // shorter when seen from above, and blown back when what they burn on moves.
+    vec3 w = mat3(viewMatrix) * normalize(vec3(-aMotion.x * 0.12, 1.0, -aMotion.z * 0.12));
     len = max(0.5, length(w.xy)) * aFire.w;
     up = normalize(w.xy + vec2(0.0, 1e-4));
-    corner.y += 0.42;
+    corner.y += shape > 15.5 ? 0.3 : 0.42;
+    // Ground fire sits wholly above its base, or the floor cuts it in a straight line.
+    if (shape > 14.5 && shape < 15.5) { corner.x *= 1.7; corner.y += 0.07; }
   } else if (aFire.w > 1.001 || (shape > 0.5 && shape < 1.5)) {
     vec3 v = mat3(viewMatrix) * aMotion.xyz;
     float flat2 = dot(v.xy, v.xy);
@@ -448,7 +452,7 @@ void main() {
   // Soft contact with the ground plane instead of a hard line where a sprite
   // cuts through it.
   vec3 world = (vec4(mv.xyz - viewMatrix[3].xyz, 0.0) * viewMatrix).xyz;
-  vAboveFloor = flipbook && shape < 12.5 || shape > 13.5
+  vAboveFloor = flipbook && (shape < 12.5 || (shape > 13.5 && shape < 14.5))
     ? (aPosSize.y > 0.0 ? world.y / max(0.05, size * 0.22) : 1.0) : 1.0;
   // Near-camera fade. Close up a particle fills a huge patch of screen and the
   // viewer starts reading the SPRITE instead of the effect. Fading the nearest
@@ -473,7 +477,7 @@ ${FIRE_GLSL}
 // One frame of the simulation. Clips are 32 frames, 8 to a row, 4 rows each.
 vec4 fireFrame(float clip, float f, vec2 uv) {
   vec2 cell = vec2(mod(f, 8.0), clip * 4.0 + floor(f / 8.0));
-  return texture2D(uFire, (cell + vec2(uv.x, 1.0 - uv.y)) / 8.0);
+  return texture2D(uFire, (cell + vec2(uv.x, 1.0 - uv.y)) / vec2(8.0, 16.0));
 }
 // NOTE: do NOT include <tonemapping_pars_fragment> / <colorspace_pars_fragment>
 // here — three's WebGLProgram already prepends both to every ShaderMaterial's
@@ -486,14 +490,14 @@ void main() {
   if (shape > 11.5) {
     // Simulated fire and smoke: blend neighbouring frames so 32 of them play
     // smoothly however long the particle lives.
-    float clip = shape > 12.5 && shape < 13.5 ? 1.0 : 0.0;
+    float clip = shape > 15.5 ? 3.0 : shape > 14.5 ? 2.0 : shape > 12.5 && shape < 13.5 ? 1.0 : 0.0;
     float f = floor(vFire.x), next = clip > 0.5 ? mod(f + 1.0, 32.0) : min(f + 1.0, 31.0);
     vec2 uv = clamp(vUv, 0.004, 0.996);
     vec4 d = mix(fireFrame(clip, f, uv), fireFrame(clip, next, uv), vFire.x - f);
     a = d.g * vColor.a * clamp(vAboveFloor, 0.0, 1.0);
     // Melt the burner end of a standing flame, which is a flat cut in the bake.
-    if (clip > 0.5) a *= smoothstep(0.02, 0.17, uv.y);
-    if (shape > 13.5) {
+    if (clip > 0.5 && clip < 2.5) a *= smoothstep(0.02, 0.17, uv.y - 0.03 * sin(uv.x * 19.0 + vStyle.y * 9.0));
+    if (shape > 13.5 && shape < 14.5) {
       col = vColor.rgb * (0.35 + 0.8 * d.b);
     } else {
       // Glowing gas plus the dark soot it is turning into. The soot matters as
@@ -874,7 +878,7 @@ class Layer {
       out[o + 4] = aCol[i3]; out[o + 5] = aCol[i3 + 1]; out[o + 6] = aCol[i3 + 2]; out[o + 7] = this.aAlpha[i];
       out[o + 8] = shape; out[o + 9] = aStyle[i3 + 1]; out[o + 10] = aStyle[i3 + 2]; out[o + 11] = this.aHard[i];
       out[o + 12] = aMotion[i4]; out[o + 13] = aMotion[i4 + 1]; out[o + 14] = aMotion[i4 + 2]; out[o + 15] = t;
-      out[o + 16] = shape === 13
+      out[o + 16] = shape === 13 || shape >= 15
         ? (fire[i7 + 6] + t * this.maxLife[i] * FLAME_FPS) % FLIPBOOK_FRAMES
         : (fire[i7] + (fire[i7 + 1] - fire[i7]) * t) * (FLIPBOOK_FRAMES - 1);
       out[o + 17] = fire[i7 + 2] + (fire[i7 + 3] - fire[i7 + 2]) * t;

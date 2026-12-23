@@ -4337,6 +4337,8 @@ function createLightningEffect() {
       quality: fireQualityParam === "low" || fireQualityParam === "medium" || fireQualityParam === "high"
         ? fireQualityParam
         : lowEndMode ? "low" : mobileMode ? "medium" : "high",
+      scene: rendererBackend === "webgpu" ? null : scene,
+      hasSurface: flameHasSurface,
     });
 
     for (const gunType of Object.values(GUNS)) {
@@ -16082,7 +16084,7 @@ async function spawnEnemies(wave, options: any = {}) {
   const FLAME_BURN_SECONDS = 6;    // fire clings to whatever it touches
   const FLAME_CONE_BASE = 1.05, FLAME_CONE_GROW = 0.32;   // cone radius = base + grow * metres downrange
   const FLAME_SPREAD_RADIUS = 3.2; // a burning enemy ignites others this close
-  const FLAME_FAN_RAYS = 7;        // extra surface probes per tick so fire sticks across the whole cone
+  const FLAME_FAN_RAYS = 5;        // extra surface probes per tick so fire sticks across the whole cone
   const FLAME_FAN_HALF_ANGLE = 0.3;
   const FLAME_TICK = 1 / 15;       // damage/ignite resolution rate
   const FLAME_SPINUP = 7;          // throttle units/sec on trigger pull
@@ -16105,7 +16107,8 @@ async function spawnEnemies(wave, options: any = {}) {
   // the throw ended in open air.
   const flameImpactTmp = new THREE.Vector3();
   let flameImpactValid = false;
-  const flameBurnPosTmp = { x: 0, y: 0, z: 0 };
+  const flameLimbA = new THREE.Vector3();
+  const flameLimbB = new THREE.Vector3();
   const flameUpNormal = { x: 0, y: 1, z: 0 };
   const flameFuelPos = { x: 0, y: 0, z: 0 };
 
@@ -16136,37 +16139,106 @@ async function spawnEnemies(wave, options: any = {}) {
     enemy.burnTimer = Math.max(enemy.burnTimer || 0, FLAME_BURN_SECONDS);
     enemy.burnDps = FLAME_BURN_DPS * (player.perkDamageMul || 1);
     if (newlyLit) {
-      enemy.burnVisualAccum = 0;
-      emitEnemyBurn(enemy);
+      enemy.burnVisualAccum = 4;       // catches at once, not one flame at a time
+      enemy.burnLastX = undefined; enemy.burnVelX = enemy.burnVelZ = 0;
     }
   }
 
+  /** The stretches of body an enemy can burn on: every bone with its parent, except
+   *  fingers and other bits too small to carry a flame. Worked out once per model. */
+  function getBurnLimbs(mesh) {
+    if (mesh.userData.burnLimbs) return mesh.userData.burnLimbs;
+    const limbs = [];
+    let total = 0;
+    mesh.updateWorldMatrix(true, true);
+    mesh.traverse((bone) => {
+      if (!bone.isBone || !bone.parent?.isBone || /thumb|index|middle|ring|pinky|finger|eye|toe|_?end$/i.test(bone.name)) return;
+      const length = bone.getWorldPosition(flameLimbA).distanceTo(bone.parent.getWorldPosition(flameLimbB));
+      if (length < 0.04) return;
+      const torso = /spine|chest|hips|pelvis|neck|head/i.test(bone.name);
+      total += torso ? length * 1.6 : length;
+      limbs.push({ from: bone.parent, to: bone, upTo: total, torso });
+    });
+    for (const limb of limbs) limb.upTo /= total;
+    return (mesh.userData.burnLimbs = limbs);
+  }
+
+  /** Points on the surface of a body without bones (the drones), in its own space. */
+  function getBurnPoints(mesh) {
+    if (mesh.userData.burnPoints) return mesh.userData.burnPoints;
+    const parts = [];
+    let total = 0;
+    mesh.updateWorldMatrix(true, true);
+    mesh.traverse((part) => {
+      const position = part.isMesh && part.visible && part.geometry?.attributes?.position;
+      if (!position || part.material?.transparent) return;
+      if (!part.geometry.boundingSphere) part.geometry.computeBoundingSphere();
+      total += part.geometry.boundingSphere.radius * part.getWorldScale(flameLimbA).x;
+      parts.push({ part, position, upTo: total });
+    });
+    const points = [];
+    for (let i = 0; i < 60 && parts.length; i++) {
+      const pick = Math.random() * total;
+      const { part, position } = parts.find((p) => pick <= p.upTo) ?? parts[0];
+      flameLimbA.fromBufferAttribute(position, Math.floor(Math.random() * position.count));
+      points.push(mesh.worldToLocal(part.localToWorld(flameLimbA)).clone());
+    }
+    return (mesh.userData.burnPoints = points);
+  }
+
+  /** One flame somewhere on an enemy's body, moving with it. */
   function emitEnemyBurn(enemy) {
-    if (!particleFX || !enemy.mesh) return;
-    // Reposition every puff from the current body pose. Older puffs drift up
-    // naturally, while fresh ones remain on enemies that move or hover.
-    const center = getEnemyHitCenter(enemy, enemyHitCenterTmp);
-    const burn = FLAMETHROWER_CONFIG.burn;
-    const radius = Math.min(burn.radius, enemy.mesh.userData.hitRadius || burn.radius);
-    flameBurnPosTmp.x = center.x + (Math.random() - 0.5) * 2 * radius;
-    flameBurnPosTmp.y = center.y + (Math.random() - 0.5) * burn.height;
-    flameBurnPosTmp.z = center.z + (Math.random() - 0.5) * 2 * radius;
-    particleFX.emit("flameBurn", flameBurnPosTmp, flameUpNormal, { scale: burn.scale });
+    if (!flameJetFX || !enemy.mesh) return;
+    const limbs = getBurnLimbs(enemy.mesh);
+    const pick = Math.random();
+    const limb = limbs.find((l) => pick <= l.upTo);
+    if (limb) {
+      limb.from.getWorldPosition(flameLimbA);
+      limb.to.getWorldPosition(flameLimbB);
+      flameLimbA.lerp(flameLimbB, Math.random());
+    } else {
+      const points = getBurnPoints(enemy.mesh);
+      getEnemyHitCenter(enemy, flameLimbA);
+      // Thickest round the hull: spread evenly to the wing tips they look like candles.
+      if (points.length) {
+        enemy.mesh.localToWorld(flameLimbB.copy(points[Math.floor(Math.random() * points.length)]));
+        flameLimbA.lerp(flameLimbB, 0.35 + Math.random() * 0.5);
+      }
+    }
+    // Bones run through the middle of the body, where a flame would be hidden by it.
+    // Bring most of them out towards the viewer; the rest show round the outline.
+    const height = enemy.mesh.userData.healthOffset?.y ?? 2;
+    const bulk = THREE.MathUtils.clamp(height / 2, 0.8, 1.7);
+    if (Math.random() < 0.65) {
+      flameLimbB.set(camera.matrixWorld.elements[12] - flameLimbA.x, 0, camera.matrixWorld.elements[14] - flameLimbA.z).normalize();
+      flameLimbA.addScaledVector(flameLimbB, (limb && !limb.torso ? 0.14 : 0.26) * bulk);
+    }
+    flameJetFX.emitBody(flameLimbA.x, flameLimbA.y, flameLimbA.z, enemy.burnVelX || 0, 0, enemy.burnVelZ || 0,
+      bulk * (!limb ? 1.3 : limb.torso ? 1 : 0.65));
   }
 
   /** Lingering burn. Runs every frame regardless of wave, so fire set during a
    *  blackout still finishes resolving after the lights come back. */
   function updateBurningEnemies(dt) {
+    let burningCount = 0;
+    for (const enemy of enemies) if (enemy.alive && enemy.burnTimer > 0) burningCount++;
     for (const enemy of enemies) {
       if (!enemy.alive || !(enemy.burnTimer > 0)) continue;
       enemy.burnTimer -= dt;
       if (enemy.burnTimer <= 0) { enemy.burnTimer = 0; continue; }
-      enemy.burnVisualAccum = (enemy.burnVisualAccum || 0) + dt;
-      const interval = FLAMETHROWER_CONFIG.burn.interval;
-      if (enemy.burnVisualAccum >= interval) {
-        enemy.burnVisualAccum %= interval;
-        emitEnemyBurn(enemy);
+      // Flames ride along with the body, so they need its real speed.
+      const { x, z } = enemy.mesh.position;
+      if (dt > 0 && enemy.burnLastX !== undefined) {
+        const vx = (x - enemy.burnLastX) / dt, vz = (z - enemy.burnLastZ) / dt;
+        const real = vx * vx + vz * vz < 144;       // faster than that is a blink, not a run
+        enemy.burnVelX = real ? vx : 0; enemy.burnVelZ = real ? vz : 0;
       }
+      enemy.burnLastX = x; enemy.burnLastZ = z;
+      // A crowd on fire shares the flames of a few, and far ones need fewer.
+      const far = Math.hypot(x - yaw.position.x, z - yaw.position.z) > 18 ? 0.5 : 1;
+      enemy.burnVisualAccum = Math.min(4, (enemy.burnVisualAccum || 0)
+        + dt * FLAMETHROWER_CONFIG.burn.rate * far * Math.min(1, 6 / Math.max(1, burningCount)));
+      while (enemy.burnVisualAccum >= 1) { enemy.burnVisualAccum -= 1; emitEnemyBurn(enemy); }
       // DoT lands on the same 15 Hz grid as the jet, so a burn reads as a steady
       // drip of damage numbers rather than one per frame.
       // Fire clings and spreads: a burning body ignites anything standing close to it and
@@ -16321,6 +16393,17 @@ async function spawnEnemies(wave, options: any = {}) {
       applyFlameTick(FLAME_TICK * throttle, reach);
       stickFireAcrossCone(throttle, reach);
     }
+  }
+
+  /** For flame_jet's burn marks: is there surface here, facing along the normal? */
+  function flameHasSurface(x, y, z, nx, ny, nz) {
+    // Open ground is everywhere except inside a wall.
+    if (ny > 0.7 && y < 0.2) return !physicsBlocksAt(x, z, 0.05);
+    flameFanDirTmp.set(-nx, -ny, -nz);
+    // Below the floor nobody can see where a wall ends, so ask just above it.
+    raycaster.set(flameLimbA.set(x + nx * 0.25, Math.max(0.1, y + ny * 0.25), z + nz * 0.25), flameFanDirTmp);
+    raycaster.far = 0.4;
+    return !!getShotSurfaceHit(scene.userData.environmentSurfaces?.floor || null);
   }
 
   const flameFanDirTmp = new THREE.Vector3();
