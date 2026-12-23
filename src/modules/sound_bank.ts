@@ -12,7 +12,7 @@ const BANK_URL = "../assets/audio/bank/";
 const VOICE_URL = "../assets/audio/vo/";
 export const MUSIC_URL = "../assets/audio/music/";
 
-const SURFACES = ["concrete", "metal", "wood", "dirt"] as const;
+const SURFACES = ["concrete", "metal", "wood", "dirt", "water"] as const;
 export type StepSurface = (typeof SURFACES)[number];
 
 const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
@@ -31,9 +31,12 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
   voices: {
     zombie_idle: 6, zombie_attack: 4, zombie_hurt: 4, zombie_death: 3,
     warden_attack: 3, warden_hurt: 3, warden_death: 2, warden_step: 4, warden_loop: 0,
+    warden_idle: 3, warden_move: 3, warden_charge: 0, warden_fire: 2,
     seraph_idle: 3, seraph_attack: 3, seraph_hurt: 3, seraph_death: 1, seraph_loop: 0,
+    seraph_move: 3, seraph_charge: 0, seraph_fire: 2,
     cherub_idle: 3, cherub_attack: 3, cherub_hurt: 3, cherub_death: 1, cherub_loop: 0,
-    ghost_hurt: 3, ghost_death: 3,
+    cherub_move: 3, cherub_charge: 0, cherub_fire: 2, drone_fizzle: 2,
+    ghost_idle: 3, ghost_hurt: 3, ghost_death: 3,
     player_hurt: 3, player_death: 1, breath_loop: 0, heartbeat: 0,
   },
   world: {
@@ -43,8 +46,9 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
     headshot: 3, whizz: 5, swing: 3, melee_hit: 3,
     explosion: 3, explosion_far: 3, blast_metal: 0, fire_burn: 0,
     pw_judgmentLance: 0, pw_bulwark: 0, pw_rollingBarrage: 0, pw_blinkStrike: 0, pw_sanctuaryCollapse: 0,
-    pw_afterimageFeint: 0, pw_nullField: 0, pw_lightningCast: 2, thunder_far: 2,
-    pw_beamCharge: 0, pw_beamFire: 0, pw_beamLoop: 0, energy_shot: 3,
+    pw_afterimageFeint: 0, pw_nullField: 0, thunder_far: 2,
+    pw_beamCharge: 0, pw_beamFire: 0, pw_beamLoop: 0,
+    pw_strikeMark: 0, pw_skyStrike: 3, pw_blinkArrive: 0, pw_empBlast: 0, null_lock: 0, null_hum: 0, null_release: 0, energy_shot: 3,
     perk_buy: 0, pack_upgrade: 0, box_open: 0, box_tick: 3, box_reveal: 0, pickup: 0, denied: 0,
     power_down: 0, power_up: 0, lamp_flicker: 3, breaker: 0,
     amb_interior: 0, amb_exterior: 0, amb_blackout: 0,

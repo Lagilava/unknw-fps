@@ -34,6 +34,8 @@ export interface PlayOptions {
   gap?: number;
   /** Metres at which a positional sound is at full level. */
   near?: number;
+  /** An enemy or its attack: falls off gently and stays clear, so it is heard across the map. */
+  carry?: boolean;
   /** Room reverb amount. Defaults: positional sounds some, others none. */
   room?: number;
 }
@@ -50,7 +52,8 @@ export interface Voice {
 interface LiveVoice extends Voice { priority: number; startedAt: number; bus: SoundBus }
 
 const BUSES: SoundBus[] = ["weapons", "voices", "world", "cinema", "ui", "music"];
-const HEARING_RANGE = 70;
+const HEARING_RANGE = 90;
+const CARRY_RANGE = 170; // the building end to end
 
 export function createAudioEngine() {
   let ctx: AudioContext | null = null;
@@ -132,13 +135,14 @@ export function createAudioEngine() {
     for (const name of BUSES) graph.bus[name].gain.setTargetAtTime(busVolume(name), ctx.currentTime, .03);
   }
 
-  async function fetchBuffer(url: string): Promise<AudioBuffer | null> {
+  async function fetchBuffer(url: string, rate?: number): Promise<AudioBuffer | null> {
     const ac = context();
     if (!ac) return null;
     try {
       const response = await fetch(url);
       if (!response.ok) throw new Error(String(response.status));
-      return await ac.decodeAudioData(await response.arrayBuffer());
+      const decoder = rate ? new OfflineAudioContext(2, 1, rate) : ac;
+      return await decoder.decodeAudioData(await response.arrayBuffer());
     } catch {
       missing.push(url);
       return null;
@@ -194,7 +198,7 @@ export function createAudioEngine() {
   }
 
   function makeRoomFor(priority: number): boolean {
-    if (live.size < (lite ? 26 : 56)) return true;
+    if (live.size < (lite ? 30 : 64)) return true;
     let weakest: LiveVoice | null = null;
     for (const v of live) {
       if (!weakest || v.priority < weakest.priority || (v.priority === weakest.priority && v.startedAt < weakest.startedAt)) weakest = v;
@@ -205,10 +209,12 @@ export function createAudioEngine() {
   }
 
   /** Air absorption and walls: how bright a sound still is when it reaches the listener. */
-  function brightness(at: Point) {
+  function brightness(at: Point, carry = false) {
     const distance = Math.hypot(at.x - listener.x, at.y - listener.y, at.z - listener.z);
     const blocked = occlusion ? occlusion(at) : 0;
-    return { distance, blocked, cutoff: Math.max(500, 18000 * Math.exp(-distance / 32) * (1 - .82 * blocked)) };
+    return { distance, blocked, cutoff: carry
+      ? Math.max(1500, 18000 * Math.exp(-distance / 60) * (1 - .7 * blocked))
+      : Math.max(500, 18000 * Math.exp(-distance / 32) * (1 - .82 * blocked)) };
   }
 
   function play(name: string, options: PlayOptions = {}): Voice | null {
@@ -218,9 +224,9 @@ export function createAudioEngine() {
     if (ctx.state !== "running" && !options.loop) return null;
     const now = ctx.currentTime;
     if (options.gap && now - (lastStart.get(name) ?? -1e9) < options.gap) return null;
-    const { at, volume = 1, priority = .5, delay = 0, loop = false } = options;
-    const heard = at ? brightness(at) : null;
-    if (heard && !loop && heard.distance > HEARING_RANGE) return null;
+    const { at, volume = 1, priority = .5, delay = 0, loop = false, carry = false } = options;
+    const heard = at ? brightness(at, carry) : null;
+    if (heard && !loop && heard.distance > (carry ? CARRY_RANGE : HEARING_RANGE)) return null;
     const buffer = pickTake(name);
     if (!buffer || !makeRoomFor(priority)) return null;
     lastStart.set(name, now);
@@ -242,7 +248,7 @@ export function createAudioEngine() {
     const level = ctx.createGain();
     level.gain.value = options.volume ?? 1;
     source.connect(level);
-    const voice = connectVoice(name, source, level, options, options.bus ?? "world", options.at ? brightness(options.at) : null, ctx.currentTime);
+    const voice = connectVoice(name, source, level, options, options.bus ?? "world", options.at ? brightness(options.at, options.carry) : null, ctx.currentTime);
     source.stop(ctx.currentTime + options.duration);
     return voice;
   }
@@ -260,8 +266,8 @@ export function createAudioEngine() {
       panner.panningModel = lite || heard.distance > 45 ? "equalpower" : "HRTF";
       panner.distanceModel = "inverse";
       panner.refDistance = options.near ?? 4;
-      panner.rolloffFactor = 1.1;
-      panner.maxDistance = 200;
+      panner.rolloffFactor = options.carry ? .7 : 1.1;
+      panner.maxDistance = 250;
       panner.positionX.value = options.at.x; panner.positionY.value = options.at.y; panner.positionZ.value = options.at.z;
       level.connect(air).connect(panner);
       out = panner;
@@ -303,7 +309,7 @@ export function createAudioEngine() {
         panner.positionX.setTargetAtTime(at.x, t, .03);
         panner.positionY.setTargetAtTime(at.y, t, .03);
         panner.positionZ.setTargetAtTime(at.z, t, .03);
-        air.frequency.setTargetAtTime(brightness(at).cutoff, t, .12);
+        air.frequency.setTargetAtTime(brightness(at, options.carry).cutoff, t, .12);
       },
     };
     source.onended = () => {

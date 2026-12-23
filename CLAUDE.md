@@ -604,8 +604,11 @@ Plain Web Audio, no library. Four files, each with one job:
   priority, near, room})`. Buses `weapons|voices|world|cinema|ui|music` → duck gains → muffle filter
   (near death, concussion) → glue compressor → limiter. `at` makes it 3D (HRTF, air absorption, wall
   occlusion). One reverb send crossfades hall ↔ street with `indoors`. A missing file is silence.
-- **`modules/music_director.ts`** (`audio.music`) — combat score in synced 16-bar layers mixed by
+- **`modules/music_director.ts`** (`audio.music`) — combat score in synced layers mixed by
   `fightIntensity()`, separate blackout and menu music, stingers, and cutscene cues.
+  **One melody lasts ten waves**: each wave is a chapter (`CHAPTERS` in `build-score.py`) with files
+  `w<n>_bed|song|drive|peak`; wave 10 is `w10_song` over the `dark_*` stems, then it starts again.
+  `setScene(scene, wave)` swaps chapters on a four-bar line, loads them on demand and drops old ones.
 - **`three_fps_game.ts` "Sound" section** — what each event plays. `updateSoundscape` (every frame:
   listener, ambience, heartbeat, score) and `updateEnemySounds` (10 Hz: hover loops, footfalls,
   voices, read off enemy state so co-op guests hear them too).
@@ -614,7 +617,14 @@ Rules:
 - **Cutscene cues are cut to the shots.** `cue_intro` / `cue_blackout` are composed against `CUTS` in
   `src/scripts/audio/build-score.py`. Move a cut in the game and you must move it there and rebuild.
   `introSpots()` / `blackoutSpots()` hold the sound effects, on the cutscene clock.
-- The score is orchestral with Tron-style synths (D minor, 100 BPM); new pieces keep that key and tempo.
+- The score is orchestral with Tron-style synths up front, plus an arena colour (solo fiddle, whistled
+  call, war drums) and a deep one (braams, a clock, climbing strings). All original tunes. D minor,
+  100 BPM; new pieces keep that key and tempo.
+- **Enemies must be heard from across the building**: pass `carry: true` for anything an enemy does.
+  `updateEnemySounds` / `updateDroneSounds` read the enemy's own state (wind-up, phase-out, channel,
+  barrage, lift), so add new ability sounds there, not at the host-only attack code. Strikes on the
+  ground are the exception (`sfxStrikeMark`, `sfxSkyStrike`; guests get them in `applyCoopFx`).
+- Puddles: `RoomBreachEnvironment.wetnessAt(x, z)` reads the floor map; over .4 is the `water` surface.
 - Announcer text lives once, in `VOICE_LINES`: subtitle and script. Change it → rerun `build-voice.py`.
 - Keep spells (`playSpell`) restrained: they repeat and carry long tails.
 - New sound: build it in `src/scripts/audio/build-sfx.py`, list it in `TAKES`, credit its source in

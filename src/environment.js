@@ -1300,6 +1300,16 @@
     return noise;
   }
 
+  // The floor map's own pixels, so what splashes is exactly what shines.
+  let siteWetness = null;
+  /** Standing water at a world position: 0 dry .. 1 the middle of a puddle. Oil stays under .35. */
+  function wetnessAt(x, z) {
+    const m = siteWetness;
+    if (!m) return 0;
+    const px = Math.floor((x - m.x0) * m.PPM), py = Math.floor((z - m.z0) * m.PPM);
+    return px < 0 || py < 0 || px >= m.w || py >= m.h ? 0 : m.data[(py * m.w + px) * 4 + 3] / 255;
+  }
+
   // Whole-slab site map, 4 px per metre (25 cm texels: large features only; the
   // crisp marks are decals). RGB = albedo multiplier x0.5, A = wetness.
   function buildSiteFloorMap(THREE) {
@@ -1421,6 +1431,7 @@
     const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
     tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.generateMipmaps = true; tex.needsUpdate = true;
+    siteWetness = { data, w, h, x0, z0, PPM };
     return { tex, origin: new THREE.Vector2(x0, z0), size: new THREE.Vector2(W, H) };
   }
 
@@ -2387,6 +2398,7 @@
     buildLevel,
     installInteriorSet,
     roofedAt,
+    wetnessAt,
     setInteriorLamps,
     applyDevOverrides,
     applyPhotographicMaterial,

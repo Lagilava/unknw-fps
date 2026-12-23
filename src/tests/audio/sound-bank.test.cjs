@@ -5,8 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { buildSync } = require("esbuild");
 
-async function manifest() {
-  const code = buildSync({ entryPoints: ["src/modules/sound_bank.ts"], bundle: true, format: "esm", write: false }).outputFiles[0].text;
+async function manifest(file = "sound_bank") {
+  const code = buildSync({ entryPoints: [`src/modules/${file}.ts`], bundle: true, format: "esm", write: false }).outputFiles[0].text;
   return import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 }
 
@@ -21,6 +21,9 @@ test("every sound the game plays by name exists", async () => {
   const { SOUND_BANK, GUN_VOICES } = await manifest();
   const game = fs.readFileSync("src/three_fps_game.ts", "utf8");
   const wanted = new Set([...game.matchAll(/audio\.play\(\s*"(\w+)"/g)].map(m => m[1]));
+  for (const [, name] of game.matchAll(/\bcry\("(\w+)"/g)) wanted.add(name);
+  for (const kind of ["warden", "seraph", "cherub"]) for (const part of ["loop", "move", "charge", "fire"]) wanted.add(`${kind}_${part}`);
+  for (const kind of ["warden", "seraph", "cherub", "zombie", "ghost"]) for (const part of ["idle", "hurt", "death"]) wanted.add(`${kind}_${part}`);
   for (const [, kind] of game.matchAll(/playSpell\("(\w+)"/g)) wanted.add(`pw_${kind}`);
   for (const [gun, voice] of Object.entries(GUN_VOICES)) {
     wanted.add(`gun_${gun}`).add(`far_${voice.weight}`).add(`tail_${voice.weight}_in`).add(`tail_${voice.weight}_out`);
@@ -29,4 +32,12 @@ test("every sound the game plays by name exists", async () => {
   }
   assert.ok(wanted.size > 60, `only found ${wanted.size} names`);
   assert.deepEqual([...wanted].filter(name => !SOUND_BANK.has(name)), []);
+});
+
+test("every wave has its music, and no music is left over", async () => {
+  const { stemsFor } = await manifest("music_director");
+  const wanted = new Set(["cue_intro", "cue_blackout", "sting_wave", "sting_clear", "sting_fail", "sting_grid"]);
+  for (let wave = 0; wave <= 25; wave++) for (const scene of ["menu", "combat", "dark"]) for (const stem of stemsFor(scene, wave)) wanted.add(stem.file);
+  const onDisk = fs.readdirSync("assets/audio/music").filter(f => f.endsWith(".ogg")).map(f => f.slice(0, -4));
+  assert.deepEqual([...wanted].sort(), onDisk.sort());
 });

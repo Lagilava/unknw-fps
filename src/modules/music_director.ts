@@ -3,6 +3,8 @@
 //
 // * A SCENE is a set of loops that start on the same sample and stay in step. Intensity
 //   (0..1, from the fight) opens and closes them, so the music builds without ever restarting.
+// * Combat has ten CHAPTERS, one per wave: one melody that takes ten waves to tell, the tenth in
+//   the blackout. A new wave's chapter takes over on a phrase line, never mid-bar.
 // * A STINGER is a one-shot (wave start, wave clear…). The scene dips under it.
 // * A CUE is a cutscene's score. It follows the picture's clock and silences the scene.
 
@@ -13,26 +15,35 @@ export type Stinger = "sting_wave" | "sting_clear" | "sting_fail" | "sting_grid"
 
 /** Each loop is silent below `from` and fully open at `to` (intensity). */
 interface Stem { file: string; volume: number; from: number; to: number }
-const SCENES: Record<Exclude<MusicScene, "off">, Stem[]> = {
-  menu: [{ file: "menu", volume: .9, from: 0, to: 0 }],
-  combat: [
-    { file: "combat_base", volume: .8, from: 0, to: 0 },
-    { file: "combat_pulse", volume: .75, from: .12, to: .35 },
-    { file: "combat_drums", volume: .8, from: .32, to: .6 },
-    { file: "combat_brass", volume: .8, from: .66, to: .88 },
-  ],
-  dark: [
+const CHAPTERS = 10;
+/** Bars are 2.4 s (100 BPM); chapters change every four. */
+const PHRASE = 9.6;
+
+/** The loops of a scene; in combat, of this wave's chapter. */
+export function stemsFor(scene: MusicScene, wave: number): Stem[] {
+  if (scene === "off") return [];
+  if (scene === "menu") return [{ file: "menu", volume: .9, from: 0, to: 0 }];
+  if (scene === "dark") return [
     { file: "dark_base", volume: .95, from: 0, to: 0 },
-    { file: "dark_drive", volume: .85, from: .2, to: .5 },
-  ],
-};
-/** Weak devices keep the base and one driving layer. */
-const LITE_SKIPS = new Set(["combat_pulse", "combat_brass"]);
+    { file: "dark_drive", volume: .8, from: .2, to: .5 },
+    { file: "w10_song", volume: .95, from: .04, to: .2 },
+  ];
+  const chapter = (Math.max(1, wave) - 1) % CHAPTERS + 1;
+  const n = `w${Math.min(chapter, CHAPTERS - 1)}`; // power is back before the tenth wave ends
+  const sooner = Math.min(.3, Math.floor((Math.max(1, wave) - 1) / CHAPTERS) * .15); // each time round, the top opens earlier
+  return [
+    { file: `${n}_bed`, volume: .8, from: 0, to: 0 },
+    { file: `${n}_song`, volume: 1, from: .03, to: .16 },
+    { file: `${n}_drive`, volume: .75, from: .1, to: .32 },
+    { file: `${n}_peak`, volume: .7, from: .6 - sooner, to: .85 - sooner },
+  ];
+}
 
 interface Host {
   context(): AudioContext | null;
   output(): AudioNode | null;
-  fetchBuffer(url: string): Promise<AudioBuffer | null>;
+  /** `rate`: decode at this sample rate instead of the device's. */
+  fetchBuffer(url: string, rate?: number): Promise<AudioBuffer | null>;
   isLite(): boolean;
 }
 interface Playing { source: AudioBufferSourceNode; gain: GainNode; stem: Stem }
@@ -45,7 +56,8 @@ export function createMusicDirector(host: Host) {
   const ready = new Map<string, AudioBuffer>();
   let bed: GainNode | null = null; // all scene loops; dips under stingers and cues
   let scene: MusicScene = "off";
-  let playing: Playing[] = [];
+  let playing: Playing[] = [], leaving: Playing[] = []; // leaving: a chapter playing out its last phrase
+  let wanted = "", startedAt = 0; // the stem files asked for; when the current loops began
   let intensity = 0, lastUpdate = 0;
   let sting: Shot | null = null;
   let cue: (Shot & { corrected: number }) | null = null;
@@ -54,19 +66,24 @@ export function createMusicDirector(host: Host) {
   function load(file: string) {
     let pending = files.get(file);
     if (!pending) {
-      pending = host.fetchBuffer(`${MUSIC_URL}${file}.ogg`).then(buffer => { if (buffer) ready.set(file, buffer); return buffer; });
+      pending = host.fetchBuffer(`${MUSIC_URL}${file}.ogg`, host.isLite() ? 24000 : undefined).then(buffer => { if (buffer) ready.set(file, buffer); return buffer; });
       files.set(file, pending);
     }
     return pending;
   }
-  const stemsOf = (name: MusicScene) => name === "off" ? [] : SCENES[name].filter(s => !(host.isLite() && LITE_SKIPS.has(s.file)));
+  /** Weak devices do without the top layer (and hold their music at half the sample rate). */
+  const stemsOf = (name: MusicScene, wave: number) => stemsFor(name, wave).filter(s => !(host.isLite() && s.file.endsWith("_peak")));
 
   /** One at a time, most urgent first. The blackout is only fetched when one is near. */
   async function preload() {
-    for (const file of ["menu", "cue_intro", ...stemsOf("combat").map(s => s.file), "sting_wave", "sting_clear", "sting_fail"]) await load(file);
+    for (const file of ["menu", "cue_intro", ...stemsOf("combat", 1).map(s => s.file), "sting_wave", "sting_clear", "sting_fail"]) await load(file);
   }
-  async function preloadBlackout() {
-    for (const file of ["cue_blackout", ...stemsOf("dark").map(s => s.file), "sting_grid"]) await load(file);
+  let blackoutNear = false;
+  async function preloadBlackout(near: boolean) {
+    if (near === blackoutNear) return;
+    blackoutNear = near;
+    if (!near) return;
+    for (const file of ["cue_blackout", ...stemsOf("dark", 10).map(s => s.file), "sting_grid"]) await load(file);
   }
 
   function bedNode(ctx: AudioContext): GainNode | null {
@@ -80,31 +97,55 @@ export function createMusicDirector(host: Host) {
     return stem.volume * k * k * (3 - 2 * k);
   }
 
-  function setScene(next: MusicScene) {
-    if (next === scene) return;
-    scene = next;
+  /** Every frame. `wave` picks the chapter; it only matters in combat. */
+  function setScene(next: MusicScene, wave = 1) {
+    const stems = stemsOf(next, wave), key = stems.map(s => s.file).join();
+    if (key === wanted) return;
+    wanted = key;
     const ctx = host.context();
     if (!ctx) return;
-    for (const p of playing) {
-      p.gain.gain.cancelScheduledValues(ctx.currentTime);
-      p.gain.gain.setTargetAtTime(0, ctx.currentTime, .5);
-      p.source.stop(ctx.currentTime + 3);
+    const newChapter = next === "combat" && scene === "combat" && playing.length > 0;
+    scene = next;
+    // Another chapter: the old one plays on until the new one is here and a phrase ends.
+    if (!newChapter) stopScene(ctx.currentTime, .5, true);
+    if (stems.length) Promise.all(stems.map(s => load(s.file))).then(() => {
+      if (wanted !== key) return;
+      const soon = ctx.currentTime + .1;
+      const at = playing.length ? startedAt + Math.ceil((soon - startedAt) / PHRASE) * PHRASE : soon;
+      const crossing = playing.length > 0;
+      stopScene(at, .3);
+      startScene(ctx, stems, at, crossing ? .06 : .8);
+      forget(new Set(stems.map(s => s.file)));
+    });
+  }
+  function stopScene(at: number, glide: number, everything = false) {
+    for (const p of everything ? [...leaving, ...playing] : playing) {
+      p.gain.gain.cancelScheduledValues(at);
+      p.gain.gain.setTargetAtTime(0, at, glide);
+      p.source.stop(at + glide * 6);
       p.source.onended = () => p.gain.disconnect();
     }
+    leaving = everything ? [] : playing;
     playing = [];
-    if (next !== "off") Promise.all(stemsOf(next).map(s => load(s.file))).then(() => { if (scene === next && !playing.length) startScene(ctx); });
   }
-  function startScene(ctx: AudioContext) {
+  /** Drop decoded chapters that are over: each is ~70 MB. The blackout stays once it is near. */
+  function forget(current: Set<string>) {
+    for (const file of [...ready.keys()]) {
+      if (current.has(file) || !/^(w\d|dark|menu)/.test(file) || (blackoutNear && stemsFor("dark", 10).some(s => s.file === file))) continue;
+      ready.delete(file); files.delete(file);
+    }
+  }
+  function startScene(ctx: AudioContext, stems: Stem[], at: number, glide: number) {
     const out = bedNode(ctx);
     if (!out) return;
-    const at = ctx.currentTime + .1;
-    for (const stem of stemsOf(scene)) {
+    startedAt = at;
+    for (const stem of stems) {
       const buffer = ready.get(stem.file);
       if (!buffer) continue;
       const source = ctx.createBufferSource(), gain = ctx.createGain();
       source.buffer = buffer; source.loop = true;
       gain.gain.value = 0;
-      gain.gain.setTargetAtTime(opened(stem), at, .8);
+      gain.gain.setTargetAtTime(opened(stem), at, glide);
       source.connect(gain).connect(out);
       source.start(at);
       playing.push({ source, gain, stem });
@@ -176,7 +217,7 @@ export function createMusicDirector(host: Host) {
     if (dt < .1) return; // ten times a second is plenty
     lastUpdate = now;
     intensity += (Math.max(0, Math.min(1, target)) - intensity) * (1 - Math.exp(-dt / (target > intensity ? 1.4 : 7)));
-    for (const p of playing) p.gain.gain.setTargetAtTime(opened(p.stem), now, .6);
+    if (now > startedAt + .3) for (const p of playing) p.gain.gain.setTargetAtTime(opened(p.stem), now, .6);
     if (sting && now > sting.endsAt - 1.5) sting = null;
     const bedLevel = cueWanted ? 0 : sting ? .32 : 1;
     bedNode(ctx)?.gain.setTargetAtTime(bedLevel, now, cueWanted ? .12 : sting ? .15 : 1);

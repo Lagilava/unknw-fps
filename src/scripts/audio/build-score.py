@@ -4,14 +4,15 @@
 
 A hybrid score: a sampled orchestra (VSCO 2 Community Edition, CC0) playing with analogue-style
 synthesizers built here (unison saws through a ladder filter, gated and pumped by the kick).
-D minor, 100 BPM. The combat stems are 16-bar loops that start together, so the game can mix
-them by intensity. The two cutscene cues are written against the cut list in CUTS below: if a
+D minor, 100 BPM. The fight is scored by ten chapters, one per wave: a single melody that takes
+ten waves to tell (see CHAPTERS). Each chapter is a set of loops that start together, so the game
+can mix them by intensity. The two cutscene cues are written against the cut list in CUTS below: if a
 cutscene is retimed in three_fps_game.ts, change it here and render the cue again.
 """
 import re
 import sys
 from concurrent.futures import ProcessPoolExecutor
-from functools import lru_cache
+from functools import lru_cache, partial
 from glob import glob
 from pathlib import Path
 
@@ -60,17 +61,27 @@ SECTIONS = {
     "violas": "Strings/Viola Section/susvib", "violas_spic": "Strings/Viola Section/spic",
     "horns": "Brass/F Horn/sus", "horns_stac": "Brass/F Horn/stac", "bones": "Brass/Tenor Trombone/sus", "bones_stac": "Brass/Tenor Trombone/stac",
     "tuba": "Brass/Tuba/sus", "tuba_stac": "Brass/Tuba/stac",
+    "flute": "Woodwinds/Flute/susvib", "fiddle": "Strings/Solo Violin/Arco Vib", "harp": "Strings/Harp", "organ": "Keys/Organ/Loud",
 }
+# Every library file is named differently; these say how to read pitch and loudness off the ones that
+# do not follow "_<note><octave>_v<layer>" one octave below scientific pitch.
+ODD_NAMES = {"flute": (r"_([A-G]#?)(\d)_v(\d)", 1), "fiddle": (r"_([A-G]#?)(\d)_([pf])", 0), "harp": (r"_([A-G]#?)(\d)_(\w+)", 0)}
 
 
 @lru_cache(maxsize=None)
 def section(name):
     """{midi: [quiet..loud: [round robins]]}. VSCO names its octaves one below scientific pitch."""
     notes = {}
+    pattern, octave = ODD_NAMES.get(name, (r"_([A-G]#?)(\d)_v(\d)", 2))
     for f in sorted(glob(str(VSCO / SECTIONS[name] / "*.wav"))):
-        m = re.search(r"_([A-G]#?)(\d)_v(\d)", f)
+        if name == "organ":  # numbered keys, from C1
+            if m := re.search(r"Man3Open_(\d+)", f):
+                notes[23 + int(m[1])] = {1: [f]}
+            continue
+        m = re.search(pattern, f)
         if m:
-            notes.setdefault(NAMES[m[1]] + 12 * (int(m[2]) + 2), {}).setdefault(int(m[3]), []).append(f)
+            layer = int(m[3]) if m[3].isdigit() else {"p": 1, "f": 2}.get(m[3], 1)
+            notes.setdefault(NAMES[m[1]] + 12 * (int(m[2]) + octave), {}).setdefault(layer, []).append(f)
     return {k: [v[d] for d in sorted(v)] for k, v in notes.items()}
 
 
@@ -297,108 +308,426 @@ def lead(notes, bpm_beat, seconds, glide=.06, bright=2600):
     return ladder(x, bright * (.45 + .55 * amp), .2) * amp[:, None].astype(np.float32)
 
 
-# --- Combat stems ------------------------------------------------------------------------
+# --- The score of a run ------------------------------------------------------------------
+#
+# One melody, ten waves long. Every wave is a chapter with its own harmony, its own 32 bars of the
+# tune and its own machine under it; the theme that opens wave 1 on a lone flute is not heard whole,
+# in full brass, until wave 9, and wave 10 is what is left of it with the power out.
+#
+#   <n>_bed    16 bars  harmony and arpeggio; always on
+#   <n>_drive  16 bars  drums, bass and string engine
+#   <n>_song   32 bars  the melody
+#   <n>_peak   16 bars  brass, braams and big drums, for when it is going wrong
+#
+# Three colours run through it: the grid (gated and side-chained synthesizers), the arena (solo fiddle,
+# a four-note whistled call, open fifths, war drums) and the deep (slow braams, a clock, strings that
+# only ever climb).
 
 def save_stem(name, x, target, quality=5, drive=2.0):
-    save(OUT / f"{name}.ogg", master(x, target, drive), 2, quality)
+    # Mastered with the end of the loop in front of it, so the compressor is already settled
+    # at the first sample and the seam cannot be heard.
+    lead_in = 6 * SR
+    save(OUT / f"{name}.ogg", master(np.concatenate([x[-lead_in:], x]), target, drive)[lead_in:], 2, quality)
     print(f"  {name}: {len(x) / SR:.2f}s", flush=True)
 
 
-def every_chord():
-    for i, (root, chord) in enumerate(CHORDS):
-        yield i, i * 2 * BAR, root, chord
+
+def tune(text):
+    """"D4:3 A3:1 | F4:8" to [(beat, note, beats)]. Each cell between bars is one chord: 8 beats."""
+    out, beat = [], 0.0
+    for cell in text.split("|"):
+        start = beat
+        for word in cell.split():
+            name, beats = word.split(":")
+            if name != "-":
+                out.append((beat, name, float(beats)))
+            beat += float(beats)
+        assert abs(beat - start - 8) < 1e-6, f"cell is {beat - start} beats: {cell}"
+    assert beat == 128, f"song is {beat} beats"
+    return out
 
 
-def kick_grid(s, sound=False, **kw):
+@lru_cache(maxsize=4000)
+def _pluck(midi, seconds, bright, take):
+    return pluck(midi, seconds, bright, take)
+
+
+@lru_cache(maxsize=4000)
+def _bass(midi, seconds, cutoff, accent, dirt):
+    return bass_note(midi, seconds, cutoff, accent, dirt)
+
+
+@lru_cache(maxsize=1000)
+def neon(midi, seconds, bright, take):
+    """The arpeggio of the grid: a pluck with its edges lit."""
+    return fx(pluck(midi, seconds, bright, take), pb.HighpassFilter(260), pb.HighShelfFilter(2200, 10, .7), pb.Distortion(6))
+
+
+@lru_cache(maxsize=1000)
+def growl(midi, seconds, bright):
+    """The teeth of a machine bass: the note two octaves up, driven hard, nothing below 350 Hz."""
+    x = unison(hz(midi + 24), seconds, 5, .18, .9, midi)
+    t = np.arange(len(x)) / SR
+    x = ladder(x, 400 + bright * np.exp(-t / .05), .45, 2.5)
+    return fade(fx(x, pb.Distortion(22), pb.HighpassFilter(350), pb.LowpassFilter(9000)) * .3, .001, min(.03, seconds * .4))
+
+
+def echoed(s, x, at, gain, pan, wet, step=.75 * BEAT, repeats=3):
+    """A note and its ping-pong delay, wrapped around the loop."""
+    for k in range(repeats + 1):
+        s.add(x, (at + k * step) % s.seconds, gain - 6.5 * k, pan * (-1) ** k, wet, True)
+
+
+@lru_cache(maxsize=400)
+def whistle(midi, seconds):
+    """Someone calling across a valley: nearly a sine, a little breath, late vibrato."""
+    size = round((seconds + .12) * SR)
+    t = np.arange(size) / SR
+    scoop = -.6 * np.exp(-t / .035)
+    vib = .22 * np.clip((t - .25) / .5, 0, 1) * np.sin(2 * np.pi * 5.4 * t)
+    phase = 2 * np.pi * np.cumsum(hz(midi + scoop + vib)) / SR
+    x = np.sin(phase) + .10 * np.sin(2 * phase) + .03 * np.sin(3 * phase)
+    air = bp(noise(size / SR + .01, midi), hz(midi) * .8, hz(midi) * 1.6)[:size, 0]
+    x = x + .5 * air / (np.abs(air).max() + 1e-9) * (.25 + np.exp(-t / .05))
+    return fade(np.repeat((x * .16)[:, None], 2, 1).astype(np.float32), .035, min(.16, seconds * .4))
+
+
+def robot(notes, seconds, at_cut=1.0):
+    """A choir of machines: a saw chord through three moving vowel formants."""
+    x = sum(unison(hz(m), seconds + .5, 5, .12, .8, m) for m in notes) / len(notes) ** .5
+    mouth = np.linspace(0, 1, 9)
+    out = np.zeros_like(x)
+    cut = np.array_split(np.arange(len(x)), len(mouth))
+    for (f1, f2, f3), side in (((640, 1190, 2390), 0), ((300, 870, 2240), 1)):  # "ah" to "oo"
+        voice = bp(x, f1 * .85, f1 * 1.15) + .6 * bp(x, f2 * .88, f2 * 1.12) + .3 * bp(x, f3 * .9, f3 * 1.1)
+        blend = np.interp(np.arange(len(x)), [c[0] for c in cut], mouth if side else 1 - mouth)
+        out += voice * blend[:, None].astype(np.float32)
+    return fade(out * 1.6 * at_cut, .05, .45)
+
+
+def voice(s, name, notes, gain, octave=0):
+    """The melody on one instrument, folded into the octaves that instrument really has."""
+    top = {"horns": n("F5"), "bones": n("Bb4"), "celli": n("A5"), "violas": n("E6"), "tuba": n("F3"), "organ": n("C6")}.get(name, 127)
+    pans = {"horns": -.25, "bones": .25, "celli": -.2, "violas": .15, "violins": .3, "fiddle": -.1, "flute": .15, "harp": .35, "organ": 0}
+    if name in ("lead", "grit"):
+        glide, bright = (.05, 3000) if name == "lead" else (.09, 4600)
+        x = lead([(b, shifted(note, octave), d) for b, note, d in notes], BEAT, s.seconds, glide, bright)
+        if name == "grit":
+            x = fx(x, pb.Distortion(16), pb.LowpassFilter(6500)) * db(-7)
+        s.add(x, 0, gain - 5, 0, -8, True)
+        for k in (1, 2):  # dotted-eighth delay
+            s.add(x * db(-9 * k), k * .75 * BEAT, gain - 5, .5 * (-1) ** k, -9, True)
+        return
+    for k, (beat, note, beats) in enumerate(notes):
+        m = n(note) + 12 * octave
+        while m > top:
+            m -= 12
+        long, dyn = beats * BEAT, .75 + .2 * (beat % 4 == 0)
+        if name == "whistle":
+            s.add(whistle(m, long * .95), beat * BEAT, gain - 4, .1, -1)
+        elif name == "bell":
+            echoed(s, _pluck(m + 12, .6, 4200, k % 4), beat * BEAT, gain - 9, .3, -3)
+        elif name == "harp":
+            s.add(play("harp", m, long + 1.2, .8, 0, .6), beat * BEAT, gain, pans[name], -4)
+        else:
+            s.add(play(name, m, long, dyn, k, .28 if beats < 3 else .45), beat * BEAT, gain, pans[name], -4)
+
+
+def shifted(note, octaves):
+    return note[:-1] + str(int(note[-1]) + octaves)
+
+
+# Step patterns are sixteenths of one bar unless they are longer; "x" hits, "o" hits softer.
+KITS = {
+    "pulse": dict(kick="x.......x.......", hat="..o...o...o...o.", taiko="x...............", snare="", clap=""),
+    "grid": dict(machine=True, kick="x...x...x...x...", snare="....x.......x...", hat="..x.o.x...x.o.xo", taiko="x.........x.....", clap=""),
+    "arena": dict(kick="", snare="", hat="", taiko="x..x..x.x..x.xx.", clap="....x.......x..x", stomp="x.......x..x...."),
+    "cycle": dict(machine=True, kick="x...x...x...x.x.", snare="....x..o....x..o", hat="xoxoxoxoxoxoxoxo", taiko="x.......o.......", clap="............x..."),
+    "deep": dict(kick="x...............", snare="........x.......", hat="", taiko="x..........x....", clap="", clock=True),
+    "climb": dict(kick="x.......x.......", snare="............x...", hat="o.o.o.o.o.o.o.o.", taiko="x..x..x...x...x.", clap="", clock=True),
+    "hunt": dict(kick="x.....x...x.....", snare="....x.......x...", hat="..x...x...x...x.", taiko="x.xx..x.x.xx.xxx", clap="....x.......x...", stomp="x.......x......."),
+    "break": dict(machine=True, kick="x..x..x...x..x..", snare="....x..o.o..x...", hat="x.xxx.xox.xxx.xx", taiko="x...............", clap="....x.......x..."),
+    "all": dict(machine=True, kick="x...x...x...x.x.", snare="....x.......x..x", hat="xoxoxoxoxoxoxoxo", taiko="x..x..x.x..x.xx.", clap="....x.......x...", stomp="x.......x......."),
+}
+_ = None
+BASSLINES = {  # semitones over the root, by sixteenth
+    "held": [0] + [_] * 7 + [0] + [_] * 5 + [7, _],
+    "grid": [_, 0, 0, 12, _, 0, 7, 0, _, 0, 0, 12, _, 10, 7, 0],
+    "drone": [0, _, _, _, _, _, _, _, 0, _, _, 0, _, _, _, _],
+    "cycle": [0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 12, 7, 12],
+    "deep": [0, _, _, _, _, _, _, _, _, _, _, 0, _, 0, _, _],
+    "climb": [0, _, 0, _, 0, _, 0, _, 0, _, 0, _, 0, _, 7, _],
+    "hunt": [0, _, 0, 0, _, 0, 0, _, 12, _, 0, 0, _, 10, 7, _],
+    "break": [0, _, 0, 0, 12, _, 0, _, 0, 13, 12, _, 0, 0, 10, 12],
+}
+ENGINES = {  # short strings: chord-tone indices by sixteenth, 3 = the root an octave up
+    "run": [0, _, 2, _, 0, 2, _, 3, 0, _, 2, _, 3, _, 2, 1],
+    "full": [0, 0, 2, 0, 0, 2, 0, 0, 3, 0, 0, 2, 0, 3, 2, 1],
+    "arena": [0, _, _, 0, _, _, 2, _, 0, _, _, 0, _, 2, 3, _],
+    "climb": [0, 1, 2, 3, 2, 1, 2, 1, 0, 1, 2, 3, 2, 3, 2, 1],
+    "deep": [0, _, _, _, 2, _, _, _, 3, _, _, _, 2, _, _, _],
+}
+
+CHAPTERS = {
+    1: dict(  # A flute alone on a machine that has just been switched on.
+        chords="Dm Bb F C Dm Gm Bb A", arp=([0, 2, 1, 3, 2, 1, 3, 2], 16, 1400), pad=(380, 900), kit="pulse", bass=("held", 700, 6), engine="run",
+        peak=("theme", "brass"), song="""
+            D4:3 A3:1 F4:2 E4:2 | D4:4 Bb3:2 C4:2 | A4:3 G4:1 F4:2 C4:2 | E4:4 G4:4 | D4:3 A4:1 F4:2 A4:2 | Bb4:3 A4:1 G4:4 | F4:3 G4:1 D4:4 | E4:4 C#4:4 |
+            A4:1 D5:3 E5:2 C5:2 | Bb4:4 D5:2 F4:2 | C5:3 Bb4:1 A4:4 | G4:2 E4:2 G4:4 | A4:1 D5:3 F5:2 E5:2 | D5:3 Bb4:1 G4:4 | F4:2 Bb4:2 D5:2 F5:2 | E5:6 C#5:2""",
+        band=[[("flute", 3, 0), ("harp", 0, 0)], [("flute", 3, 0), ("celli", -1, -1)], [("fiddle", 2, 0), ("bell", -2, 0)], [("fiddle", 1, 0), ("violins", 0, 0), ("lead", -8, 0)]]),
+    2: dict(  # The grid answers: the lead synth takes the tune.
+        chords="Dm C Bb F Gm Dm Eb A", arp=([0, 1, 2, 3, 0, 2, 1, 3], 16, 2300), pad=(500, 1300), kit="grid", bass=("grid", 1300, 9), engine="run",
+        peak=("gate", "brass"), song="""
+            D4:1 F4:1 A4:2 G4:1 F4:1 E4:2 | G4:3 E4:1 C4:4 | D4:1 F4:1 Bb4:2 A4:2 F4:2 | A4:3 G4:1 F4:4 | G4:1 Bb4:1 D5:2 C5:1 Bb4:1 A4:2 | A4:3 F4:1 D4:4 | G4:3 Bb4:1 Eb5:2 D5:2 | C#5:3 E5:1 A4:4 |
+            D5:3 A4:1 F5:2 E5:2 | E5:4 D5:2 C5:2 | D5:3 F5:1 Bb4:4 | C5:3 A4:1 C5:4 | D5:3 G4:1 Bb4:2 D5:2 | F5:3 E5:1 D5:4 | Eb5:2 D5:2 Bb4:2 G4:2 | A4:2 C#5:2 E5:4""",
+        band=[[("lead", 2, 0)], [("lead", 2, 0), ("bell", 0, 0)], [("lead", -4, 0), ("violins", 2, 0)], [("lead", -4, 0), ("violins", 1, 0), ("horns", 2, 0)]]),
+    3: dict(  # The arena: a fiddle, a call, and drums from the other side of the hill.
+        chords="Dm Dm C Dm F C Gm A", arp=None, pad=(260, 520), drone=True, kit="arena", bass=("drone", 500, 5), engine="arena",
+        peak=("war", "braam"), song="""
+            A4:1.5 D5:.5 D5:2 C5:1 A4:3 | F4:1.5 G4:.5 A4:2 D4:4 | G4:1.5 A4:.5 C5:2 G4:1 E4:3 | F4:1.5 E4:.5 D4:6 | A4:1.5 C5:.5 F5:2 E5:1 C5:3 | G4:1.5 C5:.5 E5:2 D5:1 C5:3 | Bb4:1.5 A4:.5 G4:2 D5:4 | C#5:2 B4:1 A4:5 |
+            D5:1.5 E5:.5 F5:2 E5:1 D5:3 | A4:1.5 C5:.5 D5:6 | E5:1.5 D5:.5 C5:2 G4:4 | A4:1.5 G4:.5 F4:2 A4:4 | F5:1.5 E5:.5 C5:2 A4:4 | E5:1.5 D5:.5 C5:1 D5:1 E5:4 | D5:1.5 C5:.5 Bb4:2 G4:4 | A4:2 E4:2 A4:4""",
+        band=[[("fiddle", 3, 0)], [("fiddle", 2, 0), ("whistle", -2, 0)], [("flute", 1, 0), ("fiddle", 2, 0), ("celli", 0, -1)], [("fiddle", 1, 0), ("violins", 1, 0), ("horns", 1, 0)]]),
+    4: dict(  # Speed. The most machine of the ten.
+        chords="Dm F C Gm Bb F Gm A", arp=([0, 3, 2, 3, 1, 3, 2, 3], 16, 3400), pad=(700, 1900), kit="cycle", bass=("cycle", 1900, 12), engine="run",
+        peak=("gate", "gate2"), song="""
+            D4:.75 F4:.75 A4:.5 D5:2 C5:.75 A4:.75 G4:.5 A4:2 | C5:.75 A4:.75 F4:.5 C5:2 A4:4 | G4:.75 C5:.75 E5:.5 G5:2 E5:.75 D5:.75 C5:.5 E5:2 | D5:.75 Bb4:.75 G4:.5 D5:2 Bb4:4 | D5:.75 F5:.75 Bb4:.5 D5:2 C5:.75 Bb4:.75 F4:.5 Bb4:2 | A4:.75 C5:.75 F5:.5 E5:2 C5:4 | Bb4:.75 D5:.75 G5:.5 F5:2 D5:4 | E5:.75 C#5:.75 A4:.5 E5:2 C#5:4 |
+            F5:3 E5:1 D5:2 A4:2 | C5:3 D5:1 F5:4 | E5:3 G5:1 E5:2 C5:2 | D5:3 C5:1 Bb4:4 | F5:3 D5:1 Bb4:2 D5:2 | C5:3 F5:1 A5:4 | G5:3 F5:1 D5:2 Bb4:2 | A4:1 C#5:1 E5:2 A5:4""",
+        band=[[("lead", 3, 0)], [("lead", 2, 0), ("bell", 1, 0)], [("lead", -4, 0), ("violins", 3, 0)], [("grit", -4, 0), ("violins", 2, 0), ("horns", 2, 0)]]),
+    5: dict(  # Down a level. Everything at half speed; the clock is the only thing on time.
+        chords="Dm Dm Bb Bb Gm Gm Eb A", arp=([0, 1, 2, 3], 4, 1100), pad=(200, 620), drone=True, kit="deep", bass=("deep", 800, 11), engine="deep",
+        peak=("braam", "trem"), song="""
+            D4:6 F4:2 | E4:4 A3:4 | D4:6 Bb3:2 | F4:4 D4:4 | G4:6 Bb4:2 | A4:4 G4:4 | G4:6 Eb4:2 | E4:4 C#4:4 |
+            A4:6 D5:2 | C5:4 A4:4 | Bb4:6 D5:2 | F5:4 D5:4 | D5:6 G5:2 | F5:4 D5:4 | Eb5:6 Bb4:2 | C#5:8""",
+        band=[[("horns", 2, 0), ("celli", 1, -1)], [("horns", 2, 0), ("violas", 1, 0)], [("horns", 2, 0), ("violins", 0, 0), ("celli", 0, -1)], [("horns", 2, 0), ("violins", 1, 0), ("violas", 0, 0), ("organ", -5, 0)]]),
+    6: dict(  # The climb back up: every phrase starts higher than the last.
+        chords="Dm Bb Gm A F C Gm A", arp=([0, 1, 2, 3, 2, 1], 12, 2100), pad=(400, 1700), kit="climb", bass=("climb", 1000, 8), engine="climb",
+        peak=("trem", "braam"), song="""
+            D4:2 E4:2 F4:4 | F4:2 G4:2 Bb4:4 | G4:2 A4:2 Bb4:4 | A4:2 B4:2 C#5:4 | C5:2 D5:2 F5:4 | E5:2 D5:2 G5:4 | D5:2 C5:2 Bb4:4 | A4:2 G4:2 E4:4 |
+            A4:2 D5:2 F5:4 | D5:2 C5:2 F5:4 | Bb4:2 D5:2 G5:4 | E5:2 C#5:2 A5:4 | A5:3 G5:1 F5:4 | G5:3 F5:1 E5:4 | D5:2 Bb4:2 G4:4 | E4:2 A4:2 C#5:4""",
+        band=[[("violas", 3, 0), ("harp", 1, 0)], [("violins", 2, 0), ("violas", 1, 0)], [("violins", 2, 0), ("celli", 2, 0), ("bell", -1, 0)], [("violins", 2, 0), ("horns", 2, 0), ("lead", -7, 0)]]),
+    7: dict(  # Hunted. The call goes out, and something answers it.
+        chords="Gm Dm Eb Bb Gm Dm A A", arp=([0, 2, 3, 2], 8, 1600), pad=(300, 900), kit="hunt", bass=("hunt", 1300, 11), engine="full",
+        peak=("war", "brass"), song="""
+            D5:1 G5:2 F5:1 D5:4 | -:4 A4:1 D5:1 F5:2 | Eb5:1 G5:2 F5:1 Bb4:4 | -:4 F4:1 Bb4:1 D5:2 | G4:1 Bb4:2 D5:1 G5:4 | F5:1 E5:1 D5:2 A4:4 | C#5:1 E5:2 D5:1 C#5:4 | A4:2 B4:1 C#5:1 E5:4 |
+            Bb4:3 A4:1 G4:2 D5:2 | F5:3 E5:1 D5:4 | G5:3 F5:1 Eb5:2 Bb4:2 | D5:3 C5:1 Bb4:4 | D5:1 G5:2 F5:1 D5:2 Bb4:2 | A4:1 D5:2 E5:1 F5:4 | E5:3 F5:1 E5:2 C#5:2 | A4:8""",
+        band=[[("whistle", 2, 0), ("flute", 1, 0)], [("grit", -5, 0), ("fiddle", 2, 0)], [("fiddle", 2, 0), ("celli", 2, -1), ("violins", 0, 0)], [("violins", 2, 0), ("horns", 2, 0), ("whistle", -3, 0)]]),
+    8: dict(  # Overclocked: the synths break up, and an organ stands behind them.
+        chords="Dm Dm F C Bb Gm Eb A", arp=([0, 3, 1, 3, 2, 3, 1, 2], 16, 4200), pad=(800, 2400), kit="break", bass=("break", 2300, 16), engine="run",
+        peak=("robot", "gate2"), song="""
+            D5:1.5 D5:.5 C5:1 A4:1 D5:1.5 F5:.5 E5:1 C5:1 | D5:3 A4:1 F4:4 | F5:1.5 F5:.5 E5:1 C5:1 F5:1.5 A5:.5 G5:1 F5:1 | E5:3 D5:1 G4:4 | D5:1.5 D5:.5 C5:1 Bb4:1 D5:1.5 F5:.5 D5:2 | G5:3 F5:1 D5:4 | Eb5:1.5 D5:.5 Bb4:2 G4:1.5 Bb4:.5 Eb5:2 | E5:3 C#5:1 A4:4 |
+            D5:3 A4:1 F5:2 E5:2 | D5:4 A4:2 C5:2 | A5:3 G5:1 F5:2 C5:2 | E5:4 G5:4 | F5:3 D5:1 Bb4:4 | Bb4:1 D5:1 G5:2 F5:2 D5:2 | G5:3 F5:1 Eb5:4 | C#5:2 E5:2 A5:4""",
+        band=[[("grit", 1, 0)], [("grit", 1, 0), ("organ", -3, 0)], [("grit", -4, 0), ("horns", 3, 0)], [("grit", -5, 0), ("horns", 2, 0), ("violins", 2, 0)]]),
+    9: dict(  # The theme of wave 1, at last with everyone playing.
+        chords="Dm Bb F C Dm Gm Bb A", arp=([0, 1, 2, 3, 2, 3, 1, 2], 16, 3000), pad=(700, 2200), kit="all", bass=("grid", 2000, 12), engine="full",
+        peak=("theme", "braam"), song="""
+            D4:3 A3:1 F4:2 E4:2 | D4:4 Bb3:2 C4:2 | A4:3 G4:1 F4:2 C4:2 | E4:4 G4:4 | D4:3 A4:1 F4:2 A4:2 | Bb4:3 A4:1 G4:4 | F4:3 G4:1 D4:4 | E4:4 C#4:4 |
+            D5:3 A4:1 F5:2 E5:2 | D5:4 Bb4:2 C5:2 | A5:3 G5:1 F5:2 C5:2 | E5:4 G5:4 | A5:3 F5:1 D5:2 F5:2 | Bb5:3 A5:1 G5:4 | F5:3 G5:1 D5:4 | E5:2 A5:2 C#5:4""",
+        band=[[("horns", 3, 0), ("bones", 1, -1)], [("horns", 3, 0), ("violins", 1, 1), ("bones", 0, -1)], [("violins", 3, 0), ("horns", 2, 0), ("lead", -6, 0)], [("violins", 3, 0), ("horns", 2, 0), ("grit", -7, 0), ("celli", 2, -1)]]),
+    10: dict(  # Lights out. The bed and the drive are the blackout stems below; only the tune is here.
+        chords="Dm Dm Eb Ddim Dm Bb Eb A", song="""
+            D4:6 F4:2 | E4:2 D4:6 | G4:5 F4:1 Eb4:2 | D4:4 Ab4:4 | A4:6 D5:2 | Bb4:4 F4:4 | G4:4 Bb4:4 | A4:4 C#4:4 |
+            D5:3 A4:1 F4:2 E4:2 | D4:8 | Eb5:3 Bb4:1 G4:4 | Ab4:4 F4:4 | D5:4 F5:4 | D5:4 Bb4:4 | G4:2 Bb4:2 Eb5:4 | E5:4 C#5:4""",
+        band=[[("horns", 2, -1), ("celli", 2, -1)], [("whistle", 0, 0), ("celli", 2, -1)], [("horns", 3, 0), ("bones", 1, -1)], [("violins", 2, 0), ("horns", 2, 0), ("grit", -7, 0)]]),
+}
+
+
+def harmony(c):
+    for i, chord in enumerate(c["chords"].split()):
+        yield i, i * 2 * BAR, "D" if chord == "Ddim" else chord.rstrip("m"), chord
+
+
+def rungs(chord, low):
+    """Three chord tones and the first again an octave up."""
+    tones = voiced(chord, low)
+    return tones + [tones[0] + 12]
+
+
+def steps(pattern):
+    for k, c in enumerate(pattern):
+        if c in "xo":
+            yield k, c == "o"
+
+
+def bed(c, name):
+    s = Score(BARS * BAR)
+    low, high = c["pad"]
+    for i, at, root, chord in harmony(c):
+        s.add(pad(voiced(chord, n("D3")), 2 * BAR, low, high if i % 4 == 3 else (low + high) / 2, .5, .9), at, -12, 0, -6, True)
+        s.add(play("celli", near(root, n("C2")), 2 * BAR, .4, i, .9), at, -4, -.15)
+        s.add(play("bass", near(root, n("E1")), 2 * BAR, .4, i, .9), at, -3, .1)
+        if c.get("drone"):  # open fifths, no third: older than the machines
+            for sec, m, pan in (("celli", n("D3"), -.3), ("violas", n("A3"), .3)):
+                s.add(play(sec, m, 2 * BAR, .35, i, .9), at, -8, pan, -3)
+        if c["arp"]:
+            pattern, speed, bright = c["arp"]
+            tones, step = rungs(chord, n("D4")), BAR / speed
+            for k in range(2 * speed):
+                swell = np.sin((k + 2 * speed * (i % 4)) / (8 * speed) * np.pi)  # opens over four chords
+                x = neon(tones[pattern[k % len(pattern)]], .35, round(bright * 2 * (.45 + .55 * swell) / 100) * 100, k % 4)
+                g = -17 + 4 * swell + (3 if k % 4 == 0 else 0)
+                if speed >= 12:
+                    s.add(x, at + k * step, g, .55 * np.sin(k * .8), -5, True)
+                else:
+                    echoed(s, x, at + k * step, g + 3, .5, -4)
+    kick_grid(s)
+    save_stem(f"{name}_bed", s.loop(.45), -23)
+
+
+def kick_grid(s):
+    """No kick to hear, only the breathing it would cause."""
     for b in range(BARS * 4):
-        s.kick(b * BEAT, sound=sound, **kw)
+        s.kick(b * BEAT, sound=False)
 
 
-def base():
-    """Always there: a dark pad, a held low D, a filtered arpeggio far back, soft timpani."""
+@lru_cache(maxsize=None)
+def clap():
+    """Forty hands, not quite together."""
+    x = silence(.4)
+    rng = np.random.default_rng(12)
+    for hand in range(40):
+        c = bp(noise(.05, int(rng.integers(1e6))), rng.uniform(700, 1100), rng.uniform(2200, 4200)) * env(.05, (0, 1), (.008, .4), (.05, 0))
+        i, pan = int(abs(rng.normal(0, .012)) * SR), rng.uniform(.1, .9)
+        x[i:i + len(c)] += c * np.array([1 - pan, pan], np.float32)
+    return level(x, -16)
+
+
+def tick(k):
+    """The clock: a struck wood-and-brass tick, tock a third lower."""
+    t = np.arange(int(.09 * SR)) / SR
+    f = 2350 if k % 2 == 0 else 1870
+    x = (np.sin(2 * np.pi * f * t) + .5 * np.sin(2 * np.pi * f * 2.63 * t)) * np.exp(-t / .011)
+    return mix((np.repeat(x[:, None], 2, 1).astype(np.float32) * .2, 0), (hp(noise(.006, 60 + k % 2), 3000) * .15, 0))
+
+
+def drive(c, name):
     s = Score(BARS * BAR)
-    for i, at, root, chord in every_chord():
-        s.add(pad(voiced(chord, n("D3")), 2 * BAR, 380, 900 if i % 4 == 3 else 620), at, -13, synth=True, wet=-6)
-        s.add(play("celli", near(root, n("C2")), 2 * BAR, .35, i, .9), at, -4, -.15)
-        s.add(play("bass", near(root, n("E1")), 2 * BAR, .35, i, .9), at, -3, .1)
-        tones = voiced(chord, n("D4")) + [voiced(chord, n("D4"))[0] + 12]
-        for k in range(32):
-            note = tones[[0, 2, 1, 3, 2, 1, 3, 2][k % 8]]
-            s.add(pluck(note, .3, 900 + 500 * np.sin(k / 32 * np.pi), k), at + k * BEAT / 4, -25 + (3 if k % 4 == 0 else 0), .5 * np.sin(k * .8), -4, True)
-        s.add(drum("Percussion/Timpani/Timpani1_Hit_v1_rr1_Sum.wav", -3.43 + (near(root, n("D2")) - n("D2")) * .5 * 0), at, -14, 0, -5)
-    kick_grid(s)
-    save_stem("combat_base", s.loop(.35), -23)
-
-
-OSTINATO = [0, 0, 7, 0, 0, 7, 0, 0, 12, 0, 0, 7, 0, 12, 10, 7]
-
-
-def pulse():
-    """The engine: gated synth bass under celli and violas playing the same sixteenths."""
-    s = Score(BARS * BAR)
-    for i, at, root, chord in every_chord():
-        low, third = near(root, n("D1")), chord in ("Dm", "Gm")
-        for k in range(32):
-            t, step = at + k * BEAT / 4, OSTINATO[k % 16]
-            accent = 1.0 if k % 16 in (0, 3, 6, 9, 12, 14) else .45
-            if k % 4:  # leaves room for the kick
-                s.add(bass_note(low + (12 if step == 12 else 0), BEAT / 4 * .85, 700 + 900 * (i % 4) / 3, accent), t, -9 + 3 * accent, 0, None, True)
-            m = near(root, n("D2")) + (step if step != 10 else (10 if third else 11 if chord != "C" else 10))
-            s.add(play("celli_spic", m, .12, .45 + .5 * accent, k), t + (k % 3) * .004, -1 + 2 * accent, -.3, -8)
-            if k % 2 == 0 or accent == 1.0:
-                s.add(play("violas_spic", m + 12, .12, .4 + .5 * accent, k), t + .003, -3 + 2 * accent, .3, -7)
-        s.add(play("bass_spic", near(root, n("E1")), .4, .9, i), at, 2)
-    kick_grid(s)
-    save_stem("combat_pulse", s.loop(.8), -21)
-
-
-def drums():
-    """Hybrid kit: synth kick, gated snare and hats against taiko-sized orchestral drums."""
-    s = Score(BARS * BAR)
-    rng = np.random.default_rng(4)
+    kit, rng = KITS[c["kit"]], np.random.default_rng(4)
     taiko = [drum(f"{V1}/other/ethnic/giant/{p}.wav", -2) for p in ("mallet/EthnicLargeMallet_hit_ff_1", "mallet/EthnicLargeMallet_hit_ff_2", "sticks/EthnicLargeSticks_hit_f_1")]
     toms = [drum(f"{V1}/tenor/tenor_lower/tenor_{p}.wav", -3) for p in ("ff_1", "ff_2", "fff_1", "f_1")]
-    big = drum(f"{V1}/bass/bdrum_fff_1.wav", -1)
-    snare = gated_snare()
+    big, snare = drum(f"{V1}/bass/bdrum_fff_1.wav", -1), gated_snare()
+    line, cutoff, dirt = c["bass"]
+    six = BEAT / 4
     for bar in range(BARS):
-        at = bar * BAR
-        for b in (0, 1, 2, 3):
-            s.kick(at + b * BEAT, -2 if b % 2 == 0 else -4)
-        s.kick(at + 2.75 * BEAT, -9)
-        for b in (1, 3):
-            s.add(snare, at + b * BEAT, -3, 0, -10)
-        for k in range(16):
+        at, fill = bar * BAR, bar % 4 == 3
+        for k, soft in steps(kit["kick"]):
+            s.kick(at + k * six, -5 - 4 * soft)
+        for k, soft in steps(kit["snare"]):
+            s.add(snare, at + k * six, -4 - 9 * soft, 0, -9)
+        for k, soft in steps(kit["clap"]):
+            s.add(clap(), at + k * six, -3, 0, -6)
+        for k, soft in steps(kit.get("stomp", "")):
+            s.add(big, at + k * six, -1, 0, -6)
+        for k, soft in steps(kit["taiko"]):
+            s.add(taiko[(k + bar) % 3], at + k * six + rng.uniform(0, .006), (0 if k % 4 == 0 else -4) + rng.uniform(-1, .5), -.25 + .17 * (k % 4), -6)
+        for k, soft in steps(kit["hat"]):
             hat = hp(noise(.05, 300 + k % 5), 7000) * env(.05, (0, 1), (.012 if k % 4 != 2 else .035, .3), (.05, 0))
-            s.add(hat, at + k * BEAT / 4 + rng.uniform(0, .004), -21 + (4 if k % 4 == 2 else 0) + rng.uniform(-1.5, 1), .35 * (-1) ** k, -16)
-        for k, g in ((0, 0), (1.5, -5), (3, -3)) if bar % 2 == 0 else ((0, -1), (.75, -6), (1.5, -3), (2.5, -4)):
-            s.add(taiko[int(k * 2 + bar) % 3], at + k * BEAT, -1 + g, -.2 + .15 * (int(k * 4) % 3), -6)
-        if bar % 4 == 3:
+            s.add(hat, at + k * six + rng.uniform(0, .004), -11 - 5 * soft + rng.uniform(-1.5, 1), .35 * (-1) ** k, -16)
+        if kit.get("clock"):
+            for k in range(8):
+                s.add(tick(k), at + k * BEAT / 2, -3 if k % 2 == 0 else -6, .4 * (-1) ** k, -5)
+        if fill:
             for j in range(8):
-                s.add(toms[j % 4], at + (2 + j / 4) * BEAT, -9 + j * .8, -.5 + j / 7, -7)
+                s.add(toms[j % 4], at + (2 + j / 4) * BEAT, -10 + j * .9, -.5 + j / 7, -7)
         if bar % 8 == 0:
             s.add(big, at, 2, 0, -4)
-            s.add(drum("Percussion/cymbal-crash1_ff_rr1.wav", 0, -18), at, -3, .2, -6)
-    save_stem("combat_drums", s.loop(.6), -19)
+            s.add(drum("Percussion/cymbal-crash1_ff_rr1.wav", 0, -18), at, -4, .2, -6)
+    if not kit["kick"]:
+        kick_grid(s)
+    for i, at, root, chord in harmony(c):
+        low, tones = near(root, n("D1")), rungs(chord, near(root, n("D2")))
+        opening = .6 + .4 * (i % 4) / 3
+        for k in range(32):
+            step = BASSLINES[line][k % 16]
+            if step is not None:
+                rest = next((j for j in range(1, 9) if BASSLINES[line][(k + j) % 16] is not None), 8)
+                accent = 1.0 if k % 16 in (0, 3, 6, 10, 12) else .55
+                if kit.get("machine"):
+                    s.add(growl(low + step, six * .8, round(cutoff * 2.4 * opening / 100) * 100), at + k * six, -7 + 4 * accent + 3 * opening, .35 * (-1) ** k, -14, True)
+                s.add(_bass(low + step, six * (min(rest, 6) - .15), round(cutoff * opening / 50) * 50, accent, dirt), at + k * six, -10 + 3 * accent, 0, None, True)
+            tone = ENGINES[c["engine"]][k % 16]
+            if tone is not None:
+                accent = 1.0 if k % 16 in (0, 3, 6, 8, 11, 14) else .5
+                s.add(play("celli_spic", tones[tone], .12, .45 + .5 * accent, k), at + k * six + (k % 3) * .004, -2 + 2 * accent, -.3, -8)
+                if accent == 1.0 or k % 2 == 0:
+                    s.add(play("violas_spic", tones[tone] + 12, .12, .4 + .5 * accent, k), at + k * six + .003, -4 + 2 * accent, .3, -7)
+        s.add(play("bass_spic", near(root, n("E1")), .4, .9, i), at, 2)
+    save_stem(f"{name}_drive", s.loop(.75), -20)
 
 
-def brass():
-    """The theme, for when it is all going wrong: horns and a saw lead in octaves over tremolo."""
+def song(c, name):
+    s = Score(2 * BARS * BAR)
+    notes = tune(c["song"])
+    for quarter, players in enumerate(c["band"]):
+        part = [x for x in notes if quarter * 32 <= x[0] < (quarter + 1) * 32]
+        for instrument, gain, octave in players:
+            if instrument in ("lead", "grit"):
+                own = Score(8 * BAR, 2)  # rendered alone: a lead is one long unbroken voice
+                voice(own, instrument, [(b - quarter * 32, m, d) for b, m, d in part], gain, octave)
+                size = round((8 * BAR + 2) * SR)
+                s.add(own.synth[:size], quarter * 8 * BAR, 0, 0, None, True)
+                s.send[round(quarter * 8 * BAR * SR):][:size] += own.send[:size]
+            else:
+                voice(s, instrument, part, gain, octave)
+    for b in range(2 * BARS * 4):
+        s.kick(b * BEAT, sound=False)
+    save_stem(f"{name}_song", s.loop(.4), -20.5)
+
+
+def peak(c, name):
     s = Score(BARS * BAR)
-    for k, (beat, name, beats) in enumerate(THEME):
-        m, long = n(name), beats * BEAT
-        s.add(play("horns", m, long, .95, k, .2), beat * BEAT, 2, -.25, -5)
-        s.add(play("horns", m - 12, long, .95, k + 1, .2), beat * BEAT, 0, -.1, -5)
-        s.add(play("bones", m - 12, long, .85, k, .2), beat * BEAT, -1, .25, -6)
-    s.add(lead(THEME, BEAT, BARS * BAR), 0, -11, 0, -8, True)
-    for i, at, root, chord in every_chord():
-        for j, m in enumerate(voiced(chord, n("A4"))):
-            s.add(play("violins_trem", m, 2 * BAR, .7, i, .5), at, -6, -.4 + .4 * j, -6)
-        s.add(play("tuba", near(root, n("D2")) - (12 if near(root, n("D2")) > n("G2") else 0), 1.6 * BAR, .9, i, .4), at, 1, .15)
-        s.add(play("bones", near(root, n("A2")), .5 * BAR, .95, i, .3), at, 1, .2)
-        for r in range(4):
-            s.add(play("bones_stac", near(root, n("D2")) + 12 * (r == 3), .2, .95, r), at + BAR + (1.5 + r * .5) * BEAT, -2, .3)
+    six = BEAT / 4
+    chords = list(harmony(c))
+    parts = c["peak"]
+    for i, at, root, chord in chords:
+        close = voiced(chord, n("D3"))
+        if "gate" in parts:  # a wall of saws chopped by the grid
+            wall = pad([*close, close[0] + 12], 2 * BAR, 1200, 5200, .005, .05)
+            gate = np.zeros(len(wall), np.float32)
+            for k, _soft in steps("x.xx.xx.x.xx.xxx" * 2):
+                a = round(k * six * SR)
+                gate[a:a + round(six * .72 * SR)] = 1
+            gate = np.convolve(gate, np.ones(160) / 160, "same")[:, None].astype(np.float32)
+            s.add(wall * gate, at, -7, 0, -9, True)
+        if "gate2" in parts:  # the same idea as stabs, off the beat, with a delay
+            stab = fade(ladder(sum(unison(hz(m + 12), .22, 7, .2, 1, m) for m in close).astype(np.float32), 6000 * np.exp(-np.arange(round(.22 * SR)) / SR / .08) + 300, .3), .001, .05)
+            for k in (3, 6, 11, 14, 19, 22, 27, 30):
+                echoed(s, stab, at + k * six, -15, .5, -7, repeats=2)
+        if "robot" in parts:
+            s.add(robot([m + 12 for m in close], 2 * BAR), at, -4, 0, -5, True)
+            s.add(play("organ", near(root, n("D2")), 2 * BAR, .8, 0, .5), at, -4, 0, -5)
+            for m in close:
+                s.add(play("organ", m + 12, 2 * BAR, .8, 0, .5), at, -9, 0, -5)
+        if "braam" in parts:
+            s.add(braam(near(root, n("D1")), 1.6 * BAR), at, -3, 0, -6)
+        if "trem" in parts:
+            for j, m in enumerate(voiced(chord, n("A4") + (2 * i if name == "w6" else 0))):
+                s.add(play("violins_trem", m, 2 * BAR, .8, i, .5), at, -4, -.4 + .4 * j, -6)
+            for j, m in enumerate(close):
+                s.add(play("horns", m, 2 * BAR, .8, j, .5), at, -2, -.2 + .2 * j, -6)
+        if "brass" in parts:
+            for k, g in ((0, 1), (3, -3), (6, -1), (8, 0), (11, -3), (14, -1), (16, 1), (22, -1), (24, 0), (28, -2), (30, -1)):
+                for j, m in enumerate(close):
+                    s.add(play("horns_stac", m + (12 if m < n("F3") else 0), .22, .9, k + j), at + k * six, g - 1, -.3 + .2 * j, -5)
+                s.add(play("bones_stac", near(root, n("D2")), .22, .95, k), at + k * six, g + 1, .3, -5)
+                s.add(play("tuba_stac", near(root, n("F1")), .22, .95, k), at + k * six, g + 1, .1, -6)
+        if "theme" in parts:
+            for j, m in enumerate(voiced(chord, n("A4"))):
+                s.add(play("violins_trem", m, 2 * BAR, .7, i, .5), at, -6, -.4 + .4 * j, -6)
+            s.add(play("tuba", near(root, n("F1")), 1.7 * BAR, .9, i, .4), at, 1, .15)
+            for j, m in enumerate(close):
+                s.add(play("bones", m, 1.7 * BAR, .85, j, .4), at, -2, .1 + .12 * j, -6)
+        if "war" in parts:
+            for bar in (0, 1):
+                t = at + bar * BAR
+                for k, soft in steps("x..x..x.xx.x.xxx"):
+                    s.add(drum(f"{V1}/tenor/tenor_lower/tenor_{('ff_1', 'ff_2', 'fff_1', 'f_1')[k % 4]}.wav", -6), t + k * six, -3 + (k % 4 == 0) * 2, .4 * np.sin(k), -5)
+                s.add(drum(f"{V1}/bass/bdrum_fff_2.wav", -2), t, 2, 0, -4)
+                s.add(play("horns", near(root, n("A2")), 1.5 * BEAT, 1, bar, .4), t, 1, -.3, -3)  # a horn across the arena
+                s.add(play("horns", near(root, n("A2")) + 7, 2.4 * BEAT, 1, bar + 1, .5), t + 1.5 * BEAT, 1, -.3, -3)
+    if "braam" in parts or "war" in parts:
+        s.add(drum(f"{CYM}/Gong/gong_hit_ff.wav", -4, -18), 0, -3, 0, -4)
     kick_grid(s)
-    save_stem("combat_brass", s.loop(.55), -20)
+    save_stem(f"{name}_peak", s.loop(.6), -20)
 
 
 # --- Blackout stems: the grid without power ------------------------------------------------
@@ -576,6 +905,9 @@ def stingers():
 
 # --- Cutscene cues ----------------------------------------------------------------------------
 
+OSTINATO = [0, 0, 7, 0, 0, 7, 0, 0, 12, 0, 0, 7, 0, 12, 10, 7]
+
+
 def cue_intro():
     c = CUTS["intro"]
     s = Score(c["end"] + .3, 2.6)
@@ -685,16 +1017,20 @@ def finish(name, s, seconds, tail):
     print(f"  {name}: {len(x) / SR:.2f}s", flush=True)
 
 
-PIECES = [base, pulse, drums, brass, dark_base, dark_drive, menu, stingers, cue_intro, cue_blackout]
+PIECES = {f.__name__: f for f in (dark_base, dark_drive, menu, stingers, cue_intro, cue_blackout)}
+for number, chapter in CHAPTERS.items():
+    for part in (bed, drive, song, peak):
+        if part is song or number < 10:
+            PIECES[f"w{number}_{part.__name__}"] = partial(part, chapter, f"w{number}")
 
 
 def run(name):
-    globals()[name]()
+    PIECES[name]()
     return name
 
 
 if __name__ == "__main__":
-    wanted = [p.__name__ for p in PIECES if not sys.argv[2:] or p.__name__ in sys.argv[2:]]
+    wanted = [p for p in PIECES if not sys.argv[2:] or p in sys.argv[2:]]
     with ProcessPoolExecutor(4) as pool:
         for done in pool.map(run, wanted):
             print("rendered", done, flush=True)

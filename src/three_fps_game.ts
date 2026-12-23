@@ -3639,7 +3639,6 @@ function createAnimatedEnergySprite(sheet, color = 0xffffff, scale = 1, opacity 
     if (!enemy) return;
     enemy.megaBlastTimer = 0;
     enemy.megaBlastDamageTimer = 0;
-    enemy.megaBlastSfxTimer = 0;
     enemy.megaBlastSpinAngle = null;
     enemy.netMegaBlast = null;
     const visual = enemy.megaBlastVisual;
@@ -10761,13 +10760,11 @@ function createLightningEffect() {
       megaBlastCooldown: type.megaBlast ? 0.9 + Math.random() * 1.9 : 0,
       megaBlastTimer: 0,
       megaBlastDamageTimer: 0,
-      megaBlastSfxTimer: 0,
       megaBlastImpactTimer: 0,
       megaBlastVisual: null,
       isAttacking: false,
       lightningStreamTimer: type.lightning ? Math.random() * 0.12 : 0,
       lightningDamageTimer: 0,
-      lightningSfxTimer: 0,
       alive: true,
       bobSeed: Math.random() * Math.PI * 2,
       aggroRange: getEnemyAggroRange(type),
@@ -10890,13 +10887,11 @@ function createLightningEffect() {
     enemy.megaBlastCooldown = type.megaBlast ? 0.9 + Math.random() * 1.9 : 0;
     enemy.megaBlastTimer = 0;
     enemy.megaBlastDamageTimer = 0;
-    enemy.megaBlastSfxTimer = 0;
     enemy.megaBlastImpactTimer = 0;
     if (enemy.megaBlast && !enemy.megaBlastVisual) enemy.megaBlastVisual = createMegaBlastVisual();
     if (!enemy.megaBlast) hideMegaBlast(enemy);
     enemy.lightningStreamTimer = type.lightning ? Math.random() * 0.12 : 0;
     enemy.lightningDamageTimer = 0;
-    enemy.lightningSfxTimer = 0;
     setEnemyAlive(enemy, true);
     enemy.bobSeed = Math.random() * Math.PI * 2;
     enemy.aggroRange = getEnemyAggroRange(type);
@@ -11520,7 +11515,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const distance = Math.hypot(x - yaw.position.x, z - yaw.position.z);
     const far = clamp01((distance - 10) / 25);
     if (far < 1) audio.play(`gun_${gunType}`, { at: pointAt(x, y, z), volume: voice.volume * volume * (1 - far * .7), near: 5, priority: .7 });
-    if (far > .1) audio.play(`far_${voice.weight}`, { at: pointAt(x, y, z), volume: volume * far, near: 14, priority: .55, room: .5 });
+    if (far > .1) audio.play(`far_${voice.weight}`, { at: pointAt(x, y, z), volume: volume * far, near: 14, carry: true, priority: .6, room: .5 });
   }
   function sfxEmpty() { audio.play("dry", { volume: .7 }); }
   function sfxEquip(gunType) {
@@ -11564,15 +11559,18 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   // ── Moving about ───────────────────────────────────────────────────────────
-  /** Props are timber and steel; the bare slab carries grit, the street does not. */
+  const inPuddle = (x, z) => window.RoomBreachEnvironment.wetnessAt(x, z) > .4;
+  /** Props are timber and steel; the bare slab carries grit and puddles, the street does not. */
   function stepSurface(): StepSurface {
     if (player.jumpOffset > .75) return "metal";
-    return player.jumpOffset > .15 ? "wood" : "concrete";
+    if (player.jumpOffset > .15) return "wood";
+    return inPuddle(yaw.position.x, yaw.position.z) ? "water" : "concrete";
   }
   function sfxStep(sprinting, left) {
     const surface = stepSurface(), gait = sprinting ? "run" : "walk";
     const pan = left ? -.12 : .12;
-    audio.play(`step_${surface}_${gait}`, { volume: sprinting ? .5 : .34, pan, jitter: .05, room: indoors * .18 });
+    const volume = (sprinting ? .5 : .34) * (surface === "water" ? 1.3 : 1);
+    audio.play(`step_${surface}_${gait}`, { volume, pan, jitter: .05, room: indoors * .18 });
     if (surface === "concrete" && indoors > .5) audio.play(`step_dirt_${gait}`, { volume: sprinting ? .16 : .11, pan, jitter: .08 });
     if (Math.random() < (sprinting ? .5 : .2)) audio.play("gear", { volume: sprinting ? .22 : .12, priority: .2 });
   }
@@ -11603,12 +11601,13 @@ async function spawnEnemies(wave, options: any = {}) {
     if (enemy.mesh.userData.zombieCharacterModel === true || enemy.typeName === "Zombie") return "zombie";
     return enemy.typeName === "Blink Seraph" ? "seraph" : enemy.typeName === "Null Cherub" ? "cherub" : "warden";
   }
+  // Everything an enemy does `carry`s: it must place the enemy for you from across the building.
   function sfxEnemyVoice(enemy, line: "idle" | "attack" | "hurt" | "death", volume = .8) {
-    return audio.play(`${enemyVoiceKind(enemy)}_${line}`, { at: chestOf(enemy), volume, jitter: .06, near: 5, priority: line === "death" ? .75 : .6 });
+    return audio.play(`${enemyVoiceKind(enemy)}_${line}`, { at: chestOf(enemy), volume, jitter: .06, near: 6, carry: true, priority: line === "death" ? .8 : .7 });
   }
   function sfxEnemyShotgun(enemy) {
     const p = enemy.mesh.position;
-    audio.play("energy_shot", { at: chestOf(enemy), volume: .8, rate: .75, near: 6, priority: .7 });
+    audio.play("energy_shot", { at: chestOf(enemy), volume: .8, rate: .75, near: 6, carry: true, priority: .75 });
     sfxGunAt(GUNS.SHOTGUN, p.x, p.y + 1.4, p.z, .7);
   }
   function sfxClonedGhostShot(enemy) {
@@ -11624,74 +11623,166 @@ async function spawnEnemies(wave, options: any = {}) {
     if (Math.hypot(x - yaw.position.x, z - yaw.position.z) < 3) audio.play("whizz", { at: pointAt(x, 1.6, z), volume: .7, near: 3, gap: .07, jitter: .1 });
   }
   /** Elemental casts. Kept restrained: they repeat, and they carry long tails. */
-  function playSpell(kind, x, z) {
-    audio.play(`pw_${kind}`, { at: pointAt(x, 1.5, z), volume: .55, near: 7, gap: .08, priority: .65 });
+  function playSpell(kind, x, z, volume = .55) {
+    return audio.play(`pw_${kind}`, { at: pointAt(x, 1.5, z), volume, near: 7, carry: true, gap: .08, priority: .75 });
   }
-  function sfxLightning(enemy, intensity = 1) {
-    audio.play("pw_lightningCast", { at: chestOf(enemy), volume: .5 * intensity, near: 7, gap: .12, priority: .6 });
+  /** A marked spot on the ground, counting down to a strike `seconds` away. */
+  function sfxStrikeMark(x, z, seconds = .7) {
+    audio.play("pw_strikeMark", { at: pointAt(x, .3, z), volume: .5, rate: .7 / seconds, jitter: 0, near: 6, gap: .06, priority: .7 });
   }
-  function sfxMegaBlastFire(enemy) {
-    audio.play("pw_beamCharge", { at: chestOf(enemy), volume: .5, near: 9, priority: .8 });
-    audio.play("pw_beamFire", { at: chestOf(enemy), volume: .6, near: 9, delay: .35, priority: .8 });
-  }
-  function sfxMegaBlastBeam(enemy, power = 1) {
-    audio.play("pw_lightningCast", { at: chestOf(enemy), volume: .4 * power, rate: .8, near: 8, gap: .25, priority: .6 });
+  /** A bolt from the sky, heard where it lands. */
+  function sfxSkyStrike(x, z, volume = .6) {
+    if (!audio.play("pw_skyStrike", { at: pointAt(x, .5, z), volume, near: 7, carry: true, gap: .06, jitter: .05, priority: .8 })) return;
+    audio.duck(["music"], .35 * clamp01(1 - Math.hypot(x - yaw.position.x, z - yaw.position.z) / 18), .1, .4);
   }
 
-  // Everything an enemy says or treads without being asked: hover drones, idle voices, footfalls,
-  // pain and effort. Read off the enemy's own state, so co-op guests hear the same fight.
-  const HOVER_VOLUME = { warden: .5, seraph: .38, cherub: .42 };
-  const enemySounds = new Map<any, { hum: Voice | null, idleAt: number, hp: number, pulse: number, x: number, z: number, walked: number, quietUntil: number }>();
-  let enemySoundTimer = 0;
+  // Everything an enemy says, treads or casts without being asked: hover drones, idle voices,
+  // footfalls, pain, effort, charges. Read off the enemy's own state, so co-op guests hear the same.
+  type DroneKind = "warden" | "seraph" | "cherub";
+  const HOVER_VOLUME: Record<DroneKind, number> = { warden: .5, seraph: .38, cherub: .42 };
+  /** How long each charge was built to last; it is stretched to the actual wind-up. */
+  const CHARGE_SECONDS: Record<DroneKind, number> = { warden: .85, seraph: .45, cherub: .34 };
+  const HUM_RANGE = 90, STEP_RANGE = 50;
+  const enemySounds = new Map<any, ReturnType<typeof newEnemySound>>();
+  function newEnemySound(enemy, now: number) {
+    const p = enemy.mesh.position;
+    return {
+      hum: null as Voice | null, charge: null as Voice | null, beam: null as Voice | null,
+      hp: enemy.hp, pulse: 0, x: p.x, z: p.z, distance: 0, walked: 0,
+      idleAt: now + 1 + Math.random() * 5, hurtAt: 0, attackAt: 0, moveAt: 0,
+      // Last frame's ability state, to hear the edges.
+      wind: 0, emp: 0, phase: 0, mega: 0, barrage: false, lift: 0, lunge: 0, aiPhase: enemy.aiPhase,
+    };
+  }
+  function silenceEnemy(s: ReturnType<typeof newEnemySound>) {
+    s.hum?.stop(.5); s.charge?.stop(.08); s.beam?.stop(.3);
+    s.hum = s.charge = s.beam = null;
+  }
+  let enemySoundTimer = 0, nextIdleAt = 0;
+
+  /** Every frame: a drone's body and its abilities, from the moment each one begins or ends. */
+  function updateDroneSounds(enemy, s: ReturnType<typeof newEnemySound>, kind: DroneKind, now: number) {
+    const at = chestOf(enemy), p = enemy.mesh.position;
+    const cry = (name: string, volume: number, extra = {}) => audio.play(name, { at, volume, near: 6, carry: true, priority: .8, ...extra });
+
+    const wind = enemy.lightningWindUp || 0;
+    if (wind > 0 && s.wind <= 0) {
+      s.charge?.stop(.05);
+      s.charge = cry(`${kind}_charge`, .7, { rate: CHARGE_SECONDS[kind] / (enemy.lightningWindUpDuration || wind), jitter: 0 });
+    } else if (wind <= 0 && s.wind > 0) {
+      // It ran out: the cast went off. It was cut short: staggered, or lost sight of you.
+      if (s.wind < (enemy.isProxy ? .25 : .12)) cry(`${kind}_fire`, .75);
+      else { s.charge?.stop(.05); cry("drone_fizzle", .5); }
+      s.charge = null;
+    }
+    s.charge?.move(at);
+    s.wind = wind;
+
+    const emp = enemy.empWindUp || 0;
+    if (emp > 0 && s.emp <= 0) playSpell("nullField", p.x, p.z, .5);
+    s.emp = emp;
+
+    const phase = enemy.phaseOut || 0;
+    if (phase > .5 && s.phase <= .5) playSpell("blinkStrike", p.x, p.z);
+    else if (phase <= .5 && s.phase > .5) playSpell("blinkArrive", p.x, p.z, .65);
+    s.phase = phase;
+
+    const barrage = !!enemy.barrageActive;
+    if (barrage && !s.barrage) playSpell("rollingBarrage", p.x, p.z);
+    s.barrage = barrage;
+
+    const mega = enemy.megaBlastTimer || 0;
+    if (mega > 0 && s.mega <= 0) {
+      playSpell("sanctuaryCollapse", p.x, p.z);
+      cry("pw_beamCharge", .45, { near: 9 });
+      cry("pw_beamFire", .55, { near: 9, delay: .35 });
+      s.beam?.stop(.1);
+      s.beam = cry("pw_beamLoop", .001, { loop: true });
+      s.beam?.setVolume(.4, .25);
+    } else if (mega <= 0 && s.beam) { s.beam.stop(.4); s.beam = null; }
+    s.beam?.move(at);
+    s.mega = mega;
+
+    // The body itself: it surges up, throws its weight at you, or changes its mind.
+    const lift = enemy.verticalLift || 0, lunge = enemy.lungeBoost || 0;
+    const surged = lift > .04 && s.lift <= .04, lunged = lunge > s.lunge + .15, turned = enemy.aiPhase !== s.aiPhase;
+    if ((surged || lunged || turned) && now > s.moveAt && s.distance < 45) {
+      if (cry(`${kind}_move`, lunged ? .55 : .42, { near: 4.5, gap: .18, jitter: .08, priority: .5 })) s.moveAt = now + 1.3 + Math.random() * .8;
+    }
+    s.lift = lift; s.lunge = lunge; s.aiPhase = enemy.aiPhase;
+  }
+
   function updateEnemySounds(dt) {
-    enemySoundTimer += dt;
-    if (enemySoundTimer < .1) return;
-    enemySoundTimer = 0;
     const now = performance.now() / 1000;
     const audible = game.state === "playing" && !cutscene.active;
     for (const [enemy, s] of enemySounds) {
       if (audible && enemy.alive && enemies.includes(enemy)) continue;
-      s.hum?.stop(.5);
+      silenceEnemy(s);
       enemySounds.delete(enemy);
     }
     if (!audible) return;
-    let hums = 0;
+    enemySoundTimer += dt;
+    const slowPass = enemySoundTimer >= .1, elapsed = enemySoundTimer;
+    if (slowPass) enemySoundTimer = 0;
+    const hovering: Array<{ enemy: any, s: ReturnType<typeof newEnemySound>, kind: DroneKind }> = [];
+
     for (const enemy of liveEnemies) {
       if (!enemy.alive || !enemy.mesh) continue;
       const kind = enemyVoiceKind(enemy), p = enemy.mesh.position;
       let s = enemySounds.get(enemy);
-      if (!s) enemySounds.set(enemy, s = { hum: null, idleAt: now + 1 + Math.random() * 5, hp: enemy.hp, pulse: 0, x: p.x, z: p.z, walked: 0, quietUntil: 0 });
-      const distance = Math.hypot(p.x - yaw.position.x, p.z - yaw.position.z);
+      if (!s) enemySounds.set(enemy, s = newEnemySound(enemy, now));
+      s.distance = Math.hypot(p.x - yaw.position.x, p.z - yaw.position.z);
+      const drone = kind in HOVER_VOLUME;
+      if (drone) updateDroneSounds(enemy, s, kind as DroneKind, now);
+      if (!slowPass) continue;
 
-      if (kind in HOVER_VOLUME) {
-        const wanted = distance < 34 && hums < (lowEndMode ? 2 : 5);
-        if (wanted) hums++;
-        if (wanted && (!s.hum || s.hum.ended)) s.hum = audio.play(`${kind}_loop`, { at: chestOf(enemy), loop: true, volume: HOVER_VOLUME[kind], near: 3.5, rate: .95 + Math.random() * .1, priority: .45 });
-        else if (!wanted && s.hum) { s.hum.stop(.4); s.hum = null; }
-        s.hum?.move(chestOf(enemy));
-        s.hum?.setRate(1 + .25 * (enemy.attackPulse || 0), .1);
-      } else {
+      if (drone) hovering.push({ enemy, s, kind: kind as DroneKind });
+      else {
         // On foot: one footfall per stride actually covered.
         s.walked += Math.hypot(p.x - s.x, p.z - s.z);
         const stride = kind === "zombie" ? .85 : 1.45;
         if (s.walked >= stride) {
           s.walked %= stride;
-          if (distance < 22) audio.play(kind === "zombie" ? "step_zombie" : "step_concrete_run", { at: pointAt(p.x, .1, p.z), volume: .55, near: 3.5, priority: .25, jitter: .08 });
+          if (s.distance < STEP_RANGE) {
+            const foot = { at: pointAt(p.x, .1, p.z), near: 4, carry: true, priority: s.distance < 14 ? .5 : .35, jitter: .08 };
+            audio.play(kind === "zombie" ? "step_zombie" : "step_concrete_run", { ...foot, volume: .55 });
+            if (inPuddle(p.x, p.z)) audio.play("step_water_run", { ...foot, volume: .5 });
+          }
         }
+        s.x = p.x; s.z = p.z;
       }
-      s.x = p.x; s.z = p.z;
 
       const pulse = enemy.attackPulse || 0;
-      if (enemy.hp < s.hp - .5 && now > s.quietUntil) {
-        if (sfxEnemyVoice(enemy, "hurt", .7)) s.quietUntil = now + .7 + Math.random() * .6;
-      } else if (kind !== "ghost" && pulse > .74 && s.pulse < .5 && now > s.quietUntil) {
-        if (sfxEnemyVoice(enemy, "attack", .85)) s.quietUntil = now + 1.4;
-      } else if (now > s.idleAt && enemy.aggroed && (kind === "zombie" || kind === "seraph" || kind === "cherub")) {
-        s.idleAt = now + (kind === "zombie" ? 4 + Math.random() * 6 : 8 + Math.random() * 9);
-        if (distance < 32 && now > s.quietUntil) sfxEnemyVoice(enemy, "idle", kind === "zombie" ? .7 : .5);
+      if (kind !== "ghost" && pulse > .74 && s.pulse < .5 && now > s.attackAt) {
+        if (sfxEnemyVoice(enemy, "attack", .85)) s.attackAt = now + 1.4;
+      } else if (enemy.hp < s.hp - .5 && now > s.hurtAt) {
+        if (sfxEnemyVoice(enemy, "hurt", .7)) s.hurtAt = now + .7 + Math.random() * .6;
+      } else if (now > s.idleAt && now > nextIdleAt) {
+        // Everything alive is heard now and then, near or far, whether or not it has seen you.
+        if (sfxEnemyVoice(enemy, "idle", kind === "zombie" ? .7 : .55)) nextIdleAt = now + .5;
+        s.idleAt = now + (kind === "zombie" ? 4 + Math.random() * 6 : 7 + Math.random() * 8) * (enemy.aggroed ? 1 : 1.5);
       }
       s.hp = enemy.hp; s.pulse = pulse;
     }
+    if (!slowPass) return;
+
+    // The nearest drones hum; the engine cannot afford them all.
+    hovering.sort((a, b) => a.s.distance - b.s.distance);
+    hovering.forEach(({ enemy, s, kind }, rank) => {
+      const p = enemy.mesh.position, at = chestOf(enemy);
+      if (rank >= (lowEndMode ? 3 : 7) || s.distance > HUM_RANGE) { s.hum?.stop(.4); s.hum = null; }
+      else {
+        if (!s.hum || s.hum.ended) s.hum = audio.play(`${kind}_loop`, { at, loop: true, volume: .001, near: 4.5, carry: true, priority: .6 });
+        // Its engines work harder as it moves, and pitch up as it comes at you.
+        const vx = (p.x - s.x) / elapsed, vz = (p.z - s.z) / elapsed;
+        const effort = clamp01(Math.hypot(vx, vz) / 4);
+        const closing = -(vx * (p.x - yaw.position.x) + vz * (p.z - yaw.position.z)) / Math.max(1, s.distance);
+        s.hum?.move(at);
+        s.hum?.setVolume(HOVER_VOLUME[kind] * (.8 + .35 * effort), .15);
+        s.hum?.setRate(.95 + .1 * effort + .25 * (enemy.attackPulse || 0) + Math.max(-.08, Math.min(.08, closing * .02)), .15);
+      }
+      s.x = p.x; s.z = p.z;
+    });
   }
 
   // ── Flamethrower ───────────────────────────────────────────────────────────
@@ -11745,7 +11836,7 @@ async function spawnEnemies(wave, options: any = {}) {
   const AMBIENCE = { amb_interior: 0, amb_exterior: 0, amb_blackout: 0 };
   const ambienceVoices: Record<string, Voice | null> = {};
   let heartbeatAt = 0, farThunderAt = 0;
-  let breath: Voice | null = null;
+  let breath: Voice | null = null, nullHum: Voice | null = null, nullLocked = false;
   function updateSoundscape(dt) {
     const outside = yaw.position.z > 122;
     indoors += ((outside ? 0 : 1) - indoors) * Math.min(1, dt * 2.5);
@@ -11785,17 +11876,23 @@ async function spawnEnemies(wave, options: any = {}) {
       audio.play("heartbeat", { volume: .45 + .45 * danger, bus: "ui", jitter: 0, priority: .9 });
     }
     if (danger > .1 && (!breath || breath.ended)) breath = audio.play("breath_loop", { loop: true, volume: .001, bus: "ui", priority: .8 });
+    // Null Field: your own suit drops out, hums dead, and comes back.
+    const suppressed = fighting && player.nullLockTimer > 0;
+    if (suppressed && !nullLocked) {
+      audio.play("null_lock", { volume: .7, jitter: 0, priority: .95 });
+      nullHum = audio.play("null_hum", { loop: true, volume: .4, priority: .8 });
+    } else if (!suppressed && nullLocked) {
+      nullHum?.stop(.15); nullHum = null;
+      if (fighting) audio.play("null_release", { volume: .55, jitter: 0, priority: .9 });
+    }
+    nullLocked = suppressed;
     breath?.setVolume(danger > .1 ? .18 + .3 * danger : 0, .5);
 
-    audio.music.setScene(inMenu ? "menu" : game.state === "dead" || game.state === "won" ? "off" : darkWaveActive ? "dark" : "combat");
+    // Versus has no waves, so it walks through the nine powered chapters on the clock.
+    const chapter = net?.active && gameMode === "pvp" ? 1 + Math.floor(now / 150) % 9 : game.wave;
+    audio.music.setScene(inMenu ? "menu" : game.state === "dead" || game.state === "won" ? "off" : darkWaveActive ? "dark" : "combat", chapter);
     audio.music.update(fighting ? fightIntensity(danger) : cutscene.active ? .3 : 0);
-    if (game.wave % 10 >= 7 || game.wave % 10 === 0) preloadBlackoutMusic();
-  }
-  let blackoutMusicAsked = false;
-  function preloadBlackoutMusic() {
-    if (blackoutMusicAsked) return;
-    blackoutMusicAsked = true;
-    void audio.music.preloadBlackout();
+    void audio.music.preloadBlackout(game.wave % 10 >= 7 || (game.wave > 0 && game.wave % 10 === 0));
   }
   /** How hard the fight is right now, 0..1: who is close, how late the wave, how much is left of you. */
   function fightIntensity(danger) {
@@ -12494,10 +12591,6 @@ async function spawnEnemies(wave, options: any = {}) {
     if (dist < 6.2) fireWardenStormNova(enemy, px, pz, spec, targetInfo, canDamagePlayer, nodes);
     else fireWardenArcLance(enemy, px, pz, spec, targetInfo, canDamagePlayer, nodes);
 
-    if ((enemy.lightningSfxTimer || 0) <= 0) {
-      sfxLightning(enemy, 1.0);
-      enemy.lightningSfxTimer = 0.32 + Math.random() * 0.15;
-    }
   }
 
   // ── ROLLING BARRAGE (Warden signature) ──────────────────────────────────────
@@ -12511,7 +12604,6 @@ async function spawnEnemies(wave, options: any = {}) {
 
     if (!enemy.barrageActive && enemy.aggroed && enemy.barrageCooldown <= 0 && dist > 7 && dist < 26) {
       enemy.barrageActive = true;
-      playSpell("rollingBarrage", enemy.mesh.position.x, enemy.mesh.position.z);
       enemy.barrageSpawned = 0;
       enemy.barrageSpawnTimer = 0.35; // beat between the rise and the first ring
       enemy.barrageOriginX = enemy.mesh.position.x;
@@ -12535,6 +12627,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const sx = enemy.barrageOriginX + (enemy.barrageTargetX - enemy.barrageOriginX) * t + (Math.random() - 0.5) * 2.4;
       const sz = enemy.barrageOriginZ + (enemy.barrageTargetZ - enemy.barrageOriginZ) * t + (Math.random() - 0.5) * 2.4;
       const ring = spawnTelegraphRing(sx, sz, 2.2, 0x77cfff, 0.7, { peak: 0.6 });
+      sfxStrikeMark(sx, sz, 0.7);
       enemy.barrageQueue.push({ x: sx, z: sz, t: 0.7, ring });
     }
 
@@ -12545,6 +12638,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (s.t > 0) continue;
       enemy.barrageQueue.splice(i, 1);
       detonateTelegraphRing(s.ring);
+      sfxSkyStrike(s.x, s.z);
       megaBlastOriginTmp.set(s.x, 34, s.z);
       megaBlastEndTmp.set(s.x, 0.06, s.z);
       const opts = { segments: 14, branches: 3, sourceBranches: 1, jitter: 0.18, lift: 0.05, life: 0.14, rings: true, electric: true, maxActive: LIGHTNING_MAX_VISIBLE_EFFECTS, tint: getLightningTint(enemy) };
@@ -12686,7 +12780,6 @@ async function spawnEnemies(wave, options: any = {}) {
     enemy.attackPulse = Math.max(enemy.attackPulse, 1.2);
     if (enemy.blinkRing) releaseTelegraphRing(enemy.blinkRing);
     enemy.blinkRing = spawnTelegraphRing(spot.x, spot.z, 0.9, 0xb28cff, 0.35, { peak: 0.6 });
-    playSpell("blinkStrike", enemy.mesh.position.x, enemy.mesh.position.z);
     return true;
   }
 
@@ -12708,11 +12801,9 @@ async function spawnEnemies(wave, options: any = {}) {
     enemy.sanctZ = pz;
     enemy.sanctR = 7.0;
     enemy.sanctuaryRing = spawnTelegraphRing(px, pz, 7.0, 0x62ffd6, 0.3, { peak: 0.42 });
-    playSpell("sanctuaryCollapse", enemy.mesh.position.x, enemy.mesh.position.z);
     enemy.megaBlastTimer = spec.duration;
     enemy.megaBlastCooldown = 0;
     enemy.megaBlastDamageTimer = 0;
-    enemy.megaBlastSfxTimer = 0;
     enemy.megaBlastImpactTimer = 0;
     // Record the horizontal angle toward the player so the spin starts facing them
     enemy.megaBlastSpinAngle = Math.atan2(pz - enemy.mesh.position.z, px - enemy.mesh.position.x);
@@ -12728,7 +12819,6 @@ async function spawnEnemies(wave, options: any = {}) {
     megaBlastOriginTmp.set(enemy.mesh.position.x, 34, enemy.mesh.position.z);
     spawnLightningEffect(megaBlastCasterTmp, megaBlastOriginTmp, 2.2, { segments: 12, branches: 4, sourceBranches: 3, jitter: 0.24, lift: 0.1, life: 0.22, rings: false, electric: true, maxActive: LIGHTNING_MAX_VISIBLE_EFFECTS, tint: getLightningTint(enemy) });
     broadcastCoopLightningFx(megaBlastCasterTmp, megaBlastOriginTmp, 2.2, { enemy: ensureCoopEnemyNetId(enemy), segments: 12, branches: 4, sourceBranches: 3, jitter: 0.24, lift: 0.1, life: 0.22, rings: false, electric: true });
-    sfxMegaBlastFire(enemy);
   }
 
   function updateNullCherubMegaBlast(enemy, dt, px, pz, dist, los, targetInfo = null) {
@@ -12803,7 +12893,7 @@ async function spawnEnemies(wave, options: any = {}) {
       spawnLightningEffect(megaBlastCasterTmp, megaBlastOriginTmp, 1.1, { segments: 8, branches: 2, sourceBranches: 2, jitter: 0.3, lift: 0.25, life: 0.13, rings: false, electric: true, maxActive: LIGHTNING_MAX_VISIBLE_EFFECTS, tint: cherubTint });
       spawnImpactParticles(new THREE.Vector3(sxp, 0.05, szp), impactNormalTmp.set(0, 1, 0), 2.4, "energyImpact");
       lightingState.lightningFlash = Math.max(lightingState.lightningFlash, 0.5);
-      if (enemy.megaBlastSfxTimer <= 0) { sfxMegaBlastBeam(enemy, 0.9); enemy.megaBlastSfxTimer = 0.28; }
+      sfxSkyStrike(sxp, szp, 0.45);
 
       // AOE damage if the player is within the strike radius at impact.
       const strikeRadius = 2.6;
@@ -12821,8 +12911,6 @@ async function spawnEnemies(wave, options: any = {}) {
         }
       }
     }
-    enemy.megaBlastSfxTimer = Math.max(0, (enemy.megaBlastSfxTimer || 0) - dt);
-
     if (enemy.megaBlastTimer <= 0) {
       hideMegaBlast(enemy);
       enemy.megaBlastCooldown = spec.cooldown;
@@ -12884,7 +12972,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (player.hp <= 0 && !player.unlimitedHealth) endGame("dead");
       }
     }
-    sfxLightning(enemy, 0.46);
+    playSpell("empBlast", enemy.mesh.position.x, enemy.mesh.position.z, .7);
     return true;
   }
 
@@ -19315,7 +19403,6 @@ async function spawnEnemies(wave, options: any = {}) {
         enemy.empCooldown = Math.max(0, (enemy.empCooldown || 0) - dt * 0.5);
         enemy.lightningStreamTimer = Math.max(0, (enemy.lightningStreamTimer || 0) - dt * 0.5);
         enemy.lightningDamageTimer = Math.max(0, (enemy.lightningDamageTimer || 0) - dt * 0.5);
-        enemy.lightningSfxTimer = Math.max(0, (enemy.lightningSfxTimer || 0) - dt * 0.5);
         continue;
       }
       
@@ -19363,7 +19450,6 @@ async function spawnEnemies(wave, options: any = {}) {
       enemy.empCooldown = Math.max(0, (enemy.empCooldown || 0) - dt);
       enemy.lightningStreamTimer = Math.max(0, (enemy.lightningStreamTimer || 0) - dt);
       enemy.lightningDamageTimer = Math.max(0, (enemy.lightningDamageTimer || 0) - dt);
-      enemy.lightningSfxTimer = Math.max(0, (enemy.lightningSfxTimer || 0) - dt);
       enemy.relayRushTimer = Math.max(0, (enemy.relayRushTimer || 0) - dt);
       enemy.directChaseTimer = Math.max(0, enemy.directChaseTimer - dt);
       enemy.lastSeenTimer = Math.max(0, enemy.lastSeenTimer - dt);
@@ -19595,7 +19681,6 @@ async function spawnEnemies(wave, options: any = {}) {
           enemy.liftDuration = Math.max(enemy.liftDuration || 0, 0.65);
           if (enemy.empRing) releaseTelegraphRing(enemy.empRing);
           enemy.empRing = spawnTelegraphRing(enemy.mesh.position.x, enemy.mesh.position.z, 0.3, 0x62ffd6, 0.6, { peak: 0.5 });
-          playSpell("nullField", enemy.mesh.position.x, enemy.mesh.position.z);
         }
       }
       // Warden signature: creeping artillery line (independent of the lance cooldown).
@@ -19641,7 +19726,7 @@ async function spawnEnemies(wave, options: any = {}) {
               selfCentred ? enemy.mesh.position.x : px,
               selfCentred ? enemy.mesh.position.z : pz,
               ringRadius, ringColor, _windUpDuration, { peak: 0.55 });
-            playSpell("lightningCast", selfCentred ? enemy.mesh.position.x : px, selfCentred ? enemy.mesh.position.z : pz);
+            if (!selfCentred) sfxStrikeMark(px, pz, _windUpDuration);
           }
           enemy.lightningWindUp = Math.max(0, (enemy.lightningWindUp || 0) - dt);
           if (enemy.lightningWindUp <= 0) {
@@ -22081,6 +22166,14 @@ async function spawnEnemies(wave, options: any = {}) {
     updateHUD(0);
   }
 
+  // A shotgun volley arrives as one message per pellet; it is one bang.
+  const lastVolleyAt = new Map<number, number>();
+  function sameVolley(id: number) {
+    const now = performance.now(), last = lastVolleyAt.get(id) ?? -1e9;
+    if (now - last < 45) return true;
+    lastVolleyAt.set(id, now);
+    return false;
+  }
   function applyCoopFx(msg) {
     const fxProxy = msg.enemy != null ? coopProxies.get(msg.enemy) : null;
     if (fxProxy) {
@@ -22114,8 +22207,13 @@ async function spawnEnemies(wave, options: any = {}) {
         tint: getLightningTint(fxProxy),
       });
       lightingState.lightningFlash = Math.max(lightingState.lightningFlash, 0.08);
+      // The big bolts by shape: out of the sky, the Lance's main fork, the Nova's first spoke.
+      if (netTmpA.y > 20 && netTmpB.y < 1) sfxSkyStrike(netTmpB.x, netTmpB.z, .55);
+      else if (msg.rings && msg.power >= 1.7 && netTmpB.y < 1) playSpell("judgmentLance", netTmpB.x, netTmpB.z);
+      else if (msg.rings && msg.power >= 1.1 && netTmpB.y < 1) playSpell("bulwark", netTmpA.x, netTmpA.z);
     } else if (msg.fx === "abilityImpact") {
       if (Number.isFinite(msg.x) && Number.isFinite(msg.z) && Number.isFinite(msg.radius)) {
+        playSpell("empBlast", msg.x, msg.z, .7);
         impactFx(msg.x, 0.1, msg.z, getLightningTint(fxProxy).ring, Math.max(0.2, Math.min(8, msg.radius)), "emp");
       }
     } else if (msg.fx === "tracer") {
@@ -22123,6 +22221,10 @@ async function spawnEnemies(wave, options: any = {}) {
       netTmpB.set(msg.ex || 0, msg.ey || 0, msg.ez || 0);
       spawnBulletTracer(netTmpA, netTmpB, msg.gun || GUNS.RIFLE);
       spawnRemoteShotImpact(netTmpA, netTmpB, msg.gun || GUNS.RIFLE);
+      if (fxProxy && !sameVolley(msg.enemy)) {
+        if (fxProxy.mesh?.userData?.clonedGhost) sfxGunAt(VALID_GUN_NAMES.has(msg.gun) ? msg.gun : GUNS.RIFLE, netTmpA.x, netTmpA.y, netTmpA.z, .85);
+        else sfxEnemyShotgun(fxProxy);
+      }
       const tracer = tracers[tracers.length - 1];
       if (tracer && msg.life) {
         tracer.life = msg.life;

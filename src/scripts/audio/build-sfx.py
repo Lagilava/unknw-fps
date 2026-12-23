@@ -426,6 +426,164 @@ def angels():
 
 
 @group
+def puddles():
+    """A boot in standing water: the slap, the sheet it throws up, and the drops coming back down."""
+    splash = [trim(load(SRC / f"oga-10/100-cc0-sfx/100-CC0-SFX_0/splash_0{i}.ogg")) for i in (1, 2)]
+
+    def drops(count, seconds, s):
+        """Each drop traps a bubble that rings and rises in pitch as it closes."""
+        rng, x = np.random.default_rng(s), silence(seconds)
+        for _ in range(count):
+            t = np.arange(int(rng.uniform(.012, .035) * SR)) / SR
+            f = rng.uniform(700, 2600)
+            drop = np.sin(2 * np.pi * f * (t + 6 * t * t)) * np.exp(-t / rng.uniform(.004, .010)) * np.minimum(1, t / .0008)
+            at, pan = int(rng.beta(1.3, 2.2) * (seconds - .04) * SR), rng.uniform(.25, .75)
+            x[at:at + len(t)] += (drop * rng.uniform(.25, 1))[:, None] * np.array([1 - pan, pan], np.float32)
+        return x.astype(np.float32)
+
+    def wade(i, size, boot):
+        body = pitch(splash[i % 2], (-1, 2, -3, 3, 1)[i % 5] - 3 * (size - 1))[:int((.26 + .16 * size) * SR)]
+        slap = bp(noise(.05, 300 + i), 350, 2600) * env(.05, (0, 1), (.012, .5), (.05, 0))
+        suck = bp(noise(.16, 320 + i, .5), 180, 900) * env(.16, (0, 0), (.05, 1), (.16, 0))
+        t = np.arange(int(.12 * SR)) / SR  # the hollow the boot leaves, closing
+        plunk = np.repeat((np.sin(2 * np.pi * (230 - 14 * i) * (t + 3.2 * t * t)) * np.exp(-t / .035) * np.minimum(1, t / .004))[:, None], 2, 1).astype(np.float32)
+        return mix((level(boot, -15), -7), (level(slap, -15), -4), (level(fade(body, 0, .2), -15), 0, .006), (level(suck, -15), -9, .05),
+                   (level(plunk, -15), -5, .012), (level(drops(int(9 * size), .34 * size, 340 + i), -15), -7, .07))
+
+    for i in range(5):
+        for gait, size in (("walk", .8), ("run", 1.15)):
+            boot = trim(meta(f"FEETHmn_ShoeConcrete{gait.title()}_OS_0{i + 1}"))
+            out(f"step_water_{gait}_{i + 1}", fx(wade(i, size, boot), pb.HighpassFilter(80), pb.HighShelfFilter(4500, -5, .7), pb.Compressor(-22, 2.5, 5, 70)), -17)
+    for i in range(2):
+        boot = trim(meta(f"FEETHmn_ShoeConcreteLand_OS_0{i + 1}"))
+        x = mix((wade(i, 1.9, boot), 0), (wade(i + 2, 1.4, boot), -4, .035), (sweep(95, 48, .22, .06), -8))
+        out(f"land_water_{i + 1}", fx(x, pb.HighpassFilter(60)), -14)
+
+
+@group
+def drones():
+    """What the three drones do: shift their weight, gather a cast, let it go, or lose it.
+
+    Each keeps the material of its voice, so any of these names its owner: the Warden is plate,
+    servo and mains hum, the Seraph glass and air, the Cherub detuned bells.
+    """
+    hall = lambda x, seconds, wet=-12, tail=.5: fade(convolve(x, room("hall"), wet, 0)[:int(seconds * SR)], 0, tail)
+    L = lambda x, g=-14: level(trim(x), g)
+    servo = [meta("MOTRSrvo_Servo_OS_01", 0, 1.1), meta("MOTRSrvo_Servo_OS_02", .3, 1.6)]
+    plate = [L(load(IMPACT / f"impactPlate_heavy_00{i}.ogg")) for i in range(5)]
+    glass = [L(load(IMPACT / f"impactGlass_medium_00{i}.ogg")) for i in range(5)]
+    bell = [L(load(IMPACT / f"impactBell_heavy_00{i}.ogg")) for i in range(5)]
+    shield, crackle = load(ELECTRIC / "shieldloop.wav"), load(ELECTRIC / "crackleelectricityloop.wav")
+    bolt = [load(MAGIC / f"Lightning Spell Impact {i}_s06.wav") for i in range(1, 6)]
+    ice = [load(MAGIC / f"Ice Spell Impact {i}_s06.wav") for i in range(1, 6)]
+    swoosh = [meta(f"SWSH_Swoosh_OS_0{i}") for i in range(1, 7)]
+    creepy = [meta(f"CREAMnstr_CreatureCreepy_OS_0{i}") for i in (1, 2, 3)]
+
+    def tone(f0, f1, seconds, curve=1.6, partials=((1, 1),), wobble=0.0, rate=30.0):
+        """A gliding stack of sines, optionally shaken by a tremolo that speeds up."""
+        t = np.arange(int(seconds * SR)) / SR
+        f = f0 * (f1 / f0) ** ((t / seconds) ** curve)
+        phase = 2 * np.pi * np.cumsum(f) / SR
+        x = sum(a * np.sin(k * phase) for k, a in partials)
+        if wobble:
+            x = x * (1 - wobble * (.5 + .5 * np.sin(2 * np.pi * np.cumsum(rate * (.4 + 1.2 * t / seconds)) / SR)))
+        return np.repeat(x[:, None], 2, 1).astype(np.float32)
+
+    def stretch(x, seconds):
+        return np.tile(x, (int(seconds * SR / len(x)) + 1, 1))[:int(seconds * SR)]
+
+    def shimmer(seconds, s):
+        """High bell dust: a cloud of tiny inharmonic pings."""
+        rng, x = np.random.default_rng(s), silence(seconds + .2)
+        for at in np.sort(rng.random(int(46 * seconds))) * seconds:
+            t, f, pan = np.arange(int(.16 * SR)) / SR, 311 * rng.choice([8.93, 11.34, 13.34, 17.1, 20.7]), rng.uniform(.2, .8)
+            ping = np.sin(2 * np.pi * f * t) * np.exp(-t / rng.uniform(.012, .04)) * rng.uniform(.3, 1)
+            i = int(at * SR)
+            x[i:i + len(t)] += ping[:, None] * np.array([1 - pan, pan], np.float32)
+        return x[:int(seconds * SR)].astype(np.float32)
+
+    rise = lambda seconds, power=1.6: (np.linspace(.04, 1, int(seconds * SR)) ** power)[:, None].astype(np.float32)
+
+    # Weight: every surge, lunge and drop of the body.
+    for i in range(3):
+        steam = level(hp(load(glob(str(SRC / "oga-3/compressed-gas-leak-sfx/*.ogg"), recursive=True)[-1], .1, .75), 900), -14)
+        x = mix((fade(L(pitch(servo[i % 2], -5 + 2 * i))[:int(.8 * SR)], 0, .35), 0), (level(lp(pitch(swoosh[i], -10), 900), -14), -1), (pitch(plate[i], -5), -6, .3), (fade(steam, .05, .55), -12, .12), (tone(58, 92, .55) * env(.55, (0, 0), (.25, .6), (.55, 0)), -7))
+        out(f"warden_move_{i + 1}", hall(fx(x, pb.HighpassFilter(38), pb.Distortion(5)), 1.3, -14), -14)
+        x = mix((level(hp(pitch(swoosh[i + 3], 3), 500), -14), 0), (fade(hp(pitch(glass[i], 5), 1500), 0, .2), -8, .04), (tone(1500 + 200 * i, 780, .5, .7, ((1, .7), (1.5, .4), (2.02, .3))) * env(.5, (0, 0), (.08, 1), (.5, 0)), -21))
+        out(f"seraph_move_{i + 1}", hall(x, 1.1, -10), -16)
+        x = mix((reverse(fade(pitch(bell[i], 3 - 2 * i)[:int(.55 * SR)], 0, .3)), -2), (level(pitch(swoosh[(i + 2) % 6], -4), -14), -5, .1), (tone(420 - 40 * i, 250, .7, .8, ((1, .6), (1.06, .6)), .5, 14) * env(.7, (0, 0), (.2, 1), (.7, 0)), -20),
+                (level(shimmer(.8, 120 + i) * env(.8, (0, 0), (.3, 1), (.8, 0)), -14), -9))
+        out(f"cherub_move_{i + 1}", hall(x, 1.3, -9), -16)
+
+    # Gathering a cast. The loudest instant is the last one: it lands on the release.
+    t = .85
+    x = mix((level(stretch(crackle, t) * rise(t), -14), -4), (level(ladder_like(tone(52, 208, t, 1.3, ((1, 1), (2, .6), (3, .45), (4, .3), (5, .2)), .6, 22)) * rise(t, 1), -14), 0), (fade(L(servo[1])[:int(.6 * SR)], 0, .2), -9), (level(hp(noise(t, 71), 2500) * rise(t, 3), -14), -9))
+    out("warden_charge", fade(fx(x, pb.Distortion(8)), .005, .02), -13, window=.2)
+    t = .45
+    x = mix((level(tone(520, 2600, t, 1.2, ((1, .7), (1.5, .4), (2.01, .35)), .35, 40) * rise(t), -14), -3), (level(reverse(L(ice[2])[:int(t * SR)]), -14), 0), (level(hp(noise(t, 72), 3500) * rise(t, 2.5), -14), -6))
+    out("seraph_charge", fade(x, .005, .015), -15, window=.15)
+    t = .34
+    x = mix((level(reverse(pitch(bell[1], 4)[:int(t * SR)]), -14), 0), (level(tone(310, 930, t, 1.1, ((1, .7), (1.06, .7), (2.4, .2)), .6, 34) * rise(t), -14), -2), (level(shimmer(t, 130) * rise(t), -14), -3), (level(stretch(crackle, t) * rise(t, 2), -14), -7))
+    out("cherub_charge", fade(x, .004, .015), -15, window=.12)
+
+    # Letting go, at the caster. The strike itself sounds where it lands.
+    for i in range(2):
+        x = mix((L(bolt[i * 3]), -1), (L(load(ELECTRIC / "groundhit.wav")), -4), (sweep(190, 38, .5, .12), 0), (pitch(plate[i + 1], -7), -5, .01))
+        out(f"warden_fire_{i + 1}", hall(x, 1.7, -13, .8), -11, squash=9)
+        x = mix((L(pitch(bolt[1 + i], 4)), -2), (hp(pitch(glass[i + 2], 2), 900), -2), (level(hp(swoosh[5 - i], 600), -14), -5), (tone(2400, 640, .3, .6) * env(.3, (0, 1), (.3, 0)), -18))
+        out(f"seraph_fire_{i + 1}", hall(x, 1.3, -11, .6), -13)
+        x = mix((pitch(bell[i], -3 + 5 * i), 0), (L(pitch(load(ELECTRIC / "shieldhit.wav"), 3 - 4 * i)), -3), (sweep(300, 90, .3, .08), -5),
+                (level(shimmer(.7, 140 + i) * env(.7, (0, 1), (.7, 0)), -14), -5), (L(ice[3 - i]), -6))
+        out(f"cherub_fire_{i + 1}", hall(x, 1.5, -10, .7), -13)
+        # Interrupted: the charge falls out of the air. Good news, and it should sound like it.
+        x = mix((level(tone(640 - 120 * i, 70, .55, .7, ((1, .8), (2, .4), (3.02, .25)), .7, 26) * env(.55, (0, 1), (.4, .5), (.55, 0)), -14), 0), (level(fade(load(ELECTRIC / "snaploop.wav", .2 + i, .75 + i), 0, .4), -14), -2))
+        out(f"drone_fizzle_{i + 1}", hall(fx(x, pb.Bitcrush(8)), 1.0, -12, .4), -14)
+
+    # Artillery: the marker calls it down, then the column hits the ground.
+    x = tone(2100, 520, .7, 1.4, ((1, .8), (1.005, .8), (2, .15)), .25, 18) * env(.7, (0, .05), (.55, 1), (.7, .8))
+    out("pw_strikeMark", fade(mix((level(x, -16), -4), (level(bp(noise(.7, 81), 900, 4200) * rise(.7, 2), -16), -2)), .02, .02), -17, window=.2)
+    thunder = load(SRC / "oga-9/100-cc0-sfx-2/sfx_100_v2/sfx100v2_thunder_01.ogg", .75)
+    for i in range(3):
+        snap = bp(noise(.07, 90 + i), 1800, 12000) * env(.07, (0, 1), (.07, 0))
+        rubble = L(load(FALLING / f"bfh1_rock_falling_0{i + 1}.ogg"))
+        x = mix((level(snap, -14), 1), (L(bolt[(i * 2) % 5]), -1), (sweep(135 - 12 * i, 30, .9, .2), 2), (level(pitch(thunder, -2 + i)[:int(1.6 * SR)], -14), -5, .03), (rubble, -9, .12))
+        x = convolve(x, room("street"), -13, 0)
+        out(f"pw_skyStrike_{i + 1}", fade(x[:int(2.1 * SR)], 0, 1.1), -10, squash=9)
+
+    x = mix((level(reverse(L(bolt[3])[:int(.12 * SR)]), -14), -4), (L(load(ELECTRIC / "teleport_1.wav"))[:int(.9 * SR)], -3, .1), (L(bolt[1]), 0, .11), (hp(glass[4], 700), -3, .12), (sweep(160, 44, .5, .13), 0, .11))
+    out("pw_blinkArrive", hall(x, 1.6, -12, .8), -11, squash=9)
+
+    closing = np.concatenate([lp(noise(.9, 96), f)[int(a * SR):int((a + .1) * SR)] for a, f in zip(np.arange(9) / 10, np.geomspace(12000, 260, 9))])
+    # Null Field: a hollow inward gulp, the thump, and the high end going out with it.
+    x = mix((L(load(ELECTRIC / "deathboom.wav")), 0), (sweep(210, 26, 1.3, .35), 2), (pitch(bell[3], -9), -4), (L(load(ELECTRIC / "shieldhit.wav")), -3), (level(lp(noise(1.2, 95, .5), 700) * env(1.2, (0, 1), (1.2, 0)), -14), -5), (level(closing * env(len(closing) / SR, (0, 1), (.85, 0)), -14), -4), (L(bolt[4]), -7))
+    out("pw_empBlast", hall(x, 2.3, -10, 1.2), -10, squash=9)
+    # In your own suit: systems dropping out, a dead carrier, systems back.
+    x = mix((L(load(ELECTRIC / "powerdown.wav"))[:int(1.1 * SR)], 0), (level(tone(880, 110, .5, .6, ((1, .7), (3, .25))), -14), -8), (level(load(ELECTRIC / "snaploop.wav", 0, .5), -14), -5))
+    out("null_lock", fade(fx(x, pb.Bitcrush(8), pb.LowpassFilter(5200)), 0, .4), -15, 2)
+    carrier = mix((level(stretch(shield, 8), -20), -4), (level(stretch(load(ELECTRIC / "snaploop.wav"), 8), -20), -5), (level(bp(noise(8, 97), 900, 2400), -20), -8))
+    out_loop("null_hum", loop(fx(carrier, pb.LowpassFilter(3400)), 4, 1), -25)
+    x = mix((L(load(ELECTRIC / "powerup.wav")), 0), (L(meta("MECHSwtch_SwitchSmallOn_OS_01")), -3, .02))
+    out("null_release", fade(x[:int(1.1 * SR)], 0, .4), -17, 2)
+
+    # Presence, for enemies that had nothing to say until they reached you.
+    for i in range(3):
+        breath = level(lp(pitch(creepy[i], -7), 1500)[:int(2.2 * SR)], -15)
+        x = mix((breath, 0), (L(servo[i % 2])[:int(.9 * SR)], -7, .5 + .3 * i), (pitch(plate[i + 1], -8), -9, 1.3), (tone(46, 41, 1.8) * env(1.8, (0, 0), (.6, 1), (1.8, 0)), -10))
+        out(f"warden_idle_{i + 1}", hall(fx(x, pb.HighpassFilter(38), pb.PeakFilter(420, 4, .8), pb.Distortion(8)), 3.0, -9, 1.2), -15)
+        # The clone's radio, talking to no one: chopped syllables behind a squelch.
+        whisper = meta("VOXWhsp_WhispersCreepy_OS_01", .6 + 1.4 * i, 1.5 + 1.4 * i)
+        talk = fx(shift(whisper, -4), pb.HighpassFilter(420), pb.LowpassFilter(3200), pb.PeakFilter(1500, 8, 1), pb.Distortion(20), pb.Bitcrush(8), pb.Compressor(-24, 4, 3, 60))
+        squelch = level(bp(noise(.09, 110 + i, .2), 700, 3600), -15)
+        x = mix((squelch, -4), (level(talk, -15), 0, .08), (level(load(ELECTRIC / "snaploop.wav", .3 * i, .3 * i + .9), -15), -12, .08), (squelch, -5, 1.0))
+        out(f"ghost_idle_{i + 1}", x, -16)
+
+
+def ladder_like(x):
+    """Rounds a bare sine stack so it sits behind the crackle instead of on top of it."""
+    return fx(x, pb.LowpassFilter(1800), pb.Distortion(10))
+
+
+@group
 def ghosts():
     """Cloned soldier: a man behind a failing radio."""
     def radio(x, semis):
@@ -474,7 +632,6 @@ def powers():
     spell("pw_afterimageFeint", (L(meta("WHSH_WhooshMedium_OS_01")), 0), (L(shift(meta("VOXWhsp_WhispersCreepy_OS_01", 1, 1.8), 3)), -5), (L(ice[1])[:int(.8 * SR)], -9), length=1.5, space="hall", target=-14)
     spell("pw_nullField", (L(load(ELECTRIC / "powerdown.wav")), 0), (L(load(ELECTRIC / "charge.wav", 0, 1.4)), -5), (sweep(160, 28, 1.2, .5, .3), 0), length=2.6)
     for i in range(2):
-        spell(f"pw_lightningCast_{i + 1}", (L(lightning[i * 3]), 0), (L(fx(thunder, pb.HighShelfFilter(1500, 8, .7))[:int(2 * SR)]), -4, .03), (bp(noise(.09, 70 + i), 1500, 11000) * env(.09, (0, 1), (.09, 0)), 2), target=-10)
         out(f"thunder_far_{i + 1}", fade(lp(convolve(pitch(thunder, -3 - 2 * i), room("street"), -2, 0), 500)[:int(5 * SR)], .05, 2.5), -17, 2, window=.4)
     # Siege beam: charge, then a ripping column
     charge = L(load(ELECTRIC / "recharge.wav", .2, 3.2))
