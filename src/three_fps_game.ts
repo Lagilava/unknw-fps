@@ -132,7 +132,6 @@ declare module "three" {
   const { EffectComposer } = await import("three/examples/jsm/postprocessing/EffectComposer.js");
   const { RenderPass } = await import("three/examples/jsm/postprocessing/RenderPass.js");
   const { ShaderPass } = await import("three/examples/jsm/postprocessing/ShaderPass.js");
-  const { AfterimagePass } = await import("three/examples/jsm/postprocessing/AfterimagePass.js");
   const { UnrealBloomPass } = await import("three/examples/jsm/postprocessing/UnrealBloomPass.js");
   const { FXAAShader } = await import("three/examples/jsm/shaders/FXAAShader.js");
   THREE.Cache.enabled = true;
@@ -1808,7 +1807,7 @@ declare module "three" {
   let selectedLoadout = STARTER_GUN;
   const cinematicState: any = {
     // Cinematic Mode (Settings > Video). ON by default; a player's choice is saved as
-    // savedSettings.cinematic. It adds the film grade, bloom and motion blur on top of
+    // savedSettings.cinematic. It adds the film grade and bloom on top of
     // the standard look, which is always on. See modules/color_grade.ts.
     enabled: savedSettings?.cinematic ?? !performanceModeEnabled,
   };
@@ -1824,7 +1823,6 @@ declare module "three" {
   const cinematicCfg: any = {
     look: CINEMATIC_LOOK,
     bloomStrength: 0.16, bloomThreshold: 0.9, bloomRadius: 0.8,
-    motionBlurMax: 0.6, motionBlurTurn: 1.1, motionBlurMove: 1,
   };
   const cinematicControls = {
     toggles: Array.from(document.querySelectorAll("#cinematic-toggle")),
@@ -2123,7 +2121,6 @@ declare module "three" {
   let composer = null;
   let cinematicRenderPass = null;
   let cinematicPass = null;
-  let afterimagePass = null;
   let bloomPass = null;
   let fxaaPass = null;
   let darkWaveActive = false;
@@ -2175,11 +2172,6 @@ declare module "three" {
       // pass uncompiled until the first gameplay frame, which reintroduced the
       // "New Mission" shader-link stall (src/tests/shader-stability.spec.cjs).
       cinematicRenderPass = renderPass;
-      // Motion blur (cheap frame-feedback afterimage) BEFORE the grade so the trails
-      // pick up the retro scanlines/grain/vignette on their way out. damp = how much
-      // of the previous frame persists; 0.78 is a visible smear on fast motion without
-      // ghosting the whole screen.
-      afterimagePass = new AfterimagePass(0.6);
       // Cinematic Mode's highlight bloom. It sits before the grade, in linear HDR, and
       // runs at BLOOM_RES_SCALE: its mip chain is blurred already, so that costs no
       // visible sharpness. (NOTE: UnrealBloomPass bakes NUM_MIPS into its composite
@@ -2195,7 +2187,6 @@ declare module "three" {
       cinematicPass = new ShaderPass(createGradeShader(THREE));
       fxaaPass = new ShaderPass(FXAAShader);
       composer.addPass(renderPass);
-      composer.addPass(afterimagePass);
       composer.addPass(bloomPass);
       composer.addPass(cinematicPass);
       composer.addPass(fxaaPass);
@@ -2209,7 +2200,6 @@ declare module "three" {
       console.warn('Failed to initialize cinematic postprocessing composer:', e);
       composer = null;
       cinematicPass = null;
-      afterimagePass = null;
       bloomPass = null;
       fxaaPass = null;
       cinematicState.enabled = false;
@@ -2222,11 +2212,6 @@ declare module "three" {
     if (cinematicState.enabled) ensureCinematicComposer();
     // Uniform values only: no recompile when the mode is toggled or a blackout starts.
     if (cinematicPass) applyLook(cinematicPass.uniforms, activeLook());
-    if (afterimagePass) {
-      afterimagePass.enabled = cinematicState.enabled;
-      // damp=0 fully passes the current frame through (no trail) when disabled.
-      if (afterimagePass.uniforms?.damp) afterimagePass.uniforms.damp.value = cinematicState.enabled ? 0.6 : 0.0;
-    }
     if (bloomPass) {
       bloomPass.enabled = cinematicState.enabled;
       bloomPass.strength = cinematicState.enabled ? cinematicCfg.bloomStrength : 0.0;
@@ -2275,43 +2260,11 @@ declare module "three" {
     cinematicCfg.bloomStrength  = cv("bloomStrength", 0.16);
     cinematicCfg.bloomThreshold = cv("bloomThreshold", 0.9);
     cinematicCfg.bloomRadius    = cv("bloomRadius", 0.8);
-    cinematicCfg.motionBlurMax  = cv("motionBlurMax", 0.6);
-    cinematicCfg.motionBlurTurn = cv("motionBlurTurn", 1.1);
-    cinematicCfg.motionBlurMove = cv("motionBlurMove", 1);
     applyCinematicSettings();
   }
 
   function getBaseExposure() {
     return baseToneMappingExposure * activeLook().exposure * (darkWaveActive ? 1.12 : 1);
-  }
-
-  // Velocity-driven motion blur state: the afterimage trail length is derived from
-  // how much the CAMERA actually moved/turned this frame, so a still camera is fully
-  // crisp (no whole-frame ghosting) and the smear only appears — and scales — with
-  // real motion. This is the "smart" part: naive feedback blur trails everything all
-  // the time; this trails only what's moving.
-  const _mbCamPos = new THREE.Vector3();
-  const _mbCamQuat = new THREE.Quaternion();
-  let _mbLastPos: any = null;
-  let _mbLastQuat: any = null;
-  let _mbDamp = 0;
-  function updateMotionBlurDamp() {
-    if (!afterimagePass?.uniforms?.damp || !cinematicState.enabled) return;
-    camera.getWorldPosition(_mbCamPos);
-    camera.getWorldQuaternion(_mbCamQuat);
-    if (!_mbLastPos) { _mbLastPos = _mbCamPos.clone(); _mbLastQuat = _mbCamQuat.clone(); }
-    const posDelta = _mbCamPos.distanceTo(_mbLastPos);
-    const angDelta = _mbCamQuat.angleTo(_mbLastQuat);
-    _mbLastPos.copy(_mbCamPos);
-    _mbLastQuat.copy(_mbCamQuat);
-    // Weight turning more than translation (pans read blur best). Frame-step based,
-    // so slower fps → bigger steps → more blur, which is physically correct.
-    const motion = posDelta * cinematicCfg.motionBlurMove + angDelta * cinematicCfg.motionBlurTurn;
-    const target = Math.min(cinematicCfg.motionBlurMax, motion * 1.5);
-    // Ramp up fast (blur appears the instant you move), decay slower so it trails
-    // off naturally rather than snapping back to crisp.
-    _mbDamp += (target - _mbDamp) * (target > _mbDamp ? 0.5 : 0.16);
-    afterimagePass.uniforms.damp.value = _mbDamp;
   }
 
   // ── Halo-style menu backdrop camera ───────────────────────────────────────
@@ -2403,7 +2356,6 @@ declare module "three" {
       cinematicPass.uniforms.uExposure.value = renderer.toneMappingExposure;
       cinematicPass.uniforms.time.value = performance.now() * 0.001;
     }
-    updateMotionBlurDamp();
     if (debugOrbit.active) {
       // Position the debug cam on a sphere around the player torso and look at it.
       const tx = yaw.position.x, ty = (thirdPerson.root?.position.y ?? (yaw.position.y - PLAYER_H)) + 1.3, tz = yaw.position.z;

@@ -761,10 +761,11 @@ Backend is chosen in the renderer-selection block (~line 280) and is **device-aw
   final full-screen triangle (cost, no smoothing).
 - FXAA smooths the final image and must stay the **last** pass: it needs the tone-mapped sRGB
   luma the grade pass writes. On linear HDR it missed dark edges and smeared bright ones.
-- Pass order: Render → Afterimage → Bloom → Grade (tone map + colour, display-referred out) → FXAA.
+- Pass order: Render → Bloom → Grade (tone map + colour, display-referred out) → FXAA.
 - Film grain is keyed to `gl_FragCoord` (real target pixels), not `uv * resolution`
   (CSS pixels, which stair-stepped at non-1 pixel ratios).
-- Motion blur is the Afterimage pass, driven by camera motion, Cinematic Mode only.
+- No motion blur: it was removed on request. three's AfterimagePass is a max() feedback of old
+  frames, which in linear HDR left bright ghost copies of the sky and lamps whenever the view moved.
 - Diagnose with `window.__rbAA()` (pass list, MSAA/FXAA state; `{msaa, fxaa}` toggles).
 
 ## Deployment (GitHub Pages)
@@ -781,7 +782,7 @@ and density → split tone) with two settings, both working on display-referred 
 - **`STANDARD_LOOK`** is always on: neutral, clear daylight.
 - **`CINEMATIC_LOOK`** is Settings → Video → **Cinematic Mode** (`cinematicState.enabled`, default
   on, locked off in PvP): darker, deep curve, teal shadows, amber highlights, halation, vignette,
-  grain, plus bloom and motion blur. Dev-console category `cinematic` overrides it; its
+  grain, plus bloom. Dev-console category `cinematic` overrides it; its
   `DEFAULTS` in `dev_engine.ts` must match `CINEMATIC_LOOK`.
 - The composer's last colour pass (`cinematicPass`, always enabled) takes every number as a
   uniform, so switching looks never recompiles. With anti-aliasing AND Cinematic Mode off there

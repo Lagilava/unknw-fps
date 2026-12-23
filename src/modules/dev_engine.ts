@@ -343,9 +343,6 @@ export const DEFAULTS = {
     bloomRadius: 0.8,       // bloom spread
     chromaIntensity: 0,     // chromatic aberration amount (edge fringe)
     chromaOffset: 0.0016,   // chromatic aberration RGB split distance
-    motionBlurMax: 0.6,     // max motion-blur trail (afterimage damp cap)
-    motionBlurTurn: 1.1,    // how much camera TURNING drives blur
-    motionBlurMove: 1,      // how much camera MOVEMENT drives blur
   },
 };
 
@@ -571,9 +568,6 @@ export function sanitizeCategory(category, raw) {
         bloomRadius: Math.max(0, Math.min(1.5, num(src.bloomRadius, def.bloomRadius))),
         chromaIntensity: Math.max(0, Math.min(1, num(src.chromaIntensity, def.chromaIntensity))),
         chromaOffset: Math.max(0, Math.min(0.03, num(src.chromaOffset, def.chromaOffset))),
-        motionBlurMax: Math.max(0, Math.min(0.9, num(src.motionBlurMax, def.motionBlurMax))),
-        motionBlurTurn: Math.max(0, Math.min(20, num(src.motionBlurTurn, def.motionBlurTurn))),
-        motionBlurMove: Math.max(0, Math.min(20, num(src.motionBlurMove, def.motionBlurMove))),
       };
     }
     default:
