@@ -6,11 +6,11 @@ export const WEAPON_HAND_FITS = {
   rifle:  { length: .86, right: [-.12,-.20,.02], left: [.37,-.03,0] },
   shotgun:{ length: .98, right: [-.08,-.22,.02], left: [.36,-.01,0] },
   sniper: { length: .96,right: [-.12,-.17,.02], left: [.45,-.01,0] },
-  pistol: { length: .25, right: [-.07,-.17,.02], left: [-.02,-.14,-.02] },
+  pistol: { length: .216, right: [-.174,-.144,.047], left: [-.093,-.186,-.077] },
   smg:    { length: .56, right: [-.10,-.20,.02], left: [.32,-.01,0] },
   lmg:    { length: .90,right: [-.24,-.20,.02], left: [.36,-.03,0] },
   dmr:    { length: .94, right: [-.12,-.18,.02], left: [.45,-.01,0] },
-  akimbo: { length: .32, right: [-.08,-.20,.02], left: [-.02,-.16,-.02] },
+  akimbo: { length: .239, right: [-.08,-.20,.02], left: [-.02,-.16,-.02] },
   flak:   { length: .72, right: [.16,-.19,.02], left: [.48,-.08,0] },
 };
 
@@ -19,7 +19,7 @@ export const WEAPON_HAND_FITS = {
 // Chosen from a 5-value sweep (-.5..1) over all nine guns at level/up/down: full
 // relief gave the lowest head+torso overlap for the long guns; the sidearms and
 // flak were already better with the old behaviour (0) and got worse with relief.
-export const RELOAD_PITCH_RELIEF: Record<string, number> = { default: 1, pistol: 0, akimbo: 0, flak: 0 };
+export const RELOAD_PITCH_RELIEF: Record<string, number> = { default: 1, pistol: .9, akimbo: .9, flak: 0 };
 
 // Both cameras must reach and release on the same frames of the authored clip.
 export function supportContact(t: number, type: string) {
@@ -34,11 +34,11 @@ const pulse = (t: number, a: number, b: number, e = .06) =>
   THREE.MathUtils.smootherstep(t, a, a + e) * (1 - THREE.MathUtils.smootherstep(t, b - e, b));
 export function geminiReloadPose(t: number) {
   return {
-    roll: GEMINI_ROLL * (pulse(t, .1, .5) - pulse(t, .56, .94)),
-    pitch: .2 * pulse(t, .0, .16) + .12 * pulse(t, .46, .56) + .2 * pulse(t, .82, .97),
+    roll: GEMINI_ROLL * (pulse(t, .015, .56, .18) - pulse(t, .43, .99, .16)),
+    pitch: .14 * pulse(t, 0, .52, .16) + .13 * pulse(t, .48, 1, .15) - .05 * pulse(t, .80, .94),
   };
 }
-const GEMINI_ROLL = .5;
+const GEMINI_ROLL = .28;
 
 // Distance from p to segment a-b.
 function segmentDistance(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, tmp: THREE.Vector3) {
@@ -106,6 +106,57 @@ export function createWeaponHandFitter() {
     }
     return deepest;
   }
+  // Construct a palm frame from the actual knuckles. Bone axes differ on the
+  // mirrored hands, so a fixed wrist Euler angle would rotate one inward.
+  const fingerCache = new WeakMap(), knuckle = new THREE.Vector3(), up = new THREE.Vector3();
+  const across = new THREE.Vector3(), normal = new THREE.Vector3(), handFrame = new THREE.Matrix4();
+  const originalFrame = new THREE.Quaternion(), desiredFrame = new THREE.Quaternion();
+  const gripRot = new THREE.Quaternion(), deltaGrip = new THREE.Quaternion();
+  const tip = new THREE.Vector3(), basePoint = new THREE.Vector3(), ray = new THREE.Vector3();
+  function holdGrip(hand, marker, side, applyRotation, trigger) {
+    let fingers = fingerCache.get(hand);
+    if (!fingers) {
+      fingers = {};
+      hand.traverse(bone=>{
+        const match=bone.name.match(/(Index|Middle|Ring|Pinky|Thumb)[1-4]$/);
+        if(match) fingers[match[0]]=bone;
+      });
+      fingerCache.set(hand,fingers);
+    }
+    if(!fingers.Index1 || !fingers.Pinky1 || !fingers.Middle1) return;
+    marker.getWorldQuaternion(gripRot);
+    fingers.Index1.getWorldPosition(up).sub(fingers.Pinky1.getWorldPosition(knuckle)).normalize();
+    fingers.Middle1.getWorldPosition(across).sub(hand.getWorldPosition(knuckle)).projectOnPlane(up).normalize();
+    normal.crossVectors(across,up);
+    originalFrame.setFromRotationMatrix(handFrame.makeBasis(across,up,normal));
+    up.set(.19,1,0).normalize();
+    across.set(1,-.19,.40*side).normalize();
+    normal.crossVectors(across,up);
+    desiredFrame.setFromRotationMatrix(handFrame.makeBasis(across,up,normal)).premultiply(gripRot);
+    applyRotation(hand,deltaGrip.copy(desiredFrame).multiply(originalFrame.invert()));
+    hand.updateMatrixWorld(true);
+    // Rotate phalanges, preserving bone lengths. Index rides along the frame
+    // while the three lower fingers follow the front strap and curl inward.
+    function point(key,next,x,y,z) {
+      const joint=fingers[key], child=fingers[next];
+      if(!joint||!child)return;
+      child.getWorldPosition(tip).sub(joint.getWorldPosition(basePoint)).normalize();
+      ray.set(x,y,z*side).normalize().applyQuaternion(gripRot);
+      applyRotation(joint,deltaGrip.setFromUnitVectors(tip,ray));
+      joint.updateMatrixWorld(true);
+    }
+    point('Index1','Index2',1,.19-.26*trigger,-.10-.2*trigger);
+    point('Index2','Index3',1,.16-.32*trigger,-.09-1.4*trigger);
+    point('Index3','Index4',1-1.8*trigger,.01-.14*trigger,-.16-.58*trigger);
+    for(const digit of ['Middle','Ring','Pinky']){
+      point(digit+'1',digit+'2',.63,-.10,-.91);
+      point(digit+'2',digit+'3',-.29,.02,-1);
+      point(digit+'3',digit+'4',-.96,.14,-.35);
+    }
+    point('Thumb1','Thumb2',.44,.37,-1);
+    point('Thumb2','Thumb3',.94,.28,-.32);
+    point('Thumb3','Thumb4',1,.1,.08);
+  }
   function palmPoint(hand, out) {
     hand.getWorldPosition(out);
     if (!middleBones.has(hand)) middleBones.set(hand,
@@ -131,7 +182,7 @@ export function createWeaponHandFitter() {
   return {
     diag,
     update({rig, root, bones, rightHand, leftHand, gunType, yaw, pitch, reload, reloadPhase = 0, dead, applyRotation,
-      bank = 0, yawOffset = 0, pitchOffset = 0, support = true, solveCarry = null}) {
+      trigger = 0, bank = 0, yawOffset = 0, pitchOffset = 0, support = true, solveCarry = null}) {
       diag.valid = false;
       diag.contactError = 0;
       const gun = rig?.gun, fit = WEAPON_HAND_FITS[gunType];
@@ -180,7 +231,13 @@ export function createWeaponHandFitter() {
       worldQ.premultiply(pitchQ);
       // Gemini: the two pistols swap magazines one after the other, so the pair is turned to present each
       // one to the support hand in turn, then snapped level with a flick. Other guns keep the plain 0.3 rad roll.
-      const style = gunType === 'akimbo' ? geminiReloadPose(reloadPhase) : null;
+      const dual = gunType === 'akimbo';
+      const sidearm = gunType === 'pistol';
+      const seat = pulse(reloadPhase, .61, .77, .08);
+      const style = dual ? geminiReloadPose(reloadPhase) : sidearm ? {
+        pitch: .22 * pulse(reloadPhase, 0, .95, .24) - .07 * seat,
+        roll: .38 * pulse(reloadPhase, .01, .94, .22) - .09 * seat
+      } : null;
       if (style) worldQ.premultiply(pitchQ.setFromAxisAngle(axis.set(Math.cos(yaw),0,-Math.sin(yaw)), style.pitch * reload));
       worldQ.multiply(pitchQ.setFromAxisAngle(axis.set(1,0,0), style ? style.roll * reload + bank : reload * .3 + bank));
       root.getWorldQuaternion(parentQ); gun.quaternion.copy(parentQ.invert()).multiply(worldQ);
@@ -192,6 +249,68 @@ export function createWeaponHandFitter() {
         rightGrip.copy(gun.worldToLocal(akimboReload.rightGrip.getWorldPosition(actual)));
       }
       // The authored right hand owns the normal hold; the left cradles a reload.
+      // Guide the firing wrist through a shoulder-relative workspace. The
+      // animated grip and magazine remain the actual contact targets.
+      if ((dual || sidearm) && solveCarry && bones?.rightUpperArm && bones.rightForeArm && bones.leftUpperArm) {
+        const weight = THREE.MathUtils.smootherstep(reloadPhase, 0, .22)
+          * (1 - THREE.MathUtils.smootherstep(reloadPhase, .76, 1));
+        const exchange = dual ? pulse(reloadPhase,.46,.97,.16) : 0;
+        const reach = (dual ? .328 - .025*exchange : .399) + .025 * seat;
+        const side = dual ? .016 + .07 * style.roll : .056;
+        bones.rightUpperArm.getWorldPosition(carryGoal);
+        bones.leftUpperArm.getWorldPosition(actual);
+        if (!dual) carryGoal.lerp(actual, .5);
+        carryGoal.x += Math.cos(yaw)*side - Math.sin(yaw)*reach;
+        carryGoal.z -= Math.sin(yaw)*side + Math.cos(yaw)*reach;
+        carryGoal.y -= (dual ? .115 + .064*exchange : .147) - .024 * seat;
+        rightHand.getWorldPosition(carryWrist);
+        rightHand.getWorldQuaternion(carryQ);
+        // Ease from a bent ready stance to the presentation pose. Follow
+        // camera elevation in ready, with room to bend through the exchange.
+        const readyWeight = (dual ? .80 : .54) * (1-weight);
+        bones.rightUpperArm.getWorldPosition(actual);
+        axis.set(1,0,0).applyQuaternion(worldQ);
+        actual.addScaledVector(axis,dual ? .415 : .386);
+        actual.y -= .088;
+        actual.addScaledVector(to.set(Math.cos(yaw),0,-Math.sin(yaw)),dual ? -.008 : -.081);
+        carryWrist.lerp(actual,readyWeight);
+        carryWrist.lerp(carryGoal, weight * (dual ? .95 : .36));
+        // A strafe can put one shoulder well behind the chest. Reference both
+        // shoulders so the paired grips travel in front of the vest together.
+        if (dual && bones.spine) {
+          bones.rightUpperArm.getWorldPosition(a);
+          bones.leftUpperArm.getWorldPosition(b);
+          bones.spine.getWorldPosition(c);
+          to.set(-Math.sin(yaw),0,-Math.cos(yaw));
+          const chest = Math.max(c.dot(to), (a.dot(to)+b.dot(to))*.5);
+          const depth = carryWrist.dot(to)-chest;
+          const limit = .253 + .033*weight;
+          if(depth < limit)carryWrist.addScaledVector(to,limit-depth);
+        }
+        solveCarry(bones.rightUpperArm,bones.rightForeArm,rightHand,carryWrist,1);
+        // Swivel around the solved shoulder-wrist line so the elbow stays
+        // below the receiver without displacing the trigger hand.
+        bones.rightUpperArm.getWorldPosition(a);
+        bones.rightForeArm.getWorldPosition(b);
+        rightHand.getWorldPosition(c);
+        direction.subVectors(c,a).normalize();
+        from.subVectors(b,a).projectOnPlane(direction);
+        to.set(.48*Math.cos(yaw),-1,-.48*Math.sin(yaw)).projectOnPlane(direction);
+        if (from.lengthSq() > 1e-6 && to.lengthSq() > 1e-6) {
+          const turn = Math.atan2(axis.crossVectors(from,to).dot(direction),from.dot(to));
+          rotation.setFromAxisAngle(direction, THREE.MathUtils.clamp(turn,-1.15,1.15)*(weight*(dual ? .9 : .65) + readyWeight*.55));
+          applyRotation(bones.rightUpperArm,rotation);
+          bones.rightUpperArm.updateMatrixWorld(true);
+        }
+        rightHand.getWorldQuaternion(currentQ);
+        applyRotation(rightHand,rotation.copy(carryQ).multiply(currentQ.invert()));
+        rightHand.updateMatrixWorld(true);
+      }
+      if (dual || sidearm) {
+        gun.updateMatrixWorld(true);
+        holdGrip(rightHand,akimboReload?.rightGrip || gun,1,applyRotation,trigger);
+        if (dual) holdGrip(leftHand,akimboReload?.leftGrip || gun,-1,applyRotation,trigger);
+      }
       palmPoint(rightHand, palm); root.worldToLocal(palm);
       offset.copy(rightGrip).multiplyScalar(scale).applyQuaternion(gun.quaternion);
       gun.position.copy(palm).sub(offset);
@@ -340,7 +459,7 @@ export function createWeaponHandFitter() {
         // until the palm is outside it, instead of folding the left arm into the vest.
         // (Dual pistols have no support-hand contact weight, but the left pistol still
         // has to stay outside the body, so they count as always in contact.)
-        const clearWeight = gunType === 'akimbo' ? 1 : contact;
+        const clearWeight = gunType === 'akimbo' ? .65 : contact;
         if (solveCarry && reload > 0 && clearWeight > 0 && bones.hips && bones.spine && bones.rightUpperArm && bones.rightForeArm) {
           bones.hips.getWorldPosition(torsoA); bones.spine.getWorldPosition(torsoB); torsoB.y += .14;
           actual.copy(target).add(palmOffset);
@@ -368,8 +487,9 @@ export function createWeaponHandFitter() {
           }
         }
         if (solveCarry && reload > 0 && bones.rightUpperArm && bones.rightForeArm) {
-          const blend = THREE.MathUtils.smootherstep(reload,0,.35);
-          for (let pass = 0; pass < 2; pass++) {
+          // Short insertions still need the whole correction before the shell reaches the gate.
+          const blend = THREE.MathUtils.smootherstep(reload,0,gunType === 'shotgun' || gunType === 'dmr' ? .115 : .35);
+          for (let pass = 0; pass < 3; pass++) {
             const span = direction.length();
             if (span <= reach + .0001) break;
             rightHand.getWorldPosition(carryWrist);
@@ -496,6 +616,24 @@ export function createWeaponHandFitter() {
         palmPoint(leftHand,actual);
         diag.contactError = actual.distanceTo(target.add(palmOffset));
       }
+      if (dual && bones?.rightUpperArm && bones.rightForeArm) {
+        // Enforce the elbow plane after the reach and clearance passes.
+        bones.rightUpperArm.getWorldPosition(a);
+        bones.rightForeArm.getWorldPosition(b);
+        rightHand.getWorldPosition(c);
+        direction.subVectors(c,a).normalize();
+        from.subVectors(b,a).projectOnPlane(direction);
+        to.set(.37*Math.cos(yaw),-1,-.37*Math.sin(yaw)).projectOnPlane(direction);
+        if (from.lengthSq()>.00005 && to.lengthSq()>.001) {
+          const twist = Math.atan2(axis.crossVectors(from,to).dot(direction),from.dot(to));
+          rightHand.getWorldQuaternion(carryQ);
+          applyRotation(bones.rightUpperArm,rotation.setFromAxisAngle(direction,THREE.MathUtils.clamp(twist,-1.5,1.5)*.92));
+          bones.rightUpperArm.updateMatrixWorld(true);
+          rightHand.getWorldQuaternion(currentQ);
+          applyRotation(rightHand,rotation.copy(carryQ).multiply(currentQ.invert()));
+          rightHand.updateMatrixWorld(true);
+        }
+      }
       palmPoint(rightHand,actual); rightGrip.applyMatrix4(gun.matrixWorld);
       diag.rightError = actual.distanceTo(rightGrip);
       palmPoint(leftHand,actual); leftGrip.applyMatrix4(gun.matrixWorld);
@@ -503,6 +641,13 @@ export function createWeaponHandFitter() {
       diag.rightWristDelta=rightStart.angleTo(rightHand.getWorldQuaternion(currentQ));
       diag.leftWristDelta=leftStart.angleTo(leftHand.getWorldQuaternion(currentQ));
       if(headActive)diag.headFinal=headPenetration(gun,headCenter);
+      if ((window as any).__inspectHands && (dual||sidearm)) {
+        diag.arm=[bones.rightUpperArm,bones.rightForeArm,rightHand].map(b=>b.getWorldPosition(actual).toArray());
+        diag.joints={};
+        for(const hand of [rightHand,leftHand])hand.traverse(b=>{
+          if (b.isBone && /Hand$|Index|Middle|Pinky|Thumb/.test(b.name))diag.joints[b.name]=gun.worldToLocal(b.getWorldPosition(actual)).toArray().map(x=>+x.toFixed(3))
+        });
+      }
       diag.length = fit.length; diag.scale = scale; diag.valid = true;
     },
   };

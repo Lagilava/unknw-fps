@@ -210,7 +210,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   // Does NOT touch activeAction/onceLockUntil, so the legs keep running the walk/run
   // cycle at full weight — no more frozen-legs glide when attacking mid-chase.
   let upperAction = null;
-  let upperUntil = 0;
+  let upperUntil = 0, swingStart = 0, swingDuration = 1;
   const UPPER_SWING_WEIGHT = 3;
   const UPPER_SWING_DUR = 0.5; // compress the (long, slow-windup) Mixamo attack clip
                                // into a snappy swing matching the 0.55s melee cadence
@@ -228,7 +228,9 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     a.fadeIn(fade);
     a.play();
     upperAction = a;
-    upperUntil = elapsed + Math.min(dur, UPPER_SWING_DUR);
+    swingStart = elapsed;
+    swingDuration = Math.min(dur, UPPER_SWING_DUR);
+    upperUntil = elapsed + swingDuration;
     return true;
   }
 
@@ -368,7 +370,11 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     // shamble never reads mechanical.
     const lurch = Math.sin(swayPhase * lurchFreqA + lurchPhase) * 0.6
                 + Math.sin(swayPhase * lurchFreqB + lurchPhase * 1.7) * 0.4;
-    const sway = lurch * (0.03 + speedN * 0.03);
+    const phaseAttack = upperAction && !crawling ? (elapsed-swingStart)/swingDuration : 1;
+    const load = Math.sin(Math.PI * Math.min(1, phaseAttack/.3));
+    const strike = Math.sin(Math.PI * Math.max(0, (phaseAttack-.2)/.8)) ** 2;
+    const drive = .14*strike - .075*load;
+    const sway = lurch * (0.03 + speedN * 0.03) + limpSide * (.12*strike - .08*load);
 
     // gaitClock advances with actual stride so the limp/bob lock to footfalls.
     const cycle = activeAction?.getClip().duration || 1;
@@ -381,10 +387,10 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
 
     // spine: bank into turn (roll) + hunch forward (pitch) + lazy sway (yaw)
     addBoneOffset(spine,  hunch * 0.5, sway * 0.5, leanTurn * 0.5 + limpSide * limp * 0.05);
-    addBoneOffset(spine2, hunch * 0.5 - hitFlinch, sway, leanTurn * 0.6 + limpSide * limp * 0.06);
+    addBoneOffset(spine2, hunch * 0.5 + drive - hitFlinch, sway, leanTurn * 0.6 + limpSide * limp * 0.06);
     // neck + head: lead the turn (head commits before the body) and counter the hunch,
     // plus a loose head loll driven by the stride so it bobs organically.
-    addBoneOffset(neck, -hunch * 0.3, leadTurn * 0.5, leanTurn * 0.25 + step * speedN * 0.03);
+    addBoneOffset(neck, -drive * .55 - hunch * 0.3, leadTurn * 0.5, leanTurn * 0.25 + step * speedN * 0.03);
     addBoneOffset(head, -hunch * 0.4 + step * speedN * 0.04, leadTurn * 0.6, -leanTurn * 0.2 + limpSide * limp * 0.04);
     // hips: asymmetric limp roll — the body drops toward the favoured side each stride.
     addBoneOffset(hips, 0, 0, limpSide * limp * 0.08);

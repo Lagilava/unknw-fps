@@ -36,6 +36,7 @@ import { createParticleFX, type ParticleFX } from "./modules/particle_fx";
 import { SURFACE_IMPACTS, getImpactSurface, normalizeImpactSurface, drawImpactDecal, type ImpactSurface } from "./modules/surface_impacts";
 import { celestialPlates } from "./modules/celestial_plates.js";
 import { celestialKind, createCelestialFX } from "./modules/celestial_fx.js";
+import { createVestMotion } from "./modules/vest_motion.js";
 import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
 import { createZombieCharacter } from "./modules/zombie_character.js";
 import { createBlendLayer, measureGait } from "./modules/anim_blend";
@@ -6223,11 +6224,11 @@ function createLightningEffect() {
     for (const [action, swing] of thirdPerson.armSwingByAction) {
       const w = layer.weightOf(action) * swingMix;
       if (w > 0.001) {
-        if (!swing.isRunning()) { swing.reset(); swing.play(); }
-        swing.time = action.time;          // arms stay in phase with their legs
+        if (!swing.isScheduled()) { swing.reset(); swing.play(); }
+        swing.time = ((action.time + dt * action.timeScale) % action.getClip().duration + action.getClip().duration) % action.getClip().duration;          // arms stay in phase with their legs
         swing.timeScale = 0;               // driven by the legs' clock above
         swing.setEffectiveWeight(w);
-      } else if (swing.isRunning()) swing.stop();
+      } else if (swing.isScheduled()) swing.stop();
     }
     thirdPerson.carryWeight = carry;
     if (thirdPerson.carryAction) thirdPerson.carryAction.setEffectiveWeight(carry * (1 - swingMix));
@@ -6243,7 +6244,7 @@ function createLightningEffect() {
   // clip whose stance could not be measured.
   function tpLocoRate(name, speed) {
     const info = thirdPerson.clipInfo?.[name];
-    if (info?.nativeSpeed > 0.3) return clamp(speed / info.nativeSpeed, 0.5, tpMaxRate(name));
+    if (info?.nativeSpeed > 0.3) return clamp(speed / info.nativeSpeed, 0, tpMaxRate(name));
     return clamp(speed / Math.max(0.1, player.sprintSpeed || 9.2), 0.35, 1.25);
   }
 
@@ -6290,7 +6291,8 @@ function createLightningEffect() {
   }
 
   function tpPickLocomotion(f, s, speed, pistol) {
-    const lateral = Math.abs(s) > Math.abs(f) * 1.2;
+    const lateral = Math.abs(s) > Math.abs(f) * (thirdPerson.wasLateral ? 1.03 : 1.22);
+    thirdPerson.wasLateral = lateral;
     // One-handed set: full-body pistol clips; direction comes from playback sign.
     // Full-body pistol clips first, the long-stride sprint clip once pistolRun
     // would have to scramble to keep up (its stride is only ~0.9 m per step).
@@ -6338,16 +6340,30 @@ function createLightningEffect() {
 
   // Normalised gait phase of the dominant locomotion clip, 0 at the left-foot
   // plant (0.5 ≈ right foot). Feeds the camera bob and the carry sway.
+  function strideEntry(name, action, sign) {
+    const contact = thirdPerson.clipInfo[name]?.contactPhase;
+    if (!action || !TP_LOCO_SYNC.has(name) || !thirdPerson.strideLive || !Number.isFinite(contact)) return undefined;
+    return ((1 + contact + sign * thirdPerson.strideCycle) % 1) * action.getClip().duration;
+  }
+
   function updateThirdPersonStride() {
     let best = null, bestW = 0, bestName = "";
     for (const [action, w] of thirdPerson.baseLayer.entries()) {
       const name = tpActionName(action);
-      if (w <= bestW || action.timeScale === 0 || !Number.isFinite(thirdPerson.clipInfo[name]?.contactPhase)) continue;
+      if (!TP_LOCO_SYNC.has(name) || w <= bestW || action.timeScale === 0 || !Number.isFinite(thirdPerson.clipInfo[name]?.contactPhase)) continue;
       best = action; bestW = w; bestName = name;
     }
+    const legs = tpReloadLegLayer.target;
+    if (legs && legs.getEffectiveWeight() > bestW && legs.timeScale !== 0) {
+      const name = thirdPerson.reloadStrideName;
+      if (TP_LOCO_SYNC.has(name) && Number.isFinite(thirdPerson.clipInfo[name]?.contactPhase)) {
+        best = legs; bestName = name;
+      }
+    }
+    thirdPerson.strideLive = !!best;
     if (!best) return; // standing: keep the last phase; the bob amplitude is ~0 anyway
     const d = best.getClip().duration || 1;
-    thirdPerson.strideCycle = ((best.time / d - thirdPerson.clipInfo[bestName].contactPhase) % 1 + 1) % 1;
+    thirdPerson.strideCycle = ((best.time / d - thirdPerson.clipInfo[bestName].contactPhase) * Math.sign(best.timeScale) % 1 + 1) % 1;
   }
 
   const reloadLegActions: Record<string, any> = {};
@@ -6397,8 +6413,13 @@ function createLightningEffect() {
       pistolJump:   PLAYER_CHARACTER_ANIMS.pistolJump || PLAYER_CHARACTER_ANIMS.jumpForward,
       grabPistol:   PLAYER_CHARACTER_ANIMS.grabPistol,
       fallenIdle:   PLAYER_CHARACTER_ANIMS.fallenIdle,
-      // Bespoke reloads for the small guns (authored in Blender, src/scripts/reload-authoring/): gun held in front of
-      // the chest, support hand working from the left, nothing crossing the torso. Other guns use the shared "reload".
+      // Per-weapon Blender actions use the shared reload as a fallback.
+      reload_rifle: PLAYER_CHARACTER_ANIMS.reload_rifle,
+      reload_dmr: PLAYER_CHARACTER_ANIMS.reload_dmr,
+      reload_sniper: PLAYER_CHARACTER_ANIMS.reload_sniper,
+      reload_shotgun: PLAYER_CHARACTER_ANIMS.reload_shotgun,
+      reload_lmg: PLAYER_CHARACTER_ANIMS.reload_lmg,
+      reload_flak: PLAYER_CHARACTER_ANIMS.reload_flak,
       reload_pistol: PLAYER_CHARACTER_ANIMS.reload_pistol,
       reload_smg:    PLAYER_CHARACTER_ANIMS.reload_smg,
       reload_akimbo: PLAYER_CHARACTER_ANIMS.reload_akimbo,
@@ -6430,6 +6451,7 @@ function createLightningEffect() {
         const ready = thirdPerson.actions.idle?.getClip();
         const upper = clip.tracks.filter(t => !isLegTrack(t)).map(track => {
           if (!/spine\d*\.quaternion$/i.test(track.name)) return track;
+          if (name.startsWith("reload_")) return track;
           const reference = ready?.tracks.find(t => t.name === track.name);
           if (!reference) return track;
           const copy = track.clone();
@@ -6470,8 +6492,9 @@ function createLightningEffect() {
         }
       }
       const action = thirdPerson.mixer.clipAction(clip);
-      action.loop = ONCE.has(name) ? THREE.LoopOnce : THREE.LoopRepeat;
-      action.clampWhenFinished = ONCE.has(name);
+      const oneShot = ONCE.has(name) || name.startsWith("reload_");
+      action.loop = oneShot ? THREE.LoopOnce : THREE.LoopRepeat;
+      action.clampWhenFinished = oneShot;
       action.enabled = true;
       thirdPerson.actions[name] = action;
       if (name === "reload") thirdPerson.reloadDefault = action;
@@ -6585,6 +6608,7 @@ function createLightningEffect() {
     thirdPerson.rightHand = findRightHandBone(model);
     thirdPerson.leftHand  = findLeftHandBone(model);
     thirdPerson.aimBones  = findArmBones(model);
+    thirdPerson.vestMotion = createVestMotion(model, thirdPerson.aimBones);
     thirdPerson.headBone  = findHeadBone(model);
     thirdPerson.headBaseScale = thirdPerson.headBone ? thirdPerson.headBone.scale.clone() : null;
     thirdPerson.aimBlend  = 0;
@@ -7818,6 +7842,7 @@ function createLightningEffect() {
         yaw: yaw.rotation.y, pitch: limitWeaponElevation(pitch.rotation.x), reload: reloadPresent, reloadPhase: reloadT,
         dead: player.pvpDead || player.hp <= 0, applyRotation: applyWorldQuatToBone,
         support: player.meleeTimer <= 0, solveCarry: solveTwoBoneIK,
+        trigger: reloadActive ? 0 : Math.min(1, (thirdPerson.aimBlend || 0) + shotT * 2),
         yawOffset: thirdPerson.gunLag + inspectSpin * .6,
         pitchOffset: -carry * (compact ? .32 : .15) - thirdPerson.equip * thirdPerson.equip * .55 - inspectEnv * .2 - tpPackBump * .22,
         bank: -carry * (compact ? .18 : .10) + thirdPerson.gunLag * .35 + thirdPerson.equip * thirdPerson.equip * .3 + tpPackBump * .55 });
@@ -7932,13 +7957,13 @@ function createLightningEffect() {
     // near-threshold speed from flickering idle↔walk.
     const inF = thirdPerson.lastMove.f || 0;
     const inS = thirdPerson.lastMove.s || 0;
-    const hasInput = Math.abs(inF) > 0.05 || Math.abs(inS) > 0.05;
+    if (!thirdPerson._wasMoving) thirdPerson.wasLateral = false;
     const groundSpeed = Math.hypot(player.velX || 0, player.velZ || 0);
     const wasMoving = thirdPerson._wasMoving || false;
     const movingNow = groundSpeed > (wasMoving ? 0.3 : 0.55);
     thirdPerson._wasMoving = movingNow;
     let f = inF, s = inS;
-    if (!hasInput && groundSpeed > 0.05) {
+    if (groundSpeed > 0.05 && !animationLabMode) {
       const sy = Math.sin(yaw.rotation.y), cy = Math.cos(yaw.rotation.y);
       f = (-(player.velX || 0) * sy - (player.velZ || 0) * cy) / groundSpeed;
       s = ((player.velX || 0) * cy - (player.velZ || 0) * sy) / groundSpeed;
@@ -8075,21 +8100,29 @@ function createLightningEffect() {
     }
 
     clearThirdPersonAimOffsets();
-    setThirdPersonAction(targetAction, tpTransitionFade(thirdPerson.activeActionName, targetAction));
+    if (targetAction === "reload" && thirdPerson.activeActionName !== "reload" && thirdPerson.reloadDefault) {
+      thirdPerson.actions.reload = thirdPerson.actions["reload_" + currentGun] || thirdPerson.reloadDefault;
+    }
+    const entering = thirdPerson.actions[targetAction];
+    const sign = tpLocoSign(targetAction, moveX, moveZ);
+    setThirdPersonAction(targetAction, tpTransitionFade(thirdPerson.activeActionName, targetAction), {
+      startAt: strideEntry(targetAction, entering, sign)
+    });
+    // Newly scheduled actions were absent from the rate loop above.
+    if (entering && TP_LOCO_SYNC.has(targetAction) && movingNow && !animationLabMode)
+      entering.timeScale = tpLocoRate(targetAction, groundSpeed) * sign;
     // Reload owns torso/arms while a nested leg layer owns hips and legs, scaled by
     // the reload clip's own blend weight (stepThirdPersonMixer), so legs and arms
     // enter and leave the reload together. Legs keep their phase on direction changes.
-    // Small guns have their own authored reload; swap which clip the shared "reload" slot points at while idle.
-    if (thirdPerson.reloadTimer <= 0 && thirdPerson.reloadDefault) {
-      const own = thirdPerson.actions["reload_" + currentGun];
-      thirdPerson.actions.reload = own || thirdPerson.reloadDefault;
-    }
+
     const reloading = thirdPerson.reloadTimer > 0 && targetAction === "reload";
-    const reloadLegName = !movingNow ? "idle" : tpPickLocomotion(f, s, groundSpeed, !!pistolMoveSet);
+    const reloadLegName = !reloading || !movingNow ? "idle" : tpPickLocomotion(f, s, groundSpeed, !!pistolMoveSet);
     if (reloading) {
       const legs = reloadLegActions[reloadLegName] || reloadLegActions.idle;
       if (legs) {
-        tpReloadLegLayer.play(legs, { fade: 0.16, sync: true });
+        thirdPerson.reloadStrideName = legs === reloadLegActions.idle ? "idle" : reloadLegName;
+        tpReloadLegLayer.play(legs, { fade: 0.16, sync: true,
+          startAt: strideEntry(thirdPerson.reloadStrideName, legs, tpLocoSign(reloadLegName, moveX, moveZ)) });
         legs.timeScale = movingNow ? tpLocoRate(reloadLegName, groundSpeed) * tpLocoSign(reloadLegName, moveX, moveZ) : 1;
       }
     }
@@ -8132,6 +8165,7 @@ function createLightningEffect() {
     applyThirdPersonFootIK(dt);
 
     updateThirdPersonWeaponPose();
+    thirdPerson.vestMotion?.(dt,yaw.rotation.y);
     if(authoredSkin)thirdPerson.skinDiagnostic=compareSolvedSkin(authoredSkin);
   }
 
@@ -14333,7 +14367,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const sjmCfg = window.SJM?.config || {};
     const sprintThresh = sjmCfg.sprintThreshold || 0.42;
     const moving    = speedT > 0.08;
-    const sprinting = speedT > sprintThresh;
+    const sprinting = speedT > (ghost.wasSprinting ? sprintThresh * 0.8 : sprintThresh);
+    ghost.wasSprinting = sprinting;
     const strafing  = moving && !sprinting && Math.abs(lateralNorm) > Math.abs(forwardNorm) * 1.2;
 
     ghost.jumpCooldown = Math.max(0, (ghost.jumpCooldown || 0) - dt);
@@ -14350,11 +14385,14 @@ async function spawnEnemies(wave, options: any = {}) {
     let targetAction = "idle";
     if (jumping) {
       targetAction = forwardNorm > 0.1 && ghost.actions.jumpForward ? "jumpForward" : "jump";
+    } else if (moving && forwardNorm < -Math.abs(lateralNorm) && ghost.actions.walkBack) {
+      targetAction = "walkBack";
     } else if (sprinting) {
-      targetAction = lateralNorm < -0.18 && ghost.actions.sprintLeft  ? "sprintLeft"
-                   : lateralNorm >  0.18 && ghost.actions.sprintRight ? "sprintRight"
+      const sideStep = Math.abs(lateralNorm) > Math.abs(forwardNorm) * 1.1;
+      targetAction = sideStep && lateralNorm < -0.18 && ghost.actions.sprintLeft  ? "sprintLeft"
+                   : sideStep && lateralNorm >  0.18 && ghost.actions.sprintRight ? "sprintRight"
                    : ghost.actions.rifleRun ? "rifleRun" : "sprint";
-    } else if ((ghost.muzzleTimer || 0) > 0.02) {
+    } else if (!moving && (ghost.muzzleTimer || 0) > 0.02) {
       targetAction = "fire";
     } else if (strafing) {
       targetAction = lateralNorm < -0.1 && ghost.actions.strafeAlt ? "strafeAlt" : "strafe";
@@ -14379,7 +14417,7 @@ async function spawnEnemies(wave, options: any = {}) {
         : jump
           ? clamp((jump.land - jump.takeoff) / hopAir, 0.4, 3)
           : native > 0.3 && TP_LOCO_SYNC.has(targetAction)
-            ? clamp(enemy.visualSpeed / native, 0.5, 2.4)
+            ? tpLocoRate(targetAction, enemy.visualSpeed) * tpLocoSign(targetAction, lateralSpeed / Math.max(moveSpeed, 0.01), -forwardSpeed / Math.max(moveSpeed, 0.01))
             : sprinting
               ? clamp(aFloor + speedT * (aTop - aFloor), aFloor, aTop)
               : targetAction === "strafe" || targetAction === "strafeAlt" || targetAction === "walkBack"
@@ -27042,7 +27080,7 @@ async function spawnEnemies(wave, options: any = {}) {
             return {handCenter,weapon:currentGun,modelReady:!!thirdPerson.weapon?.gun?.userData.blenderReload,pistolCarry:thirdPerson.pistolCarry||0,
               pelvis:thirdPerson.aimBones.hips?.position.toArray(),velocity:[player.velX,player.velZ],
               playerCamera:{position:camera.getWorldPosition(new THREE.Vector3()).toArray(),quaternion:camera.getWorldQuaternion(new THREE.Quaternion()).toArray(),fov:camera.fov},
-              fit:{...weaponHandFitter.diag},action:thirdPerson.activeActionName,rate:thirdPerson.activeAction?.timeScale,warp:thirdPerson.warp||0,
+              fit:{...weaponHandFitter.diag},clipName:thirdPerson.activeAction?.getClip().name,action:thirdPerson.activeActionName,rate:thirdPerson.activeAction?.timeScale,warp:thirdPerson.warp||0,
               phase:thirdPerson.activeAction?.time/Math.max(.001,thirdPerson.activeAction?.getClip().duration||1),
               reloading:gunState.reloadTimer>0,quaternions,
               skin:thirdPerson.skinDiagnostic,authoredLegQuats:thirdPerson.authoredLegQuats,

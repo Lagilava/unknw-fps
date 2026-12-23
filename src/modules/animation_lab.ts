@@ -84,7 +84,7 @@ export function createAnimationLab({scene,renderer,canvas,weapons,clips,onWeapon
     <p class="lab-help">Camera presets replace the first tile with an orbit view. Drag to rotate; scroll to zoom.</p></section>
     <section><h2>Live motion</h2><div id="lab-live-metrics" aria-label="Live motion measurements">
       <div><span>Ground speed</span><strong id="lab-ground-speed">—</strong></div><div><span>Clip cadence</span><strong id="lab-cadence">—</strong></div>
-      <div><span>Cycle phase</span><strong id="lab-phase">—</strong></div><div><span>Grip error</span><strong id="lab-grip">—</strong></div></div></section>
+      <div><span>Cycle phase</span><strong id="lab-phase">—</strong></div><div><span id="lab-contact-label">Grip error</span><strong id="lab-grip">—</strong></div></div></section>
     <details><summary>Clip comparison &amp; rig diagnostics</summary>
     <label for="lab-clip">Override clip</label><select id="lab-clip"><option value="">Automatic weapon profile</option></select>
     <label class="lab-check"><input id="lab-skeleton" type="checkbox"> Show bone chains</label>
@@ -202,7 +202,7 @@ export function createAnimationLab({scene,renderer,canvas,weapons,clips,onWeapon
   const skeleton=new THREE.SkeletonHelper(getSubject());skeleton.visible=false;scene.add(skeleton);
   const previous=new THREE.Vector3(),position=new THREE.Vector3();getSubject().getWorldPosition(previous);
   // Hand close-ups frame the weapon hands (about 1.45 m up) instead of the torso.
-  const HAND_VIEWS={hands:[0,.05,-.8],handsSide:[.8,.05,0],handsRear:[.25,.2,.8],handsTop:[0,.8,-.3]};
+  const HAND_VIEWS={threeQuarter:[1.07,.24,-.65],hands:[0,.05,-.8],handsSide:[.8,.05,0],handsRear:[.25,.2,.8],handsTop:[0,.8,-.3]};
   function view(name) {
     if(layout==='player')setLayout('single');
     if(layout==='quad'){playerView=false;get('lab-player-view').checked=false;}
@@ -248,7 +248,9 @@ export function createAnimationLab({scene,renderer,canvas,weapons,clips,onWeapon
     get('lab-ground-speed').textContent=Math.hypot(...(diagnostics.velocity||[0,0])).toFixed(2)+' m/s';
     get('lab-cadence').textContent=Math.abs(diagnostics.rate||0).toFixed(2)+'×';
     get('lab-phase').textContent=Math.round(THREE.MathUtils.euclideanModulo(diagnostics.phase||0,1)*100)+'%';
-    get('lab-grip').textContent=(1000*Math.max(d.rightError||0,d.leftError||0)).toFixed(1)+' mm';
+    const tracking = diagnostics.reloading && state.weapon !== 'akimbo';
+    get('lab-contact-label').textContent=tracking?'Hand target error':'Grip error';
+    get('lab-grip').textContent=(1000*Math.max(d.rightError||0,(tracking?d.contactError:d.leftError)||0)).toFixed(1)+' mm';
     note.textContent=layout==='quad'?'Four synchronized views · Space: play / pause · →: step':layout==='player'?'Gameplay camera · Space: play / pause · →: step':'Orbit view · drag to rotate · scroll to zoom';
     get('lab-diagnostics').textContent=[
       'ACTION  '+(diagnostics.action||'—'),'PHASE   '+Number(diagnostics.phase||0).toFixed(2),
@@ -340,7 +342,7 @@ export function createAnimationLab({scene,renderer,canvas,weapons,clips,onWeapon
   get('lab-skeleton').addEventListener('change',()=>{skeleton.visible=get('lab-skeleton').checked;render();});
   panel.querySelectorAll('[data-view]').forEach(el=>el.addEventListener('click',()=>view(el.getAttribute('data-view'))));
   addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();render();});
-  const api={set,step,getState:()=>({...state,playing}),getDiagnostics:()=>diagnostics,
+  const api={set,step,getSubject,getState:()=>({...state,playing}),getDiagnostics:()=>diagnostics,
     setPlaying:(value:boolean)=>{playing=value;refresh();},view,setLayout,getLayout:()=>layout,getShareUrl:shareUrl,
     getViews:()=>viewportRects().map((rect,i)=>({name:i===0?(usingPlayer()?'player':'orbit'):['orbit','front','side','rear'][i],...rect})),
     getPlayerView:()=>({position:playerCamera.position.toArray(),quaternion:playerCamera.quaternion.toArray(),fov:playerCamera.fov}),

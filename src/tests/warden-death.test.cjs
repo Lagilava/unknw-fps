@@ -1,12 +1,12 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const {transformSync}=require('esbuild');
+const {transformSync,buildSync}=require('esbuild');
 
 test('drone fragments fall in world space, land, settle, and reset on pool reuse',async()=>{
  const THREE=await import('three');
  const {mergeGeometries}=await import('three/addons/utils/BufferGeometryUtils.js');
- const code=transformSync(fs.readFileSync('src/modules/storm_warden.ts','utf8'),{loader:'ts',format:'esm'}).code+'\n//# sourceURL=storm-warden-fixture.js';
+ const code=buildSync({entryPoints:['src/modules/storm_warden.ts'],bundle:true,write:false,format:'esm'}).outputFiles[0].text+'\n//# sourceURL=storm-warden-fixture.js';
  const {createStormWarden}=await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
  // Texture generation is the only DOM dependency of the procedural rig.
  const ctx=new Proxy({createLinearGradient:()=>({addColorStop(){}}),createRadialGradient:()=>({addColorStop(){}})},

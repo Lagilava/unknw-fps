@@ -1,3 +1,5 @@
+import { celestialMotion } from './celestial_motion.js';
+
 // The Storm Warden — procedural skinned enemy character.
 //
 // Adapted from a standalone Three.js showcase into a per-instance, engine-ready
@@ -103,6 +105,11 @@ function getSharedWardenTextures(THREE) {
  *  pose once update() runs. Callers that measure the model at build time (hit
  *  centres, overhead anchors) add this, scaled, to match the in-play body. */
 export const STORM_WARDEN_HOVER = 0.85;
+
+// Stagger consecutive spawns, including recycled characters, even when
+// several controllers start their charge on the same frame.
+let flightSequence = 0;
+const flightOrigin = Math.random() * Math.PI * 2;
 
 export function createStormWarden(THREE: any, mergeGeometries: any, options: any = {}) {
   const palette = options.palette || {};
@@ -663,6 +670,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   let baseY = null;
   let dead = false, deadTime = 0;
   let prevIsAttacking = false;
+  let motionFrame = 42;
 
   let attackWindUp = 0;             // 0→1 charge
   let attackFireFlash = 0;          // 0→1→0 on fire
@@ -691,15 +699,16 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   // move in unison. Reseeded on pool recycle via setDead(false).
   const seed: Record<string, any> = {};
   function reseed() {
-    seed.f1 = 0.85 + Math.random() * 0.3;
+    const flight = flightSequence++;
+    seed.f1 = .84 + ((flight * 3) % 7) * .05 + Math.random() * .02;
     seed.f2 = 0.85 + Math.random() * 0.3;
     seed.f3 = 0.85 + Math.random() * 0.3;
-    seed.p1 = Math.random() * Math.PI * 2;
-    seed.p2 = Math.random() * Math.PI * 2;
+    seed.p1 = flightOrigin + (flight * 2.39996323) % (Math.PI * 2);
+    seed.p2 = (flight * 1.38) % (Math.PI * 2) + .25 * Math.random();
     seed.p3 = Math.random() * Math.PI * 2;
     seed.tw = 0.6 + Math.random() * 1.2;  // Seraph head-twitch cadence
     seed.fr = 2.2 + Math.random() * 2.6;  // Cherub freeze cadence
-    hoverPhase = Math.random() * Math.PI * 2;
+    hoverPhase = Math.random() * .16;
   }
 
   // ── Expressive-motion state (all springs/damps — never accumulated into
@@ -907,7 +916,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     channelBlend = damp(channelBlend, (enemyRef?.megaBlastTimer || 0) > 0 ? 1 : 0, 7, dt);
     const empT = enemyRef?.empWindUp || 0;
     const empCharge = empT > 0 ? clamp01(1 - empT / 0.6) : 0; // parts contract as EMP charges
-    if (prevEmpT > 0 && empT <= 0) empFlash = 1;              // release pop on detonation
+    if (prevEmpT > 0 && empT <= 0) { empFlash = 1; motionFrame = 0; }              // release pop on detonation
     prevEmpT = empT;
     empFlash = damp(empFlash, 0, 8, dt);
 
@@ -919,8 +928,12 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       crownWobbleVel += flinchSide * 2.2; // halo kicked by the impact too
     }
     prevHitFlash = hitFlash;
-    flinchVel += (-flinch * 110 - flinchVel * 12) * dt;
-    flinch += flinchVel * dt;
+    // Integrate impacts at a stable step even on distant, throttled rigs.
+    const steps = Math.max(1, Math.ceil(dt * 120)), h = dt / steps;
+    for (let i=0;i<steps;i++) {
+      flinchVel += (-flinch * 110 - flinchVel * 12) * h;
+      flinch += flinchVel * h;
+    }
     // Squared so the flare snaps on with the hit and falls off fast (hitFlash
     // itself decays linearly in the game); a body hit (0.62) is a clear pulse,
     // a head hit (1.0) about 2.5× that.
@@ -937,7 +950,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
 
     // ── Charge / fire ───────────────────────────────────────────────────────
     attackWindUp = damp(attackWindUp, (windUpTimer > 0 ? 0.18 + windUpProgress * 0.82 : atkPulse), isAttacking ? 10 : 8, dt);
-    if (isAttacking && !prevIsAttacking) { attackFireFlash = 1; fireHoldTimer = 0.08; ringPulseScale = 0.08; ringPulseOpacity = 1; }
+    if (isAttacking && !prevIsAttacking) { if (motionFrame >= 20) motionFrame = 0; attackFireFlash = 1; fireHoldTimer = 0.08; ringPulseScale = 0.08; ringPulseOpacity = 1; }
     prevIsAttacking = isAttacking;
     if (fireHoldTimer > 0) fireHoldTimer -= dt; else attackFireFlash = damp(attackFireFlash, 0, 14, dt);
     const charge = smoothstep(attackWindUp);
@@ -957,7 +970,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
 
     // Seraph Blink Strike: coil/compress into the phase-out, whip on arrival.
     blinkCrouch = damp(blinkCrouch, phaseOut, 16, dt);
-    if (prevPhaseOut > 0.5 && phaseOut <= 0.01) arrivalWhip = 1; // reassembled — snap
+    if (prevPhaseOut > 0.5 && phaseOut <= 0.01) { arrivalWhip = 1; motionFrame = 0; } // reassembled — snap
     prevPhaseOut = phaseOut;
     arrivalWhip = damp(arrivalWhip, 0, 6, dt);
 
@@ -1009,7 +1022,8 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
            + Math.sin(hoverPhase * 2.71 + seed.p3) * 0.03) * bobGate;
     } else {
       bobGate = 1;
-      bob = Math.sin(hoverPhase + seed.p1) * 0.10 + Math.cos(hoverPhase * 1.9 + 0.7 + seed.p2) * 0.04;
+      bob = Math.sin(hoverPhase + seed.p1) * 0.10 + Math.cos(hoverPhase * 1.9 + 0.7 + seed.p2) * 0.04
+        + .016 * Math.sin(hoverPhase * 3.1 * seed.f3 + seed.p3);
     }
     warden.position.y = baseY + HOVER_BASE + bob + charge * 0.35 + separation * 0.18
       + barrageBlend * 0.22           // Warden rises calling the barrage line
@@ -1032,14 +1046,16 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       const vX = enemyRef.smoothVelX || 0, vZ = enemyRef.smoothVelZ || 0;
       latNorm = clamp((vX * Math.cos(yawv) - vZ * Math.sin(yawv)) / 8.0, -1, 1);
     }
-    latBank = damp(latBank, latNorm * 0.34, 5, dt);
+    latBank = damp(latBank, latNorm * (isCherub ? .18 : .34), isSeraph ? 9 : isCherub ? 3 : 5, dt);
 
     // ── Seraph: overshoot when it stops hard (afterimage-y follow-through) ───
     const decel = prevSpeedNorm - speedNorm;
     prevSpeedNorm = speedNorm;
-    if (isSeraph && decel > 0.045) overshootVel += decel * 14;
-    overshootVel += (-overshoot * 130 - overshootVel * 9) * dt;
-    overshoot += overshootVel * dt;
+    if (isSeraph && decel > dt * 1.8) overshootVel += decel * 12;
+    for (let i=0;i<steps;i++) {
+      overshootVel += (-overshoot * 130 - overshootVel * 9) * h;
+      overshoot += overshootVel * h;
+    }
 
     // ── Dive tilt + bank + idle sway ────────────────────────────────────────
     // Anticipation: Warden rears back through the lance wind-up (charge term),
@@ -1049,9 +1065,16 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     bodyBank  = damp(bodyBank, clamp(visualTurn * -0.22, -0.5, 0.5), 6, dt);
     // Release + follow-through: forward snap on fire, whip on blink arrival,
     // overshoot spring on hard stops. All decay back through their own damps.
-    rig.spine.rotation.x = bodyPitch - attackFireFlash * 0.45 - arrivalWhip * 0.3 - overshoot * 0.5;
+    const curve = celestialMotion[isSeraph ? 1 : isCherub ? 2 : 0];
+    motionFrame = Math.min(42, motionFrame + dt * 60);
+    const index = Math.min(41, Math.floor(motionFrame));
+    const alpha = motionFrame - index, start = index * 3;
+    const kick = curve[start] * (1-alpha) + curve[start+3] * alpha;
+    const roll = curve[start+1] * (1-alpha) + curve[start+4] * alpha;
+    const follow = curve[start+2] * (1-alpha) + curve[start+5] * alpha;
+    rig.spine.rotation.x = bodyPitch + kick - attackFireFlash * .18 - arrivalWhip * .16 - overshoot * .5;
     // Seraph cants harder into its strafes (extra bank from lateral velocity).
-    rig.chest.rotation.z = bodyBank + latBank * (isSeraph ? 2.0 : 1.0) + flinch * 0.05 * flinchSide;
+    rig.chest.rotation.z = bodyBank + roll + latBank * (isSeraph ? 2.0 : 1.0) + flinch * 0.05 * flinchSide;
     rig.chest.rotation.x = flinch * 0.09 - channelBlend * 0.15 + empCharge * 0.12;
     // Seraph: constant fast micro-adjustments; others hold steady.
     rig.chest.rotation.y = isSeraph
@@ -1093,7 +1116,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       rig.head.rotation.y += headYaw;
       rig.head.rotation.z += flinch * 0.06 * flinchSide
         + (isCherub ? Math.sin(elapsed * 0.23 * seed.f2 + seed.p2) * 0.16 + freezeTilt * (1 - bobGate) : 0);
-      rig.head.rotation.x += flinch * -0.08 - channelBlend * 0.25;
+      rig.head.rotation.x += follow + flinch * -0.08 - channelBlend * 0.25;
     }
     // Large, distinct casting silhouettes. applySeparation resets shoulders and
     // head each frame, so these offsets blend out without transform drift.
@@ -1305,7 +1328,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       auraMat.opacity=.72;
       dial.scale.setScalar(1);
       deadTime = 0; separation = 0; attackWindUp = 0; attackFireFlash = 0;
-      prevIsAttacking = false; fireHoldTimer = 0;
+      prevIsAttacking = false; motionFrame = 42; fireHoldTimer = 0;
       bodyPitch = 0; bodyBank = 0; ringPulseOpacity = 0; rageBlend = 0; crownSpin = 0;
       poseRush = 0; poseAnchor = 0; poseRecover = 0; latBank = 0;
       // Expressive-motion state + fresh per-instance desync seeds (pool recycle).
