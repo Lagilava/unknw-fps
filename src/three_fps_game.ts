@@ -18188,8 +18188,8 @@ async function spawnEnemies(wave, options: any = {}) {
         // Borrows the permanent muzzle light; updateWeapon takes it back every frame.
         if (darkWaveActive && thirdPerson.weapon?.muzzle) {
           thirdPerson.weapon.muzzle.getWorldPosition(gunFlashMuzzleTmp);
-          gunFlashMuzzleTmp.x += fx * 0.3; gunFlashMuzzleTmp.z += fz * 0.3;
-          placeCutsceneGlow(0xff8a3a, 1.2 * cutsceneEase((cutscene.phaseT - T_BLACK - T_WIDE - 1.25) / 0.35));
+          gunFlashMuzzleTmp.x += fx; gunFlashMuzzleTmp.y -= 0.12; gunFlashMuzzleTmp.z += fz;
+          placeCutsceneGlow(0xffa568, 1.6 * cutsceneEase((cutscene.phaseT - T_BLACK - T_WIDE - 1.25) / 0.35));
         }
       } else {
         // SHOT 2 — the molten sun reveal (hard cut, no blend). KEY: the fire dome
@@ -25810,9 +25810,11 @@ async function spawnEnemies(wave, options: any = {}) {
         if (obj.morphTargetInfluences) return;
         if (exclude.has(obj) || obj.userData?.noInstancing) return;
         if (Array.isArray(obj.material) || !obj.material || !obj.geometry) return;
-        // Skip anything under an interactive/animated root (pack station, doors).
+        // Skip anything under an interactive/animated root (pack station, doors), and anything
+        // hidden: that is a pooled object (tracers). Batched, it would show for good at the origin.
+        if (!obj.visible) return;
         for (let p = obj.parent; p; p = p.parent) {
-          if (p.userData?.noInstancing) return;
+          if (p.userData?.noInstancing || !p.visible) return;
         }
         const key = `${obj.geometry.uuid}|${obj.material.uuid}|${obj.castShadow ? 1 : 0}${obj.receiveShadow ? 1 : 0}`;
         let g = groups.get(key);
