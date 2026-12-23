@@ -108,7 +108,7 @@ These aiming and external body-fit views are captured by the browser regression 
 - **Cloned Ghosts:** armed operators that strafe and return fire.
 - **Zombies:** close-range pressure from the horde.
 
-Pack-a-Punch has seven tiers. Perks improve damage, health, shields, movement and recovery. Parked-car alarms can distract enemies. A failed run can be restarted from the result screen.
+Pack-a-Punch has seven tiers, and five more for the flamethrower while it is in your hands. Perks improve damage, health, shields, movement and recovery. Parked-car alarms can distract enemies. A failed run can be restarted from the result screen.
 
 ## Local development
 

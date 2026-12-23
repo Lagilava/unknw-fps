@@ -15,7 +15,7 @@
 //   • `tpTo(x, z, yawRad, pitchRad)` — yaw = π faces **+Z**, yaw = 0 faces −Z.
 //   • `spawnAt(type, dx, dz)` offsets are in WORLD axes, not camera-relative, so
 //     "in front of a yaw = π player" means **positive dz**.
-// Fixed world anchors: Pack-a-Punch (0, 22), mystery box (10, 140), perk statue (0, 175).
+// Fixed world anchors: Pack-a-Punch (0, 22), mystery box (0, 4.95), perk statue (0, 175).
 const { test } = require("@playwright/test");
 const path = require("path");
 
