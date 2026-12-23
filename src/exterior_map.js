@@ -1128,17 +1128,65 @@
     }
 
     // ── Procedural cars ──────────────────────────────────────────────────
+    // Each car is ~24 boxes and cylinders. Drawn one mesh each, the seven cars cost 168 draw
+    // calls (plus 112 in the shadow pass) for a few hundred triangles. They never move, so the
+    // parts are merged per material once built (mergeMeshesByMaterial): the same triangles,
+    // normals and materials, so the same image, in a handful of draws. Chrome, trim, tyres and
+    // rims look the same on every car, so those materials are shared and merged across all
+    // seven; body and lamps stay per car (paint colour, and the alarm flashes one car).
+    let sharedCarMats = null;
+    function getSharedCarMats() {
+      if (sharedCarMats) return sharedCarMats;
+      const chromeMat = std({ color:0xd0d0d0, roughness:0.12, metalness:0.98 });
+      const darkMat   = std({ color:0x181818, roughness:0.80, metalness:0.2 });
+      const tireMat   = std({ color:0x151515, roughness:0.92, metalness:0 });
+      const rimMat    = std({ color:0xb0b8c0, roughness:0.18, metalness:0.95 });
+      darkMat.userData.impactSurface = "metal";
+      tireMat.userData.impactSurface = "rubber";
+      sharedCarMats = { chromeMat, darkMat, tireMat, rimMat };
+      return sharedCarMats;
+    }
+
+    // Replace `meshes` (static, all under `parent` or its descendants) with one mesh per
+    // (material, shadow flags), geometry baked into `parent`'s space. Returns the new meshes.
+    const _mergeInv = new THREE.Matrix4(), _mergeRel = new THREE.Matrix4();
+    function mergeMeshesByMaterial(meshes, parent, name) {
+      parent.updateMatrixWorld(true);
+      _mergeInv.copy(parent.matrixWorld).invert();
+      const groups = new Map();
+      for (const m of meshes) {
+        m.updateMatrixWorld(true);
+        const key = m.material.uuid + "|" + (m.castShadow ? 1 : 0) + (m.receiveShadow ? 1 : 0);
+        let g = groups.get(key);
+        if (!g) { g = { mat: m.material, cast: m.castShadow, receive: m.receiveShadow, geos: [] }; groups.set(key, g); }
+        _mergeRel.multiplyMatrices(_mergeInv, m.matrixWorld);
+        const geo = m.geometry.clone();
+        geo.applyMatrix4(_mergeRel);
+        g.geos.push(geo);
+        m.removeFromParent();
+        m.geometry.dispose();
+      }
+      const out = [];
+      for (const g of groups.values()) {
+        const merged = g.geos.length === 1 ? g.geos[0] : mergeGeometries(g.geos);
+        if (merged !== g.geos[0]) for (const geo of g.geos) geo.dispose();
+        merged.computeBoundingSphere();
+        const mesh = new THREE.Mesh(merged, g.mat);
+        mesh.name = name;
+        mesh.castShadow = g.cast;
+        mesh.receiveShadow = g.receive;
+        parent.add(mesh);
+        out.push(mesh);
+      }
+      return out;
+    }
+
     function buildCar(cx, cz, ry, bodyColor) {
       const bodyMat = std({ color:bodyColor, roughness:0.29, metalness:0.28, envMapIntensity:0.85 });
       bodyMat.color.lerp(new THREE.Color(0x707579), .18);
       const glassMat = std({ color:0x1a2030, roughness:0.04, metalness:0.1, transparent:true, opacity:0.48, emissive:new THREE.Color(0x0a1020), emissiveIntensity:0.12 });
-      const chromeMat = std({ color:0xd0d0d0, roughness:0.12, metalness:0.98 });
-      const darkMat   = std({ color:0x181818, roughness:0.80, metalness:0.2 });
-      const tireMat   = std({ color:0x151515, roughness:0.92, metalness:0 });
+      const { chromeMat, darkMat, tireMat, rimMat } = getSharedCarMats();
       glassMat.userData.impactSurface = "glass";
-      darkMat.userData.impactSurface = "metal";
-      tireMat.userData.impactSurface = "rubber";
-      const rimMat    = std({ color:0xb0b8c0, roughness:0.18, metalness:0.95 });
       const lightMat  = std({ color:0x200800, roughness:0.05, metalness:0, emissive:new THREE.Color(0xff6010), emissiveIntensity:0.55 });
       const bLightMat = std({ color:0x080008, roughness:0.05, metalness:0, emissive:new THREE.Color(0xcc0010), emissiveIntensity:0.5 });
       lightMat.userData.impactSurface = bLightMat.userData.impactSurface = "glass";
@@ -1215,6 +1263,14 @@
 
       addCollider(cx, cz, 4.4, 2.1);
 
+      // Per-car parts merge here; the shared-material ones are merged across all cars by
+      // placeParkedCars once every car exists.
+      const shared = new Set([chromeMat, darkMat, tireMat, rimMat]);
+      // Glass stays one mesh per pane: transparent objects are depth-sorted per object, and a
+      // merged pane set would draw in a fixed order and change how overlapping panes blend.
+      mergeMeshesByMaterial(g.children.filter(c => c.isMesh && !c.material.transparent && !shared.has(c.material)), g,
+        "Exterior / procedural parked car / merged");
+
       // Car-alarm registry: the game (three_fps_game.js) lets the player trigger a
       // 10 s alarm on any parked car (KeyE). It flashes these emissive materials in
       // sync with the two-tone — emissive-only, NO real lights (light-count invariant).
@@ -1240,6 +1296,17 @@
         { cx:-28, cz:196, ry:0,         color:0x565b61 },
       ];
       for (const { cx, cz, ry, color } of CAR_SPOTS) buildCar(cx, cz, ry, color);
+      const sharedMats = new Set(Object.values(getSharedCarMats()));
+      const sharedParts = [];
+      scene.children.forEach(c => {
+        if (c.name !== "Exterior / procedural parked car") return;
+        c.children.forEach(m => { if (m.isMesh && sharedMats.has(m.material)) sharedParts.push(m); });
+      });
+      const sharedRoot = new THREE.Group();
+      sharedRoot.name = "Exterior / parked cars shared parts";
+      scene.add(sharedRoot);
+      extWallMeshes.push(sharedRoot);
+      mergeMeshesByMaterial(sharedParts, sharedRoot, "Exterior / parked cars shared parts / merged");
     }
 
     // ── Procedural trees ─────────────────────────────────────────────────

@@ -706,6 +706,13 @@ Rules:
   is vsync-capped at ~60, so the old `> 61` test never fired and the scale only
   ever ratcheted **down** — one hitch left the game permanently at min resolution.
 
+- **Static props are merged per material at build time** (same triangles, same image, fewer
+  draws): `mergeStaticChildren(parent, keep)` for props (Pack-a-Punch, mystery box), and
+  `mergeLooseStaticMeshes()` right after `collapseStaticDrawCalls` for unnamed, childless,
+  opaque scene-level boxes. Procedural cars merge in `exterior_map.js` (`mergeMeshesByMaterial`).
+  Give a loose mesh a name or userData if code must find or animate it later, and never merge
+  transparent meshes (per-object depth sort), except additive no-depth-write ones.
+
 ## The visible-light count is a shader-cache invariant (read before touching lights)
 
 three bakes the number of **visible** lights into every shader (the light loops are
