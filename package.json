@@ -25,6 +25,7 @@
     "test:network-limits": "node --test src/tests/network/limits.test.cjs",
     "test:source-modules": "node --test src/tests/startup/source-modules.test.cjs",
     "test:sound": "node --test src/tests/audio/sound-bank.test.cjs",
+    "test:enemies": "node --test src/tests/ai/enemy-navigation.test.cjs",
     "textures:map": "node src/scripts/build-map-textures.mjs",
     "photos:map": "node src/scripts/photograph-map.cjs"
   },

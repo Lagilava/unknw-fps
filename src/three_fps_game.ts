@@ -53,6 +53,7 @@ import { groundClip, measureFootRest } from "./modules/anim_grounding";
 import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS } from "./modules/zombie_assets.js";
 import { LANDMARKS } from "./modules/landmarks.js";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
+import { createEnemyNav } from "./modules/enemy_nav";
 import { installIntelGallery } from "./modules/intel_gallery";
 import { createAnimationLab } from "./modules/animation_lab";
 import { sampleAuthoredSkin, compareSolvedSkin } from "./modules/pose_skin_diagnostics";
@@ -7828,72 +7829,92 @@ function createLightningEffect() {
     if(authoredSkin)thirdPerson.skinDiagnostic=compareSolvedSkin(authoredSkin);
   }
 
-  // Pathfinding scratch buffers — pre-allocated, reused each call, no GC.
-  // Grid fits in 64×64 (actual map is 34×41), so pack cell as mx*64+my (12-bit int).
-  const _pfGrid = 64; // stride
-  const _pfBuf = new Int16Array(64 * 64 * 2); // [parent_mx, parent_my] interleaved; -128 = unvisited
-  const _pfQueue = new Int16Array(64 * 64 * 2); // [mx, my] pairs
+  // ── Enemy navigation ─────────────────────────────────────────────────────────
+  // Routes come from modules/enemy_nav.ts (1 m grid, building and street). It is built
+  // from the same colliders bodies are tested against, and rebuilt if more are added.
+  let enemyNav = null;
+  let enemyNavColliders = -1;
+  function getEnemyNav() {
+    const colliders = (scene.userData.propColliders?.length || 0) + 100000 * (window.__extMapFootprints?.length || 0);
+    if (!enemyNav) {
+      const near = mapToWorld(0, 0), far = mapToWorld(MAP_W - 1, MAP_H - 1), street = window.__extBounds;
+      enemyNav = createEnemyNav({
+        xMin: Math.floor(Math.min(near.x - CELL / 2, street?.xMin ?? Infinity)),
+        xMax: Math.ceil(Math.max(far.x + CELL / 2, street?.xMax ?? -Infinity)),
+        zMin: Math.floor(near.z - CELL / 2),
+        zMax: Math.ceil(Math.max(far.z + CELL / 2, street?.zFar ?? -Infinity)),
+      }, enemyNavBlocked);
+    } else if (colliders !== enemyNavColliders) enemyNav.reset();
+    enemyNavColliders = colliders;
+    return enemyNav;
+  }
 
-  function findPath(startCell, goalCell, enemy = null) {
-    if (startCell.mx === goalCell.mx && startCell.my === goalCell.my) return [];
-    if (!isOpenCell(goalCell.mx, goalCell.my)) return [];
+  function enemyNavBlocked(x, z, radius) {
+    const wall = ENEMY_PHYSICS_COLLISION ? physicsBlocksAt(x, z, radius, 1) : wallAtWorldRadius(x, z, radius);
+    return wall || propBlocksAt(x, z, radius, 0.04, 1.9);
+  }
 
-    // Mark all cells unvisited (sentinel = -128)
-    _pfBuf.fill(-128);
-
-    const smx = startCell.mx, smy = startCell.my;
-    const gmx = goalCell.mx,  gmy = goalCell.my;
-
-    const startKey = smx * _pfGrid + smy;
-    _pfBuf[startKey * 2]     = -1; // parent_mx sentinel for "no parent"
-    _pfBuf[startKey * 2 + 1] = -1;
-
-    let head = 0, tail = 0;
-    _pfQueue[tail++] = smx;
-    _pfQueue[tail++] = smy;
-
-    const MAX_PATH_NODES = 380;
-    let found = false;
-
-    outer: while (head < tail) {
-      const cmx = _pfQueue[head++];
-      const cmy = _pfQueue[head++];
-      if (head > MAX_PATH_NODES * 2) break;
-
-      // 4-directional expansion
-      for (let d = 0; d < 4; d++) {
-        const nx = cmx + (d === 0 ? 1 : d === 1 ? -1 : 0);
-        const ny = cmy + (d === 2 ? 1 : d === 3 ? -1 : 0);
-        const nkey = nx * _pfGrid + ny;
-        if (_pfBuf[nkey * 2] !== -128) continue; // already visited
-        if (!isOpenCell(nx, ny)) { _pfBuf[nkey * 2] = -127; continue; } // wall sentinel
-        if (enemy) {
-          const center = cellCenter(nx, ny);
-          if (enemyBlockedAt(enemy, center.x, center.z)) { _pfBuf[nkey * 2] = -127; continue; }
-        }
-        _pfBuf[nkey * 2]     = cmx;
-        _pfBuf[nkey * 2 + 1] = cmy;
-        if (nx === gmx && ny === gmy) { found = true; break outer; }
-        _pfQueue[tail++] = nx;
-        _pfQueue[tail++] = ny;
-      }
+  // The farthest point of the way to the goal this enemy can walk straight to, so it
+  // cuts across open floor instead of stepping from cell to cell. Null = no way there.
+  function enemyRouteTarget(enemy, goalX, goalZ) {
+    const { x, z } = enemy.mesh.position;
+    const path = getEnemyNav().route(x, z, goalX, goalZ, performance.now());
+    if (!path) return null;
+    if (path.length === 1) return { x: goalX, z: goalZ };
+    for (let i = path.length - 1; i > 0; i = Math.floor(i * 0.7)) {
+      if (!enemyPathBlocked(enemy, x, z, path[i].x, path[i].z, 0.4)) return path[i];
     }
+    return Math.hypot(path[0].x - x, path[0].z - z) > 0.2 ? path[0] : path[1];
+  }
 
-    if (!found) return [];
+  // A body that ends up overlapping something solid (knocked, crowded or spawned there)
+  // fails every later move test and would stand there for good. Walk it back out.
+  function freeBlockedEnemy(enemy, dt) {
+    const p = enemy.mesh.position;
+    if (!enemyBlockedAt(enemy, p.x, p.z)) return;
+    const spot = getEnemyNav().nearestOpen(p.x, p.z);
+    if (!spot) return;
+    const dx = spot.x - p.x, dz = spot.z - p.z, d = Math.hypot(dx, dz);
+    const step = Math.min(1, 3 * dt / Math.max(d, 0.001));
+    p.x += dx * step;
+    p.z += dz * step;
+  }
 
-    // Reconstruct path (walk parents back from goal)
-    const path = [];
-    let cx = gmx, cy = gmy;
-    while (!(cx === smx && cy === smy)) {
-      path.push({ mx: cx, my: cy });
-      const k = cx * _pfGrid + cy;
-      const px = _pfBuf[k * 2];
-      const py = _pfBuf[k * 2 + 1];
-      if (px < 0) break; // safety
-      cx = px; cy = py;
+  // Look a stride ahead and turn the wanted velocity the least it takes to stay clear of
+  // walls and cover. Once a side is picked it is kept until the way is free again, so an
+  // enemy walks around a column instead of dithering in front of it.
+  const steeredVelocity = { x: 0, z: 0 };
+  function steerEnemyVelocity(enemy, vx, vz, dt) {
+    steeredVelocity.x = vx;
+    steeredVelocity.z = vz;
+    const speed = Math.hypot(vx, vz);
+    if (speed < 0.05) return steeredVelocity;
+    const { x, z } = enemy.mesh.position;
+    const reach = 0.4 + Math.min(0.5, speed * 0.1);
+    const clear = angle => {
+      const dx = Math.cos(angle) * reach, dz = Math.sin(angle) * reach;
+      return !enemyBlockedAt(enemy, x + dx * 0.5, z + dz * 0.5) && !enemyBlockedAt(enemy, x + dx, z + dz);
+    };
+    const heading = Math.atan2(vz, vx);
+    if (clear(heading)) {
+      enemy.steerHold = Math.max(0, (enemy.steerHold || 0) - dt);
+      if (!enemy.steerHold) enemy.steerSide = 0;
+      return steeredVelocity;
     }
-    path.reverse();
-    return path;
+    const first = enemy.steerSide || enemy.unstuckTurnDir || 1;
+    for (let i = 0; i < 8; i++) {
+      // Committed: every angle on that side first. Otherwise the smallest turn wins.
+      const side = enemy.steerSide ? (i < 4 ? first : -first) : (i % 2 ? -first : first);
+      const turn = 0.45 * (1 + (enemy.steerSide ? i % 4 : i >> 1));
+      const angle = heading + side * turn;
+      if (!clear(angle)) continue;
+      enemy.steerSide = side;
+      enemy.steerHold = 0.4;
+      steeredVelocity.x = Math.cos(angle) * speed;
+      steeredVelocity.z = Math.sin(angle) * speed;
+      break;
+    }
+    return steeredVelocity;
   }
 
   function hasLineOfSightWorld(ax, az, bx, bz, radius = 0.2) {
@@ -7910,47 +7931,13 @@ function createLightningEffect() {
     return true;
   }
 
-  function findNearestOpenCell(mx, my, maxRadius = 3) {
-    if (isOpenCell(mx, my)) return { mx, my };
-    for (let r = 1; r <= maxRadius; r++) {
-      for (let y = my - r; y <= my + r; y++) {
-        for (let x = mx - r; x <= mx + r; x++) {
-          if (Math.abs(x - mx) !== r && Math.abs(y - my) !== r) continue;
-          if (isOpenCell(x, y)) return { mx: x, my: y };
-        }
-      }
-    }
-    return null;
-  }
-
   function getDroneTactics(typeName) {
-    if (typeName === "Siege Drone") return { preferRange: 11.1, directRange: 22, flankCells: 2, predict: 0.8, repath: 0.5, aggression: 1.0 };
-    if (typeName === CLONED_GHOST_TYPE_NAME) return { preferRange: 9.5, directRange: 30, flankCells: 1, predict: 0.45, repath: 0.4, aggression: 1.0 };
-    if (typeName === "Blink Seraph") return { preferRange: 8.2, directRange: 23, flankCells: 2, predict: 0.8, repath: 0.3, aggression: 1.0 };
-    if (typeName === "Null Cherub") return { preferRange: 10.5, directRange: 20, flankCells: 1, predict: 0.7, repath: 0.5, aggression: 1.0 };
-    if (typeName === "Zombie") return { preferRange: 1.4, directRange: 28, flankCells: 1, predict: 0.45, repath: 0.5, aggression: 1.0 };
-    return { preferRange: 11.5, directRange: 22, flankCells: 2, predict: 0.8, repath: 0.5, aggression: 1.0 };
-  }
-
-  function getTacticalGoalCell(enemy, playerCell, dirX, dirZ, dist) {
-    if (enemy.searching || enemy.relayRushTimer > 0) return playerCell;
-    const tactics = enemy.tactics;
-    let offX = 0;
-    let offY = 0;
-
-    if (enemy.typeName === "Siege Drone" && dist > 5) {
-      offX = Math.round(dirX * tactics.flankCells);
-      offY = Math.round(dirZ * tactics.flankCells);
-    } else if (enemy.typeName === CLONED_GHOST_TYPE_NAME) {
-      const side = enemy.orbitDir || enemy.strafeDir || 1;
-      const flank = tactics.flankCells || 2;
-      const rangeBias = dist < tactics.preferRange - 2 ? -2 : dist > tactics.preferRange + 5 ? 1 : 0;
-      offX = Math.round(-dirZ * flank * side + dirX * rangeBias);
-      offY = Math.round(dirX * flank * side + dirZ * rangeBias);
-    }
-
-    const goal = findNearestOpenCell(playerCell.mx + offX, playerCell.my + offY, 2);
-    return goal || playerCell;
+    if (typeName === "Siege Drone") return { preferRange: 11.1, directRange: 22, predict: 0.8, aggression: 1.0 };
+    if (typeName === CLONED_GHOST_TYPE_NAME) return { preferRange: 9.5, directRange: 30, predict: 0.45, aggression: 1.0 };
+    if (typeName === "Blink Seraph") return { preferRange: 8.2, directRange: 23, predict: 0.8, aggression: 1.0 };
+    if (typeName === "Null Cherub") return { preferRange: 10.5, directRange: 20, predict: 0.7, aggression: 1.0 };
+    if (typeName === "Zombie") return { preferRange: 1.4, directRange: 28, predict: 0.45, aggression: 1.0 };
+    return { preferRange: 11.5, directRange: 22, predict: 0.8, aggression: 1.0 };
   }
 
   // Compute neighbours at a fixed cadence. Process each nearby pair once,
@@ -8915,8 +8902,11 @@ function createLightningEffect() {
     return target.set(enemy.mesh.position.x, enemy.mesh.position.y + 0.85, enemy.mesh.position.z);
   }
 
+  const ENEMY_WALK_RADIUS_MAX = 0.7;
   function getEnemyCollisionRadius(enemy) {
-    return enemy.mesh.userData.collisionRadius ?? 0.5;
+    // The measured radius spans outstretched arms and wings; a body squeezes past with less.
+    // Must stay under NAV_RADIUS, or enemies are sent through gaps they do not fit.
+    return Math.min(ENEMY_WALK_RADIUS_MAX, enemy.mesh.userData.collisionRadius ?? 0.5);
   }
 
   function enemyBlockedAt(enemy, x, z) {
@@ -8946,64 +8936,14 @@ function createLightningEffect() {
     return false;
   }
 
-  function tryMoveEnemyWithDetour(enemy, dx, dz, options: any = {}) {
+  // Move one step, sliding along whatever is in the way. False when mostly stopped.
+  function tryMoveEnemy(enemy, dx, dz) {
     const len = Math.hypot(dx, dz);
     if (len < 0.0001) return false;
-
-    const startX = enemy.mesh.position.x;
-    const startZ = enemy.mesh.position.z;
-    const startY = enemy.mesh.position.y;
-    let bestX = startX;
-    let bestZ = startZ;
-    let bestScore = -Infinity;
-
-    function testMove(mx, mz) {
-      enemy.mesh.position.set(startX, startY, startZ);
-      if (!enemyBlockedAt(enemy, startX + mx, startZ)) enemy.mesh.position.x = startX + mx;
-      if (!enemyBlockedAt(enemy, enemy.mesh.position.x, startZ + mz)) enemy.mesh.position.z = startZ + mz;
-
-      const movedX = enemy.mesh.position.x - startX;
-      const movedZ = enemy.mesh.position.z - startZ;
-      const moved = Math.hypot(movedX, movedZ);
-      if (moved < len * .01) return moved;
-
-      let score = moved;
-      if (Number.isFinite(options.targetX) && Number.isFinite(options.targetZ)) {
-        const before = Math.hypot(options.targetX - startX, options.targetZ - startZ);
-        const after = Math.hypot(options.targetX - enemy.mesh.position.x, options.targetZ - enemy.mesh.position.z);
-        score += (before - after) * 0.55;
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        bestX = enemy.mesh.position.x;
-        bestZ = enemy.mesh.position.z;
-      }
-      return moved;
-    }
-
-    const primaryMoved = testMove(dx, dz);
-    if (primaryMoved >= len * .25 || !options.detour) {
-      enemy.mesh.position.set(bestX, startY, bestZ);
-      return primaryMoved >= len * .25;
-    }
-
-    const baseAngle = Math.atan2(dz, dx);
-    const side = enemy.unstuckTurnDir || enemy.strafeDir || 1;
-    const detourAngles = [side * Math.PI / 3, -side * Math.PI / 3, side * Math.PI / 2, -side * Math.PI / 2, side * Math.PI * 0.78, -side * Math.PI * 0.78, Math.PI];
-    for (const offset of detourAngles) {
-      const a = baseAngle + offset;
-      testMove(Math.cos(a) * len, Math.sin(a) * len);
-      if (bestScore > len * 0.55) break;
-    }
-
-    enemy.mesh.position.set(bestX, startY, bestZ);
-    const moved = Math.hypot(bestX - startX, bestZ - startZ);
-    if (moved < len * .25) {
-      enemy.unstuckTurnDir = -side;
-      return false;
-    }
-    enemy.unstuckTurnDir = bestScore >= 0 ? side : -side;
-    return true;
+    const p = enemy.mesh.position, startX = p.x, startZ = p.z;
+    if (!enemyBlockedAt(enemy, startX + dx, startZ)) p.x = startX + dx;
+    if (!enemyBlockedAt(enemy, p.x, startZ + dz)) p.z = startZ + dz;
+    return Math.hypot(p.x - startX, p.z - startZ) >= len * 0.25;
   }
 
   // Clone movement is resolved EXACTLY like the player's: the AI's desired velocity
@@ -9044,12 +8984,10 @@ function createLightningEffect() {
     const keyS = enemy.cloneKeyS || 0;
 
     const preferRange = enemy.tactics?.preferRange || 12;
-    const sprinting = los && keyF !== 0 && (
-      (keyF > 0 && keyS === 0 && dist > preferRange + 2.5) ||
-      (keyF < 0 && dist < preferRange - 1.4)
-    );
+    // Like the player: no sprinting backwards, and slower backwards and sideways.
+    const sprinting = los && keyF > 0 && keyS === 0 && dist > preferRange + 2.5;
     const playerSpeedRatio = player.sprintSpeed / Math.max(0.001, player.speed);
-    const speed = sprinting ? enemy.speed * playerSpeedRatio : enemy.speed;
+    const speed = enemy.speed * (sprinting ? playerSpeedRatio : keyF < 0 ? 0.75 : keyF === 0 ? 0.9 : 1);
 
     // Target velocity from the held keys (diagonals normalized, like the player).
     const len = Math.max(1, Math.hypot(keyF, keyS));
@@ -9307,28 +9245,13 @@ function createLightningEffect() {
     enemy.avoidX = Math.cos(best.angle);
     enemy.avoidZ = Math.sin(best.angle);
     enemy.avoidTimer = 0.72;
-    enemy.navPath = [];
-    enemy.navTimer = 0;
     enemy.smartThinkTimer = 0;
     return true;
   }
 
-  function refreshSiegeSmartPlan(enemy, playerCell, dirNormX, dirNormZ, dist, los, tactics) {
-    const enemyCell = worldToMap(enemy.mesh.position.x, enemy.mesh.position.z);
-    const movedDist = Math.hypot(enemy.mesh.position.x - enemy.lastRepathX, enemy.mesh.position.z - enemy.lastRepathZ);
+  function refreshSiegeSmartPlan(enemy, dirNormX, dirNormZ, dist, los, tactics) {
     const siegeTooClose = enemy.lightning && los && dist < 5.2;
-    const tacticalGoal = getTacticalGoalCell(enemy, playerCell, dirNormX, dirNormZ, dist);
-    const directPathClear = los && dist < tactics.directRange && !enemyPathBlocked(enemy, enemy.mesh.position.x, enemy.mesh.position.z, enemy.lastSeenX, enemy.lastSeenZ);
-    const canDirectChase = los && dist < tactics.directRange && !wallAtWorldRadius(enemy.lastSeenX, enemy.lastSeenZ, 0.34) && directPathClear;
-    const needRepath = !canDirectChase && (!enemy.navPath || enemy.navPath.length === 0 || !enemy.navGoal || enemy.navGoal.mx !== tacticalGoal.mx || enemy.navGoal.my !== tacticalGoal.my || enemy.navTimer <= 0 || movedDist > 2.1);
-
-    if (needRepath) {
-      enemy.navGoal = { mx: tacticalGoal.mx, my: tacticalGoal.my };
-      enemy.navPath = findPath(enemyCell, tacticalGoal, enemy);
-      enemy.navTimer = tactics.repath + Math.random() * 0.18;
-      enemy.lastRepathX = enemy.mesh.position.x;
-      enemy.lastRepathZ = enemy.mesh.position.z;
-    }
+    const canDirectChase = los && dist < tactics.directRange && !enemyPathBlocked(enemy, enemy.mesh.position.x, enemy.mesh.position.z, enemy.lastSeenX, enemy.lastSeenZ);
 
     let target = null;
     if (siegeTooClose) {
@@ -9336,36 +9259,18 @@ function createLightningEffect() {
         x: enemy.mesh.position.x - dirNormX * 4.5 + -dirNormZ * enemy.unstuckTurnDir * 2.1,
         z: enemy.mesh.position.z - dirNormZ * 4.5 + dirNormX * enemy.unstuckTurnDir * 2.1,
       };
-      enemy.directChaseTimer = 0;
     } else if (canDirectChase) {
       target = { x: enemy.lastSeenX, z: enemy.lastSeenZ };
-      enemy.directChaseTimer = 0.35;
     } else {
-      while (enemy.navPath && enemy.navPath.length) {
-        const nextCell = enemy.navPath[0];
-        const nextCenter = cellCenter(nextCell.mx, nextCell.my);
-        if (Math.hypot(nextCenter.x - enemy.mesh.position.x, nextCenter.z - enemy.mesh.position.z) < 0.45) enemy.navPath.shift();
-        else {
-          target = nextCenter;
-          break;
-        }
-      }
-      if (!target) {
-        target = {
-          x: enemy.lastSeenX + -dirNormZ * enemy.unstuckTurnDir * 1.6,
-          z: enemy.lastSeenZ + dirNormX * enemy.unstuckTurnDir * 1.6,
-        };
-      }
+      target = enemyRouteTarget(enemy, enemy.goalX, enemy.goalZ) || { x: enemy.lastSeenX, z: enemy.lastSeenZ };
     }
 
     enemy.smartSiegeTooClose = siegeTooClose;
-    enemy.smartCanDirectChase = canDirectChase;
     enemy.smartThinkTimer = getSiegeSmartThinkDelay(enemy, dist);
     setSiegeSmartTarget(enemy, target);
   }
 
-  function refreshClonedGhostSmartPlan(enemy, playerCell, dirNormX, dirNormZ, dist, los, tactics) {
-    const enemyCell = worldToMap(enemy.mesh.position.x, enemy.mesh.position.z);
+  function refreshClonedGhostSmartPlan(enemy, dist, los, tactics) {
     const preferred = tactics.preferRange || 13.2;
     const side = enemy.orbitDir || enemy.strafeDir || 1;
     const tooClose = dist < preferred - 2.2;
@@ -9379,9 +9284,7 @@ function createLightningEffect() {
     // the flank/orbit scoring below while a juke window is active (cloneWantDirect false).
     if (enemy.cloneWantDirect !== false && los && directPathClear) {
       enemy.smartSiegeTooClose = false;
-      enemy.smartCanDirectChase = true;
       enemy.smartThinkTimer = 0.14 + Math.random() * 0.12;
-      enemy.directChaseTimer = 0.3;
       setSiegeSmartTarget(enemy, { x: lastX, z: lastZ });
       return;
     }
@@ -9398,12 +9301,13 @@ function createLightningEffect() {
       baseAngle + Math.PI,
     ];
 
-    for (let i = 0; i < flankAngles.length; i++) {
+    // Firing positions only matter with the target in view, and only if it can walk there.
+    for (let i = 0; los && i < flankAngles.length; i++) {
       const angle = flankAngles[i];
       const radius = preferred + (i < 2 ? 0 : i < 4 ? 1.4 : tooClose ? 2.2 : -1.2);
       const x = lastX + Math.cos(angle) * radius;
       const z = lastZ + Math.sin(angle) * radius;
-      if (enemyBlockedAt(enemy, x, z)) continue;
+      if (enemyPathBlocked(enemy, enemy.mesh.position.x, enemy.mesh.position.z, x, z, 0.82)) continue;
       const candidateDist = Math.hypot(lastX - x, lastZ - z);
       const rangeScore = 1 - Math.min(1, Math.abs(candidateDist - preferred) / Math.max(1, preferred));
       const losScore = hasLineOfSightWorld(x, z, lastX, lastZ, 0.2) ? 1 : 0;
@@ -9428,41 +9332,11 @@ function createLightningEffect() {
       }
     }
 
-    let target = null;
-    if (tooClose && best) {
-      target = best;
-      enemy.directChaseTimer = 0;
-    } else if (canShoot && best && !tooFar) {
-      target = best;
-      enemy.directChaseTimer = 0.18;
-    } else if (los && directPathClear && tooFar) {
-      target = { x: lastX, z: lastZ };
-      enemy.directChaseTimer = 0.3;
-    } else {
-      const tacticalGoal = best ? worldToMap(best.x, best.z) : getTacticalGoalCell(enemy, playerCell, dirNormX, dirNormZ, dist);
-      const movedDist = Math.hypot(enemy.mesh.position.x - enemy.lastRepathX, enemy.mesh.position.z - enemy.lastRepathZ);
-      const needRepath = !enemy.navPath || enemy.navPath.length === 0 || !enemy.navGoal || enemy.navGoal.mx !== tacticalGoal.mx || enemy.navGoal.my !== tacticalGoal.my || enemy.navTimer <= 0 || movedDist > 2.1;
-      if (needRepath) {
-        enemy.navGoal = { mx: tacticalGoal.mx, my: tacticalGoal.my };
-        enemy.navPath = findPath(enemyCell, tacticalGoal, enemy);
-        enemy.navTimer = (tactics.repath || 0.7) + Math.random() * 0.16;
-        enemy.lastRepathX = enemy.mesh.position.x;
-        enemy.lastRepathZ = enemy.mesh.position.z;
-      }
-      while (enemy.navPath && enemy.navPath.length) {
-        const nextCell = enemy.navPath[0];
-        const nextCenter = cellCenter(nextCell.mx, nextCell.my);
-        if (Math.hypot(nextCenter.x - enemy.mesh.position.x, nextCenter.z - enemy.mesh.position.z) < 0.45) enemy.navPath.shift();
-        else {
-          target = nextCenter;
-          break;
-        }
-      }
-      if (!target) target = best || { x: lastX + -dirNormZ * side * 2.2, z: lastZ + dirNormX * side * 2.2 };
-    }
+    const target = best && (tooClose || (canShoot && !tooFar)) ? best
+      : directPathClear && los && tooFar ? { x: lastX, z: lastZ }
+      : enemyRouteTarget(enemy, enemy.goalX, enemy.goalZ) || { x: lastX, z: lastZ };
 
     enemy.smartSiegeTooClose = tooClose;
-    enemy.smartCanDirectChase = canShoot && directPathClear;
     enemy.smartThinkTimer = (dist < 8 ? 0.16 : 0.24) + Math.random() * 0.18;
     setSiegeSmartTarget(enemy, target);
   }
@@ -10799,9 +10673,6 @@ function createLightningEffect() {
       debrisColor: type.color ?? 0x8a94a0,
       debrisScale: Number.isFinite(type.scale) ? type.scale : 1,
       aura: type.aura,
-      navPath: [],
-      navGoal: null,
-      navTimer: 0,
       strafeDir: Math.random() > 0.5 ? 1 : -1,
       strafeTimer: 0.4 + Math.random() * 0.8,
       attackPulse: 0,
@@ -10830,8 +10701,6 @@ function createLightningEffect() {
       lastSeenX: pos.x,
       lastSeenZ: pos.z,
       lastSeenTimer: 0,
-      lastMoveX: pos.x,
-      lastMoveZ: pos.z,
       stuckTimer: 0,
       unstuckTurnDir: Math.random() > 0.5 ? 1 : -1,
       avoidTimer: 0,
@@ -10843,10 +10712,6 @@ function createLightningEffect() {
       smartTargetX: 0,
       smartTargetZ: 0,
       smartSiegeTooClose: false,
-      smartCanDirectChase: false,
-      directChaseTimer: 0,
-      lastRepathX: pos.x,
-      lastRepathZ: pos.z,
       lodPhase: Math.floor(Math.random() * 4),
       botBurstShots: 0,
       // Per-type brain outputs (see updateEnemyBrain)
@@ -10930,9 +10795,6 @@ function createLightningEffect() {
     enemy.hitTint = type.angelModel ? type.color : undefined;
     enemy.xp = type.xp;
     enemy.aura = type.aura;
-    enemy.navPath = [];
-    enemy.navGoal = null;
-    enemy.navTimer = 0;
     enemy.strafeDir = Math.random() > 0.5 ? 1 : -1;
     enemy.strafeTimer = 0.4 + Math.random() * 0.8;
     enemy.attackPulse = 0;
@@ -10948,6 +10810,10 @@ function createLightningEffect() {
     enemy.liftDuration = 0;
     enemy.orbitDir = Math.random() > 0.5 ? 1 : -1;
     formationClock = 0;
+    enemy.steerSide = enemy.steerHold = 0;
+    enemy.faceYaw = undefined;
+    enemy.goalX = pos.x;
+    enemy.goalZ = pos.z;
     enemy.travelX = enemy.travelZ = enemy.passSide = enemy.motionTime = enemy.motionLength = 0;
     enemy.leader = null;
     enemy.spacingX = enemy.spacingZ = 0;
@@ -10988,8 +10854,6 @@ function createLightningEffect() {
     enemy.lastSeenX = pos.x;
     enemy.lastSeenZ = pos.z;
     enemy.lastSeenTimer = 0;
-    enemy.lastMoveX = pos.x;
-    enemy.lastMoveZ = pos.z;
     enemy.stuckTimer = 0;
     enemy.unstuckTurnDir = Math.random() > 0.5 ? 1 : -1;
     enemy.avoidTimer = 0;
@@ -11001,10 +10865,6 @@ function createLightningEffect() {
     enemy.smartTargetX = 0;
     enemy.smartTargetZ = 0;
     enemy.smartSiegeTooClose = false;
-    enemy.smartCanDirectChase = false;
-    enemy.directChaseTimer = 0;
-    enemy.lastRepathX = pos.x;
-    enemy.lastRepathZ = pos.z;
     enemy.lodPhase = Math.floor(Math.random() * 4);
     enemy.botBurstShots = 0;
     enemy.aiPhase = null;
@@ -11188,7 +11048,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Reset movement/aim tracking so the AI doesn't register a teleport jump.
       enemy.smoothVelX = 0; enemy.smoothVelZ = 0;
       enemy.aimTrackX = yaw.position.x; enemy.aimTrackZ = yaw.position.z;
-      enemy.navPath = []; enemy.navGoal = null; enemy.navTimer = 0;
+      enemy.smartPlanValid = false;
       enemy.lastSeenX = yaw.position.x; enemy.lastSeenZ = yaw.position.z;
     }
   }
@@ -12690,8 +12550,6 @@ async function spawnEnemies(wave, options: any = {}) {
       const radius = spec.minRange + Math.random() * Math.max(0.1, spec.maxRange - spec.minRange);
       const x = px + Math.cos(angle) * radius;
       const z = pz + Math.sin(angle) * radius;
-      const cell = worldToMap(x, z);
-      if (!isOpenCell(cell.mx, cell.my)) continue;
       if (wallAtWorldRadius(x, z, getEnemyCollisionRadius(enemy)) || propBlocksAt(x, z, getEnemyCollisionRadius(enemy), 0.1, PLAYER_H + 1)) continue;
       if (!hasLineOfSightWorld(x, z, px, pz, 0.16)) continue;
       return { x, z };
@@ -12710,8 +12568,6 @@ async function spawnEnemies(wave, options: any = {}) {
       const r = 2.6 + Math.random() * 0.8;
       const x = px + Math.cos(ang) * r;
       const z = pz + Math.sin(ang) * r;
-      const cell = worldToMap(x, z);
-      if (!isOpenCell(cell.mx, cell.my)) continue;
       if (wallAtWorldRadius(x, z, getEnemyCollisionRadius(enemy)) || propBlocksAt(x, z, getEnemyCollisionRadius(enemy), 0.1, PLAYER_H + 1)) continue;
       if (!hasLineOfSightWorld(x, z, px, pz, 0.16)) continue;
       return { x, z };
@@ -12738,8 +12594,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const to = new THREE.Vector3(enemy.blinkDestX, enemy.mesh.position.y, enemy.blinkDestZ);
       enemy.mesh.position.x = enemy.blinkDestX;
       enemy.mesh.position.z = enemy.blinkDestZ;
-      enemy.navPath = [];
-      enemy.navTimer = 0;
+      enemy.smartPlanValid = false;
       enemy.lastSeenX = px;
       enemy.lastSeenZ = pz;
       enemy.attackPulse = 1.2;
@@ -15283,8 +15138,6 @@ async function spawnEnemies(wave, options: any = {}) {
         enemy.lastSeenTimer = Math.max(enemy.lastSeenTimer || 0, 8);
         enemy.relayRushTimer = 8;
         enemy.smartPlanValid = false;
-        enemy.navPath = [];
-        enemy.navTimer = 0;
       }
       addKillFeed("RELAY BREACH: HOSTILES INBOUND");
     }
@@ -19406,11 +19259,7 @@ async function spawnEnemies(wave, options: any = {}) {
       enemy.hitFlash = Math.max(0, (enemy.hitFlash || 0) - dt * 5.2);
       const knockSpeed = Math.hypot(enemy.hitKnockX || 0, enemy.hitKnockZ || 0);
       if (knockSpeed > 0.02) {
-        tryMoveEnemyWithDetour(enemy, (enemy.hitKnockX || 0) * dt, (enemy.hitKnockZ || 0) * dt, {
-          detour: false,
-          targetX: enemy.mesh.position.x + (enemy.hitKnockX || 0),
-          targetZ: enemy.mesh.position.z + (enemy.hitKnockZ || 0),
-        });
+        tryMoveEnemy(enemy, (enemy.hitKnockX || 0) * dt, (enemy.hitKnockZ || 0) * dt);
         const decay = Math.max(0, 1 - dt * 8.4);
         enemy.hitKnockX *= decay;
         enemy.hitKnockZ *= decay;
@@ -19419,15 +19268,18 @@ async function spawnEnemies(wave, options: any = {}) {
         enemy.hitKnockZ = 0;
       }
 
+      freeBlockedEnemy(enemy, dt);
+
       if (farEnemy && ((game.frame + enemyIndex) % lowEndWaveBudget !== 0)) {
         enemy.attackCooldown = Math.max(0, enemy.attackCooldown - dt * 0.5);
-        enemy.navTimer = Math.max(0, enemy.navTimer - dt * 0.5);
         enemy.strafeTimer = Math.max(0, enemy.strafeTimer - dt * 0.5);
         enemy.rangedCooldown = Math.max(0, (enemy.rangedCooldown || 0) - dt * 0.5);
         enemy.teleportCooldown = Math.max(0, (enemy.teleportCooldown || 0) - dt * 0.5);
         enemy.empCooldown = Math.max(0, (enemy.empCooldown || 0) - dt * 0.5);
         enemy.lightningStreamTimer = Math.max(0, (enemy.lightningStreamTimer || 0) - dt * 0.5);
         enemy.lightningDamageTimer = Math.max(0, (enemy.lightningDamageTimer || 0) - dt * 0.5);
+        // Coast between decisions: a frame without thinking must not be a frame without moving.
+        tryMoveEnemy(enemy, enemy.smoothVelX * dt, enemy.smoothVelZ * dt);
         continue;
       }
       
@@ -19453,7 +19305,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (enemy.focusId !== focusId) {
         enemy.focusId = focusId;
         enemy._losPrev = enemy._lastLosResult = false;
-        enemy.searchTime = enemy.navTimer = enemy.relayRouteTimer = 0;
+        enemy.searchTime = enemy.relayRouteTimer = 0;
         enemy.smartPlanValid = false;
       }
       enemy.searchTime = Math.max(0, (enemy.searchTime || 0) - dt);
@@ -19461,10 +19313,10 @@ async function spawnEnemies(wave, options: any = {}) {
         enemy.lastSeenX = px;
         enemy.lastSeenZ = pz;
       }
-      let playerCell = worldToMap(px, pz);
+      enemy.goalX = px;
+      enemy.goalZ = pz;
 
       enemy.attackCooldown = Math.max(0, enemy.attackCooldown - dt);
-      enemy.navTimer = Math.max(0, enemy.navTimer - dt);
       enemy.strafeTimer = Math.max(0, enemy.strafeTimer - dt);
       enemy.attackPulse = Math.max(0, enemy.attackPulse - dt * 2.35);
       if (enemy.isAttacking && enemy.attackPulse <= 0) enemy.isAttacking = false;
@@ -19476,7 +19328,6 @@ async function spawnEnemies(wave, options: any = {}) {
       enemy.lightningStreamTimer = Math.max(0, (enemy.lightningStreamTimer || 0) - dt);
       enemy.lightningDamageTimer = Math.max(0, (enemy.lightningDamageTimer || 0) - dt);
       enemy.relayRushTimer = Math.max(0, (enemy.relayRushTimer || 0) - dt);
-      enemy.directChaseTimer = Math.max(0, enemy.directChaseTimer - dt);
       enemy.lastSeenTimer = Math.max(0, enemy.lastSeenTimer - dt);
       enemy.avoidTimer = Math.max(0, (enemy.avoidTimer || 0) - dt);
       enemy.smartThinkTimer = Math.max(0, (enemy.smartThinkTimer || 0) - dt);
@@ -19514,7 +19365,6 @@ async function spawnEnemies(wave, options: any = {}) {
       const isSmartSiege = enemy.typeName === "Siege Drone";
       // All three angel rigs are built with their front on -Z, so aiming them at the player needs +PI (Seraph/Cherub used to show their backs).
       const angelFrontFlip = isSmartSiege || enemy.typeName === "Blink Seraph" || enemy.typeName === "Null Cherub";
-      const isSmartBot = true; // isSmartSiege || isClonedGhost;
       const frameStartX = enemy.mesh.position.x;
       const frameStartZ = enemy.mesh.position.z;
       // Cross-frame displacement. The movement step for this enemy runs LATER in the
@@ -19547,20 +19397,20 @@ async function spawnEnemies(wave, options: any = {}) {
 
       // Ground rigs need continuous navigation and gait selection at every distance.
       if (lod === 2 && !isCharacterEnemy) {
-        if (enemy.aggroed && lodUpdate) {
-          const targetX = enemy.lastSeenTimer > 0 ? enemy.lastSeenX : px;
-          const targetZ = enemy.lastSeenTimer > 0 ? enemy.lastSeenZ : pz;
-          const moveX = targetX - enemy.mesh.position.x;
-          const moveZ = targetZ - enemy.mesh.position.z;
-          const moveDist = Math.hypot(moveX, moveZ) || 1;
-          const step = Math.min(enemy.speed * 0.22 * (0.5 + enemy.attackPulse * 0.1), moveDist);
-          const tx = enemy.mesh.position.x + (moveX / moveDist) * step * dt * 60;
-          const tz = enemy.mesh.position.z + (moveZ / moveDist) * step * dt * 60;
-          tryMoveEnemyWithDetour(enemy, tx - enemy.mesh.position.x, tz - enemy.mesh.position.z, {
-            detour: !isSmartBot,
-            targetX,
-            targetZ,
-          });
+        if (enemy.aggroed) {
+          if (enemy.smartThinkTimer <= 0 || !enemy.smartPlanValid) {
+            setSiegeSmartTarget(enemy, enemyRouteTarget(enemy, px, pz) || { x: px, z: pz });
+            enemy.smartThinkTimer = 0.4 + Math.random() * 0.2;
+          }
+          const moveX = enemy.smartTargetX - enemy.mesh.position.x;
+          const moveZ = enemy.smartTargetZ - enemy.mesh.position.z;
+          const moveDist = Math.hypot(moveX, moveZ);
+          if (moveDist < 0.45) enemy.smartThinkTimer = 0;
+          const pace = enemy.speed * 1.4 / Math.max(0.001, moveDist);
+          const steered = steerEnemyVelocity(enemy, moveX * pace, moveZ * pace, dt);
+          enemy.smoothVelX = dampValue(enemy.smoothVelX || 0, steered.x, 6, dt);
+          enemy.smoothVelZ = dampValue(enemy.smoothVelZ || 0, steered.z, 6, dt);
+          tryMoveEnemy(enemy, enemy.smoothVelX * dt, enemy.smoothVelZ * dt);
         }
 
         if (isCharacterEnemy) {
@@ -19623,13 +19473,13 @@ async function spawnEnemies(wave, options: any = {}) {
       if (searching) {
         enemy.lastSeenX = enemy.searchX;
         enemy.lastSeenZ = enemy.searchZ;
-        playerCell = worldToMap(enemy.searchX, enemy.searchZ);
+        enemy.goalX = enemy.searchX;
+        enemy.goalZ = enemy.searchZ;
         if (Math.hypot(enemy.mesh.position.x - enemy.searchX, enemy.mesh.position.z - enemy.searchZ) < .85) enemy.searchTime = 0;
       }
       if (enemy.searching !== searching) {
         enemy.searching = searching;
         enemy.smartPlanValid = false;
-        enemy.navTimer = 0;
       }
       if (isClonedGhost && !los) enemy.reactionTimer = 0;
       enemy._losPrev = los;
@@ -19666,8 +19516,7 @@ async function spawnEnemies(wave, options: any = {}) {
             const hop = 3.0 + Math.random() * 1.5;
             const hx = enemy.mesh.position.x + Math.cos(ang) * hop;
             const hz = enemy.mesh.position.z + Math.sin(ang) * hop;
-            const hc = worldToMap(hx, hz);
-            if (!isOpenCell(hc.mx, hc.my) || enemyBlockedAt(enemy, hx, hz)) continue;
+            if (enemyPathBlocked(enemy, enemy.mesh.position.x, enemy.mesh.position.z, hx, hz)) continue;
             const fromX = enemy.mesh.position.x, fromZ = enemy.mesh.position.z;
             // Afterimage: a fading ring + a brief fizzing pillar where it WAS.
             const ghost = spawnTelegraphRing(fromX, fromZ, 0.7, 0xb28cff, 0.05, { peak: 0.4, pulse: false });
@@ -19678,8 +19527,7 @@ async function spawnEnemies(wave, options: any = {}) {
             spawnLightningEffect(enemyShotOriginTmp, teslaBranchTmp, 0.5, { segments: 4, branches: 1, sourceBranches: 0, jitter: 0.24, lift: 0, life: 0.12, rings: false, electric: true, maxActive: LIGHTNING_MAX_VISIBLE_EFFECTS, tint: getLightningTint(enemy) });
             enemy.mesh.position.x = hx;
             enemy.mesh.position.z = hz;
-            enemy.navPath = [];
-            enemy.navTimer = 0;
+            enemy.smartPlanValid = false;
             enemy.feintCooldown = 2.5 + Math.random() * 1.2;
             break;
           }
@@ -19988,9 +19836,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // (their own retreat logic, unrelated to melee contact).
       const meleeCloseRange = (enemy.ranged || enemy.lightning) ? 1.28 : 0.85;
       if (!megaBlasting && enemy.aggroed && dist > meleeCloseRange) {
-        const movedDist = Math.hypot(enemy.mesh.position.x - enemy.lastRepathX, enemy.mesh.position.z - enemy.lastRepathZ);
         let siegeTooClose = false;
-        let canDirectChase = false;
         let target = null;
 
         // A visible relay can still be behind a low obstacle. Use normal
@@ -20004,49 +19850,17 @@ async function spawnEnemies(wave, options: any = {}) {
         } else enemy.relayRouteTimer = 0;
         if (relayRush && los && enemy.relayRouteClear) {
             target = { x: px, z: pz };
-            canDirectChase = true;
-            siegeTooClose = false;
-          } else if (isSmartBot) {
+        } else {
           if (enemy.smartThinkTimer <= 0 || !enemy.smartPlanValid) {
-            if (isClonedGhost) refreshClonedGhostSmartPlan(enemy, playerCell, dirNormX, dirNormZ, dist, los, tactics);
-            else refreshSiegeSmartPlan(enemy, playerCell, dirNormX, dirNormZ, dist, los, tactics);
+            if (isClonedGhost) refreshClonedGhostSmartPlan(enemy, dist, los, tactics);
+            else refreshSiegeSmartPlan(enemy, dirNormX, dirNormZ, dist, los, tactics);
           }
 
           siegeTooClose = enemy.smartSiegeTooClose === true;
-          canDirectChase = enemy.smartCanDirectChase === true;
           if (enemy.smartPlanValid) {
             target = { x: enemy.smartTargetX, z: enemy.smartTargetZ };
             if (Math.hypot(target.x - enemy.mesh.position.x, target.z - enemy.mesh.position.z) < 0.45) {
               enemy.smartThinkTimer = 0;
-            }
-          }
-        } else {
-          const enemyCell = worldToMap(enemy.mesh.position.x, enemy.mesh.position.z);
-          const tacticalGoal = getTacticalGoalCell(enemy, playerCell, dirNormX, dirNormZ, dist);
-          const directPathClear = !enemyPathBlocked(enemy, enemy.mesh.position.x, enemy.mesh.position.z, enemy.lastSeenX, enemy.lastSeenZ);
-          canDirectChase = los && dist < tactics.directRange && !wallAtWorldRadius(enemy.lastSeenX, enemy.lastSeenZ, 0.34) && directPathClear;
-          const needRepath = !canDirectChase && (!enemy.navPath || enemy.navPath.length === 0 || !enemy.navGoal || enemy.navGoal.mx !== tacticalGoal.mx || enemy.navGoal.my !== tacticalGoal.my || (enemy.navTimer <= 0 && (dist > 5 || movedDist > 2.1)));
-
-          if (needRepath) {
-            enemy.navGoal = { mx: tacticalGoal.mx, my: tacticalGoal.my };
-            enemy.navPath = findPath(enemyCell, tacticalGoal, enemy);
-            enemy.navTimer = tactics.repath + Math.random() * 0.18;
-            enemy.lastRepathX = enemy.mesh.position.x;
-            enemy.lastRepathZ = enemy.mesh.position.z;
-          }
-
-          if (canDirectChase) {
-            target = { x: enemy.lastSeenX, z: enemy.lastSeenZ };
-            enemy.directChaseTimer = 0.35;
-          } else {
-            while (enemy.navPath && enemy.navPath.length) {
-              const nextCell = enemy.navPath[0];
-              const nextCenter = cellCenter(nextCell.mx, nextCell.my);
-              if (Math.hypot(nextCenter.x - enemy.mesh.position.x, nextCenter.z - enemy.mesh.position.z) < 0.45) enemy.navPath.shift();
-              else {
-                target = nextCenter;
-                break;
-              }
             }
           }
         }
@@ -20056,7 +19870,8 @@ async function spawnEnemies(wave, options: any = {}) {
           let moveDirZ = target.z - enemy.mesh.position.z;
           const moveDist = Math.hypot(moveDirX, moveDirZ) || 1;
           const nearPlayer = dist < 6.2;
-          const tooClose = !relayRush && dist < tactics.preferRange && ((enemy.rangedCooldown || 0) > 0.12 || enemy.attackCooldown > 0.15);
+          // Melee never gives ground between swings.
+          const tooClose = !relayRush && !isZombie && dist < tactics.preferRange && ((enemy.rangedCooldown || 0) > 0.12 || enemy.attackCooldown > 0.15);
           if ((tooClose && los) || enemy.aiRetreat === true) {
             moveDirX = -dirNormX;
             moveDirZ = -dirNormZ;
@@ -20069,7 +19884,7 @@ async function spawnEnemies(wave, options: any = {}) {
           if ((nearPlayer || los) && enemy.strafeTimer <= 0) {
             enemy.strafeDir = pickSquadOrbitDir(enemy, px, pz);
             enemy.orbitDir = enemy.strafeDir;
-            enemy.strafeTimer = isSmartBot ? 1.0 + Math.random() * 1.25 : 0.28 + Math.random() * 0.45;
+            enemy.strafeTimer = 1.0 + Math.random() * 1.25;
           }
 
           const adjustedMoveDist = Math.hypot(moveDirX, moveDirZ) || 1;
@@ -20085,7 +19900,7 @@ async function spawnEnemies(wave, options: any = {}) {
           const strafeAmount = lateralMul * ((nearPlayer || los) ? enemy.speed * profile.strafe * (los ? 1.25 : 1) : 0);
           const zigzag = lateralMul * Math.sin(t * profile.zigzagSpeed + enemy.animSeed) * (enemy.speed * profile.zigzagAmp);
           const orbitActive = lateralMul > 0 && dist < Math.max(profile.orbitRange, tactics.preferRange + 4.5) && los;
-          const orbitAmount = orbitActive ? enemy.speed * (isSmartBot ? profile.orbit : Math.max(profile.orbit, 0.38)) * enemy.orbitDir : 0;
+          const orbitAmount = orbitActive ? enemy.speed * profile.orbit * enemy.orbitDir : 0;
           const speedWave = 1 + Math.sin(t * (3 + profile.spinMul) + enemy.animSeed) * profile.speedWaveAmp;
           const rushBoost = 1 + enemy.lungeBoost * profile.lungeBoost;
           let advanceMul = tooClose ? 0.8 : dist > tactics.preferRange ? tactics.aggression : 0.35;
@@ -20136,29 +19951,24 @@ async function spawnEnemies(wave, options: any = {}) {
           }
 
           if (isClonedGhost) {
-            const aimYaw = yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z);
+            // Eyes on the target when it is in view, otherwise on the way it is walking.
+            const aimYaw = los ? yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z) : yawFromDirection(rawVelX, rawVelZ);
             const controls = resolveClonedGhostPlayerControls(enemy, rawVelX, rawVelZ, aimYaw, dist, los, dt);
-            rawVelX = controls.vx;
-            rawVelZ = controls.vz;
-            enemy.smoothVelX = rawVelX;
-            enemy.smoothVelZ = rawVelZ;
-          } else if (isSmartBot) {
-            const smoothLambda = enemy.avoidTimer > 0 ? 8.5 : 4.2;
-            enemy.smoothVelX = dampValue(enemy.smoothVelX || 0, rawVelX, smoothLambda, dt);
-            enemy.smoothVelZ = dampValue(enemy.smoothVelZ || 0, rawVelZ, smoothLambda, dt);
+            const steered = steerEnemyVelocity(enemy, controls.vx, controls.vz, dt);
+            enemy.smoothVelX = steered.x;
+            enemy.smoothVelZ = steered.z;
+          } else {
+            const steered = steerEnemyVelocity(enemy, rawVelX, rawVelZ, dt);
+            const smoothLambda = enemy.avoidTimer > 0 ? 8.5 : 6;
+            enemy.smoothVelX = dampValue(enemy.smoothVelX || 0, steered.x, smoothLambda, dt);
+            enemy.smoothVelZ = dampValue(enemy.smoothVelZ || 0, steered.z, smoothLambda, dt);
           }
           if (isZombie && enemy.zombieAnimLocked) enemy.smoothVelX = enemy.smoothVelZ = 0;
-          const vx = (isSmartBot ? enemy.smoothVelX : rawVelX) * dt;
-          const vz = (isSmartBot ? enemy.smoothVelZ : rawVelZ) * dt;
-          const tx = enemy.mesh.position.x + vx;
-          const tz = enemy.mesh.position.z + vz;
+          const vx = enemy.smoothVelX * dt;
+          const vz = enemy.smoothVelZ * dt;
           const beforeX = enemy.mesh.position.x;
           const beforeZ = enemy.mesh.position.z;
-          const movedAxis = tryMoveEnemyWithDetour(enemy, vx, vz, {
-            detour: !isSmartBot,
-            targetX: target.x,
-            targetZ: target.z,
-          });
+          const movedAxis = tryMoveEnemy(enemy, vx, vz);
 
           // Compare actual progress with requested motion, independent of FPS.
           // Standing still during a cast is intentional and needs no detour.
@@ -20166,8 +19976,6 @@ async function spawnEnemies(wave, options: any = {}) {
           const travelled = Math.hypot(enemy.mesh.position.x - beforeX,enemy.mesh.position.z - beforeZ);
           const stalled = requested > dt * .12 && advanceMul > 0 && (!movedAxis || travelled < requested * .25);
           enemy.stuckTimer = stalled ? enemy.stuckTimer + dt : Math.max(0,enemy.stuckTimer - dt * 2);
-          enemy.lastMoveX = enemy.mesh.position.x;
-          enemy.lastMoveZ = enemy.mesh.position.z;
           // A wall slide can alternate left/right and still look like full
           // speed each frame. Measure net displacement across multiple steps.
           if (!enemy.motionTime) {
@@ -20187,23 +19995,15 @@ async function spawnEnemies(wave, options: any = {}) {
             enemy.motionTime = enemy.motionLength = 0;
             enemy.relayRouteTimer = 0;
             enemy.smartPlanValid = false;
-            if (isSmartBot && enemy.smartUnstuckTimer <= 0) {
+            if (enemy.smartUnstuckTimer <= 0) {
               runSiegeSmartUnstuckScan(enemy, target.x, target.z, dirNormX, dirNormZ);
-            } else if (!isSmartBot) {
-              enemy.strafeDir *= -1;
-              enemy.orbitDir *= -1;
-              enemy.unstuckTurnDir *= -1;
-              enemy.avoidTimer = 0.35;
-              enemy.avoidX = -dirNormX * 0.35 + -dirNormZ * enemy.unstuckTurnDir;
-              enemy.avoidZ = -dirNormZ * 0.35 + dirNormX * enemy.unstuckTurnDir;
-              enemy.navPath = [];
-              enemy.navTimer = 0;
             }
             enemy.lungeBoost = Math.max(enemy.lungeBoost, 0.25);
             enemy.stuckTimer = 0;
           }
         }
       } else if (!megaBlasting && enemy.aggroed && dist <= meleeCloseRange) {
+        enemy.smoothVelX = enemy.smoothVelZ = 0; // planted: do not resume the old charge
         if (!enemy.ranged && !enemy.lightning && enemy.attackCooldown <= 0) {
           // Melee wind-up telegraph: 0.28s warning before damage lands.
           // meleeWindUp counts DOWN; when it first hits zero, damage fires.
@@ -20252,24 +20052,22 @@ async function spawnEnemies(wave, options: any = {}) {
           const back = enemy.ranged || enemy.lightning ? 1.2 : enemy.attackCooldown > enemy.attackRate * 0.45 ? 0.85 : 0.15;
           const tx = enemy.mesh.position.x + (sx * enemy.speed - dirNormX * enemy.speed * back) * dt;
           const tz = enemy.mesh.position.z + (sz * enemy.speed - dirNormZ * enemy.speed * back) * dt;
-          tryMoveEnemyWithDetour(enemy, tx - enemy.mesh.position.x, tz - enemy.mesh.position.z, {
-            detour: !isSmartBot,
-            targetX: enemy.mesh.position.x - dirNormX,
-            targetZ: enemy.mesh.position.z - dirNormZ,
-          });
+          tryMoveEnemy(enemy, tx - enemy.mesh.position.x, tz - enemy.mesh.position.z);
         }
       }
 
       if (lod === 0 || lodUpdate) {
-        const movedX = enemy.mesh.position.x - frameStartX;
-        const movedZ = enemy.mesh.position.z - frameStartZ;
-        // The Warden is a hunter — it always faces the player, so it never wobbles to
-        // chase its own drift. Grounded character enemies still face their movement.
-        // The Warden model's built front points -Z, so add π when we aim it at the player.
-        const faceMove = isCharacterEnemy && !angelFrontFlip && Math.hypot(movedX, movedZ) > 0.004;
-        const targetYaw = faceMove
-          ? yawFromDirection(movedX, movedZ)
-          : yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z) + (angelFrontFlip ? Math.PI : 0);
+        // Drones always face the player, a clone does while it can see them, and a melee
+        // body does at arm's length. Everyone else faces where they are walking: the
+        // smoothed velocity, not this frame's displacement, which crowd nudges and wall
+        // slides flick around. Too slow to have a heading = keep the last one.
+        const facesMove = isCharacterEnemy && !angelFrontFlip && !(isClonedGhost && los) && dist > 1.5;
+        if (!facesMove) {
+          enemy.faceYaw = yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z) + (angelFrontFlip ? Math.PI : 0);
+        } else if (Math.hypot(enemy.smoothVelX || 0, enemy.smoothVelZ || 0) > 0.5) {
+          enemy.faceYaw = yawFromDirection(enemy.smoothVelX, enemy.smoothVelZ);
+        }
+        const targetYaw = enemy.faceYaw ?? enemy.visualYaw;
         const prevYaw = enemy.visualYaw;
         enemy.visualYaw = dampValue(enemy.visualYaw, enemy.visualYaw + angleDelta(enemy.visualYaw, targetYaw), isCharacterEnemy ? 5.2 : 12, dt);
         enemy.visualTurn = angleDelta(prevYaw, enemy.visualYaw) / Math.max(0.001, dt);
@@ -23028,9 +22826,6 @@ async function spawnEnemies(wave, options: any = {}) {
       proxy._netMegaVisible = false;
       // Re-seed AI timers so updateEnemies takes over cleanly without a burst of attacks.
       proxy.attackCooldown      = Math.random() * (proxy.attackRate || 1.5);
-      proxy.navPath             = [];
-      proxy.navTimer            = 0;
-      proxy.navGoal             = null;
       proxy.strafeTimer         = 0.4 + Math.random() * 0.8;
       proxy.lightningStreamTimer = proxy.lightning ? 0.4 + Math.random() * 0.3 : 0;
       proxy.lightningWindUp     = 0;
@@ -23044,10 +22839,6 @@ async function spawnEnemies(wave, options: any = {}) {
       proxy.barrageCooldown = 4;
       proxy.meleeWindUp         = -1;
       proxy.rangedCooldown      = proxy.ranged ? 1.0 + Math.random() * 1.5 : 0;
-      proxy.lastRepathX         = proxy.mesh.position.x;
-      proxy.lastRepathZ         = proxy.mesh.position.z;
-      proxy.lastMoveX           = proxy.mesh.position.x;
-      proxy.lastMoveZ           = proxy.mesh.position.z;
       proxy.stuckTimer          = 0;
       if (Number.isFinite(proxy.netId)) maxNetId = Math.max(maxNetId, proxy.netId);
     }
@@ -26224,6 +26015,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // The menu's reveal animation has its own watchdog timer and can put the Start
       // button on screen before we get here. Publish readiness so it — and beginMission
       // — can tell a finished boot from a still-building world.
+      getEnemyNav().survey(); // look at the whole map now, not in the middle of the first chase
       bootComplete = true;
       document.body.dataset.rbReady = "1";
       setTimeout(hideLoadingScreen, 180);

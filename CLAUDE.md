@@ -380,9 +380,23 @@ through the Rapier physics world (`modules/physics.ts`), not the MAP-grid sample
   full KinematicCharacterController was rejected).
 - **`propBlocksAt` stays on its own 3D-aware AABB check** (props have vertical extent —
   you can stand on / jump over them — which a 2D ball query can't model). Grid-native
-  systems (pathfinding, LOS sampling) also stay on the MAP grid intentionally.
+  systems (LOS sampling, spawn cells) also stay on the MAP grid intentionally.
 - Rapier is `@dimforge/rapier3d-compat` (inlined WASM), served locally from
   `node_modules` via the importmaps (CDN was flaky for the 2.2MB module).
+
+## Enemy navigation
+
+- Routes come from `modules/enemy_nav.ts`: a 1 m grid over the building AND the street, with one
+  distance field per target shared by the whole pack. Never route on MAP cells: they are 4 m wide,
+  miss crates between cell centres and end at the south exits.
+- `enemyRouteTarget` gives the farthest point an enemy can walk straight to, `steerEnemyVelocity`
+  turns the wanted velocity around whatever is a stride ahead, `tryMoveEnemy` moves with a wall
+  slide, and `freeBlockedEnemy` walks out a body that ended up overlapping something.
+- `ENEMY_WALK_RADIUS_MAX` must stay below `NAV_RADIUS`. New colliders are picked up by count.
+- Zombies face where they walk, clones face the player while they can see them, drones always do.
+- `npm run test:enemies` runs the real AI on the real map in Node (no browser, ~45 s), through
+  `src/tests/helpers/enemy-sim.cjs`. Add AI helper functions you create to its `REAL` list, or
+  they are silently stubbed.
 
 ## MAP Grid
 
