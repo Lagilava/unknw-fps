@@ -862,7 +862,7 @@
       for (const x of [-12, 12]) queueBox(0.18, 0.012, 28, x, 0.068, 175, M.stone);
       for (const z of [161, 189]) queueBox(24, 0.012, 0.18, 0, 0.068, z, M.stone);
       queueBox(7, 0.02, 7, 0, 0.071, 175, M.concrete);
-      // Keep the supply chest on its original patch by the breach exits.
+      // The mystery crate stands on its own patch by the breach exits.
       queueBox(6, 0.018, 5, 10, 0.049, 140, M.sidewalk);
       for (let z = 198; z < EXT_Z_FAR; z += 10) {
         queueBox(0.15, 0.012, 4.2, 0, 0.049, z, M.yellow);
@@ -1233,13 +1233,13 @@
 
     function placeParkedCars() {
       const CAR_SPOTS = [
-        { cx:-28, cz:138, ry:0,         color:0xc0392b },
-        { cx:-28, cz:154, ry:0,         color:0x2980b9 },
-        { cx: 28, cz:142, ry:Math.PI,   color:0x27ae60 },
-        { cx: 28, cz:160, ry:Math.PI,   color:0x8e44ad },
-        { cx:-28, cz:170, ry:0,         color:0xe67e22 },
-        { cx: 28, cz:178, ry:Math.PI,   color:0x1abc9c },
-        { cx:-28, cz:196, ry:0,         color:0xe74c3c },
+        { cx:-28, cz:138, ry:0,         color:0x6e2420 },
+        { cx:-28, cz:154, ry:0,         color:0x2a3b55 },
+        { cx: 28, cz:142, ry:Math.PI,   color:0xb9bcbe },
+        { cx: 28, cz:160, ry:Math.PI,   color:0x23262a },
+        { cx:-28, cz:170, ry:0,         color:0xd8d6cf },
+        { cx: 28, cz:178, ry:Math.PI,   color:0x4d5a52 },
+        { cx:-28, cz:196, ry:0,         color:0x565b61 },
       ];
       for (const { cx, cz, ry, color } of CAR_SPOTS) buildCar(cx, cz, ry, color);
     }
@@ -1313,13 +1313,13 @@
         const scaleFactor = 3.8 / Math.max(sz.x, sz.z);
         const yOff = -box.min.y * scaleFactor;
         const CAR_SPOTS = [
-          { cx:-28, cz:138, ry:0,         color:0xc0392b },
-          { cx:-28, cz:154, ry:0,         color:0x2980b9 },
-          { cx: 28, cz:142, ry:Math.PI,   color:0x27ae60 },
-          { cx: 28, cz:160, ry:Math.PI,   color:0x8e44ad },
-          { cx:-28, cz:170, ry:0,         color:0xe67e22 },
-          { cx: 28, cz:178, ry:Math.PI,   color:0x1abc9c },
-          { cx:-28, cz:196, ry:0,         color:0xe74c3c },
+          { cx:-28, cz:138, ry:0,         color:0x6e2420 },
+          { cx:-28, cz:154, ry:0,         color:0x2a3b55 },
+          { cx: 28, cz:142, ry:Math.PI,   color:0xb9bcbe },
+          { cx: 28, cz:160, ry:Math.PI,   color:0x23262a },
+          { cx:-28, cz:170, ry:0,         color:0xd8d6cf },
+          { cx: 28, cz:178, ry:Math.PI,   color:0x4d5a52 },
+          { cx:-28, cz:196, ry:0,         color:0x565b61 },
         ];
         for (const { cx, cz, ry, color } of CAR_SPOTS) {
           const clone = templateScene.clone(true);
@@ -1376,6 +1376,30 @@
       }
     }
 
+    // The model ships as blended, part-metal plastic with a canary-yellow trunk on
+    // its palette. Make it opaque matte and repaint the warm swatches as bark.
+    function dressTreeMaterial(m) {
+      if (!m || m.userData.dressed) return;
+      m.userData.dressed = true;
+      m.transparent = false; m.depthWrite = true; m.metalness = 0; m.roughness = 0.95;
+      const img = m.map?.image;
+      if (!img?.width) return;
+      const cv = document.createElement("canvas");
+      cv.width = img.width; cv.height = img.height;
+      const ctx = cv.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(0, 0, cv.width, cv.height), d = data.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], g = d[i + 1], b = d[i + 2];
+        if (r > g * 1.02 && g > b) { const l = (r + g) / 510; d[i] = 112 * l; d[i + 1] = 82 * l; d[i + 2] = 58 * l; }
+      }
+      ctx.putImageData(data, 0, 0);
+      const map = m.map.clone();
+      map.source = new THREE.Source(cv);
+      map.needsUpdate = true;
+      m.map = map;
+    }
+
     async function loadAndPlaceTrees() {
       try {
         const loader = await createExteriorGLTFLoader();
@@ -1398,6 +1422,7 @@
             c.receiveShadow = true;
             c.castShadow = true;
             if (c.material?.isMeshBasicMaterial) c.material = new THREE.MeshStandardMaterial({ color: c.material.color });
+            dressTreeMaterial(c.material);
           });
           scene.add(clone); addCollider(cx, cz, Math.max(2, cr), Math.max(2, cr));
         }
@@ -1439,7 +1464,6 @@
         addCollider(x, 229.3, 3.7, 0.85);
         queueBox(3.7, 0.15, 0.88, x, 0.8, 229.3, M.yellow);
       }
-      queueBox(8, 0.1, 4, 0, 0.049, 217, M.sidewalk);
       addStreetSign('DISTRICT CLOSED', 0, 1.5, 228.82, 4.8, Math.PI);
       // The board has physical supports and faces the playable approach.
       for (const x of [-2.3, 2.3]) queueBox(0.1, 2.1, 0.1, x, 1.05, 229, M.metalDark);

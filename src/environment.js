@@ -1908,7 +1908,6 @@
     }
     makeSectorSign("ZONE A / SLAB WORKS", -65.94, 28, Math.PI * 0.5);
     makeSectorSign("ZONE B / FORMWORK", 65.94, 78, -Math.PI * 0.5);
-    makeSectorSign("SITE ACCESS / KEEP CLEAR", 0, 117.92, Math.PI);
 
     // Repeated service panels add human scale to long boundary runs. They sit
     // almost flush to existing walls and are visual only.
@@ -2233,9 +2232,8 @@
       [ 58, 20],   // x=+48 to +68
     ];
     for (const [cx, w] of southSolid) {
-      const ft = facadeTex.clone(); ft.repeat.set(w / 8, WALL_H / 4); ft.needsUpdate = true;
-      const fm = new THREE.MeshStandardMaterial({ map: ft, roughness: 0.88, metalness: 0.04, color: 0xd0d4d8 });
-      box(w, WALL_H, FACE_D, cx, WALL_H * 0.5, FACE_Z, fm);
+      // Bare blockwork, so the street side is the same building as the inside.
+      box(w, WALL_H, FACE_D, cx, WALL_H * 0.5, FACE_Z, constructionMaterial(THREE, renderer, "block", w / 4, WALL_H / 4));
     }
 
     // Continuous header strip above doors (full width, bottom 0.8 m of top)
@@ -2300,7 +2298,8 @@
 
     // ── BASE TRIM ─────────────────────────────────────────────────────────
     // Dark plinth at ground level along south and side faces
-    box(TOTAL_W + 0.7, 0.55, FACE_D + 0.1, 0, 0.275, SOUTH_Z + 0.05, darkMat);
+    // Broken at the three exits: one strip across them stood as a kerb in every doorway.
+    for (const [cx, w] of southSolid) box(w, 0.55, FACE_D + 0.1, cx, 0.275, SOUTH_Z + 0.05, darkMat);
     box(sideD_face + 0.1, 0.55, TOTAL_D, EAST_X + 0.05, 0.275, MAP_WORLD_CENTER_Z, darkMat);
     box(sideD_face + 0.1, 0.55, TOTAL_D, WEST_X - 0.05, 0.275, MAP_WORLD_CENTER_Z, darkMat);
   }

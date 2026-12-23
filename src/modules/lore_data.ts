@@ -231,3 +231,98 @@ export const TIMELINE: { wave: number; when: string; what: string }[] = [
   { wave: 9, when: "2047", what: "A night cleaner starts. Her references are forged." },
   { wave: 30, when: "Friday", what: "The Door." },
 ];
+
+/** Things lying about in Grid 07 that can be read where they are (story_beats.ts puts them there).
+ *  `at` is world x, y, z; `ry` turns the face toward the reader. */
+export interface Beat {
+  id: string; place: string; title: string; look: "paper" | "chalk" | "screen" | "door" | "clocks" | "plate";
+  at: [number, number, number]; ry: number; face: string[]; text: string[];
+}
+
+const QUARTER = Math.PI / 2;
+export const BEATS: Beat[] = [
+  { id: "drawing", place: "The yard, facing where you wake", title: "Taped at eye height", look: "paper",
+    at: [-2.9, 1.35, 4], ry: 0, face: ["crane"],
+    text: [
+      "Crayon. A crane and two stick people, one of them wearing a crown.",
+      "On the back, in biro, an adult's hand: found this in the locker, coat pocket. Putting it where they'll walk past. Don't tell Dana.",
+    ] },
+  { id: "tally", place: "South-west block", title: "A count in nail scratches", look: "chalk",
+    at: [-13, 1.4, 60], ry: Math.PI, face: ["|||| |||| ||||", "|||| |||| ||||", "|||| ||"],
+    text: [
+      "Thirty strokes, in bundles. Then a clean stretch of wall.",
+      "Underneath, smaller: stopped counting. Later, in the same hand: started again. Didn't know I had.",
+    ] },
+  { id: "method", place: "South-east block", title: "Method statement, pour 3", look: "paper",
+    at: [16, 1.45, 60], ry: Math.PI, face: ["METHOD STATEMENT", "1. POUR TO LEVEL 3", "2. ALLOW TO CURE", "3. STRIKE SHUTTERS"],
+    text: [
+      "1. Pour core to level 3. 2. Allow to cure. 3. Strike shutters.",
+      "Across the bottom, pressed hard: there is no level 3. I have watched it pour forty times. Who is it for?",
+    ] },
+  { id: "cores", place: "Lift core A", title: "Visiting hours", look: "plate",
+    at: [-31.4, 1.5, 0], ry: 0, face: ["VISITING HOURS", "2 PM to 8 PM", "Please keep your voice low"],
+    text: [
+      "A little brass plate that belongs in a clinic, screwed to raw concrete.",
+      "VISITING HOURS 2 PM TO 8 PM. PLEASE KEEP YOUR VOICE LOW. The screws are new. The plate is not.",
+    ] },
+  { id: "kettle", place: "Lift core B", title: "Somebody's rota", look: "paper",
+    at: [31.4, 1.45, 0], ry: 0, face: ["TURNING ROTA", "04:00  32", "08:00  32", "12:00  32  J?"],
+    text: [
+      "TURNING ROTA. Cradle 32. 00:00, 04:00, 08:00, 12:00, so they don't get sores.",
+      "Every box is initialled. Lately they are all J, including the shifts that aren't a cleaner's job.",
+    ] },
+  { id: "clocks", place: "North wall", title: "Nine clocks", look: "clocks",
+    at: [-8, 1.7, -37.97], ry: 0, face: ["2:47"],
+    text: [
+      "Nine clocks, nine different makes, every one stopped at thirteen minutes to three.",
+      "Marker underneath: WE ARE NOT IN HERE FOR ELEVEN SECONDS. COUNT. Below it, another hand: got to 604. lost my place.",
+    ] },
+  { id: "roster", place: "West wall", title: "Roster, sheet 2", look: "paper",
+    at: [-64, 1.5, 60], ry: QUARTER, face: ["ROSTER  2 of 2", "29 ACHTERBERG P.", "30 OKORO F.", "31 DUNN S.", "32"],
+    text: [
+      "29 ACHTERBERG P. Deceased. Retained. 30 OKORO F. Deceased. Retained. 31 DUNN S. Deceased. Retained.",
+      "32. Active. Next of kin: sister, 17. Flowers: pre-ordered.",
+    ] },
+  { id: "gate", place: "By the exits", title: "Induction card", look: "paper",
+    at: [20, 1.45, 116], ry: Math.PI, face: ["SITE INDUCTION", "ALL VISITORS", "SIGN OUT", "ON LEAVING"],
+    text: [
+      "ALL VISITORS MUST SIGN OUT ON LEAVING.",
+      "The sheet under it has thirty-two names in the IN column. The OUT column has one: W. Adair. The time beside it is crossed out, hard enough to tear.",
+    ] },
+  { id: "screen", place: "West End Market", title: "The chip shop screen", look: "screen",
+    at: [-43.55, 2, 142], ry: QUARTER, face: ["REPLAY  S32", "BLOCK 9 HOLDS!", "send something down"],
+    text: [
+      "The season 32 replay, sound off. You, on the marker, from above. The ticker says send something down, it really does help.",
+      "In the reflection on the glass there is somebody in a cleaner's tabard with sauce down the front, not looking away.",
+    ] },
+  { id: "pharmacy", place: "East Pharmacy", title: "A prescription bag", look: "paper",
+    at: [43.55, 1.5, 142], ry: -QUARTER, face: ["CRADLE HALL", "32 units", "signed: J."],
+    text: [
+      "Cradle maintenance sedative, 32 units, one each. Signed for by: J. Relationship to patient: none.",
+      "One box has been opened and counted back in one short. Someone wants one occupant a little more awake than the others.",
+    ] },
+  { id: "poster", place: "Civic Records", title: "Missing person", look: "paper",
+    at: [-43.45, 1.5, 170], ry: QUARTER, face: ["MISSING", "PIETER", "ACHTERBERG", "71"],
+    text: [
+      "MISSING. Pieter Achterberg, 71. Last seen on the Block 9 stairs carrying a bicycle wheel. If seen, please contact his daughter.",
+      "Somebody has underlined daughter three times and written: HE HASN'T GOT ONE.",
+    ] },
+  { id: "door", place: "Union Street", title: "Number 12", look: "door",
+    at: [43.45, 0, 172], ry: -QUARTER, face: ["12"],
+    text: [
+      "A front door with no house behind it. Blue. Very blue.",
+      "At key height, where you always missed, the paint is scratched through. It is brown underneath.",
+    ] },
+  { id: "statue", place: "The square", title: "Plaque", look: "plate",
+    at: [0, 0.95, 172.4], ry: Math.PI, face: ["WREN ADAIR", "INTAKE ONE", "She walked into the sunshine"],
+    text: [
+      "IN HONOUR OF WREN ADAIR, INTAKE ONE, WHO WALKED INTO THE SUNSHINE.",
+      "Scratched under it with something sharp: no i didn't.",
+    ] },
+  { id: "barrier", place: "District Closed", title: "Chalk on the barrier", look: "chalk",
+    at: [-12, 0.46, 228.84], ry: Math.PI, face: ["WHAT COLOUR IS", "YOUR FRONT DOOR"],
+    text: [
+      "WHAT COLOUR IS YOUR FRONT DOOR, in yellow site chalk.",
+      "Smaller, underneath: don't answer quick. -W",
+    ] },
+];

@@ -1,6 +1,7 @@
 // The Archive: the readable and visual side of the story. It takes over the intel
 // panel and keeps the original case files as one of its tabs.
-import { CHAPTERS, MEMORIES, PEOPLE, DEPTHS, TIMELINE } from "./lore_data";
+import { CHAPTERS, MEMORIES, PEOPLE, DEPTHS, TIMELINE, BEATS } from "./lore_data";
+import { foundBeats } from "./story_beats";
 import { plate, portrait } from "./lore_art";
 import { loadCareer } from "./career";
 
@@ -64,7 +65,7 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
     panel.scrollTop = 0;
   };
 
-  for (const [id, label] of [["chronicle", "Chronicle"], ["memories", "Memories"], ["people", "People"], ["depths", "The Depths"], ["timeline", "Timeline"], ["files", "Case Files"]]) {
+  for (const [id, label] of [["chronicle", "Chronicle"], ["memories", "Memories"], ["people", "People"], ["depths", "The Depths"], ["timeline", "Timeline"], ["found", "Found"], ["files", "Case Files"]]) {
     const button = document.createElement("button");
     button.type = "button"; button.dataset.tab = id; button.textContent = label;
     button.setAttribute("role", "tab");
@@ -130,6 +131,15 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
       + `<ol class="ar-memories">${MEMORIES.map(m => isOpen(m.wave)
         ? `<li><span>Wave ${m.wave}</span><p>${escape(m.line)}</p></li>`
         : `<li class="locked"><span>Wave ${m.wave}</span><p aria-label="Unrecovered">▓▓▓▓▓ ▓▓▓ ▓▓▓▓▓▓▓▓ ▓▓▓▓</p></li>`).join("")}</ol>`;
+  };
+
+  // ── Found in the Grid ─────────────────────────────────────────────────────
+  renderers.found = () => {
+    const found = foundBeats();
+    pages.found.innerHTML = `<p class="ar-lead">Things you have stopped to look at in Grid 07 and the streets outside: ${found.size} of ${BEATS.length}. Walk up to one and press E.</p>`
+      + `<ol class="ar-memories">${BEATS.map(b => found.has(b.id)
+        ? `<li><span>${escape(b.place)}</span><p><strong>${escape(b.title)}.</strong> ${b.text.map(escape).join(" ")}</p></li>`
+        : `<li class="locked"><span>${escape(b.place)}</span><p>Not found yet.</p></li>`).join("")}</ol>`;
   };
 
   // ── People ───────────────────────────────────────────────────────────────

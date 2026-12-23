@@ -289,6 +289,13 @@ HTML entry points and overrides the older two-column menu; panel *internals*
 - Note: Vite serves and builds `first_person_shooter_room_game (1).html` in place of
   `index.html` (`canonicalGamePage` in `vite.config.ts`), so markup edits belong there.
 
+### Story beats in the world
+
+Readable props (notes, plates, the clock board, the blue door) are `BEATS` in `modules/lore_data.ts`
+(text, position, facing); `modules/story_beats.ts` paints and places them and runs the E-to-read card.
+Found ones are kept in `rb-story-found-v1` and listed on the Archive's Found tab. Place a new one
+flat against a real wall (check it in `map_photo.html`).
+
 ### Settings screen (`#settingsPanel`)
 
 Video / Audio / Controls, all applied live and persisted via `saveSettings`:

@@ -4,6 +4,7 @@ import { readPlayerAnimationBank } from "./modules/player_animation_bank";
 import { acceptPosition } from "./modules/network_position";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
+import { createStoryBeats } from "./modules/story_beats";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, STANDARD_LOOK } from "./modules/color_grade";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
@@ -1721,6 +1722,7 @@ declare module "three" {
   // of the player. Cars register themselves via window.__extCarAlarms (exterior_map.js).
   const CAR_ALARM_DURATION = 10;
   const CAR_ALARM_COOLDOWN = 30;
+  let storyBeats: ReturnType<typeof createStoryBeats> | null = null;
   const carAlarmState = { nearCar: null, active: false, prompt: "", ringing: null, ringUntil: 0 };
   const soundLure = { x: 0, z: 0, until: 0 }; // performance.now()/1000 timestamp
   const firstPersonWeaponCache = new Map();
@@ -14658,6 +14660,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (perkMachineState.active) { tryBuyPerk(); return; }
     if (mysteryBoxState.active) { tryMysteryBox(); return; }
     if (carAlarmState.active) { tryTriggerCarAlarm(); return; }
+    if (storyBeats?.active) { storyBeats.interact(); return; }
   }
 
   // Blackout waves (wave % 10): the operator is in god mode for the whole wave —
@@ -21020,7 +21023,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Combined interaction prompt: pack station + the exterior stations all
       // share this one HUD line (they're spaced apart, so at most one is ever
       // active at a time). Priority order matches tryInteract().
-      const combinedPrompt = packState.prompt || perkMachineState.prompt || mysteryBoxState.prompt || carAlarmState.prompt || "";
+      const combinedPrompt = packState.prompt || perkMachineState.prompt || mysteryBoxState.prompt || carAlarmState.prompt || storyBeats?.prompt || "";
       updateInteractPrompt(combinedPrompt);
     }
     if (hud.ammoVal && !flameHud) {
@@ -24123,6 +24126,7 @@ async function spawnEnemies(wave, options: any = {}) {
           updateDamageNumbers(dt);
           updatePackStation(dt);
           updatePerkMachine(dt);
+          storyBeats?.update(yaw.position.x, yaw.position.z, game.state === "playing");
           updateMysteryBox(dt);
           updateKnifeVisual();
           updateCarAlarms(dt);
@@ -25997,6 +26001,7 @@ async function spawnEnemies(wave, options: any = {}) {
               }
             }
           });
+          for (const m of mats) m.color?.setHex(0x8f897d); // weathered stone, not blank white
           perkMachineState.station = obj;
           perkMachineState.pulseMats = mats;
           // Soft additive "this is interactive" beacon: reuses the muzzle-flash
@@ -26159,6 +26164,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Phase 3: mirror the exterior AABB footprints (buildings, boundary walls,
       // cars, statue) into Rapier — after landmarks so the statue is included.
       try { buildExteriorColliders(window.__extMapFootprints); } catch (e) { console.warn("physics ext colliders:", e); }
+      try { storyBeats = createStoryBeats(THREE, scene, window.__extAddCollider); } catch (e) { console.warn("story beats:", e); }
       // Build the physics-debris InstancedMesh now so its shader warms during
       // compileStartupScene (avoids a first-kill hitch).
       try { initPhysicsDebrisMesh(); } catch (e) { console.warn("physics debris mesh:", e); }

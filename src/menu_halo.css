@@ -1142,3 +1142,10 @@ body.gameplay-view::after { display: none; }
 #rb-memory span { font: 8px 'Orbitron', sans-serif; letter-spacing: 0.28em; text-transform: uppercase; color: #b98cff; }
 #rb-memory p { margin-top: 6px; font-size: 12px; line-height: 1.6; color: #efe8ff; }
 body:not(.gameplay-view) #rb-memory { display: none; }
+
+/* Story notes read in the world (modules/story_beats.ts). */
+#story-note { position: fixed; left: 24px; bottom: 150px; width: min(360px, calc(100vw - 48px)); z-index: 6; padding: 14px 18px; background: rgba(8, 14, 22, 0.86); border-left: 2px solid var(--halo-blue, #5ab4ff); color: #dbe9f5; font: 14px/1.5 system-ui, sans-serif; pointer-events: none; }
+#story-note[hidden], body:not(.gameplay-view) #story-note { display: none; }
+#story-note small { display: block; font: 10px/1.6 ui-monospace, monospace; letter-spacing: 0.08em; color: #8fb4d0; text-transform: uppercase; }
+#story-note strong { display: block; margin: 2px 0 8px; font-size: 16px; }
+#story-note p { margin: 0 0 8px; }
