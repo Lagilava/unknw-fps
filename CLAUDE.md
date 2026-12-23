@@ -100,7 +100,8 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   for an answer; co-op gives everyone `FLAME_CHOICE_SECONDS` (guests are asked by
   `maybeAskGuestFlameChoice` from the host's snapshot) and no answer keeps it. A kept one
   (`keptFlame`) is drawn with 0 or the wheel, has one tank (`KEPT_FLAME_SECONDS` of trigger)
-  refilled each wave, and is lost on a new run. Gate anything about "the flamethrower is in
+  refilled each wave, and is lost on a new run. It upgrades at the Pack-a-Punch station while
+  in hand, blackouts included (`flameLevel`, `MAX_FLAME_LEVEL` 5: damage, cone width, tank). Gate anything about "the flamethrower is in
   hand" on `flameEquipped()`, and only wave rules on `darkWaveActive`.
 - **Blackout incinerator**: during a blackout the weapon is a continuous
   flamethrower, not an inventory item (no mag, no reload, locked weapon switch; see "Keep or
@@ -234,6 +235,8 @@ Earned the hard way on the flamethrower:
   Warden = Judgment Lance / Rolling Barrage / knockback Bulwark; Seraph = Blink Strike
   (phase-out → flank arrival) / Afterimage Feint; Cherub = Sanctuary Collapse (shrinking
   safe ring) / Null Field EMP (disables sprint+reload via `player.nullLockTimer`).
+- **Mystery box** sits inside at (0, 4.95), on the core pillar north of the spawn, with a
+  screen waypoint while the player can afford it (`updateBoxWaypoint`).
 - **Exterior interactables** (Pack-a-Punch prompt pattern; unified through
   `tryInteract()` on KeyE): the landmark STATUE (0,175) is the 3-tier perk machine
   (Overcharge/Vitality/Aegis via `player.perkDamageMul/maxHp/perkDamageResist`;

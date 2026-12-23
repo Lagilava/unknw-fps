@@ -862,8 +862,6 @@
       for (const x of [-12, 12]) queueBox(0.18, 0.012, 28, x, 0.068, 175, M.stone);
       for (const z of [161, 189]) queueBox(24, 0.012, 0.18, 0, 0.068, z, M.stone);
       queueBox(7, 0.02, 7, 0, 0.071, 175, M.concrete);
-      // The mystery crate stands on its own patch by the breach exits.
-      queueBox(6, 0.018, 5, 10, 0.049, 140, M.sidewalk);
       for (let z = 198; z < EXT_Z_FAR; z += 10) {
         queueBox(0.15, 0.012, 4.2, 0, 0.049, z, M.yellow);
       }

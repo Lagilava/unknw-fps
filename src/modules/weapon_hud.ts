@@ -63,12 +63,12 @@ export function createWeaponHud(doc = document) {
   let previousGun: GunType | null = null;
   let previousMeter = "";
   // The flamethrower has a fuel tank instead of a magazine; null fuel is unlimited (blackout).
-  const showFlame = (fuel: number | null) => {
+  const showFlame = (fuel: number | null, level: number) => {
     const unlimited = fuel === null, ratio = fuel ?? 1;
     panel.dataset.weapon = 'flamethrower';
     panel.style.setProperty('--weapon-accent', '#ff8a35');
     setTextIfChanged(code, 'INCINERATOR');
-    setTextIfChanged(tier, '');
+    setTextIfChanged(tier, level > 0 ? `MK ${level + 1}` : '');
     setTextIfChanged(panel.querySelector('#weapon-val'), 'Flamethrower');
     if (panel.dataset.unlimited !== String(unlimited)) panel.dataset.unlimited = String(unlimited);
     setTextIfChanged(panel.querySelector('#ammo-mag'), unlimited ? '\u221e' : `${Math.ceil(ratio * 100)}%`);
@@ -81,9 +81,9 @@ export function createWeaponHud(doc = document) {
     }
     setTextIfChanged(status, unlimited ? 'UNLIMITED FUEL' : 'FUEL · REFILLS NEXT WAVE');
   };
-  return (type: GunType, gun: GunState, unlimited: boolean, level: number, flame: { fuel: number | null } | null = null) => {
+  return (type: GunType, gun: GunState, unlimited: boolean, level: number, flame: { fuel: number | null; level?: number } | null = null) => {
     if (String(!!flame) !== panel.dataset.flame) { panel.dataset.flame = String(!!flame); previousGun = null; previousMeter = ''; }
-    if (flame) { showFlame(flame.fuel); return; }
+    if (flame) { showFlame(flame.fuel, flame.level || 0); return; }
     const accent = ACCENTS[type] || ACCENTS[GUNS.RIFLE];
     if (previousGun !== type) {
       previousGun = type; panel.dataset.weapon = type;

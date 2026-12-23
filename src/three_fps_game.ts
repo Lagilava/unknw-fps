@@ -1666,6 +1666,14 @@ declare module "three" {
   let gunState = createGunState(currentGun);
   const allGuns: Record<string, any> = {};
   const MAX_PACK_LEVEL = 7;
+  // The flamethrower is not a GUNS entry, so its upgrade level lives on its own.
+  // Bought at the same station, kept for the run (blackout or kept weapon alike).
+  const MAX_FLAME_LEVEL = 5;
+  let flameLevel = 0;
+  const flameDamageMul = () => 1 + flameLevel * 0.25;
+  const flameTankMul = () => 1 + flameLevel * 0.2;
+  const flameConeMul = () => 1 + flameLevel * 0.06;
+  const getFlameUpgradeCost = () => (flameLevel >= MAX_FLAME_LEVEL ? Infinity : 100 + flameLevel * 60);
   const gunUpgradeLevels: Record<string, any> = {};
   for (const gunType of Object.values(GUNS)) {
     allGuns[gunType] = gunType === currentGun ? gunState : createGunState(gunType);
@@ -1702,11 +1710,13 @@ declare module "three" {
     { id: "stim",       name: "STIM MODULE", cost: 1500, desc: "REGEN 2 HP/SEC",     initial: "S", color: "#c07aff" },
   ];
   const perkMachineState: any = { station: null, active: false, prompt: "", pulseMats: null };
-  // Mystery box (CoD-zombies style): glowing chest in the exterior at (10, 140) —
-  // where the old wall-buy crates were. KeyE via tryInteract, costs XP; a random
+  // Mystery box (CoD-zombies style): glowing chest inside the building, against the
+  // south face of the core pillar north of the spawn. KeyE via tryInteract, costs XP; a random
   // weapon rises from the box over ~3 s (emissive/additive shimmer only — NO real
   // lights), then the player receives it. ~10% teddy-bear dud refunds half.
   const MYSTERY_BOX_COST = 475;
+  // On a cell boundary, so enemies walking the cell centres either side still fit past.
+  const MYSTERY_BOX_POS = { x: 0, z: 4.95 };
   const MYSTERY_BOX_TEDDY_CHANCE = 0.10;
   const MYSTERY_BOX_RISE_SECONDS = 2.2;
   const MYSTERY_BOX_HOLD_SECONDS = 0.7;
@@ -13549,6 +13559,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function resetPackProgress() {
     player.xp = 0;
+    flameLevel = 0;
     for (const gunType of Object.keys(gunUpgradeLevels)) {
       gunUpgradeLevels[gunType] = 0;
       applyGunUpgradeStats(gunType, false);
@@ -14029,7 +14040,13 @@ async function spawnEnemies(wave, options: any = {}) {
     const dist = Math.hypot(yaw.position.x - packState.station.position.x, yaw.position.z - packState.station.position.z);
     packState.active = dist < 2.75 && game.state === "playing";
     packState.prompt = packState.active
-      ? level >= MAX_PACK_LEVEL
+      ? flameEquipped()
+        ? flameLevel >= MAX_FLAME_LEVEL
+          ? "FLAMETHROWER MAXED"
+          : player.xp >= getFlameUpgradeCost()
+            ? `PRESS E: UPGRADE FLAMETHROWER MK${flameLevel + 2} (${getFlameUpgradeCost()} XP)`
+            : `FLAMETHROWER UPGRADE NEEDS ${getFlameUpgradeCost() - player.xp} XP`
+        : level >= MAX_PACK_LEVEL
         ? "PACK-A-PUNCH MAXED"
         : player.xp >= cost
           ? `PRESS E: PACK-A-PUNCH ${GUN_SPECS[currentGun].name.toUpperCase()} (${cost} XP)`
@@ -14115,8 +14132,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (mysteryBoxState.station) return;
     const root = new THREE.Group();
     root.name = "Mystery Box";
-    root.position.set(10, 0, 140); // old wall-buy crate spot
-    root.rotation.y = -Math.PI * 0.15;
+    root.position.set(MYSTERY_BOX_POS.x, 0, MYSTERY_BOX_POS.z); // front faces +z, toward the spawn
     root.userData.noInstancing = true; // animated/interactive — keep out of static merge
 
     // ── Materials (all created here so the boot compile pass links them; no lights) ──
@@ -14236,7 +14252,11 @@ async function spawnEnemies(wave, options: any = {}) {
 
     scene.add(root);
     mysteryBoxState.station = root;
-    if (typeof window.__extAddCollider === "function") window.__extAddCollider(10, 140, 2.0, 1.3);
+    scene.userData.propColliders?.push({
+      minX: MYSTERY_BOX_POS.x - 1, maxX: MYSTERY_BOX_POS.x + 1,
+      minY: 0, maxY: 1.8,
+      minZ: MYSTERY_BOX_POS.z - 0.65, maxZ: MYSTERY_BOX_POS.z + 0.65,
+    });
     // Pre-create ALL display rigs now so their materials are linked in the boot
     // compile pass (compileAllWarmables walks the whole graph, visible or not) —
     // the slot-machine cycle flicks through every weapon, so none may be built
@@ -14345,7 +14365,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const s = mysteryBoxState;
     if (!s.station) return;
     const dist = Math.hypot(yaw.position.x - s.station.position.x, yaw.position.z - s.station.position.z);
-    s.active = dist < 4.5 && game.state === "playing" && !s.rolling;
+    // Short reach: the clock note hangs on the same wall, 3 m to the left.
+    s.active = dist < 2.6 && game.state === "playing" && !s.rolling;
     s.prompt = s.rolling && !s.visualOnly
       ? "MYSTERY BOX ROLLING…"
       : s.active
@@ -14369,7 +14390,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     // Glow pulse on trim + "?" (emissiveIntensity only — uniform update, no relink).
     const nearPulse = dist < 16 ? 0.55 + Math.sin(now * 0.004) * 0.45 : 0.22;
-    // Blackout waves: the box trim burns bright so it reads across the dark plaza.
+    // Blackout waves: the box trim burns bright so it reads across the dark hall.
     const bgMul = darkWaveActive ? 2.4 : 1;
     const glowBase = ((s.rolling ? 3.0 : 1.4) * nearPulse + 0.6) * bgMul + s.flashPulse * 3.0;
     for (const m of s.glowMats) m.emissiveIntensity = glowBase;
@@ -14600,8 +14621,30 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  function tryFlameUpgrade() {
+    if (flameLevel >= MAX_FLAME_LEVEL) {
+      addKillFeed("FLAMETHROWER MAXED");
+      sfxDenied();
+      return;
+    }
+    const cost = getFlameUpgradeCost();
+    if (player.xp < cost) {
+      addKillFeed(`NEED ${cost - player.xp} XP`);
+      sfxDenied();
+      return;
+    }
+    player.xp -= cost;
+    flameLevel++;
+    if (keptFlame.owned) keptFlame.fuel = 1; // a fresh tank, as a gun upgrade refills ammo
+    sfxPackUpgrade(flameLevel + 1);
+    cameraFX.shake = Math.min(1, cameraFX.shake + 0.72);
+    addKillFeed(`FLAMETHROWER UPGRADED MK${flameLevel + 1}`);
+    updateHUD(0);
+  }
+
   function tryPackUpgrade() {
     if (!packState.active) return;
+    if (flameEquipped()) { tryFlameUpgrade(); return; }
     const level = gunUpgradeLevels[currentGun] || 0;
     if (level >= MAX_PACK_LEVEL) {
       addKillFeed("PACK-A-PUNCH MAXED");
@@ -15071,18 +15114,11 @@ async function spawnEnemies(wave, options: any = {}) {
     return root;
   }
 
-  function updateRelayWaypoint(objective) {
-    const el = objective ? ensureRelayWaypoint() : relayWaypointEl;
-    if (!el || !relayWaypointParts) return;
-    if (!objective) { el.style.display = "none"; return; }
-    const { ring, caret, label } = relayWaypointParts;
-
+  /** Screen position for a world marker, pinned to the screen edge when off-view. */
+  function placeWaypoint(x: number, y: number, z: number) {
     camera.getWorldPosition(relayWpCamPos);
     camera.getWorldDirection(relayWpCamDir);
-    // Aim the marker at the top of the portal column, not the floor plate, so it
-    // reads as a beacon rather than sinking into the ground up close.
-    relayWpTarget.set(objective.x, 2.1, objective.z);
-    const distance = Math.hypot(yaw.position.x - objective.x, yaw.position.z - objective.z);
+    relayWpTarget.set(x, y, z);
     const behind = (relayWpTarget.x - relayWpCamPos.x) * relayWpCamDir.x
       + (relayWpTarget.y - relayWpCamPos.y) * relayWpCamDir.y
       + (relayWpTarget.z - relayWpCamPos.z) * relayWpCamDir.z <= 0;
@@ -15118,6 +15154,53 @@ async function spawnEnemies(wave, options: any = {}) {
       if (Math.abs(sx - width * 0.5) < 250) sy = 150;
       else if (sx > width - 250) sy = Math.min(maxY, 250);
     } else if (sy < 250 && sx > width - 250) sy = 250;
+    return { sx, sy, offScreen, angle };
+  }
+
+  // Mystery box marker: only while the player can afford a roll. Same parts as the
+  // relay's, in the box's violet (it matches the radar square).
+  let boxWaypoint: ReturnType<typeof createBoxWaypoint> | null = null;
+  function createBoxWaypoint() {
+    const root = ensureRelayWaypoint().cloneNode(true) as HTMLElement;
+    root.id = "box-waypoint";
+    const [ring, caret, label] = Array.from(root.children) as HTMLElement[];
+    ring.style.borderColor = "#b28cff";
+    ring.style.boxShadow = "0 0 10px rgba(178,140,255,0.55),inset 0 0 6px rgba(178,140,255,0.35)";
+    caret.style.borderBottomColor = "#b28cff";
+    label.style.color = "#d9c6ff";
+    label.style.borderColor = "rgba(178,140,255,0.4)";
+    root.style.display = "none";
+    (document.getElementById("hud") || document.body).appendChild(root);
+    return { root, ring, caret, label };
+  }
+
+  function updateBoxWaypoint() {
+    const station = mysteryBoxState.station;
+    const distance = station ? Math.hypot(yaw.position.x - station.position.x, yaw.position.z - station.position.z) : 0;
+    const show = !!station && player.xp >= MYSTERY_BOX_COST && game.state === "playing" && !cutscene.active
+      && player.hp > 0 && !mysteryBoxState.rolling && !mysteryBoxState.active && gameMode !== "pvp";
+    if (!show) { if (boxWaypoint) boxWaypoint.root.style.display = "none"; return; }
+    boxWaypoint = boxWaypoint || createBoxWaypoint();
+    const { root, ring, caret, label } = boxWaypoint;
+    const { sx, sy, offScreen, angle } = placeWaypoint(station.position.x, 1.9, station.position.z);
+    root.style.display = "flex";
+    root.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%,-50%)`;
+    ring.style.display = offScreen ? "none" : "block";
+    caret.style.display = offScreen ? "block" : "none";
+    caret.style.transform = `translate(-50%,-50%) rotate(${(angle * 180 / Math.PI + 90).toFixed(1)}deg)`;
+    label.textContent = `MYSTERY BOX ${Math.round(distance)}M`;
+  }
+
+  function updateRelayWaypoint(objective) {
+    const el = objective ? ensureRelayWaypoint() : relayWaypointEl;
+    if (!el || !relayWaypointParts) return;
+    if (!objective) { el.style.display = "none"; return; }
+    const { ring, caret, label } = relayWaypointParts;
+
+    const distance = Math.hypot(yaw.position.x - objective.x, yaw.position.z - objective.z);
+    // Aim the marker at the top of the portal column, not the floor plate, so it
+    // reads as a beacon rather than sinking into the ground up close.
+    const { sx, sy, offScreen, angle } = placeWaypoint(objective.x, 2.1, objective.z);
     const uploading = distance <= 3.5 && !objective.contested;
     const accent = objective.contested ? "#ffb767" : uploading ? "#9ef7a8" : "#79d8d3";
     const pulse = 0.82 + Math.sin(performance.now() * 0.006) * 0.18;
@@ -16134,7 +16217,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function igniteEnemy(enemy) {
     const newlyLit = !(enemy.burnTimer > 0);
     enemy.burnTimer = Math.max(enemy.burnTimer || 0, FLAME_BURN_SECONDS);
-    enemy.burnDps = FLAME_BURN_DPS * (player.perkDamageMul || 1);
+    enemy.burnDps = FLAME_BURN_DPS * flameDamageMul() * (player.perkDamageMul || 1);
     if (newlyLit) {
       enemy.burnVisualAccum = 0;
       emitEnemyBurn(enemy);
@@ -16218,7 +16301,7 @@ async function spawnEnemies(wave, options: any = {}) {
       ? Math.min(1, flameState.throttle + dt * FLAME_SPINUP)
       : Math.max(0, flameState.throttle - dt * FLAME_SPINDOWN);
     if (held && !darkWaveActive) {
-      keptFlame.fuel = Math.max(0, keptFlame.fuel - dt / KEPT_FLAME_SECONDS);
+      keptFlame.fuel = Math.max(0, keptFlame.fuel - dt / (KEPT_FLAME_SECONDS * flameTankMul()));
       if (keptFlame.fuel <= 0) {
         addKillFeed("FLAMETHROWER EMPTY — REFILLS NEXT WAVE");
         switchGun(currentGun);
@@ -16376,11 +16459,11 @@ async function spawnEnemies(wave, options: any = {}) {
       if (along < -0.5 || along > reach) continue;
       // Perpendicular distance to the jet axis vs. the cone's radius there.
       const perp = Math.sqrt(Math.max(0, flameToEnemyTmp.lengthSq() - along * along));
-      const coneRadius = FLAME_CONE_BASE + Math.max(0, along) * FLAME_CONE_GROW;
+      const coneRadius = (FLAME_CONE_BASE + Math.max(0, along) * FLAME_CONE_GROW) * flameConeMul();
       if (perp > coneRadius) continue;
       // Falloff: full damage over the first third of the throw, then down to 45%.
       const falloff = 1 - Math.min(1, Math.max(0, along - reach * 0.33) / Math.max(0.001, reach * 0.67)) * 0.55;
-      const damage = FLAME_DPS * tickSeconds * falloff * (player.perkDamageMul || 1);
+      const damage = FLAME_DPS * flameDamageMul() * tickSeconds * falloff * (player.perkDamageMul || 1);
       player.shotsFired++;
       player.shotsHit++;
       hitAny = true;
@@ -20950,13 +21033,13 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     if (hud.hpBar) setStyleIfChanged(hud.hpBar.style, "width", (player.unlimitedHealth ? 100 : clamp(player.hp / Math.max(1, player.maxHp), 0, 1) * 100) + "%");
     // null fuel = unlimited (the blackout itself).
-    const flameHud = flameEquipped() ? { fuel: darkWaveActive ? null : keptFlame.fuel } : null;
+    const flameHud = flameEquipped() ? { fuel: darkWaveActive ? null : keptFlame.fuel, level: flameLevel } : null;
     if (!flameHud) setTextIfChanged(hud.weaponVal, GUN_SPECS[currentGun].name);
     updateWeaponSlots();
     if (hud.xpVal) setTextIfChanged(hud.xpVal, player.xp);
     if (hud.packVal) {
-      const level = gunUpgradeLevels[currentGun] || 0;
-      setTextIfChanged(hud.packVal, level >= MAX_PACK_LEVEL ? "MAX" : `MK${level + 1}`);
+      const level = flameHud ? flameLevel : gunUpgradeLevels[currentGun] || 0;
+      setTextIfChanged(hud.packVal, level >= (flameHud ? MAX_FLAME_LEVEL : MAX_PACK_LEVEL) ? "MAX" : `MK${level + 1}`);
     }
     if (hud.packPrompt) {
       // Combined interaction prompt: pack station + the exterior stations all
@@ -24053,6 +24136,7 @@ async function spawnEnemies(wave, options: any = {}) {
           updatePerkMachine(dt);
           storyBeats?.update(yaw.position.x, yaw.position.z, game.state === "playing");
           updateMysteryBox(dt);
+          updateBoxWaypoint();
           updateKnifeVisual();
           updateCarAlarms(dt);
           // Allow larger removal budgets when wave is clearing; internal function also respects a small time budget
