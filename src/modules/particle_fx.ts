@@ -875,6 +875,9 @@ export interface EmitOptions {
   scale?: number;
   /** Hex tint override. Applied to the birth colour; death colour follows. */
   color?: number;
+  /** Light falling on the spot, 1 = sun. Darkens alpha-layer particles that follow
+   *  the scene's light (occlusion > 0). */
+  light?: number;
   /** Y of the floor plane used for bounce. Defaults to the emission point. */
   floorY?: number;
 }
@@ -1064,6 +1067,12 @@ export function createParticleFX(THREE: any, scene: any, opts: CreateOptions = {
       rgb[0] = (base[0] + tr * 2) / 3; rgb[1] = (base[1] + tg * 2) / 3; rgb[2] = (base[2] + tb * 2) / 3;
       rgb[6] = tr * 0.75; rgb[7] = tg * 0.75; rgb[8] = tb * 0.75;
       rgb[3] = (rgb[0] + rgb[6]) / 2; rgb[4] = (rgb[1] + rgb[7]) / 2; rgb[5] = (rgb[2] + rgb[8]) / 2;
+    }
+
+    if (o.light != null && preset.layer === "alpha" && preset.occlusion > 0) {
+      const k = 1 + (o.light - 1) * preset.occlusion;
+      for (let c = 0; c < 9; c++) tintRgb[c] = rgb[c] * k;
+      rgb = tintRgb;
     }
 
     const floorY = o.floorY ?? Math.min(pos.y, defaultFloorY);

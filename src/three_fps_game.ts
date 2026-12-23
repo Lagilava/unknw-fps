@@ -11843,6 +11843,21 @@ async function spawnEnemies(wave, options: any = {}) {
     return normal.y > .7 && hit.point.y < .1 && inPuddle(hit.point.x, hit.point.z) ? "water" : getImpactSurface(hit);
   }
 
+  const sunRay = new THREE.Raycaster();
+  /** One ray to the sun per impact, for the dust, which is not lit by the scene. */
+  function inSunlight(pos, normal) {
+    const sun = window.__extSun;
+    if (!sun || darkWaveActive) return true;
+    sunRay.ray.direction.copy(sun.position).sub(sun.target.position).normalize();
+    if (sunRay.ray.direction.dot(normal) <= 0) return false;
+    sunRay.ray.origin.copy(pos).addScaledVector(normal, .05);
+    sunRay.far = 90;
+    raycastHitsTmp.length = 0;
+    sunRay.intersectObjects(wallMeshes, true, raycastHitsTmp);
+    // Only what the shadow map draws: bullet proxies and glass do not shade anything.
+    return !raycastHitsTmp.some((hit) => hit.object.castShadow && hit.object.visible);
+  }
+
   /** `along`: the way the round was flying, so it can ricochet; null when unknown. */
   function emitSurfaceImpact(pos, normal, surface: ImpactSurface, gunType: GunType, sound = true, own = false, along = null) {
     if (particleFX) {
@@ -11850,7 +11865,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const far = 1 + Math.min(.8, Math.max(0, pos.distanceTo(yaw.position) - 5) * .035);
       const round = gunType === GUNS.SHOTGUN || gunType === GUNS.FLAK ? .7 : gunType === GUNS.SNIPER ? 1.6
         : gunType === GUNS.PISTOL || gunType === GUNS.SMG ? .85 : 1;
-      emitSurfaceHit(particleFX, surface, pos, normal, along, round * far);
+      emitSurfaceHit(particleFX, surface, pos, normal, along, round * far, inSunlight(pos, normal) ? 1 : .26);
     }
     if (surface === "water") strikeFX?.ripple(pos.x, pos.y, pos.z);
     if (sound) sfxImpact(pos, normal, surface, gunType, own);

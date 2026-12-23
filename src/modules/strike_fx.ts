@@ -305,7 +305,10 @@ varying vec2 vUv;
 varying float vT;
 varying vec4 vTint;
 varying float vLen;
+varying float vNear;
 void main() {
+  // Landing next to the player it must not white out the screen.
+  vNear = mix(0.3, 1.0, smoothstep(1.5, 9.0, distance(cameraPosition.xz, aFrom.xz)));
   vec3 axis = aTo.xyz - aFrom.xyz;
   vec3 c = mix(aFrom.xyz, aTo.xyz, position.y);
   vec3 side = normalize(cross(axis, cameraPosition - c));
@@ -317,6 +320,7 @@ varying vec2 vUv;
 varying float vT;
 varying vec4 vTint;
 varying float vLen;
+varying float vNear;
 uniform sampler2D uCracks;
 uniform float uTime;
 void main() {
@@ -330,7 +334,7 @@ void main() {
   float core = exp(-pow((x + (m - 0.5) * 0.12) / (w * 0.22), 2.0));
   float halo = max(exp(-x * x * 4.5) - 0.0111, 0.0) * 0.22;
   float ends = smoothstep(0.0, 0.01, vUv.y) * (1.0 - smoothstep(0.6, 1.0, vUv.y));
-  vec3 light = (vTint.rgb * (shaft * 0.9 + halo) + (vTint.rgb * 0.5 + 0.6) * core * 1.6) * die * ends;
+  vec3 light = (vTint.rgb * (shaft * 0.9 + halo) + (vTint.rgb * 0.5 + 0.6) * core * 1.6 * vNear) * die * ends * vNear;
   gl_FragColor = vec4(light, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -502,7 +506,7 @@ export function createStrikeFX(THREE: any, scene: any, particles: () => Particle
     else shell(x, 0, z, radius * (kind === "blink" ? 0.9 : 1.35), color, 0.17, 0, kind === "blink" ? 1.3 : 0.28);
     if (!fx) return;
     const at = { x, y: floor + 0.08, z }, up = { x: 0, y: 1, z: 0 };
-    fx.emit("strikeFlash", { x, y: 0.35, z }, up, { scale: size });
+    fx.emit("strikeFlash", { x, y: 0.35, z }, up, { scale: size * 0.8 });
     fx.emit(key + "Spark", at, up, { intensity: crowded ? 0.3 : kind === "strike" ? 1.1 : 0.7 });
     if (crowded) return;
     fx.emit(key + "Vapor", at, up, { intensity: kind === "blink" ? 1.8 : 1, scale: Math.sqrt(size) });

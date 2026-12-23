@@ -127,10 +127,11 @@ export function defineSurfaceHits(fx: ParticleFX): void {
 const bounce = { x: 0, y: 0, z: 0 };
 /**
  * @param along the direction the round was travelling; null when unknown.
+ * @param light how lit the spot is, 1 = sun; pale dust in a dark alley reads as fire.
  * @param power 1 = a rifle round. Below 1 for a pellet, above for a sniper.
  */
-export function emitSurfaceHit(fx: ParticleFX, surface: ImpactSurface, pos: Vec3, normal: Vec3, along: Vec3 | null, power = 1): void {
-  const o = { intensity: 0.55 + 0.45 * power, scale: Math.sqrt(power) };
+export function emitSurfaceHit(fx: ParticleFX, surface: ImpactSurface, pos: Vec3, normal: Vec3, along: Vec3 | null, power = 1, light = 1): void {
+  const o = { intensity: 0.55 + 0.45 * power, scale: Math.sqrt(power), light };
   fx.emit(`hit:${surface}`, pos, normal, o);
   if (!HITS[surface].ricochet.length) return;
   // Mirror the round's path in the surface, leaning off it so a square hit still fans out.
