@@ -1,0 +1,214 @@
+// The game's colour: one GLSL "look" shared by every way a frame reaches the screen.
+//
+//  • STANDARD look  - always on. Clean, neutral daylight: ACES, a touch of contrast.
+//  • CINEMATIC look - Settings > Video > Cinematic Mode. A film-print grade: darker
+//    exposure, a deep S-curve, blue-green shadows against amber highlights, blues
+//    pulled to teal, dense rich colours, halation, vignette and grain.
+//
+// The final composer pass (createGradeShader) runs tone map + grade in one shader.
+// Without a composer (anti-aliasing and Cinematic Mode both off) three's own
+// CustomToneMapping hook is given the STANDARD look, so both paths match.
+// Everything after the tone map works on display-referred sRGB values (0..1).
+
+export interface Look {
+  /** Scene exposure multiplier, on top of renderer.toneMappingExposure. */
+  exposure: number;
+  /** White balance: + is warmer, - is cooler. */
+  warmth: number;
+  blackPoint: number;
+  whitePoint: number;
+  gamma: number;
+  /** S-curve amount, 0 = none. */
+  curve: number;
+  /** Overall saturation, 1 = untouched. */
+  saturation: number;
+  /** Extra saturation for muted colours only. */
+  vibrance: number;
+  /** Film-style density: strong colours get darker instead of brighter. */
+  density: number;
+  /** Pull blues and cyans toward teal. */
+  teal: number;
+  shadowTint: [number, number, number];
+  highTint: [number, number, number];
+  /** Red-orange glow around very bright pixels. */
+  halation: number;
+  vignette: number;
+  grain: number;
+  chroma: number;
+  chromaOffset: number;
+}
+
+const LOOK_OFF = { halation: 0, vignette: 0, grain: 0, chroma: 0, chromaOffset: 0.0016 };
+
+export const STANDARD_LOOK: Look = {
+  ...LOOK_OFF, exposure: 1, warmth: 0, blackPoint: 0.02, whitePoint: 0.97, gamma: 1, curve: 0.22,
+  saturation: 1.06, vibrance: 0.1, density: 0, teal: 0,
+  shadowTint: [0, 0, 0.004], highTint: [0.004, 0.001, 0],
+};
+
+export const CINEMATIC_LOOK: Look = {
+  exposure: 0.84, warmth: 0.08, blackPoint: 0.025, whitePoint: 0.93, gamma: 1, curve: 0.66,
+  saturation: 0.84, vibrance: 0.12, density: 0.18, teal: 0.85,
+  shadowTint: [-0.075, 0.011, 0.047], highTint: [0.052, 0.014, -0.058],
+  halation: 0.35, vignette: 0.36, grain: 0.022, chroma: 0, chromaOffset: 0.0016,
+};
+
+/** Blackout waves sit almost entirely below 0.2, where a daylight curve is just black. */
+export function blackoutLook(look: Look): Look {
+  const cinematic = look !== STANDARD_LOOK;
+  return {
+    ...look, exposure: 1, warmth: 0, blackPoint: 0, whitePoint: 1, gamma: 1, curve: cinematic ? 0.12 : 0,
+    saturation: 1, vibrance: 0, density: 0, teal: look.teal * 0.5,
+    shadowTint: look.shadowTint.map(v => v * 0.2) as Look["shadowTint"],
+    highTint: [0, 0, 0], vignette: look.vignette * 0.6, halation: look.halation * 0.6,
+  };
+}
+
+const LUMA = "vec3(0.2126, 0.7152, 0.0722)";
+const f = (n: number) => { const s = String(+n.toFixed(5)); return /[.e]/.test(s) ? s : `${s}.0`; };
+const v3 = (a: number[]) => `vec3(${a.map(f).join(", ")})`;
+const balance = (warmth: number): [number, number, number] => [1 + warmth * 0.8, 1, 1 - warmth * 1.3];
+
+/** GLSL: linear HDR (already exposed) -> graded sRGB. `x` maps each parameter to an expression. */
+function lookGLSL(name: string, x: Record<string, string>) {
+  return /* glsl */`
+  vec3 ${name}(vec3 hdr) {
+    // ACES filmic (the fit three uses).
+    vec3 c = clamp(hdr, 0.0, 64.0) * ${x.balance} / 0.6;
+    c = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * c;
+    c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081);
+    c = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c;
+    c = clamp(c, 0.0, 1.0);
+    c = mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+
+    // Levels, midtones, then an S-curve: mostly on luminance so hues hold.
+    c = clamp((c - ${x.blackPoint}) / (${x.whitePoint} - ${x.blackPoint}), 0.0, 1.0);
+    c = pow(c, vec3(${x.gamma}));
+    float l = dot(c, ${LUMA});
+    vec3 onLuma = c * ((l + (l * l * (3.0 - 2.0 * l) - l) * ${x.curve}) / max(l, 1e-4));
+    vec3 onRgb = c + (c * c * (3.0 - 2.0 * c) - c) * ${x.curve};
+    c = clamp(mix(onRgb, onLuma, 0.6), 0.0, 1.0);
+
+    l = dot(c, ${LUMA});
+    float hi = max(c.r, max(c.g, c.b));
+    float sat = (hi - min(c.r, min(c.g, c.b))) / max(hi, 1e-4);
+
+    // Blues and cyans lean to teal.
+    float cool = clamp((c.g * 0.35 + c.b * 0.65 - c.r) * 3.0, 0.0, 1.0) * ${x.teal};
+    float gb = (c.g + c.b) * 0.5;
+    c += vec3((c.r - gb) * 0.10, (gb - c.g) * 0.55, (gb - c.b) * 0.35) * cool;
+
+    c = l + (c - l) * (${x.saturation} + ${x.vibrance} * (1.0 - sat));
+    c *= 1.0 - ${x.density} * sat * sat * (1.0 - l);
+
+    // Split tone. True black stays black.
+    c += ${x.shadowTint} * (1.0 - smoothstep(0.0, 0.55, l)) * smoothstep(0.0, 0.10, l);
+    c += ${x.highTint} * smoothstep(0.4, 0.95, l);
+    return clamp(c, 0.0, 1.0);
+  }`;
+}
+
+/** Point three's CustomToneMapping at the STANDARD look. Call before any material compiles. */
+export function installStandardToneMapping(THREE: any) {
+  const L = STANDARD_LOOK;
+  const body = lookGLSL("rbStandardLook", {
+    balance: v3(balance(L.warmth)), blackPoint: f(L.blackPoint), whitePoint: f(L.whitePoint), gamma: f(L.gamma),
+    curve: f(L.curve), saturation: f(L.saturation), vibrance: f(L.vibrance), density: f(L.density), teal: f(L.teal),
+    shadowTint: v3(L.shadowTint), highTint: v3(L.highTint),
+  });
+  const stock = "vec3 CustomToneMapping( vec3 color ) { return color; }";
+  const chunk = THREE.ShaderChunk.tonemapping_pars_fragment as string;
+  if (!chunk.includes(stock)) return false;
+  // The renderer converts to sRGB afterwards, so hand it linear light again.
+  THREE.ShaderChunk.tonemapping_pars_fragment = chunk.replace(stock, `${body}
+  vec3 CustomToneMapping( vec3 color ) {
+    vec3 c = rbStandardLook( color * toneMappingExposure * ${f(L.exposure)} );
+    return mix( c / 12.92, pow( ( c + 0.055 ) / 1.055, vec3( 2.4 ) ), step( 0.04045, c ) );
+  }`);
+  return true;
+}
+
+/** Final composer pass: linear HDR in, graded sRGB out. Every number is a uniform, so
+ *  switching looks (menu toggle, blackout waves) never recompiles anything. */
+export function createGradeShader(THREE: any) {
+  return {
+    uniforms: {
+      tDiffuse: { value: null },
+      time: { value: 0 },
+      uExposure: { value: 1 },
+      uBalance: { value: new THREE.Vector3(1, 1, 1) },
+      uBlackPoint: { value: 0 }, uWhitePoint: { value: 1 }, uGamma: { value: 1 }, uCurve: { value: 0 },
+      uSaturation: { value: 1 }, uVibrance: { value: 0 }, uDensity: { value: 0 }, uTeal: { value: 0 },
+      uShadowTint: { value: new THREE.Vector3() }, uHighTint: { value: new THREE.Vector3() },
+      uHalation: { value: 0 }, uVignette: { value: 0 }, uGrain: { value: 0 },
+      uChroma: { value: 0 }, uChromaOffset: { value: 0.0016 },
+    },
+    vertexShader: /* glsl */`
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */`
+      uniform sampler2D tDiffuse;
+      uniform float time, uExposure, uBlackPoint, uWhitePoint, uGamma, uCurve, uSaturation, uVibrance, uDensity, uTeal;
+      uniform float uHalation, uVignette, uGrain, uChroma, uChromaOffset;
+      uniform vec3 uBalance, uShadowTint, uHighTint;
+      varying vec2 vUv;
+      ${lookGLSL("rbGrade", {
+        balance: "uBalance", blackPoint: "uBlackPoint", whitePoint: "uWhitePoint", gamma: "uGamma", curve: "uCurve",
+        saturation: "uSaturation", vibrance: "uVibrance", density: "uDensity", teal: "uTeal",
+        shadowTint: "uShadowTint", highTint: "uHighTint",
+      })}
+      float rbHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+      float rbHot(vec2 uv) {
+        vec3 c = min(texture2D(tDiffuse, uv).rgb * uExposure, vec3(4.0));
+        return max(dot(c, ${LUMA}) - 0.8, 0.0);
+      }
+      void main() {
+        vec3 c = texture2D(tDiffuse, vUv).rgb;
+        vec2 size = vec2(textureSize(tDiffuse, 0));
+        vec2 fromCentre = vUv - 0.5;
+        if (uChroma > 0.0) {
+          vec2 o = fromCentre * uChromaOffset * 2.0;
+          c = mix(c, vec3(texture2D(tDiffuse, vUv + o).r, c.g, texture2D(tDiffuse, vUv - o * 0.6).b), uChroma);
+        }
+        c *= uExposure;
+        if (uHalation > 0.0) {
+          // Light scattered back through the film base: red goes furthest.
+          vec2 px = vec2(size.y / size.x, 1.0) * 0.006;
+          float hot = rbHot(vUv + px * vec2(1.0, 0.0)) + rbHot(vUv - px * vec2(1.0, 0.0))
+                    + rbHot(vUv + px * vec2(0.5, 0.87)) + rbHot(vUv - px * vec2(0.5, 0.87))
+                    + rbHot(vUv + px * vec2(-0.5, 0.87)) + rbHot(vUv - px * vec2(-0.5, 0.87));
+          c += vec3(1.0, 0.32, 0.10) * (hot / 6.0) * uHalation;
+        }
+        c = rbGrade(c);
+        c *= 1.0 - uVignette * smoothstep(0.15, 1.0, dot(fromCentre, fromCentre) * 2.0);
+        if (uGrain > 0.0) {
+          float l = dot(c, ${LUMA});
+          c += (rbHash(gl_FragCoord.xy + floor(mod(time, 97.0) * 24.0) * vec2(3.1, 7.7)) - 0.5) * uGrain * (1.0 - 0.7 * abs(2.0 * l - 1.0));
+        }
+        gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+      }`,
+  };
+}
+
+/** Write a look into the pass. Exposure is not included: see uExposure. */
+export function applyLook(uniforms: any, look: Look) {
+  uniforms.uBalance.value.set(...balance(look.warmth));
+  uniforms.uBlackPoint.value = look.blackPoint;
+  uniforms.uWhitePoint.value = look.whitePoint;
+  uniforms.uGamma.value = look.gamma;
+  uniforms.uCurve.value = look.curve;
+  uniforms.uSaturation.value = look.saturation;
+  uniforms.uVibrance.value = look.vibrance;
+  uniforms.uDensity.value = look.density;
+  uniforms.uTeal.value = look.teal;
+  uniforms.uShadowTint.value.set(...look.shadowTint);
+  uniforms.uHighTint.value.set(...look.highTint);
+  uniforms.uHalation.value = look.halation;
+  uniforms.uVignette.value = look.vignette;
+  uniforms.uGrain.value = look.grain;
+  uniforms.uChroma.value = look.chroma;
+  uniforms.uChromaOffset.value = look.chromaOffset;
+}

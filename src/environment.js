@@ -292,7 +292,7 @@
     reflectedLight.indirectDiffuse *= rbSkyVis;
     reflectedLight.indirectSpecular *= rbSkyVis;
     float rbUnder = 1. - smoothstep(4.9, 5.3, vRbWorld.y);
-    reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1., .60, .27) * (rbSite2.g * rbLamp * rbUnder * .95);
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1., .70, .42) * (rbSite2.g * rbLamp * rbUnder * 1.5);
   `;
   function patchSky(shader, faceGain) {
     shader.uniforms.rbSky = siteSky; shader.uniforms.rbLamp = siteLamp; shader.uniforms.rbSkyOrigin = siteSkyOrigin; shader.uniforms.rbSkySize = siteSkySize;
@@ -1675,7 +1675,7 @@
   }
 
   function buildLevel(THREE, scene, renderer, wallMeshes) {
-    scene.fog = new THREE.FogExp2(0xd8c4a8, 0.0042); // golden-hour haze matched to the HDR horizon so the distant skyline fades into it (density also set by applyWaveLighting)
+    scene.fog = new THREE.FogExp2(0xb4c5d4, 0.0036); // blue aerial haze (SKY_HAZE in three_fps_game.ts) so the distant skyline fades into it (density also set by applyWaveLighting)
     const lightingProfile = scene.userData.environmentLightingProfile || getLightingProfile(renderer);
 
     const floorMaps = {}; // Photographic maps below replace the uncompressed JPG triplet.

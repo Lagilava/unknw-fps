@@ -6,6 +6,7 @@ import { createSoundscape } from "./modules/soundscape";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
+import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, STANDARD_LOOK } from "./modules/color_grade";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
 import { blastDebris, createMuzzleFlashFX, defineBlastDebris, type MuzzleFlashFX } from "./modules/muzzle_flash";
 ﻿import { createBoltCore, createAbilityImpacts } from "./modules/ability_fx";
@@ -126,7 +127,6 @@ declare module "three" {
   const { EffectComposer } = await import("three/examples/jsm/postprocessing/EffectComposer.js");
   const { RenderPass } = await import("three/examples/jsm/postprocessing/RenderPass.js");
   const { ShaderPass } = await import("three/examples/jsm/postprocessing/ShaderPass.js");
-  const { OutputPass } = await import("three/examples/jsm/postprocessing/OutputPass.js");
   const { AfterimagePass } = await import("three/examples/jsm/postprocessing/AfterimagePass.js");
   const { UnrealBloomPass } = await import("three/examples/jsm/postprocessing/UnrealBloomPass.js");
   const { FXAAShader } = await import("three/examples/jsm/shaders/FXAAShader.js");
@@ -441,7 +441,7 @@ declare module "three" {
   } = createLoadingController(document);
 
   let renderer;
-  const BASE_TONE_MAPPING_EXPOSURE = 1.16;
+  const BASE_TONE_MAPPING_EXPOSURE = 1.12;
   // Player brightness (Settings → Video) multiplies the scene exposure. Every
   // read goes through baseToneMappingExposure, so the whole exposure chain
   // (cinematic mul, blackout lift, the per-frame ease) inherits it. Resolved
@@ -531,7 +531,11 @@ declare module "three" {
     if (typeof renderer.setPixelRatio === 'function') renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, deviceProfile.maxDpr));
     if (typeof renderer.setSize === 'function') renderer.setSize(window.innerWidth, window.innerHeight, false);
     if ('outputColorSpace' in renderer) renderer.outputColorSpace = THREE.SRGBColorSpace;
-    if ('toneMapping' in renderer) renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    if ('toneMapping' in renderer) {
+      // WebGL: the game's own look (modules/color_grade.ts). WebGPU can't take a custom tone map.
+      const ownLook = rendererBackend === "webgl" && installStandardToneMapping(THREE);
+      renderer.toneMapping = ownLook ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
+    }
     if ('toneMappingExposure' in renderer) renderer.toneMappingExposure = baseToneMappingExposure;
     if ('useLegacyLights' in renderer) renderer.useLegacyLights = false;
     if (renderer.shadowMap) {
@@ -576,7 +580,10 @@ declare module "three" {
   }, false);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xd8c2a4); // golden-hour horizon (see applyWaveLighting)
+  // Daylight palette. Distance fades to blue haze, so the warm sun has something to play against.
+  const SKY_HAZE = 0xb4c5d4;
+  const SKY_LIGHT = 0.5; // HDR sky light on every material
+  scene.background = new THREE.Color(SKY_HAZE); // see applyWaveLighting
   scene.fog = null; // new THREE.FogExp2(0x080b14, 0.03);
   let exteriorCityRoot = null;
 
@@ -640,8 +647,8 @@ declare module "three" {
   // The HDR's sky values are hot; this damps the visible dome so ACES doesn't bleach
   // the clouds to white. IBL (scene.environment) uses the undamped texture.
   const SKY_DOME_DAMP = 0.35;
-  // Sky grade defaults (see buildSkyDome): trim toward the sun/fog colours the scene is lit with.
-  const SKY_GRADE: Record<string, number> = { exposure: 1.05, saturation: 0.8, sunTint: 0.4, horizonBlend: 0.55, horizonTop: 0.3 };
+  // Sky grade defaults (see buildSkyDome): the damped HDR is grey, so give it its blue back.
+  const SKY_GRADE: Record<string, number> = { exposure: 1.25, saturation: 1.35, sunTint: 0, horizonBlend: 0.12, horizonTop: 0.2 };
 
   // The one visible skybox: a camera-locked sphere textured with the real HDR equirect
   // (same image driving the IBL below), so what you see matches what lights the scene —
@@ -669,14 +676,13 @@ declare module "three" {
     // rolls them off. With tone mapping off they hard-clip to white and the sky burns out.
     const domeMat = new THREE.MeshBasicMaterial({ map, color: new THREE.Color().setScalar(SKY_DOME_DAMP), side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: true });
     // Live sky grade (WebGL; WebGPU keeps the plain damped dome). Pulls the HDR toward the
-    // in-game lighting: the exterior sun is 0xffcf88, the fog/horizon colour is 0xd8c4a8, so
-    // the sky is warmed a touch toward the sun, the lowest band blends into the horizon colour
+    // in-game lighting: the lowest band blends into the horizon colour
     // distant geometry fades into, and exposure/saturation can be trimmed. Live-tune:
     //   __rbSky({ exposure: 1.1, saturation: 0.9, sunTint: 0.2, horizonBlend: 0.5 })
     const skyGradeU = {
       uSkyExposure: { value: SKY_GRADE.exposure }, uSkySat: { value: SKY_GRADE.saturation },
-      uSkySunTint: { value: SKY_GRADE.sunTint }, uSkySunColor: { value: new THREE.Color(0xffcf88) },
-      uSkyHorizon: { value: new THREE.Color(0xd8c4a8) }, uSkyHorizonBlend: { value: SKY_GRADE.horizonBlend },
+      uSkySunTint: { value: SKY_GRADE.sunTint }, uSkySunColor: { value: new THREE.Color(0xffddb0) },
+      uSkyHorizon: { value: new THREE.Color(SKY_HAZE) }, uSkyHorizonBlend: { value: SKY_GRADE.horizonBlend },
       uSkyHorizonTop: { value: SKY_GRADE.horizonTop },
     };
     domeMat.onBeforeCompile = (shader) => {
@@ -1092,7 +1098,7 @@ declare module "three" {
       // and WebGPU, unlike scene.background (an equirect there renders black on WebGPU r166),
       // so this is the one code path for the visible sky on both backends.
       buildSkyDome(equirect);
-      scene.background = new THREE.Color(0xd8c2a4); // clear colour behind the dome (matches the HDR horizon)
+      scene.background = new THREE.Color(SKY_HAZE); // clear colour behind the dome
 
       if (rendererBackend === "webgpu") {
         // three.js r166 WebGPU (node renderer): do NOT run PMREMGenerator — it relies on a
@@ -1101,7 +1107,7 @@ declare module "three" {
         // equirect assigned directly to scene.environment IS the supported IBL path (see
         // three r166 examples/webgpu_loader_gltf.html, which sets scene.environment = texture).
         scene.environment = equirect;   // node renderer builds the prefiltered IBL internally
-        scene.environmentIntensity = 0.58; // golden-hour IBL — strong enough that materials visibly pick up the sky's warmth
+        scene.environmentIntensity = SKY_LIGHT;
         // Convert any incompatible ShaderMaterials now so compileAsync doesn't trip on them
         // (the normal one-time sanitize otherwise happens later, at the first renderScene).
         sanitizeWebGPUMaterials(scene);
@@ -1123,11 +1129,11 @@ declare module "three" {
         console.warn("[sky] PMREM prefilter unavailable — using raw equirect for IBL", e);
       }
       scene.environment = env;      // image-based lighting for all PBR materials
-      scene.environmentIntensity = 0.58; // golden-hour IBL — strong enough that materials visibly pick up the sky's warmth
+      scene.environmentIntensity = SKY_LIGHT;
       skyEnvActive = true;
     } catch (e) {
       console.warn("[sky] buildSkyEnvironment failed — keeping solid daytime background", e);
-      scene.background = new THREE.Color(0xd8c2a4);
+      scene.background = new THREE.Color(SKY_HAZE);
       scene.environment = null; // never leave a half-applied env map that would crash render
       skyEnvActive = false;
     }
@@ -1789,131 +1795,10 @@ declare module "three" {
   // Progression: the loadout is always the starter pistol — every other gun is
   // acquired in-run from the mystery box, so it can no longer be picked here.
   let selectedLoadout = STARTER_GUN;
-  // 80s retro dream camera aesthetic:
-  // - Lifted blacks (faded, washed-out like old VHS tape)
-  // - Warm peach/magenta colour cast
-  // - Extreme halation/bloom bleeding from bright sources (soft focus halo)
-  // - VHS scanlines (alternating dim rows)
-  // - Heavy analogue noise (coarser, chunkier than film grain)
-  // - Oval vignette with warm brown edges (lens curvature effect)
-  // - Slight horizontal wobble (tape wow/flutter)
-  const CinematicGradeShader = {
-    uniforms: {
-      tDiffuse: { value: null },
-      time: { value: 0 },
-      resolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
-      intensity: { value: 1 },
-      // Dev-tunable grade params (see the "cinematic" dev-console category).
-      uContrast:   { value: 1.03 },
-      uDesat:      { value: 0.05 },
-      uDarken:     { value: 0.98 },
-      uBlackCrush: { value: 0.008 },
-      uGloss:      { value: 0.12 },
-      uVignette:   { value: 0 },
-      uGrain:      { value: 0.004 },
-      uShadowTint: { value: new THREE.Vector3(-0.005, 0.002, 0.008) },
-      uHighTint:   { value: new THREE.Vector3(0.025, 0.012, 0) },
-      // Chromatic aberration, folded in from the old standalone ChromaticAberrationShader
-      // pass — same math, but one fewer full-screen shader pass (a real GPU-fill win;
-      // beta feedback was that cinematic shouldn't cost resolution, so it should at
-      // least not cost more passes than it needs to either).
-      uChromaOffset:    { value: 0.0016 },
-      uChromaIntensity: { value: 0 },
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform sampler2D tDiffuse;
-      uniform float time;
-      uniform vec2 resolution;
-      uniform float uContrast, uDesat, uDarken, uBlackCrush, uGloss, uVignette, uGrain;
-      uniform vec3 uShadowTint, uHighTint;
-      uniform float intensity;
-      uniform float uChromaOffset, uChromaIntensity;
-      varying vec2 vUv;
-
-      float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-      }
-
-      // Radial RGB-channel split (was its own ShaderPass). Early-outs to a single
-      // texture2D fetch when the effect is off, same as the pass being disabled.
-      vec3 chromaSample(sampler2D tex, vec2 uv, vec2 res, float offset, float amt) {
-        vec3 orig = texture2D(tex, uv).rgb;
-        if (amt <= 0.0001) return orig;
-        vec2 dir = uv - 0.5;
-        dir.x *= res.x / max(1.0, res.y);
-        float dist = length(dir);
-        vec2 n = dist > 0.0 ? dir / dist : vec2(0.0);
-        float o = offset * (0.5 + dist) * amt;
-        vec3 aberr = vec3(texture2D(tex, uv + n * o).r, orig.g, texture2D(tex, uv - n * o * 0.6).b);
-        return mix(orig, aberr, amt);
-      }
-
-      // Horizontal halation bloom — a single wide 5-tap box blur. The unequal tap
-      // spacing (1×, 2.5×) covers both a tight core glow and a wide soft spread in
-      // one pass, so we get the same dreamy anamorphic halo for half the texture
-      // fetches the old two-pass version used.
-      vec3 bloomX(sampler2D tex, vec2 uv, float radius) {
-        vec2 px = vec2(radius / resolution.x, 0.0);
-        vec3 s = texture2D(tex, uv - px * 2.5).rgb * 0.12
-               + texture2D(tex, uv - px       ).rgb * 0.24
-               + texture2D(tex, uv             ).rgb * 0.28
-               + texture2D(tex, uv + px        ).rgb * 0.24
-               + texture2D(tex, uv + px * 2.5  ).rgb * 0.12;
-        return s;
-      }
-
-      void main() {
-        // CINEMATIC GRADE (neutral photographic response by default). Every strength is a
-        // uniform driven by the "cinematic" dev-console category, so devs retune the
-        // whole look live. Only the CINEMATIC path uses this; the default grade is
-        // a separate CSS filter and is never touched here.
-        vec2 uv = clamp(vUv, 0.001, 0.999);
-        vec3 color = chromaSample(tDiffuse, uv, resolution, uChromaOffset, uChromaIntensity);
-
-        // --- Highlight glow (in-shader horizontal halation) ---
-        vec3 bloom = bloomX(tDiffuse, uv, 7.0);
-        float lumaB = dot(color, vec3(0.2126, 0.7152, 0.0722));
-        float bloomMask = smoothstep(0.55, 1.0, lumaB);
-        color += bloom * bloomMask * uGloss * intensity;
-
-        // --- Crush blacks (no lift), hard S-curve contrast ---
-        color = max(color - uBlackCrush * intensity, 0.0);
-        color = mix(color, clamp((color - 0.5) * uContrast + 0.5, 0.0, 1.0), intensity);
-
-        // --- Bleach-bypass desaturation ---
-        float luma2 = dot(color, vec3(0.2126, 0.7152, 0.0722));
-        color = mix(color, vec3(luma2), uDesat * intensity);
-
-        // --- Split-tone: shadow + highlight tints, then overall darken ---
-        float shadow    = 1.0 - smoothstep(0.0, 0.5, luma2);
-        float highlight = smoothstep(0.5, 1.0, luma2);
-        color += shadow    * uShadowTint * intensity;
-        color += highlight * uHighTint   * intensity;
-        color *= mix(1.0, uDarken, intensity);
-
-        // --- Fine film grain (per-pixel) ---
-        float g = hash(floor(uv * resolution) + floor(time * 24.0)) - 0.5;
-        color += g * uGrain * intensity;
-
-        gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
-      }
-    `,
-  };
   const cinematicState: any = {
-    // Default ON (user request): the retro/VHS grade + motion blur is part of the
-    // intended look now. It runs several full-screen shader passes (grade+chroma
-    // combined into one pass, plus afterimage + bloom + output), a real fill cost
-    // on weak GPUs, so a player can still turn it OFF from the menu toggle
-    // (persisted as savedSettings.cinematic = false) and that choice is respected
-    // on the next load. See applyRenderScale / updateAdaptiveQuality: cinematic no
-    // longer forces a resolution cut — its GPU cost is paid in framerate instead.
+    // Cinematic Mode (Settings > Video). ON by default; a player's choice is saved as
+    // savedSettings.cinematic. It adds the film grade, bloom and motion blur on top of
+    // the standard look, which is always on. See modules/color_grade.ts.
     enabled: savedSettings?.cinematic ?? !performanceModeEnabled,
   };
   // FXAA (cheap post-process AA, ~0.1ms) is independent of cinematic FX — it
@@ -1923,36 +1808,18 @@ declare module "three" {
   const antialiasState: any = {
     enabled: savedSettings?.antialiasing ?? !performanceModeEnabled,
   };
-  // Resolved cinematic tuning (the non-shader bits: exposure, chroma, bloom, motion
-  // blur, CSS companion). Defaults mirror the built-in grade; applyDevCinematic()
-  // overlays the "cinematic" dev-console category on top. Referenced by
-  // getBaseExposure / applyCinematicSettings / updateMotionBlurDamp.
+  // Resolved Cinematic Mode tuning. applyDevCinematic() overlays the "cinematic"
+  // dev-console category on top; `look` is what the grade pass gets.
   const cinematicCfg: any = {
-    exposureMul: 0.95, chromaIntensity: 0, chromaOffset: 0.0016,
-    bloomStrength: 0.12, bloomThreshold: 0.9, bloomRadius: 1,
+    look: CINEMATIC_LOOK,
+    bloomStrength: 0.16, bloomThreshold: 0.9, bloomRadius: 0.8,
     motionBlurMax: 0.6, motionBlurTurn: 1.1, motionBlurMove: 1,
-    cssContrast: 1.04, cssSaturate: 1.02, cssBrightness: 1.0,
-    // Shader-side tonal curve. Kept here (not only on the uniforms) so the blackout
-    // grade can swap them out and restore them — see applyCinematicSettings.
-    gradeContrast: 1.03, gradeDarken: 0.98, gradeBlackCrush: 0.008,
-    shadowTint: [-0.005, 0.002, 0.008],
-  };
-  // Blackout waves (wave%10) render almost the whole frame at ~0.1–0.2 luminance.
-  // The daytime cinematic curve darkens in four stacked steps (black crush, contrast
-  // about mid-grey, ×0.86 darken, then CSS contrast 1.2 + brightness 0.74), which
-  // takes a 0.15 pixel to 0 — cinematic mode went pitch black while the plain
-  // grade stayed readable. During a blackout the tonal steps go neutral and only
-  // the look (desat, split-tone, grain, bloom, motion blur, chroma) remains.
-  // The shadow split-tone is cut too: it pulls 0.035 of red out of shadows, and
-  // when the whole frame is shadow that strips an orange vest down to green.
-  const CINEMATIC_BLACKOUT_GRADE = {
-    contrast: 1.0, darken: 1.0, blackCrush: 0.0, shadowTintMul: 0.2,
-    cssContrast: 1.04, cssBrightness: 1.02,
   };
   const cinematicControls = {
     toggles: Array.from(document.querySelectorAll("#cinematic-toggle")),
     values: Array.from(document.querySelectorAll("#cinematic-val")),
   };
+  // Vignette for WebGPU only: WebGL's grade pass draws its own.
   const cinematicOverlay = document.createElement("div");
   cinematicOverlay.id = "cinematic-overlay";
   cinematicOverlay.setAttribute("aria-hidden", "true");
@@ -1964,35 +1831,12 @@ declare module "three" {
     opacity: "0",
     transition: "opacity 520ms ease",
     background: [
-      // Dreamy bloom wash — warm cream glow blooming from the centre (fake soft-focus halation)
-      "radial-gradient(ellipse 75% 65% at 50% 42%, rgba(255,238,205,0.12), rgba(255,224,188,0.045) 38%, rgba(255,224,188,0) 66%)",
-      // Pastel dream cast — peach top fading to a faint magenta/violet base
-      "linear-gradient(176deg, rgba(255,176,138,0.07), rgba(0,0,0,0) 45%, rgba(150,110,180,0.06))",
+      "radial-gradient(ellipse 80% 80% at 50% 50%, rgba(0,0,0,0) 55%, rgba(4,12,18,0.34) 100%)",
     ].join(", "),
     mixBlendMode: "normal",
   });
   canvas.insertAdjacentElement("afterend", cinematicOverlay);
 
-  // ── Signature colour grade (always on, NOT player-adjustable) ───────────────
-  // The game's default look: a faint cool-top /
-  // warm-bottom cast layered over the canvas. Deliberately NOT tied to the
-  // cinematic toggle or any setting — this is the game's fixed visual identity.
-  // The matching canvas filter half of the grade lives in applyCinematicSettings.
-  const gradeOverlay = document.createElement("div");
-  gradeOverlay.id = "grade-overlay";
-  gradeOverlay.setAttribute("aria-hidden", "true");
-  Object.assign(gradeOverlay.style, {
-    position: "fixed",
-    inset: "0",
-    pointerEvents: "none",
-    zIndex: "1",
-    background: [
-      // Cool steel cast from the sky, faint warm lift near the ground line
-      "linear-gradient(178deg, rgba(120,170,215,0.055), rgba(0,0,0,0) 42% 62%, rgba(224,176,120,0.045))",
-    ].join(", "),
-    mixBlendMode: "normal",
-  });
-  canvas.insertAdjacentElement("afterend", gradeOverlay);
   if (rendererBackend === "webgpu") console.info("Gameplay renderer: WebGPU active; cinematic toggle uses WebGPU-safe canvas grading and overlay effects.");
 
   const commandPrompt = {
@@ -2325,11 +2169,8 @@ declare module "three" {
       // of the previous frame persists; 0.78 is a visible smear on fast motion without
       // ghosting the whole screen.
       afterimagePass = new AfterimagePass(0.6);
-      // Glossy highlight bloom (the defining early-2000s music-video glow). Only bright
-      // pixels bloom (threshold 0.82) so it lifts practical/emissive highlights and the
-      // sun into a dreamy halo without washing the whole frame. Sits before the grade
-      // so the cross-process tinting colours the glow too. Runs at BLOOM_RES_SCALE — its
-      // 5-mip chain is inherently blurred already, so a lower base resolution costs no
+      // Cinematic Mode's highlight bloom. It sits before the grade, in linear HDR, and
+      // runs at BLOOM_RES_SCALE: its mip chain is blurred already, so that costs no
       // visible sharpness. (NOTE: UnrealBloomPass bakes NUM_MIPS into its composite
       // shader's #define at construction time, so nMips can't be safely reduced after
       // the fact without leaving stale mip textures in the composite — resolution is
@@ -2338,24 +2179,19 @@ declare module "three" {
         new THREE.Vector2(window.innerWidth * BLOOM_RES_SCALE, window.innerHeight * BLOOM_RES_SCALE),
         0.22, 0.5, 0.9
       );
-      // Grade + chromatic aberration are one ShaderPass now (see CinematicGradeShader's
-      // uChromaOffset/uChromaIntensity) — used to be two full-screen passes.
-      cinematicPass = new ShaderPass(CinematicGradeShader);
-      // Cheap edge-smoothing pass (FXAA), independent of cinematic FX. Sits after
-      // the grade so it smooths the final image rather than pre-grade edges.
+      // Tone map + colour grade in one pass (always enabled: the standard look is one
+      // of its two settings). FXAA comes last because it needs display-referred luma.
+      cinematicPass = new ShaderPass(createGradeShader(THREE));
       fxaaPass = new ShaderPass(FXAAShader);
-      const outputPass = new OutputPass();
       composer.addPass(renderPass);
       composer.addPass(afterimagePass);
       composer.addPass(bloomPass);
       composer.addPass(cinematicPass);
       composer.addPass(fxaaPass);
-      composer.addPass(outputPass);
       composer.setPixelRatio(basePixelRatio * quality.scale);
       composer.setSize(window.innerWidth, window.innerHeight);
       applyBloomResolution();
       applyFxaaResolution();
-      cinematicPass.uniforms.resolution.value.set(window.innerWidth, window.innerHeight);
       applyDevCinematic(); // seed grade/bloom/chroma uniforms from the dev-console category
       applyAntialiasSettings();
     } catch (e) {
@@ -2373,24 +2209,8 @@ declare module "three" {
 
   function applyCinematicSettings() {
     if (cinematicState.enabled) ensureCinematicComposer();
-    if (cinematicPass) {
-      cinematicPass.enabled = cinematicState.enabled;
-      cinematicPass.uniforms.intensity.value = cinematicState.enabled ? 1 : 0;
-      cinematicPass.uniforms.resolution.value.set(window.innerWidth, window.innerHeight);
-      // Whisper-only edge fringe by default (dev-tunable via cinematicCfg).
-      cinematicPass.uniforms.uChromaIntensity.value = cinematicState.enabled ? cinematicCfg.chromaIntensity : 0.0;
-      cinematicPass.uniforms.uChromaOffset.value = cinematicState.enabled ? cinematicCfg.chromaOffset : 0.0016;
-      // Uniform values only — no recompile when a blackout starts or ends.
-      const u = cinematicPass.uniforms;
-      u.uContrast.value   = darkWaveActive ? CINEMATIC_BLACKOUT_GRADE.contrast   : cinematicCfg.gradeContrast;
-      u.uDarken.value     = darkWaveActive ? CINEMATIC_BLACKOUT_GRADE.darken     : cinematicCfg.gradeDarken;
-      u.uBlackCrush.value = darkWaveActive ? CINEMATIC_BLACKOUT_GRADE.blackCrush : cinematicCfg.gradeBlackCrush;
-      const tintMul = darkWaveActive ? CINEMATIC_BLACKOUT_GRADE.shadowTintMul : 1;
-      const [sr, sg, sb] = cinematicCfg.shadowTint;
-      u.uShadowTint.value.set(sr * tintMul, sg * tintMul, sb * tintMul);
-    }
-    const cssContrast = darkWaveActive ? CINEMATIC_BLACKOUT_GRADE.cssContrast : cinematicCfg.cssContrast;
-    const cssBrightness = darkWaveActive ? CINEMATIC_BLACKOUT_GRADE.cssBrightness : cinematicCfg.cssBrightness;
+    // Uniform values only: no recompile when the mode is toggled or a blackout starts.
+    if (cinematicPass) applyLook(cinematicPass.uniforms, activeLook());
     if (afterimagePass) {
       afterimagePass.enabled = cinematicState.enabled;
       // damp=0 fully passes the current frame through (no trail) when disabled.
@@ -2403,65 +2223,55 @@ declare module "three" {
       bloomPass.radius = cinematicCfg.bloomRadius;
     }
     renderer.toneMappingExposure = getBaseExposure();
-    // Keep the default material colours readable on both renderer backends.
-    canvas.style.filter = cinematicState.enabled
-      // Keep the scan albedos and shadow detail readable. WebGL grades in the
-      // composer; WebGPU uses the same restrained colour balance through CSS.
-      ? (cinematicPass
-          ? ("contrast(" + cssContrast + ") saturate(" + cinematicCfg.cssSaturate + ") brightness(" + cssBrightness + ")")
-          : ("contrast(" + cssContrast + ") saturate(" + cinematicCfg.cssSaturate + ") brightness(" + cssBrightness + ")"))
-      // A light neutral grade preserves concrete, sky and enemy colour separation.
-      : "contrast(1.03) saturate(1.08) brightness(1.0)";
+    // WebGL grades in the composer or in the materials' tone map. WebGPU has neither, so
+    // CSS stands in for both looks.
+    canvas.style.filter = rendererBackend !== "webgpu" ? "none"
+      : cinematicState.enabled && !darkWaveActive ? "contrast(1.14) saturate(0.92) sepia(0.10)"
+      : "contrast(1.05) saturate(1.08)";
     // Player contrast/saturation stack as additional chained filter functions;
     // 1/1 is a no-op so this never changes the default look above.
     if (userContrast !== 1 || userSaturation !== 1) {
-      canvas.style.filter += " contrast(" + userContrast + ") saturate(" + userSaturation + ")";
+      canvas.style.filter = (rendererBackend === "webgpu" ? canvas.style.filter : "") + " contrast(" + userContrast + ") saturate(" + userSaturation + ")";
     }
-    cinematicOverlay.style.opacity = cinematicState.enabled ? "1" : "0";
+    cinematicOverlay.style.opacity = cinematicState.enabled && rendererBackend === "webgpu" ? "1" : "0";
     for (const toggle of cinematicControls.toggles) toggle.checked = cinematicState.enabled;
     for (const value of cinematicControls.values) value.textContent = cinematicState.enabled ? "ON" : "OFF";
   }
 
-  // Read the "cinematic" dev-console category into cinematicCfg + the grade shader
-  // uniforms, then re-apply. Called when the composer is built and on every live
-  // dev-console change (devReapply). Safe before the passes exist (guards nulls).
+  // The look the grade pass should show right now.
+  function activeLook() {
+    const look = cinematicState.enabled ? cinematicCfg.look : STANDARD_LOOK;
+    return darkWaveActive ? blackoutLook(look) : look;
+  }
+
+  // Read the "cinematic" dev-console category into cinematicCfg, then re-apply. Called
+  // when the composer is built and on every live dev-console change (devReapply). Safe
+  // before the passes exist (guards nulls).
   function applyDevCinematic() {
     const cv = (k, d) => devVal("cinematic", k, d);
-    cinematicCfg.exposureMul    = cv("exposureMul", 0.95);
-    cinematicCfg.chromaIntensity= cv("chromaIntensity", 0);
-    cinematicCfg.chromaOffset   = cv("chromaOffset", 0.0016);
-    cinematicCfg.bloomStrength  = cv("bloomStrength", 0.12);
+    const L = CINEMATIC_LOOK;
+    cinematicCfg.look = {
+      exposure: cv("exposureMul", L.exposure), warmth: cv("warmth", L.warmth),
+      blackPoint: cv("blackCrush", L.blackPoint), whitePoint: cv("whitePoint", L.whitePoint),
+      gamma: cv("gamma", L.gamma), curve: cv("contrast", L.curve),
+      saturation: 1 - cv("desaturate", 1 - L.saturation), vibrance: L.vibrance,
+      density: cv("density", L.density), teal: cv("teal", L.teal),
+      shadowTint: [cv("shadowR", L.shadowTint[0]), cv("shadowG", L.shadowTint[1]), cv("shadowB", L.shadowTint[2])],
+      highTint: [cv("highR", L.highTint[0]), cv("highG", L.highTint[1]), cv("highB", L.highTint[2])],
+      halation: cv("gloss", L.halation), vignette: cv("vignette", L.vignette), grain: cv("grain", L.grain),
+      chroma: cv("chromaIntensity", L.chroma), chromaOffset: cv("chromaOffset", L.chromaOffset),
+    };
+    cinematicCfg.bloomStrength  = cv("bloomStrength", 0.16);
     cinematicCfg.bloomThreshold = cv("bloomThreshold", 0.9);
-    cinematicCfg.bloomRadius    = cv("bloomRadius", 1);
+    cinematicCfg.bloomRadius    = cv("bloomRadius", 0.8);
     cinematicCfg.motionBlurMax  = cv("motionBlurMax", 0.6);
     cinematicCfg.motionBlurTurn = cv("motionBlurTurn", 1.1);
     cinematicCfg.motionBlurMove = cv("motionBlurMove", 1);
-    cinematicCfg.cssContrast    = cv("cssContrast", 1.04);
-    cinematicCfg.cssSaturate    = cv("cssSaturate", 1.02);
-    cinematicCfg.cssBrightness  = cv("cssBrightness", 1.0);
-    // Contrast / darken / black crush reach the shader via applyCinematicSettings,
-    // which swaps in the blackout grade while a blackout wave is running.
-    cinematicCfg.gradeContrast   = cv("contrast", 1.03);
-    cinematicCfg.gradeDarken     = cv("darken", 0.98);
-    cinematicCfg.gradeBlackCrush = cv("blackCrush", 0.008);
-    if (cinematicPass) {
-      const u = cinematicPass.uniforms;
-      u.uDesat.value      = cv("desaturate", 0.05);
-      u.uGloss.value      = cv("gloss", 0.12);
-      u.uVignette.value   = 0;
-      u.uGrain.value      = cv("grain", 0.004);
-      cinematicCfg.shadowTint = [cv("shadowR", -0.005), cv("shadowG", 0.002), cv("shadowB", 0.008)];
-      u.uHighTint.value.set(cv("highR", 0.025), cv("highG", 0.012), cv("highB", 0));
-    }
-    applyCinematicSettings(); // pushes chroma/bloom/css/exposure through
+    applyCinematicSettings();
   }
 
   function getBaseExposure() {
-    if (darkWaveActive) return baseToneMappingExposure * 1.12;
-    // Only a slight lift now. The old ×1.55 was tuned for the dark VHS grade; with the
-    // lighter music-video grade + bloom it blew the bright daytime scene out to milky
-    // white (killing contrast/detail). Keep near-neutral so the grade/bloom do the work.
-    return cinematicState.enabled ? baseToneMappingExposure * cinematicCfg.exposureMul : baseToneMappingExposure;
+    return baseToneMappingExposure * activeLook().exposure * (darkWaveActive ? 1.12 : 1);
   }
 
   // Velocity-driven motion blur state: the afterimage trail length is derived from
@@ -2579,7 +2389,7 @@ declare module "three" {
     }
     if (cinematicState.enabled || antialiasState.enabled) ensureCinematicComposer();
     if (cinematicPass) {
-      cinematicPass.enabled = cinematicState.enabled;
+      cinematicPass.uniforms.uExposure.value = renderer.toneMappingExposure;
       cinematicPass.uniforms.time.value = performance.now() * 0.001;
     }
     updateMotionBlurDamp();
@@ -2638,7 +2448,6 @@ declare module "three" {
       applyBloomResolution();
       applyFxaaResolution();
     }
-    if (cinematicPass) cinematicPass.uniforms.resolution.value.set(window.innerWidth, window.innerHeight);
   }
 
   applyCinematicSettings();
@@ -2667,7 +2476,7 @@ declare module "three" {
     }
     for (const toggle of cinematicControls.toggles) {
       toggle.disabled = false;
-      toggle.title = "Cinematic";
+      toggle.title = "Cinematic Mode";
     }
     applyCinematicSettings();
   }
@@ -4623,7 +4432,7 @@ function createLightningEffect() {
     darkWaveActive = shouldDarken;
     window.RoomBreachEnvironment.setInteriorLamps?.(scene, !shouldDarken);
     document.body.classList.toggle("blackout-hud-disrupted", shouldDarken);
-    // Swap the cinematic grade to/from its blackout variant (see CINEMATIC_BLACKOUT_GRADE).
+    // Swap the cinematic grade to/from its blackout variant (see blackoutLook in color_grade.ts).
     applyCinematicSettings();
     // Visually convert the equipped weapon into the blackout incinerator: the
     // casing runs fuel-hot orange. Preserve
@@ -4660,8 +4469,8 @@ function createLightningEffect() {
     // the dome mesh is hidden (pure visibility toggle on a mesh, so no shader
     // relink — see the light-count invariant) and the clear colour + fog go black.
     if (scene.fog) {
-      (scene.fog as any).density = shouldDarken ? 0.014 : 0.0042;
-      scene.fog.color.setHex(shouldDarken ? 0x273b49 : 0xd8c4a8);
+      (scene.fog as any).density = shouldDarken ? 0.014 : 0.0036;
+      scene.fog.color.setHex(shouldDarken ? 0x273b49 : SKY_HAZE);
     }
     const skyDome = scene.getObjectByName("DaySkyDome");
     if (skyDome) skyDome.visible = !shouldDarken;
@@ -4682,10 +4491,10 @@ function createLightningEffect() {
       const detail = scene.getObjectByName(name);
       if (detail) detail.visible = !shouldDarken;
     }
-    if (scene.background && (scene.background as any).isColor) (scene.background as any).setHex(shouldDarken ? 0x273b49 : 0xd8c2a4);
+    if (scene.background && (scene.background as any).isColor) (scene.background as any).setHex(shouldDarken ? 0x273b49 : SKY_HAZE);
     // Disable HDRI lighting and reflections completely during the eclipse.
     // Retain the texture binding to avoid recompiling every PBR material at wave changes.
-    scene.environmentIntensity = shouldDarken ? 0 : 0.58;
+    scene.environmentIntensity = shouldDarken ? 0 : SKY_LIGHT;
     // No sky = no sun. Drop the exterior key/fill so the world goes truly dark
     // instead of "daylight under a black ceiling" (intensity change only — never
     // visibility, per the light-count shader-cache invariant).

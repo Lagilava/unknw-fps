@@ -66,17 +66,17 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, STANDARD_LOOK } from "./modules/color_grade.js";
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1);
 renderer.setSize(window.innerWidth, window.innerHeight);
 // Match the game's tone mapping and exposure, or every brightness decision made
 // here is wrong the moment the effect is dropped back into the game.
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-// The game's blackout exposure: BASE_TONE_MAPPING_EXPOSURE × the cinematic 0.95 ×
-// the blackout lift 1.12.
-renderer.toneMappingExposure = 1.16 * 0.95 * 1.12;
+installStandardToneMapping(THREE);
+renderer.toneMapping = THREE.CustomToneMapping;
+// The game's blackout exposure: BASE_TONE_MAPPING_EXPOSURE x the blackout lift.
+renderer.toneMappingExposure = 1.12 * 1.12;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.body.appendChild(renderer.domElement);
 
@@ -187,7 +187,7 @@ function setDay(on = true) {
   ambient.intensity = on ? 2.2 : 0.16; ambient.color.setHex(on ? 0xffffff : 0x2a3340);
   fill.intensity = on ? 1.5 : 0.18; fill.color.setHex(on ? 0xcfe0ff : 0x22303f); fill.groundColor.setHex(on ? 0x8a8078 : 0x0a0c10);
   scene.background.setHex(on ? 0xa4978e : 0x05070a);
-  renderer.toneMappingExposure = 1.16 * 0.95 * (on ? 1 : 1.12);
+  setLook(cinematic, on);
 }
 
 // The muzzle: roughly where the game's third-person weapon sits.
@@ -279,21 +279,26 @@ function view(name) {
 // end, with bloom in between. Rendering straight to the canvas instead tone-
 // maps each sprite before it blends, which keeps colours saturated that the
 // game washes to white. The fire was once tuned on that path and looked peach
-// in-game, so the lab defaults to the game's pipeline: HDR target, bloom at
-// the game's cinematic values (strength 0.12, radius 1, threshold 0.9), the
-// grade, then the output tone map. The part of the grade that matters is kept:
-// it runs BEFORE tone mapping and clamps every channel to 1, so in the game no
-// pixel is ever brighter than that and extra brightness only shows as bloom.
+// in-game, so the lab defaults to the game's pipeline: HDR target, bloom at the
+// game's cinematic values, then the shared tone map + grade (color_grade.ts).
+// __fxLab.look(false) shows the standard look instead of Cinematic Mode.
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.12, 1, 0.9);
+const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.16, 0.8, 0.9);
 composer.addPass(bloom);
-composer.addPass(new ShaderPass({
-  uniforms: { tDiffuse: { value: null } },
-  vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-  fragmentShader: "uniform sampler2D tDiffuse; varying vec2 vUv; void main() { vec3 c = clamp(texture2D(tDiffuse, vUv).rgb, 0.0, 1.0); gl_FragColor = vec4(mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), 0.05), 1.0); }",
-}));
-composer.addPass(new OutputPass());
+const grade = new ShaderPass(createGradeShader(THREE));
+composer.addPass(grade);
+let cinematic = true, day = false;
+function setLook(isCinematic, isDay = day) {
+  cinematic = isCinematic; day = isDay;
+  const base = cinematic ? CINEMATIC_LOOK : STANDARD_LOOK;
+  const look = day ? base : blackoutLook(base);
+  renderer.toneMappingExposure = 1.12 * look.exposure * (day ? 1 : 1.12);
+  bloom.enabled = cinematic;
+  applyLook(grade.uniforms, look);
+  grade.uniforms.uExposure.value = renderer.toneMappingExposure;
+}
+setLook(true);
 let pipeline = "game";
 function render() {
   if (pipeline === "game") composer.render();
@@ -331,7 +336,7 @@ function stats() {
 
 window.__fxLab = {
   THREE, scene, camera, renderer, particleFX, jet, fireLight, FLAMETHROWER_CONFIG, VIEWS, MUZZLE, DIR,
-  step, view, orbit, render, shot, stats, setWall, muzzle, setDay, MUZZLE_BLASTS,
+  step, view, orbit, render, shot, stats, setWall, muzzle, setDay, look: setLook, MUZZLE_BLASTS,
   settle: (n = 70) => step(n),
   reset: () => {
     particleFX.clear(); jet.clearResidue(); jet.stop(); simTime = 0;

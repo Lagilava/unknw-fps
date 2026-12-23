@@ -49,6 +49,7 @@ Room breach fps11/
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
 │   │   ├── zombie_character.ts                 ← Skinned Mixamo zombie controller (clip layering)
 │   │   ├── zombie_assets.ts                    ← Zombie model/animation asset list
+│   │   ├── color_grade.ts                      ← Tone map + colour: standard look and Cinematic Mode
 │   │   ├── interior_set.ts                     ← Loads the building-site set (GLB) into the interior
 │   │   ├── model_editor_state.ts               ← Model-editor persistence
 │   │   ├── sjm.js                              ← F8 diagnostics overlay (clone movement)
@@ -135,9 +136,8 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   Per-gun style/size/gain/smoke is `MUZZLE_BLASTS`. Gas and sparks are particles
   (`blastDebris`). WebGPU keeps the old sprite. Look at one with `__fxLab.muzzle(gun, ms,
   view)` or `__rbMuzzle(ms)` in-game: a flash is over before a slow browser's next frame.
-- **Cinematic grade in a blackout**: `CINEMATIC_BLACKOUT_GRADE` neutralises the
-  daytime curve (black crush, contrast, darken, CSS brightness 0.74, most of the
-  shadow tint) — stacked on a ~0.15-luma frame it rendered pitch black / green.
+- **Colour in a blackout**: `blackoutLook()` (color_grade.ts) flattens either look's curve,
+  tints and exposure cut; a daylight curve on a ~0.15-luma frame renders pitch black.
   `applyWaveLighting` re-applies it on every blackout toggle (uniforms only).
 - **The fire lights the world by REUSING `gunFlash`.** While the jet runs, that
   existing permanent PointLight (never a shadow caster) is recoloured, gently
@@ -154,14 +154,11 @@ steps everything by hand, so a headless browser at 2 fps produces the same image
 as a desktop at 144. Iteration is ~3 s instead of ~90 s.
 `http://127.0.0.1:8000/src/fx_lab.html` (via `src/tests/static-server.cjs`).
 - **It renders through the game's pipeline by default** (`__fxLab.pipeline("game")`:
-  HDR composer → bloom at the cinematic values → the grade's clamp to 1 → ACES, at
-  the blackout exposure). If the game's tone mapper changes, change the lab with it:
-  it once previewed AgX while the game ran ACES, and every colour was wrong. The game sums additive fire in linear HDR and tone-maps once;
+  HDR composer → bloom → the shared tone map + grade from `color_grade.ts`, at the blackout
+  exposure). The game sums additive fire in linear HDR and tone-maps once;
   the canvas path (`"direct"`) tone-maps each sprite and shows saturated colour
   the game washes to peach. The fire was once tuned on the wrong one.
-- The lab does NOT include the cinematic grade (bleach-bypass, halation); that
-  global look desaturates bright fire further. Check in-game with the
-  `#cinematic-toggle` on and off.
+- `__fxLab.look(false)` shows the standard look, `look(true)` Cinematic Mode (default).
 - `__fxLab.step(n)` / `settle(n)` — advance fixed 60 fps frames
 - `__fxLab.shot(view, frames)` — render + read back a PNG **in the same task**
   (the next real frame would age the jet past most particles' lifetimes)
@@ -230,8 +227,7 @@ Earned the hard way on the flamethrower:
   emissive flash, 30 s per-car cooldown, host-only in coop; enemies steer to the
   global `soundLure` while ringing). Wall-buy crates + horde beacon were removed.
   Currency = `player.xp`. Owned perks show on a JS-created `#perk-row` HUD strip.
-- **Signature colour grade**: fixed, non-player-adjustable canvas filter + `#grade-overlay`
-  vignette (`applyCinematicSettings` non-cinematic branch). Minimap is cyan/steel.
+- **Colour**: see "Colour: the two looks". Minimap is cyan/steel.
 - **Rebrand**: user-facing name is UNKNW; `window.RoomBreachEnvironment` and internal
   names deliberately unchanged (API contract across classic scripts).
 
@@ -663,16 +659,10 @@ and the stand-in if the HDR fails), and `setupEnvironmentLighting` returns early
 in `OUTDOOR_MODE`. In three r166 a material's `envMapIntensity` is IGNORED when it
 lights from `scene.environment`; `scene.environmentIntensity` is the one knob.
 Keep albedos physically plausible (asphalt ~0.08) or sky-lit shade goes black.
-The cinematic grade is tuned toward a photographic, near-neutral look (desat 0.08,
-faint warm highlight tint, gloss 0.4, CSS saturate 1.0); fog and the clear colour
-(`0xa4978e`) are the HDR horizon's measured colour at the dome's 0.35 damp, so
-distant geometry fades into the sky it sits against.
-
-**Tone mapping is AgX** (`TONE_MAPPER` in three_fps_game.ts, applied by OutputPass), not
-ACES: ACES skews hues (skies cyan, oranges red, saturated colour clips flat), AgX keeps
-material colour and rolls highlights to white like a camera. AgX is flatter, so the
-base exposure is ×1.3 (`TONE_MAPPER_EXPOSURE_MUL`). `?tonemap=aces|neutral` and
-`?tmExposure=<mul>` compare. `fx_lab.html` mirrors AgX and the exposure.
+The daylight palette is a lightly warm sun (`0xffddb0`, 4.4) against blue sky fill and blue
+haze (`SKY_HAZE`, also the clear colour and the fog in `environment.js`), with `SKY_LIGHT` 0.5
+of HDR sky light and the grey HDR given its blue back in `SKY_GRADE`. Do not tint sun, sky and
+haze all the same way: the old yellow sun + cream haze turned the whole frame beige.
 
 **Interior** (environment.js `setupEnvironmentLighting`, indoor build only):
 - `AmbientLight(0xfff4e4, 0.55)` — warm floor for all tiers
@@ -717,19 +707,12 @@ Backend is chosen in the renderer-selection block (~line 280) and is **device-aw
 - The WebGL canvas is created with `antialias: false` **on purpose**: post FX render
   the scene into the composer's offscreen targets, so canvas MSAA only ever saw the
   final full-screen triangle (cost, no smoothing).
-- Medium/high tiers: **`MsaaRenderPass`** renders the scene into a private 4× MSAA
-  half-float target and copies the resolve into the composer (only the scene is
-  multisampled, not every post pass). The copy also zeroes NaN and clamps to
-  `MSAA_HDR_CAP`, because bloom spreads one bad pixel over the frame.
-- Low tier: FXAA, and it must stay the **last** pass (after `OutputPass`). FXAA
-  needs tone-mapped sRGB luma; before OutputPass it ran on linear HDR and missed
-  dark edges / smeared bright ones / crawled on the film grain.
-- Pass order: Render(MSAA) → Bloom → Output → Grade → FXAA. The grade is display-referred
-  (after tone mapping); before OutputPass its clamp cut every highlight at 1.0 pre-tonemap.
+- FXAA smooths the final image and must stay the **last** pass: it needs the tone-mapped sRGB
+  luma the grade pass writes. On linear HDR it missed dark edges and smeared bright ones.
+- Pass order: Render → Afterimage → Bloom → Grade (tone map + colour, display-referred out) → FXAA.
 - Film grain is keyed to `gl_FragCoord` (real target pixels), not `uv * resolution`
   (CSS pixels, which stair-stepped at non-1 pixel ratios).
-- There is **no motion blur**. The afterimage pass was removed: its frame-feedback
-  trail read as input lag, and it cost two full-screen half-float passes per frame.
+- Motion blur is the Afterimage pass, driven by camera motion, Cinematic Mode only.
 - Diagnose with `window.__rbAA()` (pass list, MSAA/FXAA state; `{msaa, fxaa}` toggles).
 
 ## Deployment (GitHub Pages)
@@ -739,21 +722,22 @@ Backend is chosen in the renderer-selection block (~line 280) and is **device-aw
 sibling, because runtime paths are `../assets/...`. Keep entry-point script/link
 URLs relative (`./environment.js`, not `/environment.js`) or the sub-path breaks.
 
-## Post-Processing / Cinematic Mode
+## Colour: the two looks (`modules/color_grade.ts`)
 
-Custom `CinematicGradeShader` (GLSL in three_fps_game.ts ~line 1706), running AFTER
-OutputPass on tone-mapped sRGB, so its numbers are grading-suite numbers:
-- Levels (black point `blackCrush` 0.06, `whitePoint` 0.95) → midtone `gamma` 1.12 →
-  filmic S-curve (`contrast` 1.5; 1 = none) on luminance, 30% per channel → saturation
-  (`desaturate` −0.06 = boost) → teal-shadow / warm-highlight split tone → lens vignette
-  0.3 → mid-weighted grain. Halation only above display luma 0.72.
-- Exposure ×0.85 and CSS filter neutral (1/1/1) on WebGL; the shader owns contrast.
-  `CINEMATIC_BLACKOUT_GRADE` uses a gentler curve (black 0.07, S 1.28, gamma 1.0).
-- `#cinematic-overlay` is a vignette shown only on WebGPU (no shader); it used to be a
-  cream wash that lifted every black by ~0.1. `#grade-overlay` blends soft-light so it
-  tints without lifting blacks.
-- Toggled by `cinematicState.enabled`
-- Cinematic FP FOV offset: `-4°` (slightly narrower feel)
+All colour lives in one module: a GLSL look (ACES → levels → S-curve → teal shift → saturation
+and density → split tone) with two settings, both working on display-referred sRGB.
+- **`STANDARD_LOOK`** is always on: neutral, clear daylight.
+- **`CINEMATIC_LOOK`** is Settings → Video → **Cinematic Mode** (`cinematicState.enabled`, default
+  on, locked off in PvP): darker, deep curve, teal shadows, amber highlights, halation, vignette,
+  grain, plus bloom and motion blur. Dev-console category `cinematic` overrides it; its
+  `DEFAULTS` in `dev_engine.ts` must match `CINEMATIC_LOOK`.
+- The composer's last colour pass (`cinematicPass`, always enabled) takes every number as a
+  uniform, so switching looks never recompiles. With anti-aliasing AND Cinematic Mode off there
+  is no composer: `installStandardToneMapping` puts the standard look in three's
+  `CustomToneMapping`, so that path matches.
+- WebGPU has neither: ACES plus a CSS filter, and `#cinematic-overlay` as a vignette. On WebGL
+  the canvas filter is `none` unless the player moves the contrast/saturation sliders.
+- Cinematic FOV offset: `-4°`.
 
 ## Common Gotchas
 

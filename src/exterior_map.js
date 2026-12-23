@@ -745,7 +745,7 @@
       // + IBL environment map AFTER the exterior (buildSkyEnvironment in three_fps_game.js),
       // which overrides this background and supplies the visible sun — so there is no
       // separate sun sprite here (a second sun would double up).
-      scene.background = new THREE.Color(0xa4978e);
+      scene.background = new THREE.Color(0xb4c5d4);
     }
 
 
@@ -774,11 +774,11 @@
       // Dusk sky fill: cool blue-grey from above, warm earth bounce from below.
       // With shadows on, fill is kept LOW on purpose — it's what pools inside cast
       // shadows, so every bit of it lightens them and kills contrast.
-      const hemi = new THREE.HemisphereLight(0xbfcfe4, 0x827568, sunShadows ? 1.05 : 1.25);
+      const hemi = new THREE.HemisphereLight(0xa9c6ec, 0x827568, sunShadows ? 0.55 : 0.75);
       hemi.position.set(0, 40, 176);
       scene.add(hemi);
-      // Warm golden-hour sun — the KEY light (+ shadow caster on medium/high).
-      const sun = new THREE.DirectionalLight(0xffcf88, sunShadows ? 3.0 : 2.3);
+      // Warm late-afternoon sun, only lightly tinted: the blue sky fill makes it read warm. The KEY light (+ shadow caster on medium/high).
+      const sun = new THREE.DirectionalLight(0xffddb0, sunShadows ? 4.4 : 3.4);
       const SUN_CENTER_Z = 60; // between the arena (z<120) and exterior plaza
       sun.position.set(sunDir.x * 200, sunDir.y * 200, SUN_CENTER_Z + sunDir.z * 200);
       sun.target.position.set(0, 0, SUN_CENTER_Z);

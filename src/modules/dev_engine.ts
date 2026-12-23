@@ -320,30 +320,32 @@ export const DEFAULTS = {
     blackoutSunTiltFov: 83,   // sun-reveal shot FOV
   },
 
-  // Cinematic post-processing grade (the opt-in "Cinematic" toggle). Mirrors the
-  // Snyder-style values hand-tuned in three_fps_game.ts so a developer can retune
-  // the whole look — grade, bloom, chroma, motion blur, exposure — live. Only
-  // affects the CINEMATIC path; the always-on default grade is never touched.
+  // Cinematic Mode's film grade. Mirrors CINEMATIC_LOOK in color_grade.ts (keep the two
+  // in step) so a developer can retune the whole look live. The standard look, which is
+  // always on, is never touched.
   cinematic: {
-    exposureMul: 0.66,      // scene exposure multiplier while cinematic is on
-    contrast: 1.05,         // S-curve strength (higher = punchier)
-    desaturate: 0.28,       // pull toward grey (bleach-bypass); 0 = full colour
-    darken: 0.86,           // overall multiply (lower = broodier)
-    blackCrush: 0.045,      // deepen shadows toward zero (no lift)
-    gloss: 1,               // in-shader highlight glow amount
-    vignette: 0.34,         // edge darkening strength
-    grain: 0.01,            // film grain amount
-    shadowR: -0.035, shadowG: 0.01, shadowB: -0.01,   // shadow tint
-    highR: 0.2,    highG: 0.018,  highB: 0.106,       // highlight tint
-    bloomStrength: 0.22,    // UnrealBloom strength
+    exposureMul: 0.84,      // scene exposure multiplier while Cinematic Mode is on
+    warmth: 0.08,           // white balance: + warmer, - cooler
+    contrast: 0.66,         // S-curve amount, 0 = none
+    desaturate: 0.16,       // pull toward grey; 0 = full colour
+    blackCrush: 0.025,      // black point
+    whitePoint: 0.93,       // display level that becomes white
+    gamma: 1,               // midtone gamma (above 1 darkens)
+    density: 0.18,          // strong colours get darker, like a film print
+    teal: 0.85,             // pull blues and cyans toward teal
+    gloss: 0.35,            // red-orange halation around bright pixels
+    vignette: 0.36,         // edge darkening strength
+    grain: 0.022,           // film grain amount
+    shadowR: -0.075, shadowG: 0.011, shadowB: 0.047,   // shadow tint
+    highR: 0.052,  highG: 0.014,  highB: -0.058,       // highlight tint
+    bloomStrength: 0.16,    // UnrealBloom strength
     bloomThreshold: 0.9,    // only pixels brighter than this bloom
-    bloomRadius: 1,         // bloom spread
-    chromaIntensity: 0.1,   // chromatic aberration amount (edge fringe)
+    bloomRadius: 0.8,       // bloom spread
+    chromaIntensity: 0,     // chromatic aberration amount (edge fringe)
     chromaOffset: 0.0016,   // chromatic aberration RGB split distance
     motionBlurMax: 0.6,     // max motion-blur trail (afterimage damp cap)
     motionBlurTurn: 1.1,    // how much camera TURNING drives blur
     motionBlurMove: 1,      // how much camera MOVEMENT drives blur
-    cssContrast: 1.2, cssSaturate: 1.14, cssBrightness: 0.74, // WebGL CSS companion
   },
 };
 
@@ -551,10 +553,14 @@ export function sanitizeCategory(category, raw) {
       const t = (v, d) => Math.max(-0.2, Math.min(0.2, num(v, d))); // split-tone tint clamp
       return {
         exposureMul: Math.max(0.3, Math.min(2.0, num(src.exposureMul, def.exposureMul))),
-        contrast: Math.max(0.5, Math.min(2.5, num(src.contrast, def.contrast))),
-        desaturate: Math.max(0, Math.min(1, num(src.desaturate, def.desaturate))),
-        darken: Math.max(0.3, Math.min(1.3, num(src.darken, def.darken))),
+        warmth: Math.max(-0.5, Math.min(0.5, num(src.warmth, def.warmth))),
+        contrast: Math.max(0, Math.min(1, num(src.contrast, def.contrast))),
+        desaturate: Math.max(-0.5, Math.min(1, num(src.desaturate, def.desaturate))),
         blackCrush: Math.max(0, Math.min(0.15, num(src.blackCrush, def.blackCrush))),
+        whitePoint: Math.max(0.6, Math.min(1, num(src.whitePoint, def.whitePoint))),
+        gamma: Math.max(0.6, Math.min(1.8, num(src.gamma, def.gamma))),
+        density: Math.max(0, Math.min(1, num(src.density, def.density))),
+        teal: Math.max(0, Math.min(1, num(src.teal, def.teal))),
         gloss: Math.max(0, Math.min(2, num(src.gloss, def.gloss))),
         vignette: Math.max(0, Math.min(1, num(src.vignette, def.vignette))),
         grain: Math.max(0, Math.min(0.12, num(src.grain, def.grain))),
@@ -568,9 +574,6 @@ export function sanitizeCategory(category, raw) {
         motionBlurMax: Math.max(0, Math.min(0.9, num(src.motionBlurMax, def.motionBlurMax))),
         motionBlurTurn: Math.max(0, Math.min(20, num(src.motionBlurTurn, def.motionBlurTurn))),
         motionBlurMove: Math.max(0, Math.min(20, num(src.motionBlurMove, def.motionBlurMove))),
-        cssContrast: Math.max(0.5, Math.min(2, num(src.cssContrast, def.cssContrast))),
-        cssSaturate: Math.max(0, Math.min(2, num(src.cssSaturate, def.cssSaturate))),
-        cssBrightness: Math.max(0.3, Math.min(1.5, num(src.cssBrightness, def.cssBrightness))),
       };
     }
     default:
