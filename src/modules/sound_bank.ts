@@ -42,7 +42,7 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
   world: {
     ...Object.fromEntries(SURFACES.flatMap(s => [[`step_${s}_walk`, 5], [`step_${s}_run`, 5], [`land_${s}`, 2]])),
     jump: 3, step_zombie: 4, gear: 4, cloth: 4,
-    hit_concrete: 5, hit_metal: 5, hit_wood: 5, hit_glass: 5, hit_dirt: 5, hit_flesh: 5, hit_armor: 5,
+    hit_concrete: 5, hit_metal: 5, hit_wood: 5, hit_brick: 5, hit_glass: 5, hit_dirt: 5, hit_rubber: 5, hit_water: 5, ricochet: 5, hit_flesh: 5, hit_armor: 5,
     headshot: 3, whizz: 5, swing: 3, melee_hit: 3,
     explosion: 3, explosion_far: 3, blast_metal: 0, fire_burn: 0,
     pw_judgmentLance: 0, pw_bulwark: 0, pw_rollingBarrage: 0, pw_blinkStrike: 0, pw_sanctuaryCollapse: 0,

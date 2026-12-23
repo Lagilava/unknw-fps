@@ -14,6 +14,8 @@ import { createGameHud } from "./modules/game_hud";
 import { askFlameChoice, flameChoiceOpen } from "./modules/flame_choice";
 import { prefs, onPrefs, applyPrefStyles, DIFFICULTY } from "./modules/player_prefs";
 import { installSettingsTabs } from "./modules/settings_screen";
+import { installResultScreen, renderResult } from "./modules/result_screen";
+import { installArmory, installBriefing, showCoach } from "./modules/screens";
 import { installArchive } from "./modules/archive";
 import { installMenuShell, showMemoryToast } from "./modules/menu_shell";
 import { recordWaveCleared, recordRunEnd } from "./modules/career";
@@ -1794,8 +1796,7 @@ declare module "three" {
   }
   function showFirstMissionHelp() {
     if (net?.active || onboardingSeen) return;
-    const label = (key: string) => (inputBindings[key] || key).replace(/Key|Digit/g, "").replace("ShiftLeft", "Shift");
-    betaNotice("mission-help", `HOLD THE RELAY FOR ${RELAY_UPLOAD_SECONDS} SECONDS — clear hostiles within 5 m.\n${label("KeyW")}${label("KeyA")}${label("KeyS")}${label("KeyD")} Move · ${label("ShiftLeft")} Sprint · ${label("Space")} Jump · LMB Fire · RMB Aim\n${label("KeyR")} Reload · ${label("KeyE")} Interact · ${label("KeyG")} Grenade · ${label("KeyV")} Melee · Esc Pause`, 10000);
+    showCoach(inputBindings, RELAY_UPLOAD_SECONDS);
     onboardingSeen = true;
     saveSettings({ onboardingSeen: true });
   }
@@ -2292,34 +2293,14 @@ declare module "three" {
   const menuCam = new THREE.PerspectiveCamera(40, 1, 0.5, 900);
   menuCam.layers.enable(1);
   const menuBackdrop = {
-    // Hero subject: the plaza statue landmark (modules/landmarks.ts → x 0, z 175).
-    // Framing is measured off the real model once it exists so the shot holds up
-    // if the landmark is ever rescaled or swapped; these are the fallbacks for a
-    // failed/absent GLB.
-    target: new THREE.Vector3(0, 9, 175),
-    subjectHeight: 18,
-    groundY: 0,
-    framed: false,
-    // Player-camera frames rendered before the orbit takes over. renderer.compile()
+    // The shot is Grid 07 itself: the yard north of the spawn with the crane behind it.
+    // Player-camera frames rendered before it takes over. renderer.compile()
     // does not cover every program variant (some depend on render-time state), so the
     // old opaque menu was quietly linking the rest by rendering the spawn view. Keep a
     // few of those frames or they link during wave 1 — see src/tests/shader-stability.spec.cjs.
     warmFrames: 0,
-    angle: Math.PI * 0.28,
     t: 0,
   };
-  const menuFrameBox = new THREE.Box3();
-  function frameMenuSubject() {
-    if (menuBackdrop.framed) return;
-    const subject = perkMachineState?.station;
-    if (!subject) return;
-    menuFrameBox.setFromObject(subject);
-    if (menuFrameBox.isEmpty()) return;
-    menuFrameBox.getCenter(menuBackdrop.target);
-    menuBackdrop.subjectHeight = Math.max(6, menuFrameBox.max.y - menuFrameBox.min.y);
-    menuBackdrop.groundY = menuFrameBox.min.y;
-    menuBackdrop.framed = true;
-  }
   function menuBackdropActive() {
     return bootComplete
       && !!overlay
@@ -2330,28 +2311,11 @@ declare module "three" {
   }
   function updateMenuBackdropCamera(dt) {
     if (!menuBackdropActive()) return;
-    frameMenuSubject();
     menuBackdrop.t += dt;
-    // Slow orbit (~1 revolution every 5 minutes) with a gentle vertical breathe,
-    // so the shot never reads as a static wallpaper but never distracts either.
-    menuBackdrop.angle += dt * 0.021;
-    const h = menuBackdrop.subjectHeight;
-    const radius = h * 1.7 + Math.sin(menuBackdrop.t * 0.11) * h * 0.12;
-    // Low and looking UP, the way Halo CE frames the ring against open sky —
-    // the statue reads as a silhouette instead of a rooftop diorama.
-    const eyeY = menuBackdrop.groundY + h * 0.18 + Math.sin(menuBackdrop.t * 0.07) * h * 0.05;
-    const tgt = menuBackdrop.target;
-    const sa = Math.sin(menuBackdrop.angle), ca = Math.cos(menuBackdrop.angle);
-    menuCam.position.set(tgt.x + sa * radius, eyeY, tgt.z + ca * radius);
-    // Aim off to one side of the subject (along the camera's right axis) so the
-    // statue sits on a third rather than directly behind the menu column, and
-    // high enough that the wordmark lands on open sky.
-    const lateral = -h * 0.2;
-    menuCam.lookAt(
-      tgt.x + ca * lateral,
-      menuBackdrop.groundY + h * 0.92,
-      tgt.z - sa * lateral,
-    );
+    // A slow crane-operator drift: it never circles, so it cannot pass through a wall.
+    const t = menuBackdrop.t;
+    menuCam.position.set(9 + Math.sin(t * 0.045) * 9, 7 + Math.sin(t * 0.06) * 1.2, 38 + Math.cos(t * 0.045) * 3);
+    menuCam.lookAt(-3 + Math.sin(t * 0.03) * 4, 8.5, -10);
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     if (menuCam.aspect !== aspect) {
       menuCam.aspect = aspect;
@@ -11818,21 +11782,30 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   const IMPACT_SOUND: Record<ImpactSurface, string> = {
-    concrete: "hit_concrete", brick: "hit_concrete", metal: "hit_metal", wood: "hit_wood",
-    glass: "hit_glass", dirt: "hit_dirt", rubber: "hit_dirt", water: "hit_dirt",
+    concrete: "hit_concrete", brick: "hit_brick", metal: "hit_metal", wood: "hit_wood",
+    glass: "hit_glass", dirt: "hit_dirt", rubber: "hit_rubber", water: "hit_water",
   };
-  let lastSurfaceImpactSound = -Infinity;
-  function emitSurfaceImpact(pos, normal, surface: ImpactSurface, gunType: GunType, sound = true) {
+  /** How often a round skips off a hard surface and whines away. */
+  const RICOCHET_CHANCE: Partial<Record<ImpactSurface, number>> = { metal: .3, concrete: .16, brick: .1 };
+  /** The bullet's flight there plus the sound's way back: what lifts a hit out from under its own shot. */
+  const impactDelay = distance => Math.min(.18, distance * (1 / 800 + 1 / 340));
+  function sfxImpact(pos, normal, surface: ImpactSurface, gunType: GunType, own: boolean) {
+    // Half a metre off the surface, so the wall that was hit does not count as being in the way.
+    const at = pointAt(pos.x + normal.x * .5, pos.y + normal.y * .5, pos.z + normal.z * .5);
+    const delay = impactDelay(Math.hypot(at.x - yaw.position.x, at.y - yaw.position.y, at.z - yaw.position.z));
+    const heavy = GUN_VOICES[gunType]?.weight === "heavy";
+    const shared = { at, delay, inSight: own, jitter: .06 };
+    audio.play(IMPACT_SOUND[surface], { ...shared, volume: own ? 1.2 : .9, rate: heavy ? .9 : 1, near: 11, gap: .04, priority: own ? .65 : .45 });
+    if (Math.random() < (RICOCHET_CHANCE[surface] ?? 0)) audio.play("ricochet", { ...shared, volume: .6, jitter: .12, near: 9, gap: .25, priority: .4 });
+  }
+  function emitSurfaceImpact(pos, normal, surface: ImpactSurface, gunType: GunType, sound = true, own = false) {
     const profile = SURFACE_IMPACTS[surface];
     const multiPellet = gunType === GUNS.SHOTGUN || gunType === GUNS.FLAK;
     particleFX?.emit(profile.effect, pos, normal, {
       intensity: multiPellet ? .65 : gunType === GUNS.SNIPER ? 1.3 : 1,
       scale: multiPellet ? .8 : 1,
     });
-    const now = performance.now();
-    if (!sound || now - lastSurfaceImpactSound < 40) return;
-    lastSurfaceImpactSound = now;
-    audio.play(IMPACT_SOUND[surface], { at: pointAt(pos.x, pos.y, pos.z), volume: .6, near: 6, priority: .4, jitter: .06 });
+    if (sound) sfxImpact(pos, normal, surface, gunType, own);
   }
 
   function createDamageNumberTexture(text, color, strokeColor) {
@@ -13183,7 +13156,10 @@ async function spawnEnemies(wave, options: any = {}) {
     enemyShotEndTmp.copy(enemyShotOriginTmp).addScaledVector(enemyShotDirTmp, Math.min(hitPlayer ? hitDist : maxDist, wallDist));
     spawnBulletTracer(enemyShotOriginTmp, enemyShotEndTmp, spec.gunType || GUNS.RIFLE);
     broadcastCoopTracerFx(enemyShotOriginTmp, enemyShotEndTmp, spec.gunType || GUNS.RIFLE, { enemy: ensureCoopEnemyNetId(enemy) });
-    if (!hitPlayer) sfxNearMiss(enemyShotOriginTmp, enemyShotEndTmp);
+    if (!hitPlayer) {
+      sfxNearMiss(enemyShotOriginTmp, enemyShotEndTmp);
+      if (raycastHitsTmp[0]) shotImpact(raycastHitsTmp[0], spec.gunType || GUNS.RIFLE);
+    }
 
     if (hitPlayer) {
       const playerGunType = spec.gunType || GUNS.RIFLE;
@@ -16619,13 +16595,12 @@ async function spawnEnemies(wave, options: any = {}) {
         // One burst per material, at most four per shot. Mixed shotgun hits
         // still show their own materials without emitting a full burst per pellet.
         const emitImpact = !surfaceImpacts.has(surface) && surfaceImpacts.size < 4;
-        const playSound = surfaceImpacts.size === 0;
         if (emitImpact) {
           surfaceImpacts.add(surface);
-          emitSurfaceImpact(wallPoint, impactNormalTmp, surface, currentGun, playSound);
+          emitSurfaceImpact(wallPoint, impactNormalTmp, surface, currentGun, true, true);
         }
         spawnBulletHole(wallPoint, impactNormalTmp, currentGun, surface);
-        broadcastBulletHoleFx(wallPoint, impactNormalTmp, currentGun, surface, emitImpact, playSound);
+        broadcastBulletHoleFx(wallPoint, impactNormalTmp, currentGun, surface, emitImpact, emitImpact);
       }
       if (!hitEnemyFirst) continue;
 
@@ -17317,23 +17292,21 @@ async function spawnEnemies(wave, options: any = {}) {
     const timeStr = `${minutes}:${String(seconds).padStart(2, "0")}`;
 
     if (stateTitle) {
-      stateTitle.textContent = kind === "won" || kind === "waveclear" ? "ROOM CLEARED" : "MISSION FAILED";
+      stateTitle.textContent = kind === "won" || kind === "waveclear" ? "Grid held" : "You went down";
       stateTitle.className = kind === "won" || kind === "waveclear" ? "won" : "dead";
     }
     if (hud.objective) hud.objective.textContent = kind === "won" || kind === "waveclear" ? "OBJECTIVE COMPLETE" : "OPERATOR DOWN";
-    if (stateSub) stateSub.textContent = kind === "dead" ? "OPERATOR DOWN - REVIEW STATS" : "PRESS SPACE TO PLAY AGAIN";
     if (stateActions) stateActions.classList.toggle("hidden", false);
-    if (statsPanel) {
-      statsPanel.innerHTML = `
-        <div class="stat-row"><span>Score</span><span>${game.score.toLocaleString()}</span></div>
-        <div class="stat-row"><span>Best Score</span><span>${Math.max(game.bestScore, game.score).toLocaleString()}</span></div>
-        <div class="stat-row"><span>Wave Reached</span><span>${game.wave}</span></div>
-        <div class="stat-row"><span>Drones Eliminated</span><span>${player.totalKills}</span></div>
-        <div class="stat-row"><span>Accuracy</span><span>${accuracy}%</span></div>
-        <div class="stat-row"><span>Shots Fired</span><span>${player.shotsFired}</span></div>
-        <div class="stat-row"><span>Time Survived</span><span>${timeStr}</span></div>
-      `;
-    }
+    renderResult(stateOverlay, {
+      won: kind !== "dead",
+      score: game.score,
+      bestScore: game.bestScore,
+      wave: game.wave,
+      kills: player.totalKills,
+      accuracy,
+      shots: player.shotsFired,
+      time: timeStr,
+    });
   }
 
   // Returns true if the player's upright body intersects any prop AABB.
@@ -20902,7 +20875,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const el = ensureDeathFade();
     // Force a style flush so the transition runs even if the div was just created.
     void el.offsetWidth;
-    el.style.opacity = "1";
+    el.style.opacity = "0.45"; // the result screen shades the rest; the fall stays visible
   }
   function resetDeathFade() {
     if (!deathFadeEl) return;
@@ -21975,8 +21948,10 @@ async function spawnEnemies(wave, options: any = {}) {
     raycastHitsTmp.length = 0;
     raycaster.intersectObjects(wallMeshes, true, raycastHitsTmp);
     raycaster.far = 42;
-    const hit = raycastHitsTmp[0] || null;
-    if (!hit) return;
+    if (raycastHitsTmp[0]) shotImpact(raycastHitsTmp[0], gunType);
+  }
+  /** Mark, sparks and sound where somebody else's round struck the world. */
+  function shotImpact(hit, gunType: GunType) {
     getHitWorldNormal(hit, impactNormalTmp);
     const surface = getImpactSurface(hit);
     spawnBulletHole(hit.point, impactNormalTmp, gunType, surface);
@@ -23555,18 +23530,9 @@ async function spawnEnemies(wave, options: any = {}) {
   };
 
   // View-mode diagnostic — confirms the game is third-person only (FP removed).
-  // Menu backdrop diagnostics: is the Halo orbit live, and did it manage to
-  // measure the statue (vs. falling back to hard-coded framing)?
+  // Menu backdrop diagnostics: is the menu camera live, and where is it?
   window.__rbMenuCam = function () {
-    const info = {
-      active: menuBackdropActive(),
-      framed: menuBackdrop.framed,
-      subject: perkMachineState?.station ? (perkMachineState.station.name || "station") : null,
-      subjectHeight: +menuBackdrop.subjectHeight.toFixed(2),
-      groundY: +menuBackdrop.groundY.toFixed(2),
-      target: menuBackdrop.target.toArray().map(v => +v.toFixed(2)),
-      camera: menuCam.position.toArray().map(v => +v.toFixed(2)),
-    };
+    const info = { active: menuBackdropActive(), camera: menuCam.position.toArray().map(v => +v.toFixed(2)) };
     console.log("[menuCam]", info);
     return info;
   };
@@ -25412,6 +25378,9 @@ async function spawnEnemies(wave, options: any = {}) {
 
   installSettingsScreen();
   installSettingsTabs(document.getElementById("settingsPanel"));
+  installResultScreen(stateOverlay);
+  installArmory(document.getElementById("loadoutPanel"));
+  installBriefing(document.getElementById("briefingPanel"), () => inputBindings);
   // The licence of one of the sound libraries asks for this line (assets/audio/CREDITS.md).
   const soundCredit = document.createElement("p");
   soundCredit.id = "sound-credit";
@@ -25469,9 +25438,9 @@ async function spawnEnemies(wave, options: any = {}) {
     // is in a field or on a slider.
     const tag = (event.target as HTMLElement)?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON") return;
-    if (event.code === "ArrowDown" || event.code === "ArrowUp") {
+    if (event.code === "ArrowDown" || event.code === "ArrowUp" || event.code === "ArrowRight" || event.code === "ArrowLeft") {
       event.preventDefault();
-      moveHaloSelection(event.code === "ArrowDown" ? 1 : -1);
+      moveHaloSelection(event.code === "ArrowDown" || event.code === "ArrowRight" ? 1 : -1);
     } else if (event.code === "Enter") {
       event.preventDefault();
       activateHaloSelection();

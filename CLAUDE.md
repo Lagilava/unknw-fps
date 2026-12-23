@@ -255,21 +255,19 @@ Earned the hard way on the flamethrower:
 - **Rebrand**: user-facing name is UNKNW; `window.RoomBreachEnvironment` and internal
   names deliberately unchanged (API contract across classic scripts).
 
-## Menu shell (Halo CE style) — `menu_halo.css`
+## Menu shell — `menu_halo.css`
 
-The main menu and loading screen are a **Halo: Combat Evolved** homage built on the
-game's own assets. One shared stylesheet, `menu_halo.css`, is linked **last** in both
-HTML entry points and overrides the older two-column menu; panel *internals*
-(`.ov-panel-title`, `.flow-card`, `.loadout-card`, `#mp-panel`) are untouched.
+The loading screen keeps its Halo-CE homage (hence the file name); the menu is a broadcast frame
+around the live game. The stylesheet is linked **last** in both HTML entry points and overrides
+their older inline menu styles.
 
 - **Loading screen**: pure black, "UNKNW" glowing blue, status + percent + a hairline
   bar under it. All the legacy chrome (grid, rings, brackets, segment strip,
   platform/build footer, the card behind the wordmark) is hidden. The legacy sheet
   sets `.ls-title-breach` colour with `!important`, so the override needs it too.
 - **Main menu**: `#overlay` is transparent and the **live game scene renders behind
-  it** — `menuCam` (a second camera, so the player rig is never touched) slowly orbits
-  the plaza statue, framed by measuring the real model (`frameMenuSubject()` off
-  `perkMachineState.station`) and aimed off-centre so the list sits on open sky.
+  it** — `menuCam` (a second camera, so the player rig is never touched) drifts slowly over
+  the yard north of the spawn, crane behind (`updateMenuBackdropCamera`).
   Diagnose with `window.__rbMenuCam()`.
 - `menuBackdropActive()` requires `bootComplete`, the overlay visible, and
   `overlay.dataset.mode !== "pause"` — **pausing keeps the frozen gameplay view.**
@@ -286,12 +284,19 @@ HTML entry points and overrides the older two-column menu; panel *internals*
 
 ### Grid shell, Archive and preferences (built in code, both entry points)
 
-- `modules/menu_shell.ts` rearranges the nav (groups, labels, order) and adds the feature
-  card, operator dossier, ticker, pause dashboard and the in-run memory toast. The nav ids are
-  unchanged. Styles are the "GRID SHELL" block at the end of `menu_halo.css`.
-- `modules/archive.ts` turns `#intelPanel` into The Archive (Chronicle, Memories, People,
-  Depths, Timeline, Case Files). Story text is `modules/lore_data.ts`, art is SVG in
-  `modules/lore_art.ts`. Entries unlock by best wave cleared (`modules/career.ts`).
+- `modules/menu_shell.ts` builds the main menu and pause screen around the live 3D scene: profile
+  top right, the highlighted entry written large, the nav list as a row of illustrated tiles along
+  the bottom (arrow keys move it) and the Gallery chyron. The nav ids are unchanged. Styles are
+  "The broadcast frame" block in `menu_halo.css`; sub-screens are full-screen sheets.
+- `modules/archive.ts` turns `#intelPanel` into The Archive, full screen: an index on the left and
+  Story, Memories, People, Depths, Timeline, Found, Case Files. Each chapter is drawn as its own
+  kind of document (`DOCUMENTS`: voice message, cue cards, chat, night log...). Story text is
+  `modules/lore_data.ts`, art is SVG in `modules/lore_art.ts`. Entries unlock by best wave
+  cleared (`modules/career.ts`).
+- `modules/result_screen.ts` draws the death screen into `#state-overlay` (score, run stats, the
+  ten-wave track, next locked chapter). `modules/screens.ts` rebuilds Armory and Briefing from the
+  shared markup and draws the first-run coach card (`#mission-help`). Their CSS is at the end of
+  `menu_halo.css`, along with Settings, Multiplayer, Quit and notice styling.
 - `modules/player_prefs.ts` holds the newer preferences (`rb-prefs-v1`); add one to
   `PREF_DEFS` and it gets a settings row. `modules/settings_screen.ts` splits the panel into
   tabs and moves the original rows into them. Difficulty applies to solo runs only.
@@ -655,6 +660,9 @@ Rules:
   barrage, lift), so add new ability sounds there, not at the host-only attack code. Strikes on the
   ground are the exception (`sfxStrikeMark`, `sfxSkyStrike`; guests get them in `applyCoopFx`).
 - Puddles: `RoomBreachEnvironment.wetnessAt(x, z)` reads the floor map; over .4 is the `water` surface.
+- **Bullet impacts**: `getImpactSurface` (surface_impacts.ts) says what was hit, `sfxImpact` plays that
+  material's `hit_<surface>` with the travel delay that lifts it out from under the gunshot, plus an
+  occasional `ricochet`. A new surface needs its own `hit_` sound (`npm run test:sound` checks).
 - Announcer text lives once, in `VOICE_LINES`: subtitle and script. Change it → rerun `build-voice.py`.
 - Keep spells (`playSpell`) restrained: they repeat and carry long tails.
 - New sound: build it in `src/scripts/audio/build-sfx.py`, list it in `TAKES`, credit its source in

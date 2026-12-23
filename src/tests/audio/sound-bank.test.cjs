@@ -30,6 +30,8 @@ test("every sound the game plays by name exists", async () => {
     if (voice.action) wanted.add(voice.action[0]);
     for (const [name] of voice.reload) wanted.add(name);
   }
+  const { SURFACE_IMPACTS } = await manifest("surface_impacts");
+  for (const surface of Object.keys(SURFACE_IMPACTS)) wanted.add(`hit_${surface}`);
   assert.ok(wanted.size > 60, `only found ${wanted.size} names`);
   assert.deepEqual([...wanted].filter(name => !SOUND_BANK.has(name)), []);
 });

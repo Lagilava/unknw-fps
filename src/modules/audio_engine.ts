@@ -36,6 +36,8 @@ export interface PlayOptions {
   near?: number;
   /** An enemy or its attack: falls off gently and stays clear, so it is heard across the map. */
   carry?: boolean;
+  /** The player is looking straight at it: skip the wall test, which a point ON a wall can fail. */
+  inSight?: boolean;
   /** Room reverb amount. Defaults: positional sounds some, others none. */
   room?: number;
 }
@@ -209,9 +211,9 @@ export function createAudioEngine() {
   }
 
   /** Air absorption and walls: how bright a sound still is when it reaches the listener. */
-  function brightness(at: Point, carry = false) {
+  function brightness(at: Point, carry = false, inSight = false) {
     const distance = Math.hypot(at.x - listener.x, at.y - listener.y, at.z - listener.z);
-    const blocked = occlusion ? occlusion(at) : 0;
+    const blocked = occlusion && !inSight ? occlusion(at) : 0;
     return { distance, blocked, cutoff: carry
       ? Math.max(1500, 18000 * Math.exp(-distance / 60) * (1 - .7 * blocked))
       : Math.max(500, 18000 * Math.exp(-distance / 32) * (1 - .82 * blocked)) };
@@ -225,7 +227,7 @@ export function createAudioEngine() {
     const now = ctx.currentTime;
     if (options.gap && now - (lastStart.get(name) ?? -1e9) < options.gap) return null;
     const { at, volume = 1, priority = .5, delay = 0, loop = false, carry = false } = options;
-    const heard = at ? brightness(at, carry) : null;
+    const heard = at ? brightness(at, carry, options.inSight) : null;
     if (heard && !loop && heard.distance > (carry ? CARRY_RANGE : HEARING_RANGE)) return null;
     const buffer = pickTake(name);
     if (!buffer || !makeRoomFor(priority)) return null;
