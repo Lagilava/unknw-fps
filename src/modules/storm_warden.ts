@@ -264,11 +264,19 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   addMesh(reactorGroup, new THREE.TorusGeometry(0.14, 0.025, 8, 20), matMetalGold);
   addMesh(reactorGroup, new THREE.TorusGeometry(0.1, 0.012, 8, 24), matMetalSteel);
   rig.reactorCore = addMesh(reactorGroup, new THREE.IcosahedronGeometry(0.085, 1), matCoreGlow, [0, 0, 0.02]);
+  // The six chest veins never move apart, so they are one mesh: one draw call instead of
+  // six, same triangles (additive, no depth write, so the merge cannot change blending).
+  const veinGeos = [];
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    addMesh(chest, new THREE.BoxGeometry(0.02, 0.18, 0.02), matVeinGlow,
-      [Math.cos(a) * 0.18, 0.18 + Math.sin(a) * 0.18 * 0.6, 0.23], [0, 0, a]);
+    const g = new THREE.BoxGeometry(0.02, 0.18, 0.02);
+    g.applyMatrix4(new THREE.Matrix4().compose(
+      new THREE.Vector3(Math.cos(a) * 0.18, 0.18 + Math.sin(a) * 0.18 * 0.6, 0.23),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, a)), new THREE.Vector3(1, 1, 1)));
+    veinGeos.push(g);
   }
+  addMesh(chest, mergeGeometries(veinGeos, false), matVeinGlow);
+  veinGeos.forEach((g) => g.dispose());
 
   // ── Head + halo ─────────────────────────────────────────────────────────────
   const neck = new THREE.Group();
@@ -597,10 +605,10 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   dial.position.set(0,.18,.407);
   const dialMat = dischargeRingMat.clone();
   allMaterials.push(dialMat);
-  for (let i=0;i<3;i++) {
-    const arc = new THREE.Mesh(new THREE.RingGeometry(.151,.16,20,1,i*2*Math.PI/3,1.68),dialMat);
-    dial.add(arc);
-  }
+  // Three dial arcs, one mesh (they only ever turn together with the dial).
+  const arcGeos = [0, 1, 2].map((i) => new THREE.RingGeometry(.151,.16,20,1,i*2*Math.PI/3,1.68));
+  dial.add(new THREE.Mesh(mergeGeometries(arcGeos, false), dialMat));
+  arcGeos.forEach((g) => g.dispose());
   dischargeRing.rotation.x = Math.PI / 2; // lie flat
   dischargeRing.frustumCulled = false;
   rig.chest.add(dischargeRing);

@@ -5310,17 +5310,22 @@ function createLightningEffect() {
 
   let lastLoadoutPreviewRender = 0;
   const LOADOUT_PREVIEW_FRAME_MS = lowEndMode ? 120 : 50;
+  let loadoutPreviewsCleared = false;
   function updateLoadoutPreviews(now, force = false) {
     if (!loadoutPreviews.length) return;
     if (!force && overlay?.classList.contains("hidden")) return;
     const loadoutPanelActive = loadoutPanel?.classList.contains("active");
     if (!force && !loadoutPanelActive) {
-      // Clear stale WebGL frames so preserveDrawingBuffer doesn't bleed through if CSS fails
-      for (const preview of loadoutPreviews) preview.renderer.clear();
+      // Clear stale WebGL frames so preserveDrawingBuffer doesn't bleed through if CSS fails.
+      // Once is enough: nothing draws into them again until the panel reopens (this used to
+      // clear every preview canvas on every menu frame).
+      if (!loadoutPreviewsCleared) for (const preview of loadoutPreviews) preview.renderer.clear();
+      loadoutPreviewsCleared = true;
       return;
     }
     if (!force && now - lastLoadoutPreviewRender < LOADOUT_PREVIEW_FRAME_MS) return;
     lastLoadoutPreviewRender = now;
+    loadoutPreviewsCleared = false;
 
     for (const preview of loadoutPreviews) {
       resizeLoadoutPreview(preview);
@@ -9831,7 +9836,11 @@ function createLightningEffect() {
     });
 
     // Animated scan rings — thin horizontal planes cycling up the body
-    const scanRingGeo = new THREE.PlaneGeometry(0.68, 0.022);
+    // Each ring is two crossed planes that always share one opacity, so they are one mesh
+    // (a cross-shaped geometry) with one material: one draw per ring instead of two. Additive
+    // with no depth write, so drawing them together cannot change the blend.
+    const scanPlaneB = new THREE.PlaneGeometry(0.68, 0.022).rotateY(Math.PI * 0.5);
+    const scanRingGeo = mergeGeometries([new THREE.PlaneGeometry(0.68, 0.022), scanPlaneB], false);
     const scanRings = [];
     for (let i = 0; i < 3; i++) {
       const matA = new THREE.MeshBasicMaterial({
@@ -9842,12 +9851,10 @@ function createLightningEffect() {
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-      const matB = matA.clone();
-      const planeA = new THREE.Mesh(scanRingGeo, matA);
-      const planeB = new THREE.Mesh(scanRingGeo, matB);
-      planeB.rotation.y = Math.PI * 0.5;
+      const matB = matA; // kept so callers that set both opacities still work
+      const plane = new THREE.Mesh(scanRingGeo, matA);
       const ringGroup = new THREE.Group();
-      ringGroup.add(planeA, planeB);
+      ringGroup.add(plane);
       ringGroup.position.y = 0.2;
       ringGroup.frustumCulled = false;
       ringGroup.renderOrder = 93;
@@ -13594,6 +13601,9 @@ async function spawnEnemies(wave, options: any = {}) {
     root.userData.coreInner    = coreInner;
     root.userData.halo         = halo;
     root.userData.motes        = motes;
+    // ~26 static boxes, pylons, caps and halo teeth share five materials: one draw each.
+    // The spinning rings and the bobbing halo move, so they stay separate meshes.
+    mergeStaticChildren(root, new Set([ring1, ring2, ring3, halo]));
 
     root.traverse(obj => {
       if (obj.isMesh && !obj.userData.isDecor) {
@@ -14106,6 +14116,10 @@ async function spawnEnemies(wave, options: any = {}) {
     bear.visible = false;
     root.add(bear);
     mysteryBoxState.teddyMesh = bear;
+
+    // The chest is ~45 boxes in a handful of materials. Merge what moves together: the
+    // body, the hinged lid, the "?" and the teddy each keep their own transform.
+    for (const group of [root, lid, qMark, bear]) mergeStaticChildren(group);
 
     scene.add(root);
     mysteryBoxState.station = root;
@@ -25792,6 +25806,60 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  // After collapseStaticDrawCalls, the world still holds dozens of one-off boxes sitting loose
+  // in the scene (window frames and sills, facade strips, perimeter barriers...), each a draw
+  // call of its own and most sharing a handful of materials. They are static by the same rule
+  // the instancing pass uses (visible, not under a noInstancing root, not a wall mesh that
+  // bullets raycast), so merge the ones that share a material into one mesh. The geometry is
+  // baked into world space unchanged, so the image is identical. Only unnamed, childless,
+  // opaque scene-level meshes with no userData are touched: anything named or tagged may be
+  // looked up or animated later, and transparent meshes must stay depth-sorted per object.
+  function mergeLooseStaticMeshes() {
+    if (typeof mergeGeometries !== "function" || localStorage.getItem("rb_disable_instancing")) return 0;
+    try {
+      scene.updateMatrixWorld(true);
+      const exclude = new Set(wallMeshes);
+      const groups = new Map();
+      for (const o of scene.children) {
+        if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.morphTargetInfluences) continue;
+        if (o.name || o.children.length || !o.visible || exclude.has(o)) continue;
+        if (Object.keys(o.userData || {}).length) continue;
+        const mat = o.material;
+        if (!mat || Array.isArray(mat) || mat.transparent || !o.geometry?.attributes?.position) continue;
+        const attrs = Object.keys(o.geometry.attributes).sort().join(",") + (o.geometry.index ? "|i" : "|n");
+        const key = `${mat.uuid}|${o.castShadow ? 1 : 0}${o.receiveShadow ? 1 : 0}|${o.layers.mask}|${o.renderOrder}|${o.frustumCulled ? 1 : 0}|${attrs}`;
+        let rec = groups.get(key);
+        if (!rec) groups.set(key, rec = { mat, src: o, meshes: [] });
+        rec.meshes.push(o);
+      }
+      let removed = 0, added = 0;
+      for (const rec of groups.values()) {
+        if (rec.meshes.length < 2) continue;
+        const geos = rec.meshes.map(o => o.geometry.clone().applyMatrix4(o.matrixWorld));
+        let merged = null;
+        try { merged = mergeGeometries(geos, false); } catch (e) { merged = null; }
+        geos.forEach(g => g.dispose());
+        if (!merged) continue;
+        merged.computeBoundingSphere();
+        const mesh = new THREE.Mesh(merged, rec.mat);
+        mesh.name = "static_merged";
+        mesh.castShadow = rec.src.castShadow;
+        mesh.receiveShadow = rec.src.receiveShadow;
+        mesh.layers.mask = rec.src.layers.mask;
+        mesh.renderOrder = rec.src.renderOrder;
+        mesh.frustumCulled = rec.src.frustumCulled;
+        scene.add(mesh);
+        added++;
+        for (const o of rec.meshes) { scene.remove(o); removed++; }
+      }
+      console.log(`[perf] Loose static merge: ${removed} meshes -> ${added} draws`);
+      return removed - added;
+    } catch (err) {
+      console.warn("[perf] mergeLooseStaticMeshes failed; scene left as is:", err);
+      return 0;
+    }
+  }
+
   // collapseStaticDrawCalls leaves every instanced batch frustumCulled=false (its instances are
   // spread across the map, so a one-instance sphere would cull them wrongly). The exterior car and
   // tree batches are the heavy ones (~250k tris) and all live in the exterior, so give just those
@@ -25804,6 +25872,50 @@ async function spawnEnemies(wave, options: any = {}) {
       const inst = o as any;
       if (inst.isInstancedMesh && geos.has(inst.geometry.uuid)) { inst.computeBoundingSphere(); inst.frustumCulled = true; }
     });
+  }
+
+  // Merge the static, opaque direct mesh children of `parent` that share a material (and the
+  // same shadow/decor flags) into one mesh, geometry baked into `parent`'s space. Same
+  // triangles, normals and materials, so the image does not change, but a prop built from
+  // dozens of boxes costs one draw call per material instead of one per box. Leaves alone:
+  // anything listed in `keep` (animated parts), transparent materials (they are depth-sorted
+  // per object), meshes with children, and any group whose geometries can't be merged.
+  // Returns the number of meshes removed.
+  function mergeStaticChildren(parent, keep: Set<any> = new Set()) {
+    if (typeof mergeGeometries !== "function" || !parent) return 0;
+    const groups = new Map();
+    for (const o of parent.children) {
+      if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || keep.has(o) || o.children.length) continue;
+      const mat = o.material;
+      if (!mat || Array.isArray(mat) || mat.transparent || !o.visible) continue;
+      const key = `${mat.uuid}|${o.castShadow ? 1 : 0}${o.receiveShadow ? 1 : 0}|${o.userData.isDecor ? 1 : 0}|${o.renderOrder}|${o.frustumCulled ? 1 : 0}`;
+      let rec = groups.get(key);
+      if (!rec) groups.set(key, rec = { mat, src: o, meshes: [] });
+      rec.meshes.push(o);
+    }
+    let removed = 0;
+    for (const rec of groups.values()) {
+      if (rec.meshes.length < 2) continue;
+      const geos = rec.meshes.map(o => {
+        o.updateMatrix();
+        const g = o.geometry.clone();
+        return g.applyMatrix4(o.matrix);
+      });
+      let merged = null;
+      try { merged = mergeGeometries(geos, false); } catch (e) { merged = null; }
+      geos.forEach(g => g.dispose());
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, rec.mat);
+      mesh.name = `${parent.name || "prop"} / merged`;
+      mesh.castShadow = rec.src.castShadow;
+      mesh.receiveShadow = rec.src.receiveShadow;
+      mesh.renderOrder = rec.src.renderOrder;
+      mesh.frustumCulled = rec.src.frustumCulled;
+      if (rec.src.userData.isDecor) mesh.userData.isDecor = true;
+      parent.add(mesh);
+      for (const o of rec.meshes) { parent.remove(o); removed++; }
+    }
+    return removed;
   }
 
   // Load GLTF landmark models listed in modules/landmarks.js and place them in the
@@ -26060,6 +26172,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Collapse the now-fully-built static world into instanced draw calls
       // before warming combat effects (enemies/weapons are added after this).
       collapseStaticDrawCalls();
+      mergeLooseStaticMeshes();
       cullExteriorInstancedGroups();
       // Build spatial indexes while loading; shots retain exact surface hits.
       accelerateStaticRaycasts(wallMeshes);
