@@ -273,6 +273,20 @@ HTML entry points and overrides the older two-column menu; panel *internals*
 - The HUD is hidden whenever `<body>` lacks `gameplay-view` (it used to be covered by
   the opaque menu).
 
+### Grid shell, Archive and preferences (built in code, both entry points)
+
+- `modules/menu_shell.ts` rearranges the nav (groups, labels, order) and adds the feature
+  card, operator dossier, ticker, pause dashboard and the in-run memory toast. The nav ids are
+  unchanged. Styles are the "GRID SHELL" block at the end of `menu_halo.css`.
+- `modules/archive.ts` turns `#intelPanel` into The Archive (Chronicle, Memories, People,
+  Depths, Timeline, Case Files). Story text is `modules/lore_data.ts`, art is SVG in
+  `modules/lore_art.ts`. Entries unlock by best wave cleared (`modules/career.ts`).
+- `modules/player_prefs.ts` holds the newer preferences (`rb-prefs-v1`); add one to
+  `PREF_DEFS` and it gets a settings row. `modules/settings_screen.ts` splits the panel into
+  tabs and moves the original rows into them. Difficulty applies to solo runs only.
+- Note: Vite serves and builds `first_person_shooter_room_game (1).html` in place of
+  `index.html` (`canonicalGamePage` in `vite.config.ts`), so markup edits belong there.
+
 ### Settings screen (`#settingsPanel`)
 
 Video / Audio / Controls, all applied live and persisted via `saveSettings`:

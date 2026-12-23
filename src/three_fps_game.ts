@@ -12,6 +12,11 @@ import { blastDebris, createMuzzleFlashFX, defineBlastDebris, type MuzzleFlashFX
 ﻿import { createBoltCore, createAbilityImpacts } from "./modules/ability_fx";
 import { createGameHud } from "./modules/game_hud";
 import { askFlameChoice, flameChoiceOpen } from "./modules/flame_choice";
+import { prefs, onPrefs, applyPrefStyles, DIFFICULTY } from "./modules/player_prefs";
+import { installSettingsTabs } from "./modules/settings_screen";
+import { installArchive } from "./modules/archive";
+import { installMenuShell, showMemoryToast } from "./modules/menu_shell";
+import { recordWaveCleared, recordRunEnd } from "./modules/career";
 import { createWeaponHud } from "./modules/weapon_hud";
 import { AIM_PROFILES, getWeaponAdsFov, createAimSight } from "./modules/weapon_ads";
 ﻿﻿import {
@@ -2369,7 +2374,7 @@ declare module "three" {
     // Aim off to one side of the subject (along the camera's right axis) so the
     // statue sits on a third rather than directly behind the menu column, and
     // high enough that the wordmark lands on open sky.
-    const lateral = h * 0.38;
+    const lateral = -h * 0.2;
     menuCam.lookAt(
       tgt.x + ca * lateral,
       menuBackdrop.groundY + h * 0.92,
@@ -10583,9 +10588,12 @@ function createLightningEffect() {
     return Math.min(cap, baseCount);
   }
 
+  /** Difficulty is a solo choice: shared sessions always play Standard. */
+  const difficulty = () => net?.active ? DIFFICULTY.standard : DIFFICULTY[prefs.difficulty] || DIFFICULTY.standard;
+
   function getWaveHpScale(wave) {
     // Gentle early game, steady mid-game; cap a touch higher for late waves.
-    return Math.min(gp("hpScaleMax", 1.85), 1 + Math.max(0, wave - 1) * gp("hpScalePerWave", 0.05));
+    return Math.min(gp("hpScaleMax", 1.85), 1 + Math.max(0, wave - 1) * gp("hpScalePerWave", 0.05)) * difficulty().enemyHp;
   }
 
   function getWaveSpeedScale(wave) {
@@ -11523,6 +11531,15 @@ async function spawnEnemies(wave, options: any = {}) {
     return audioCtx;
   }
 
+  /** Preferences that act on the audio graph. */
+  function applyDevicePrefs() {
+    audioEngine.setMono(!!prefs.mono);
+    if (audioBus?.master) {
+      audioBus.master.channelCount = prefs.mono ? 1 : 2;
+      audioBus.master.channelCountMode = prefs.mono ? "explicit" : "max";
+    }
+  }
+
   function getAudioBus() {
     const ctx = getAudioCtx();
     if (!audioBus) {
@@ -11548,6 +11565,7 @@ async function spawnEnemies(wave, options: any = {}) {
         cat[name] = g;
       }
       audioBus = { input: compressor, master, cat };
+      applyDevicePrefs();
     }
     return audioBus.input;
   }
@@ -12511,14 +12529,16 @@ async function spawnEnemies(wave, options: any = {}) {
     lastMenuBlipAt = t;
     if (!audioCtx) return; // don't spin up the context just to tick
     inSfxCategory("world", () => {
-      playTone(1180, "sine", 0.045, 0.05, 0, 0, 0, 2400);
-      playNoise(0.018, 0.035, 4200, "bandpass", 0, 0, 4.0);
+      const v = prefs.uiVolume / 100;
+      if (!v) return;
+      playTone(1180, "sine", 0.045, 0.05 * v, 0, 0, 0, 2400);
+      playNoise(0.018, 0.035 * v, 4200, "bandpass", 0, 0, 4.0);
     });
   }
   function sfxMenuBack() {
     if (!audioCtx) return;
     inSfxCategory("world", () => {
-      playTone(560, "sine", 0.07, 0.06, -160, 0, 0, 1200);
+      if (prefs.uiVolume) playTone(560, "sine", 0.07, 0.06 * prefs.uiVolume / 100, -160, 0, 0, 1200);
     });
   }
 
@@ -12794,6 +12814,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function spawnDamageNumber(enemy, damage, options: any = {}) {
+    if (!prefs.damageNumbers) return;
     if (!enemy?.mesh || !Number.isFinite(damage) || damage <= 0) return;
     const recent = damageNumbers.find(dn => dn.enemy === enemy && dn.headshot === !!options.headshot && dn.maxLife - dn.life < .12);
     if (recent) {
@@ -15516,6 +15537,7 @@ async function spawnEnemies(wave, options: any = {}) {
       player.hp = player.maxHp;
       return false;
     }
+    amount *= difficulty().damageTaken;
     // Aegis perk: flat damage reduction on all incoming damage.
     if (player.perkDamageResist > 0) amount *= (1 - player.perkDamageResist);
 
@@ -16258,6 +16280,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     panel.addEventListener("keydown", event => {
       if (event.code !== "ArrowDown" && event.code !== "ArrowUp") return;
+      if (!entries[0].offsetParent) return; // the case files are on another archive tab
       const i = entries.findIndex(e => e.classList.contains("is-active"));
       if (i < 0) return;
       event.preventDefault();
@@ -17216,6 +17239,11 @@ async function spawnEnemies(wave, options: any = {}) {
     if (thirdPerson.inspecting) { thirdPerson.inspecting = false; thirdPerson.inspectT = 0; }
     if (flameEquipped()) return; // the flamethrower is driven by updateFlamethrower
     if (!player.unlimitedAmmo && gunState.mag <= 0) {
+      if (!prefs.autoReload) {
+        sfxEmpty();
+        gunState.fireCooldown = 0.3; // one dry click per pull, not one per frame
+        return;
+      }
       if (!gunState.isAutoReloading) {
         sfxEmpty();
         tryReload();
@@ -17497,7 +17525,7 @@ async function spawnEnemies(wave, options: any = {}) {
       }
     }
 
-    if (gunState.mag <= 0 && gunState.ammo > 0) tryReload();
+    if (prefs.autoReload && gunState.mag <= 0 && gunState.ammo > 0) tryReload();
   }
 
   // ── Knife melee ──────────────────────────────────────────────────────────────
@@ -17878,6 +17906,8 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       announce('vo_wave_clear');
       playEventSound('wave_clear', { volume: 0.6 });
+      const cleared = recordWaveCleared(game.wave);
+      if (cleared.after > cleared.before) showMemoryToast(cleared.after);
       game.wave++;
       refuelKeptFlamethrower();
       addKillFeed(`WAVE ${game.wave} INCOMING`);
@@ -17980,7 +18010,7 @@ async function spawnEnemies(wave, options: any = {}) {
       tags.push(`${mkLabels[mk] || mk + "x"} KILL`);
     }
 
-    game.score += points;
+    game.score += Math.round(points * difficulty().score);
     if (game.score > game.bestScore) {
       game.bestScore = game.score;
       saveSettings({ bestScore: game.bestScore });
@@ -18088,6 +18118,7 @@ async function spawnEnemies(wave, options: any = {}) {
     game.state = kind;
     syncGameplayBodyClass();
     game.elapsedTime = (performance.now() - game.startTime) / 1000;
+    recordRunEnd({ kills: player.totalKills, seconds: game.elapsedTime, died: kind === "dead" });
     stateOverlay?.classList.add("active");
     document.exitPointerLock?.();
 
@@ -18323,8 +18354,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const eyeHeight = PLAYER_H + THIRD_PERSON_CAMERA_HEIGHT;
     const aimT = viewState.ads || 0;
     const aimProfile = AIM_PROFILES[aimingGun()];
-    const shoulderX = THIRD_PERSON_SHOULDER_X * (1 + aimT * (aimProfile.shoulder - 1));
-    const distance = Math.max(0.82, THIRD_PERSON_DISTANCE - aimT * aimProfile.pullIn);
+    const shoulderX = THIRD_PERSON_SHOULDER_X * (prefs.camShoulder / 100) * (1 + aimT * (aimProfile.shoulder - 1));
+    const distance = Math.max(0.82, THIRD_PERSON_DISTANCE * (prefs.camDistance / 100) - aimT * aimProfile.pullIn);
     // Keep the shoulder stable during mouse look. Picking a new side every
     // frame near cover made the operator jump across the screen as scores tied.
     // Obstructions shorten the boom along this same shoulder instead.
@@ -19343,7 +19374,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function startIntroCutscene(force = false) {
     if (cutscene.active) return false;
-    if (!force && introPlayedThisSession) return false;
+    if (!force && (introPlayedThisSession || prefs.skipIntro)) return false;
     if (!force && window.location.search.includes("test=1")) return false; // specs act immediately after start
     // Developer control: a dev-console "cutscenes" preset can disable the intro.
     if (!devVal("cutscenes", "introEnabled", true)) return false;
@@ -19805,6 +19836,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const audioStartX = yaw.position.x, audioStartZ = yaw.position.z;
     let f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0);
     let s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0);
+    // A latched sprint ends when the player stops.
+    if (prefs.toggleSprint && !f && !s && !touchInput.move.active) { keys.delete("ShiftLeft"); keys.delete("ShiftRight"); }
     let analogDrive = false;
     if (touchInput.move.active) {
       // Joystick: up (negative screen-y) = forward; right = strafe right.
@@ -24693,6 +24726,13 @@ async function spawnEnemies(wave, options: any = {}) {
       return;
     }
 
+    // Frame cap: skip this refresh if the next capped frame is not due (1 ms of slack for vsync jitter).
+    const frameCap = Number(prefs.fpsCap);
+    if (frameCap && now - game.lastTime < 1000 / frameCap - 1) {
+      requestAnimationFrame(animate);
+      return;
+    }
+
     const _jsStart = performance.now();
     try {
       game.frame++;
@@ -24708,7 +24748,8 @@ async function spawnEnemies(wave, options: any = {}) {
       recoverFromFrameHitch(rawDt);
       // Process slightly more pending deaths during wave-clear frames to avoid long tail cleanup
       flushPendingEnemyDeaths(game.killed >= game.totalEnemies ? 4 : 1);
-      updateAdaptiveQuality(rawDt);
+      // A capped frame rate is not a slow machine; leave render scale alone.
+      if (!frameCap || frameCap >= 60) updateAdaptiveQuality(rawDt);
       frameProfileAccum.pre += performance.now() - _jsStart;
       for (let step = 0; step < steps; step++) {
         const _sh0 = performance.now();
@@ -25818,7 +25859,10 @@ async function spawnEnemies(wave, options: any = {}) {
       return;
     }
 
-    keys.add(code);
+    const isSprintKey = code === "ShiftLeft" || code === "ShiftRight";
+    if (prefs.toggleSprint && isSprintKey) {
+      if (!e.repeat && !keys.delete(code)) keys.add(code);
+    } else keys.add(code);
 
     if (e.ctrlKey && code === "KeyH") {
       e.preventDefault();
@@ -25899,7 +25943,11 @@ async function spawnEnemies(wave, options: any = {}) {
     if (code === "Digit0") equipFlamethrower();
   });
 
-  window.addEventListener("keyup", e => keys.delete(inputCode(e.code)));
+  window.addEventListener("keyup", e => {
+    const code = inputCode(e.code);
+    if (prefs.toggleSprint && (code === "ShiftLeft" || code === "ShiftRight")) return;
+    keys.delete(code);
+  });
 
   // ── Mouse-wheel weapon cycling ───────────────────────────────────────────────
   // Cycles through OWNED guns only (locked slots are skipped, same gate switchGun
@@ -25958,8 +26006,9 @@ async function spawnEnemies(wave, options: any = {}) {
 
   window.addEventListener("mousemove", e => {
     if (!mouse.locked || game.state !== "playing") return;
-    yaw.rotation.y -= e.movementX * lookSens.x * adsLookScale;
-    pitch.rotation.x -= e.movementY * lookSens.y * adsLookScale * (invertY ? -1 : 1);
+    const aimScale = adsLookScale * (1 + (prefs.adsSens / 100 - 1) * (viewState.ads || 0));
+    yaw.rotation.y -= e.movementX * lookSens.x * aimScale * (prefs.invertX ? -1 : 1);
+    pitch.rotation.x -= e.movementY * lookSens.y * aimScale * (prefs.vertSens / 100) * (invertY ? -1 : 1);
     pitch.rotation.x = Math.max(-1.2, Math.min(1.2, pitch.rotation.x));
   });
 
@@ -26187,7 +26236,28 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   installSettingsScreen();
+  installSettingsTabs(document.getElementById("settingsPanel"));
   installIntelRecords();
+  installArchive(document.getElementById("intelPanel"), { onMove: sfxMenuMove });
+  installMenuShell(overlay, {
+    onMove: sfxMenuMove,
+    run: () => ({
+      wave: game.wave,
+      score: game.score,
+      kills: player.totalKills,
+      accuracy: player.shotsFired > 0 ? Math.round(player.shotsHit / player.shotsFired * 100) : 0,
+      seconds: game.startTime ? (performance.now() - game.startTime) / 1000 : 0,
+      health: player.hp,
+      maxHealth: player.maxHp,
+      weapon: flameEquipped() ? "Flamethrower" : GUN_SPECS[currentGun]?.name || "Weapon",
+      ammo: flameEquipped() ? "—" : `${gunState.mag} / ${gunState.ammo}`,
+      objective: hud.objective?.textContent || "",
+      multiplayer: !!net?.active,
+    }),
+  });
+  applyPrefStyles();
+  applyDevicePrefs();
+  onPrefs(applyDevicePrefs);
 
   document.addEventListener("keydown", event => {
     const multiplayerPanel = document.getElementById("mp-panel");

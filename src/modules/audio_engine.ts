@@ -92,6 +92,7 @@ class AudioEngine {
         }));
       }
       this.installMasterCompressor();
+      this.setMono(this.mono);
       // Match the synth bus master (0.78) so the sample layer sits level with the
       // procedural SFX rather than a touch hotter (Howler defaults to 1.0).
       try { this.Howler.volume(0.82); } catch (_e) {}
@@ -124,6 +125,16 @@ class AudioEngine {
 
   /** Scale the Howler master output. `mul` is 0..1 (the user's volume setting);
    *  0.82 is the sample layer's calibrated baseline (matched to the synth bus). */
+  private mono = false;
+  /** Fold the sample layer down to one channel (accessibility setting). */
+  setMono(on: boolean): void {
+    this.mono = on;
+    const gain = this.Howler?.masterGain;
+    if (!gain) return;
+    gain.channelCount = on ? 1 : 2;
+    gain.channelCountMode = on ? "explicit" : "max";
+  }
+
   setMasterVolume(mul: number): void {
     const m = Math.max(0, Math.min(1, mul));
     try { this.Howler?.volume?.(0.82 * m); } catch (_e) {}
