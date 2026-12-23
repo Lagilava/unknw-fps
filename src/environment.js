@@ -300,6 +300,57 @@
       shader.fragmentShader.replace("#include <aomap_fragment>", RB_SKY_FRAGMENT);
   }
 
+  // Characters and guns: they take the sun's shadow map like the world does, and the
+  // same baked sky visibility as the slab, so they darken under the deck and against
+  // walls instead of staying lit by the whole sky.
+  const RB_ACTOR_SKY = `
+    #include <aomap_fragment>
+    vec2 rbActorUv = (vRbActor.xz - rbSkyOrigin) / rbSkySize;
+    if (all(greaterThan(rbActorUv, vec2(0.))) && all(lessThan(rbActorUv, vec2(1.)))) {
+      vec2 rbSite = texture2D(rbSky, rbActorUv).rg;
+      float rbUnder = 1. - smoothstep(4.9, 5.3, vRbActor.y);
+      // A higher floor than the walls have: enemies must still read in the dark.
+      float rbVis = mix(1., .3 + .7 * rbSite.r, rbUnder);
+      reflectedLight.indirectDiffuse *= rbVis;
+      reflectedLight.indirectSpecular *= rbVis;
+      reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1., .70, .42) * (rbSite.g * rbLamp * rbUnder * 1.5);
+    }
+  `;
+  const actorMaterials = new WeakSet();
+  function patchActorMaterial(material) {
+    if (actorMaterials.has(material)) return;
+    actorMaterials.add(material);
+    const prev = material.onBeforeCompile;
+    // Read the key before replacing the hook: three's default key is the hook's source.
+    const key = `${material.customProgramCacheKey()}|rb-actor`;
+    material.customProgramCacheKey = () => key;
+    material.onBeforeCompile = function (shader, renderer) {
+      prev.call(this, shader, renderer);
+      shader.uniforms.rbSky = siteSky; shader.uniforms.rbLamp = siteLamp;
+      shader.uniforms.rbSkyOrigin = siteSkyOrigin; shader.uniforms.rbSkySize = siteSkySize;
+      shader.vertexShader = "varying vec3 vRbActor;\n" + shader.vertexShader.replace("#include <worldpos_vertex>",
+        "#include <worldpos_vertex>\n  vRbActor = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      shader.fragmentShader = "varying vec3 vRbActor;\n" + RB_SKY_UNIFORMS +
+        shader.fragmentShader.replace("#include <aomap_fragment>", RB_ACTOR_SKY);
+    };
+    material.needsUpdate = true;
+  }
+
+  /** Light a character or gun like the world. `cast`: skinned bodies also throw a sun shadow. */
+  function shadeActor(THREE, root, cast = false) {
+    useSiteSky(THREE);
+    root.traverse((o) => {
+      o.userData.rbActor = true; // parts that load later (weapon models) check this
+      if (!o.isMesh) return;
+      const lit = (Array.isArray(o.material) ? o.material : [o.material])
+        .filter((m) => m?.isMeshStandardMaterial && !m.transparent);
+      if (!lit.length) return; // glows, rings and auras stay as they are
+      lit.forEach(patchActorMaterial);
+      o.receiveShadow = true;
+      if (cast && o.isSkinnedMesh) o.castShadow = true;
+    });
+  }
+
   const RB_KIND_ID = { formwork: 0, block: 1, plywood: 2 };
   function patchConstructionSurface(material, kind) {
     const kindId = RB_KIND_ID[kind] ?? 0;
@@ -2397,6 +2448,7 @@
     buildLevel,
     installInteriorSet,
     roofedAt,
+    shadeActor,
     wetnessAt,
     setInteriorLamps,
     applyDevOverrides,
