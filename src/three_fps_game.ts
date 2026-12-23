@@ -9780,7 +9780,7 @@ function createLightningEffect() {
       : gunType === GUNS.SNIPER
         ? { x: 1.10, y: 0.52, opacity: 0.68, jitter: 0.38 }
         : { x: 1.05, y: 0.60, opacity: 0.76, jitter: 0.48 };
-    const bloom = 1.02 + (1 - t) * (gunType === GUNS.SHOTGUN ? 0.22 : 0.16);
+    const bloom = 0.84 + (1 - t) * (gunType === GUNS.SHOTGUN ? 0.18 : 0.13);
     // Per-gun sprite size from spec.muzzleFlashScale. The legacy trio's style
     // table above already encodes its sizes, so only the roster scales here.
     const legacyStyled = gunType === GUNS.SHOTGUN || gunType === GUNS.SNIPER || gunType === GUNS.RIFLE;

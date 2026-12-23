@@ -32,15 +32,15 @@ interface Blast {
 
 /** The look of every gun, keyed by gun type. */
 export const MUZZLE_BLASTS: Record<string, Blast> = {
-  rifle:   { style: "rifle", size: 1.49, gain: 1, smoke: 1, sparks: 3 },
-  smg:     { style: "compact", size: 1.3, gain: 0.9, smoke: 0.7, sparks: 2 },
-  pistol:  { style: "compact", size: 1.23, gain: 0.9, smoke: 0.8, sparks: 2 },
-  akimbo:  { style: "compact", size: 1.23, gain: 0.9, smoke: 0.7, sparks: 2 },
-  lmg:     { style: "rifle", size: 1.76, gain: 1.1, smoke: 1.2, sparks: 4 },
-  dmr:     { style: "brake", size: 1.56, gain: 1, smoke: 1.4, sparks: 4 },
-  sniper:  { style: "brake", size: 1.89, gain: 1.2, smoke: 2.4, sparks: 6 },
-  shotgun: { style: "shot", size: 1.62, gain: 1.1, smoke: 2.4, sparks: 10 },
-  flak:    { style: "shot", size: 1.76, gain: 1.15, smoke: 2.8, sparks: 12 },
+  rifle:   { style: "rifle", size: 1.22, gain: 1, smoke: 1, sparks: 3 },
+  smg:     { style: "compact", size: 1.07, gain: 0.9, smoke: 0.7, sparks: 2 },
+  pistol:  { style: "compact", size: 1.01, gain: 0.9, smoke: 0.8, sparks: 2 },
+  akimbo:  { style: "compact", size: 1.01, gain: 0.9, smoke: 0.7, sparks: 2 },
+  lmg:     { style: "rifle", size: 1.44, gain: 1.1, smoke: 1.2, sparks: 4 },
+  dmr:     { style: "brake", size: 1.28, gain: 1, smoke: 1.4, sparks: 4 },
+  sniper:  { style: "brake", size: 1.55, gain: 1.2, smoke: 2.4, sparks: 6 },
+  shotgun: { style: "shot", size: 1.33, gain: 1.1, smoke: 2.4, sparks: 10 },
+  flak:    { style: "shot", size: 1.44, gain: 1.15, smoke: 2.8, sparks: 12 },
 };
 const blastFor = (gun: string): Blast => MUZZLE_BLASTS[gun] ?? MUZZLE_BLASTS.rifle;
 
