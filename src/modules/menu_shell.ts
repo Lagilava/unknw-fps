@@ -1,6 +1,7 @@
-// Main menu and pause screen. Rearranges the authored nav list and adds what sits
-// around it. Built in code so both HTML entry points get the same menu; the nav
-// ids the game binds to are untouched.
+// Main menu and pause screen: a broadcast frame around the live 3D scene. The
+// profile sits top right, the highlighted entry is written large over the scene,
+// and the authored nav list becomes a deck of illustrated tiles along the bottom.
+// Built in code so both HTML entry points get it; the nav ids are untouched.
 import { plate } from "./lore_art";
 import { MEMORIES } from "./lore_data";
 import { archiveProgress } from "./archive";
@@ -16,25 +17,25 @@ export interface RunSnapshot {
 interface ShellHooks { run: () => RunSnapshot; onMove?: () => void; }
 
 const ENTRIES: Record<string, { label: string; sub: string; art: string; kicker: string; title: string }> = {
-  startBtn: { label: "Enter The Grid", sub: "New solo run", art: "grid", kicker: "Season 32 · Live", title: "Grid 07" },
+  startBtn: { label: "Enter The Grid", sub: "New solo run", art: "grid", kicker: "Season 32 · Live tonight", title: "Enter The Grid" },
   resumeBtn: { label: "Resume", sub: "Back into the broadcast", art: "relay", kicker: "Run held", title: "Resume" },
-  restartBtn: { label: "Restart Run", sub: "Wave one, clean slate", art: "returned", kicker: "Stand down", title: "Restart" },
-  multiplayerBtn: { label: "Multiplayer", sub: "Co-op waves or PvP", art: "shadow", kicker: "Peer to peer", title: "Draw Together" },
-  intelBtn: { label: "The Archive", sub: "Story, people, case files", art: "echo", kicker: "Recovered by the relay", title: "The Archive" },
+  restartBtn: { label: "Restart", sub: "Wave one, clean slate", art: "returned", kicker: "Stand down", title: "Restart Run" },
+  multiplayerBtn: { label: "Multiplayer", sub: "Co-op or PvP", art: "shadow", kicker: "Peer to peer", title: "Draw Together" },
+  intelBtn: { label: "Archive", sub: "Story and people", art: "echo", kicker: "Recovered by the relay", title: "The Archive" },
   loadoutBtn: { label: "Armory", sub: "Weapon profiles", art: "draw", kicker: "Patron supplies", title: "Armory" },
   briefingBtn: { label: "Briefing", sub: "How a run works", art: "architect", kicker: "Mission board", title: "Briefing" },
-  settingsBtn: { label: "Settings", sub: "Play, HUD, video, access", art: "depths", kicker: "Your rules", title: "Settings" },
+  settingsBtn: { label: "Settings", sub: "Play, HUD, video", art: "depths", kicker: "Your rules", title: "Settings" },
   quitBtn: { label: "Quit", sub: "Close the session", art: "door", kicker: "The Door", title: "Leaving?" },
   modelEditorBtn: { label: "Model Editor", sub: "Developer tool", art: "clocks", kicker: "Developer tool", title: "Model Editor" },
 };
 const DESCRIPTIONS: Record<string, string> = {
+  startBtn: "Hold Grid 07 wave after wave. Stand on the marker and something of yours gets out.",
   multiplayerBtn: "Co-op waves or PvP free-for-all over a peer-to-peer link.",
-  intelBtn: "The story of the Grid: chapters, recovered memories, people, depths and case files.",
+  intelBtn: "Voice messages, cue cards, night logs and the people in them.",
   loadoutBtn: "Your sidearm, and what the Patrons can drop into a run.",
   settingsBtn: "Difficulty, HUD and crosshair, video, audio, controls and accessibility.",
 };
 const ORDER = ["startBtn", "resumeBtn", "restartBtn", "multiplayerBtn", "intelBtn", "loadoutBtn", "briefingBtn", "settingsBtn", "quitBtn", "modelEditorBtn"];
-const GROUPS: Record<string, string> = { startBtn: "Play", intelBtn: "Discover", settingsBtn: "System" };
 
 const TRANSMISSIONS = [
   "WREN // You're late. Sorry. Not you.",
@@ -65,16 +66,12 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
     const item = document.getElementById(id);
     if (!item) continue;
     const entry = ENTRIES[id];
-    if (GROUPS[id]) {
-      const group = el("li", "ov-nav-group", GROUPS[id]);
-      group.setAttribute("aria-hidden", "true");
-      list.append(group);
-    }
     const text = item.querySelector(".ov-nav-text");
     if (text) {
       text.textContent = entry.label;
       if (!item.querySelector(".ov-nav-sub")) text.after(el("span", "ov-nav-sub", entry.sub));
     }
+    if (!item.querySelector(".mm-tile-art")) item.prepend(el("span", "mm-tile-art", plate(entry.art, "")));
     item.setAttribute("aria-label", entry.label);
     item.removeAttribute("title");
     if (DESCRIPTIONS[id]) item.dataset.desc = DESCRIPTIONS[id];
@@ -85,24 +82,28 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
   const tagline = overlay.querySelector(".ov-tagline");
   if (tagline) tagline.textContent = "She thinks you got a job on the ferries.";
 
-  const backdrop = el("div", "mm-backdrop", `<div class="mm-grid"></div><div class="mm-beam"></div><div class="mm-beam b"></div>`);
-  overlay.prepend(backdrop);
+  overlay.prepend(el("div", "mm-backdrop"));
 
-  const top = el("div", "mm-top", `<span class="mm-live">Live</span><span class="mm-channel">Gallery feed · Grid 07</span><span class="mm-time"></span>`);
-  const feature = el("section", "mm-feature", `<div class="mm-art"></div><div class="mm-card-body"><div class="mm-kicker"></div><h2></h2><div class="mm-desc"></div><dl class="mm-stats"></dl></div>`);
+  const head = el("div", "mm-head");
   const dossier = el("div", "mm-dossier");
-  const ticker = el("div", "mm-ticker", `<span></span>`);
+  const logo = overlay.querySelector(".ov-logo");
+  if (logo) head.append(logo);
+  head.append(dossier);
+  const hero = el("div", "mm-hero");
+  const feature = el("section", "mm-feature", `<div class="mm-kicker"></div><h2></h2><div class="mm-desc"></div><dl class="mm-stats"></dl>`);
   const desc = document.getElementById("halo-desc");
   if (desc) feature.querySelector(".mm-desc")!.append(desc);
   const pause = el("section", "mm-pause");
-  left.append(top, feature, pause, dossier, ticker);
+  hero.append(feature, pause);
+  const chyron = el("div", "mm-chyron", `<span class="mm-live">Live</span><span class="mm-channel">Gallery feed · Grid 07</span><div class="mm-ticker"><span></span></div><span class="mm-time"></span>`);
+  left.append(head, hero, list, chyron);
+  const ticker = chyron.querySelector<HTMLElement>(".mm-ticker")!;
+  const top = chyron;
 
   const stats = (rows: [string, string | number][]) => rows.map(([k, v]) => `<div><dt>${escape(k)}</dt><dd>${escape(String(v))}</dd></div>`).join("");
-  let shownArt = "";
   const syncFeature = () => {
     const active = list.querySelector<HTMLElement>(".ov-nav-item.active-nav");
     const entry = ENTRIES[active?.id || "startBtn"] || ENTRIES.startBtn;
-    if (entry.art !== shownArt) feature.querySelector(".mm-art")!.innerHTML = plate(shownArt = entry.art, "");
     feature.querySelector(".mm-kicker")!.textContent = entry.kicker;
     feature.querySelector("h2")!.textContent = entry.title;
     const career = loadCareer();

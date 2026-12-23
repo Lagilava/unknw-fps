@@ -2292,34 +2292,14 @@ declare module "three" {
   const menuCam = new THREE.PerspectiveCamera(40, 1, 0.5, 900);
   menuCam.layers.enable(1);
   const menuBackdrop = {
-    // Hero subject: the plaza statue landmark (modules/landmarks.ts → x 0, z 175).
-    // Framing is measured off the real model once it exists so the shot holds up
-    // if the landmark is ever rescaled or swapped; these are the fallbacks for a
-    // failed/absent GLB.
-    target: new THREE.Vector3(0, 9, 175),
-    subjectHeight: 18,
-    groundY: 0,
-    framed: false,
-    // Player-camera frames rendered before the orbit takes over. renderer.compile()
+    // The shot is Grid 07 itself: the yard north of the spawn with the crane behind it.
+    // Player-camera frames rendered before it takes over. renderer.compile()
     // does not cover every program variant (some depend on render-time state), so the
     // old opaque menu was quietly linking the rest by rendering the spawn view. Keep a
     // few of those frames or they link during wave 1 — see src/tests/shader-stability.spec.cjs.
     warmFrames: 0,
-    angle: Math.PI * 0.28,
     t: 0,
   };
-  const menuFrameBox = new THREE.Box3();
-  function frameMenuSubject() {
-    if (menuBackdrop.framed) return;
-    const subject = perkMachineState?.station;
-    if (!subject) return;
-    menuFrameBox.setFromObject(subject);
-    if (menuFrameBox.isEmpty()) return;
-    menuFrameBox.getCenter(menuBackdrop.target);
-    menuBackdrop.subjectHeight = Math.max(6, menuFrameBox.max.y - menuFrameBox.min.y);
-    menuBackdrop.groundY = menuFrameBox.min.y;
-    menuBackdrop.framed = true;
-  }
   function menuBackdropActive() {
     return bootComplete
       && !!overlay
@@ -2330,28 +2310,11 @@ declare module "three" {
   }
   function updateMenuBackdropCamera(dt) {
     if (!menuBackdropActive()) return;
-    frameMenuSubject();
     menuBackdrop.t += dt;
-    // Slow orbit (~1 revolution every 5 minutes) with a gentle vertical breathe,
-    // so the shot never reads as a static wallpaper but never distracts either.
-    menuBackdrop.angle += dt * 0.021;
-    const h = menuBackdrop.subjectHeight;
-    const radius = h * 1.7 + Math.sin(menuBackdrop.t * 0.11) * h * 0.12;
-    // Low and looking UP, the way Halo CE frames the ring against open sky —
-    // the statue reads as a silhouette instead of a rooftop diorama.
-    const eyeY = menuBackdrop.groundY + h * 0.18 + Math.sin(menuBackdrop.t * 0.07) * h * 0.05;
-    const tgt = menuBackdrop.target;
-    const sa = Math.sin(menuBackdrop.angle), ca = Math.cos(menuBackdrop.angle);
-    menuCam.position.set(tgt.x + sa * radius, eyeY, tgt.z + ca * radius);
-    // Aim off to one side of the subject (along the camera's right axis) so the
-    // statue sits on a third rather than directly behind the menu column, and
-    // high enough that the wordmark lands on open sky.
-    const lateral = -h * 0.2;
-    menuCam.lookAt(
-      tgt.x + ca * lateral,
-      menuBackdrop.groundY + h * 0.92,
-      tgt.z - sa * lateral,
-    );
+    // A slow crane-operator drift: it never circles, so it cannot pass through a wall.
+    const t = menuBackdrop.t;
+    menuCam.position.set(9 + Math.sin(t * 0.045) * 9, 7 + Math.sin(t * 0.06) * 1.2, 38 + Math.cos(t * 0.045) * 3);
+    menuCam.lookAt(-3 + Math.sin(t * 0.03) * 4, 8.5, -10);
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     if (menuCam.aspect !== aspect) {
       menuCam.aspect = aspect;
@@ -23541,18 +23504,9 @@ async function spawnEnemies(wave, options: any = {}) {
   };
 
   // View-mode diagnostic — confirms the game is third-person only (FP removed).
-  // Menu backdrop diagnostics: is the Halo orbit live, and did it manage to
-  // measure the statue (vs. falling back to hard-coded framing)?
+  // Menu backdrop diagnostics: is the menu camera live, and where is it?
   window.__rbMenuCam = function () {
-    const info = {
-      active: menuBackdropActive(),
-      framed: menuBackdrop.framed,
-      subject: perkMachineState?.station ? (perkMachineState.station.name || "station") : null,
-      subjectHeight: +menuBackdrop.subjectHeight.toFixed(2),
-      groundY: +menuBackdrop.groundY.toFixed(2),
-      target: menuBackdrop.target.toArray().map(v => +v.toFixed(2)),
-      camera: menuCam.position.toArray().map(v => +v.toFixed(2)),
-    };
+    const info = { active: menuBackdropActive(), camera: menuCam.position.toArray().map(v => +v.toFixed(2)) };
     console.log("[menuCam]", info);
     return info;
   };
@@ -25455,9 +25409,9 @@ async function spawnEnemies(wave, options: any = {}) {
     // is in a field or on a slider.
     const tag = (event.target as HTMLElement)?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON") return;
-    if (event.code === "ArrowDown" || event.code === "ArrowUp") {
+    if (event.code === "ArrowDown" || event.code === "ArrowUp" || event.code === "ArrowRight" || event.code === "ArrowLeft") {
       event.preventDefault();
-      moveHaloSelection(event.code === "ArrowDown" ? 1 : -1);
+      moveHaloSelection(event.code === "ArrowDown" || event.code === "ArrowRight" ? 1 : -1);
     } else if (event.code === "Enter") {
       event.preventDefault();
       activateHaloSelection();
