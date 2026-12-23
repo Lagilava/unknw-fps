@@ -102,11 +102,14 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     the whole depth stacked into a white fireball.) Smoke and embers fly with
     it invisibly (`fadeInAt`) and appear only downstream. Surfaces cost nothing
     per particle: each gets a closed-form cutoff age at which it stalls.
+  - The look is **simulated fire**: `assets/textures/fx/fire-flipbook.webp`, baked by
+    `src/scripts/bake-fire-flipbook.py`, coloured by `modules/fire_shading.ts`
+    (`fireLight`: temperature → light, the one fire colour ramp in the game).
   - `updateFlamethrower` runs **after** `updateThirdPersonCharacter` (so it
     reads this frame's muzzle) and **right before** `updateParticles` — the
     order `spawn()`'s sub-frame placement assumes.
   - Quality tiers (`FLAMETHROWER_CONFIG.quality`, live-particle budgets):
-    low/medium/high ≈ 90/165/270 live particles. Picked from the device tier;
+    low/medium/high ≈ 90/140/225 live particles. Picked from the device tier;
     override with `?fireQuality=` or `__rbFlameQuality(q)`. Live-tune the
     running game with `__rbFlameTune({...})` (not persisted). Gameplay does not
     follow the particles: damage stays one cone test on a 15 Hz tick. Enemies get a
@@ -124,8 +127,13 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
 - **Residue fire**: every surface contact deposits a burn patch (`flame_jet.ts`
   `deposit`/`updateResidue`, pooled, `FLAMETHROWER_CONFIG.residue`, live cap per
   quality tier) that keeps emitting
-  `flameResidue` for ~1–2 s after the jet leaves; ceilings excluded, no lights.
+  `flameResidue` (standing looped flames, shape 13) for ~4–6 s after the jet leaves; ceilings excluded, no lights.
   `updateResidue` runs at the top of `updateFlamethrower`, before any early-out.
+- **Muzzle flashes** (`modules/muzzle_flash.ts`): one mesh per gun, two cards (plume along
+  the barrel + star facing the camera) from `muzzle-blast.webp`, crossfaded by view angle.
+  Per-gun style/size/gain/smoke is `MUZZLE_BLASTS`. Gas and sparks are particles
+  (`blastDebris`). WebGPU keeps the old sprite. Look at one with `__fxLab.muzzle(gun, ms,
+  view)` or `__rbMuzzle(ms)` in-game: a flash is over before a slow browser's next frame.
 - **Cinematic grade in a blackout**: `CINEMATIC_BLACKOUT_GRADE` neutralises the
   daytime curve (black crush, contrast, darken, CSS brightness 0.74, most of the
   shadow tint) — stacked on a ~0.15-luma frame it rendered pitch black / green.
@@ -145,8 +153,9 @@ steps everything by hand, so a headless browser at 2 fps produces the same image
 as a desktop at 144. Iteration is ~3 s instead of ~90 s.
 `http://127.0.0.1:8000/src/fx_lab.html` (via `src/tests/static-server.cjs`).
 - **It renders through the game's pipeline by default** (`__fxLab.pipeline("game")`:
-  HDR composer → bloom at the cinematic values → output tone map, at blackout
-  exposure 1.3). The game sums additive fire in linear HDR and tone-maps once;
+  HDR composer → bloom at the cinematic values → the grade's clamp to 1 → ACES, at
+  the blackout exposure). If the game's tone mapper changes, change the lab with it:
+  it once previewed AgX while the game ran ACES, and every colour was wrong. The game sums additive fire in linear HDR and tone-maps once;
   the canvas path (`"direct"`) tone-maps each sprite and shows saturated colour
   the game washes to peach. The fire was once tuned on the wrong one.
 - The lab does NOT include the cinematic grade (bleach-bypass, halation); that
@@ -156,13 +165,13 @@ as a desktop at 144. Iteration is ~3 s instead of ~90 s.
 - `__fxLab.shot(view, frames)` — render + read back a PNG **in the same task**
   (the next real frame would age the jet past most particles' lifetimes)
 - `__fxLab.view(name)` — `gameplay`, `side`, `threeQuarter`, `top`, `headOn`,
-  `closeLow`; a cone fired away from the viewer needs all of them. `gameplay`
+  `closeLow`, `muzzleSide`; a cone fired away from the viewer needs all of them. `gameplay`
   is the real third-person geometry measured in-game (lens 1.7 m behind, 0.8 m
   right of, 0.4 m above the muzzle).
 - `__fxLab.set({...})` — live-tune `FLAMETHROWER_CONFIG` (deep merge + re-register)
 - `__fxLab.quality(q)`, `setWall(d)` (0 = open air), `motion({vx, vz, yawRate})`
   (walk / strafe / whip-pan while firing), `stats()` (per-component counts)
-- `__fxLab.atlasSheet()` — labelled 4×3 contact sheet of every particle mask.
+- `__fxLab.atlasSheet()` — labelled 4×2 contact sheet of every particle mask.
   When a stray silhouette shows up, this identifies the tile in one shot instead
   of guessing which preset is responsible. It found two real bugs.
 
@@ -172,19 +181,14 @@ Earned the hard way on the flamethrower:
 1. `emit()`'s `scale` multiplies particle **speed** as well as size, so it cannot
    grow an effect along its length — it accelerates the far end into an
    exploding cloud.
-2. `hard` is a falloff **exponent**, applied as `pow(a, hard*0.5)` and only to
-   shape 0 and the fire masks (8–11). **Below ~2 it flattens a mask outward**
-   toward its square sprite bounds: authored silhouettes dissolve and you see the
-   rotated quad as a diamond edge. Above 2 it tightens into a bright core.
-3. **Shapes 1 and 8 are the only masks the vertex shader rotates to the
-   particle's screen-space velocity.** They are the only way to get marks that
-   follow the flow — which is most of what separates fire from drifting blobs.
-4. **Mask silhouettes must stay amorphous.** Perimeter noise that is large
-   relative to the radius makes harmonics line up into arms/points, and since
-   one mask is reused hundreds of times the viewer reads a flock of identical
-   birds. Shape 4's periodic `sin()` grain likewise tiles into a honeycomb once a
-   particle is metres across. Presets that use the ragged blob set `shapeAlt` so
-   each particle picks between two variants.
+2. `hard` is a falloff **exponent** (`pow(a, hard*0.5)`) and applies to shape 0 only.
+3. **Shapes 12 (burning fuel), 13 (standing flame), 14 (smoke) play the simulated
+   flipbook.** `clip` picks the part of the clip, `heat` scales temperature over life,
+   `gain` brightness, `stretch` > 1 draws the sprite out along its velocity. Shape 13
+   is upright in world space and rooted at its position. Do not draw fire by hand: the
+   old mask-based flames read as torn paper however they were tuned.
+4. Hand-drawn masks (0–7) keep a 190 px size cap; past that you see the drawing.
+   Shape 1 (streak) always follows the particle's screen-space velocity.
 5. There is a **near-camera alpha fade** (`smoothstep(0.30, 1.90, -mv.z)` in the
    vertex shader). Close up a sprite fills the screen and the viewer reads the
    mask instead of the effect; this matters here because the third-person camera
@@ -535,11 +539,11 @@ All particle effects run through **one pooled GPU system costing exactly two dra
 calls**, replacing the old pool that allocated a `THREE.Mesh` per particle and so
 capped the whole game at 36 particles (36 draws).
 
-- **Two permanent `THREE.Points` layers** added to the scene at boot and never
+- **Two permanent layers** (instanced quads on WebGL, sorted far to near; `THREE.Points`
+  on WebGPU) added to the scene at boot and never
   toggled: `particleFX:add` (additive — sparks, embers, energy, flash) and
   `particleFX:alpha` (smoke, dust, blood, debris). Particles live in flat SoA
-  typed arrays that *are* the GPU attribute buffers; dead slots are parked
-  off-screen so the draw range — and the compiled program — never changes.
+  typed arrays, packed into one interleaved instance buffer per layer each frame.
 - **Vocabulary:** `PRESETS` (spark, flash, ember, dust, smoke, debris, bloodMist,
   blood, energy, energyCore) compose into `EFFECTS` (`bulletWall`, `bulletFlesh`,
   `bulletMetal`, `headshot`, `enemyDeath`, `energyImpact`, `explosion`).

@@ -17,8 +17,11 @@
 //
 // BACKEND SPLIT: three r166's WebGPU backend cannot compile a ShaderMaterial
 // (three_fps_game.ts sanitizes them to fallback materials). So:
-//   • webgl  → ShaderMaterial point sprites: per-particle size, alpha and
-//              falloff hardness, all animated over the particle's life.
+//   • webgl  → ShaderMaterial on instanced quads: per-particle size, alpha and
+//              falloff hardness, all animated over the particle's life, drawn far
+//              to near. Quads, not GL points: points are square, capped in size by
+//              the driver and vanish when their CENTRE leaves the screen, so big
+//              close fire was impossible with them.
 //   • webgpu → PointsMaterial with vertexColors and a textured fallback. Shapes
 //              and sizes are shared per layer; the alpha layer loses per-particle
 //              opacity and fades by color instead. WebGPU is the mobile/low-tier path, which already
@@ -28,6 +31,8 @@
 // THREE is passed in rather than imported so this module stays usable from both
 // entry points (Vite bare import + the legacy importmap) with one THREE instance.
 
+import { FIRE_FLIPBOOK_URL, FIRE_GLSL, loadFireTexture } from "./fire_shading";
+
 type Vec3Like = { x: number; y: number; z: number };
 
 /** Layer a preset renders into. Determines blending, not behaviour. */
@@ -35,8 +40,11 @@ type LayerName = "add" | "alpha";
 
 export interface Preset {
   layer: LayerName;
-  /** Atlas tile: puff, streak, ring, arc, smoke, spray, flare, shard, then the
-   *  fire masks — tongue, ragged blob, soft smoke puff, ragged blob variant. */
+  /** Atlas tile: puff, streak, ring, arc, smoke, spray, flare, shard (0-7).
+   *  12-14 play the simulated flipbook (fire_shading.ts) instead of a mask:
+   *  12 burning fuel, 13 standing flame (upright, `pos` is its base), 14 smoke.
+   *  12/13 get their colour from temperature; `color` is only their WebGPU
+   *  stand-in. 14 is `color` shaded by the simulation. */
   shape: number;
   /** Optional second mask; each particle picks between the two at birth. One
    *  silhouette repeated hundreds of times is legible as a repeat however it is
@@ -107,13 +115,23 @@ export interface Preset {
    *  Same draw call: the layer blends premultiplied (One, OneMinusSrcAlpha),
    *  which at occlusion 0 is exactly the old additive result. */
   occlusion: number;
+  /** Flipbook shapes: part of the clip played over the particle's life, 0..1.
+   *  Shape 13 loops the whole clip in real time and ignores this. */
+  clip: [number, number];
+  /** Fire shapes: temperature multiplier at birth → at death. */
+  heat: [number, number];
+  /** Fire shapes: brightness multiplier (light is HDR; 1 is ordinary flame). */
+  gain: number;
+  /** Length over width. Above 1 the particle also points along its velocity. */
+  stretch: number;
 }
 
 const P = (o: Partial<Preset> & Pick<Preset, "layer">): Preset => ({
   shape: 0, shapeAlt: -1, delay: 0, signature: false, count: 6, speed: [2, 5], spread: 0.6, life: [0.3, 0.6], size: [0.08, 0.02],
   color: [0xffffff, 0xffffff], alpha: 1, gravity: 9, drag: 1.5, hard: 3,
   bounce: 0, attack: 0, jitter: 0.02, rise: 0.2,
-  sizePow: 1, colorMid: -1, fadeInAt: 0, turb: 0, cutKeep: 1, cutLife: 1, tag: 0, occlusion: 0, ...o,
+  sizePow: 1, colorMid: -1, fadeInAt: 0, turb: 0, cutKeep: 1, cutLife: 1, tag: 0, occlusion: 0,
+  clip: [0, 1], heat: [1, 1], gain: 1, stretch: 1, ...o,
 });
 
 /** Tags are indices into a small shared counter array. */
@@ -307,7 +325,7 @@ const EFFECTS: Record<string, Array<[string, number]>> = {
 /** Eight small authored masks, generated once. One texture lookup per fragment,
  * rather than procedural noise / branching lightning maths on every pixel. */
 function createParticleAtlas(THREE: any): any {
-  const tile = 96, width = tile * 4, height = tile * 3;
+  const tile = 96, width = tile * 4, height = tile * 2;
   const pixels = new Uint8Array(width * height * 4);
   const clamp = (v: number) => Math.max(0, Math.min(1, v));
   const segment = (x: number, y: number, ax: number, ay: number, bx: number, by: number) => {
@@ -322,7 +340,7 @@ function createParticleAtlas(THREE: any): any {
     [.17, .09, .47, -.08], [.47, -.08, .56, -.36], [-.48, -.14, -.62, .44],
   ];
   const lobes = [[0, 0, .52], [-.3, .13, .37], [.22, .28, .38], [.32, -.19, .4], [-.18, -.33, .35]];
-  for (let shape = 0; shape < 12; shape++) {
+  for (let shape = 0; shape < 8; shape++) {
     for (let iy = 0; iy < tile; iy++) for (let ix = 0; ix < tile; ix++) {
       const x = (ix + .5) / tile * 2 - 1, y = (iy + .5) / tile * 2 - 1;
       const r = Math.hypot(x, y);
@@ -362,68 +380,6 @@ function createParticleAtlas(THREE: any): any {
           + .65 * Math.exp(-Math.abs(y) * 65 - Math.abs(x) * 3);
       }
       if (shape === 7) a = clamp((.65 - Math.abs(x * 1.5 + y * .4) - Math.abs(y) * .7) * 30);
-      // ── Fire masks (8-10) ────────────────────────────────────────────────
-      // Round sprites cannot make fire. A flame's silhouette is the effect: a
-      // tapering tongue with a notched edge, not a disc with soft edges. These
-      // three carry that shape so the particles do not have to fake it with
-      // sheer density. None of them use a periodic grain term — see shape 4,
-      // whose sin() grain tiles into a visible honeycomb at large sizes.
-      //
-      // 8: flame tongue. Base at -y, tip at +y, so the vertex shader's
-      // velocity alignment points the tip down-flow.
-      if (shape === 8) {
-        const ny = (y + 1) * .5;                         // 0 at base, 1 at tip
-        // Profile: a rounded bulb in the lower third drawn out to a point. The
-        // width must not go to zero at the base — a tongue that tapers at BOTH
-        // ends is a blade, and that is exactly what the first version rendered.
-        const w = .42 * Math.pow(1 - ny, .5) * clamp(ny * 6 + .25);
-        if (w > .004) {
-          const lean = .08 * Math.sin(ny * 4.2 + 1.1);   // slight S, so it licks
-          const u = (x - lean) / w;
-          // SQUARED falloff across the width. A linear cut (1 - |u|) gives a
-          // dead-straight edge, which is what made this read as a machined
-          // blade instead of something burning.
-          let core = clamp(1 - u * u);
-          // Erode the silhouette toward the tip so it frays rather than ending
-          // in a clean spike.
-          core *= clamp(1.02 - .55 * (.35 + .65 * ny) * (.5 + .5 * Math.sin(ny * 19 + x * 5 + .6)));
-          a = Math.pow(core, 1.15) * (1 - Math.pow(ny, 2.4) * .7);
-        }
-      }
-      // 9 and 11: ragged burning blobs — the body of the fire. Angular noise on
-      // the radius gives a broken edge with no tiling artefact.
-      //
-      // Keep the amplitudes SMALL. At .15/.09 the 3θ term dominates and every
-      // particle becomes a recognisable three-pointed star — which, scattered
-      // and rotated at metre scale, reads as a flock of birds rather than fire.
-      // The raggedness has to be a perturbation of a disc, not a shape of its own.
-      //
-      // 11 is the same blob with different phases: one silhouette repeated a few
-      // hundred times is legible as a repeat no matter how it is rotated, so
-      // presets alternate between the two (see `shapeAlt`).
-      if (shape === 9 || shape === 11) {
-        const ph = shape === 9 ? 0 : 2.6;
-        const angle = Math.atan2(y, x);
-        const edge = .72 + .07 * Math.sin(angle * 3 + 1.1 + ph) + .05 * Math.sin(angle * 5 - .6 - ph)
-          + .035 * Math.sin(angle * 9 + 2.4 + ph * 2);
-        a = Math.pow(clamp((edge - r) * (1.8 + 1.7 * clamp(1 - r))), .95);
-      }
-      // 10: rolling smoke puff. Lobed like shape 4 but with a noisy perimeter
-      // instead of a grain, so it survives being metres across.
-      if (shape === 10) {
-        // Deliberately NOT lobed. The five discrete lobes of shape 4 turn into
-        // recognisable bird/butterfly silhouettes once a particle is metres
-        // across, and every instance repeats the same one. A soft disc with a
-        // gently irregular perimeter stays amorphous at any size.
-        // Keep the perimeter noise SMALL relative to the radius. At .1/.07/.05
-        // on a base of .78 the three harmonics line up in a few directions and
-        // push the edge out to the tile corners — the puff grows arms and reads
-        // as a bird, which is the artefact this shape existed to avoid.
-        const angle = Math.atan2(y, x);
-        const edge = .66 + .05 * Math.sin(angle * 3 + .7) + .035 * Math.sin(angle * 5 - 1.3)
-          + .025 * Math.sin(angle * 8 + 2.1);
-        a = Math.pow(clamp((edge - r) / edge), 1.4);
-      }
       const i = (((shape >> 2) * tile + iy) * width + (shape % 4) * tile + ix) * 4;
       pixels[i] = pixels[i + 1] = pixels[i + 2] = 255;
       pixels[i + 3] = Math.round(clamp(a) * clamp((.98 - Math.max(Math.abs(x), Math.abs(y))) * 30) * 255);
@@ -437,124 +393,141 @@ function createParticleAtlas(THREE: any): any {
 }
 
 const VERT = /* glsl */ `
-attribute float aSize;
-attribute vec3 aColor;
-attribute float aAlpha;
-attribute float aHard;
-attribute vec3 aStyle;
-attribute vec4 aMotion;
+attribute vec4 aPosSize;
+attribute vec4 aColorAlpha;
+attribute vec4 aStyle;    // shape, rotation, occlusion, hard
+attribute vec4 aMotion;   // velocity, life fraction
+attribute vec4 aFire;     // flipbook frame, heat, gain, stretch
 uniform float uViewportHeight;
-varying vec3 vColor;
-varying float vAlpha;
-varying float vHard;
-varying vec2 vStyle;
+varying vec4 vColor;
+varying vec4 vStyle;
+varying vec4 vFire;
+varying vec2 vUv;
 varying float vAge;
-varying vec2 vRotation;
-varying float vOcclusion;
+varying float vAboveFloor;
 void main() {
-  vColor = aColor;
-  vAlpha = aAlpha;
-  vHard = aHard;
-  vStyle = aStyle.xy;
-  vOcclusion = aStyle.z;
+  float shape = aStyle.x, size = aPosSize.w;
+  vColor = aColorAlpha;
+  vStyle = aStyle;
+  vFire = aFire;
   vAge = aMotion.w;
-  // Shapes 1 (streak) and 8 (flame tongue) are directional: rotate them so
-  // their long axis follows the particle's screen-space velocity. Everything
-  // else keeps its random birth rotation.
-  if ((aStyle.x > 0.5 && aStyle.x < 1.5) || (aStyle.x > 7.5 && aStyle.x < 8.5)) {
-    vec3 velocity = mat3(modelViewMatrix) * aMotion.xyz;
-    if (dot(velocity.xy, velocity.xy) > 0.001)
-      vStyle.y = atan(-velocity.y, velocity.x) - 1.5707963;
+  bool flipbook = shape > 11.5;
+  vec4 mv = viewMatrix * vec4(aPosSize.xyz, 1.0);
+  float depth = max(0.0001, -mv.z);
+  // The hand-drawn masks were authored against a 190 px point-size cap: past that
+  // the viewer reads the drawing instead of the effect. Simulated frames hold up.
+  float pxPerMetre = projectionMatrix[1][1] * 0.5 * uViewportHeight / depth;
+  size = min(size, (flipbook ? uViewportHeight * 1.2 : 190.0) / pxPerMetre);
+
+  // up = the sprite's long axis on screen.
+  vec2 up = vec2(-sin(aStyle.y), cos(aStyle.y));
+  float len = 1.0;
+  vec2 corner = position.xy;
+  if (shape > 12.5 && shape < 13.5) {
+    // Standing flame: rooted at its position, always upright in the WORLD, and
+    // shorter when seen from above.
+    vec3 w = mat3(viewMatrix) * normalize(vec3(aMotion.x * 0.12, 1.0, aMotion.z * 0.12));
+    len = max(0.5, length(w.xy)) * aFire.w;
+    up = normalize(w.xy + vec2(0.0, 1e-4));
+    corner.y += 0.42;
+  } else if (aFire.w > 1.001 || (shape > 0.5 && shape < 1.5)) {
+    vec3 v = mat3(viewMatrix) * aMotion.xyz;
+    float flat2 = dot(v.xy, v.xy);
+    if (flat2 > 0.001) {
+      up = v.xy / sqrt(flat2);
+      // Flying at the camera there is no length to see.
+      len = 1.0 + (aFire.w - 1.0) * sqrt(flat2 / max(0.001, dot(v, v)));
+    }
   }
-  vRotation = vec2(cos(vStyle.y), sin(vStyle.y));
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vec2 side = vec2(up.y, -up.x);
+  // Mirror half the sprites, so one simulation reads as many different fires.
+  float mirror = flipbook && fract(aStyle.y * 7.31) > 0.5 ? -1.0 : 1.0;
+  mv.xy += (side * corner.x * mirror + up * corner.y * len) * size;
   gl_Position = projectionMatrix * mv;
-  // Correct perspective sizing: NDC height of a world-space size s at depth z is
-  // s * P[1][1] / -z; multiply by half the viewport to land in pixels. (three's
-  // built-in points shader ignores the projection term and so ignores FOV.)
-  float px = aSize * projectionMatrix[1][1] * 0.5 * uViewportHeight / max(0.0001, -mv.z);
-  gl_PointSize = min(px, 190.0);
+  vUv = position.xy + 0.5;
+  // Soft contact with the ground plane instead of a hard line where a sprite
+  // cuts through it.
+  vec3 world = (vec4(mv.xyz - viewMatrix[3].xyz, 0.0) * viewMatrix).xyz;
+  vAboveFloor = flipbook && shape < 12.5 || shape > 13.5
+    ? (aPosSize.y > 0.0 ? world.y / max(0.05, size * 0.22) : 1.0) : 1.0;
   // Near-camera fade. Close up a particle fills a huge patch of screen and the
-  // viewer starts reading the SPRITE instead of the effect — every mask becomes
-  // a legible silhouette (a wedge, a blob, a streak). Fading the nearest ones
-  // out keeps the effect volumetric from inside it, which matters here because
-  // the third-person camera sits only a few metres behind the muzzle.
-  vAlpha *= smoothstep(0.30, 1.90, -mv.z);
-  // Warm-up may draw unused slots; park those off-screen. Live draws use a
-  // packed draw range, which does not change the compiled program.
-  if (aSize <= 0.0 || aAlpha <= 0.0) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    gl_PointSize = 0.0;
-  }
+  // viewer starts reading the SPRITE instead of the effect. Fading the nearest
+  // ones out keeps the effect volumetric from inside it, which matters here
+  // because the third-person camera sits only a few metres behind the muzzle.
+  vColor.a *= flipbook ? smoothstep(0.25, 1.25, depth) : smoothstep(0.30, 1.90, depth);
+  if (size <= 0.0 || aColorAlpha.a <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
 `;
 
 const FRAG = /* glsl */ `
-varying vec3 vColor;
-varying float vAlpha;
-varying float vHard;
-varying vec2 vStyle;
+varying vec4 vColor;
+varying vec4 vStyle;
+varying vec4 vFire;
+varying vec2 vUv;
 varying float vAge;
-varying vec2 vRotation;
-varying float vOcclusion;
+varying float vAboveFloor;
 uniform sampler2D uAtlas;
+uniform sampler2D uFire;
 uniform float uPremultiplied;
+${FIRE_GLSL}
+// One frame of the simulation. Clips are 32 frames, 8 to a row, 4 rows each.
+vec4 fireFrame(float clip, float f, vec2 uv) {
+  vec2 cell = vec2(mod(f, 8.0), clip * 4.0 + floor(f / 8.0));
+  return texture2D(uFire, (cell + vec2(uv.x, 1.0 - uv.y)) / 8.0);
+}
 // NOTE: do NOT include <tonemapping_pars_fragment> / <colorspace_pars_fragment>
 // here — three's WebGLProgram already prepends both to every ShaderMaterial's
 // fragment prefix, and re-including them is a "function already has a body"
 // compile error. Only the call-site chunks below belong in the body.
 void main() {
-  vec2 p = gl_PointCoord - 0.5;
-  float cs = vRotation.x, sn = vRotation.y;
-  p = mat2(cs, -sn, sn, cs) * p;
-  if (max(abs(p.x), abs(p.y)) > 0.49) discard;
-  vec2 tile = vec2(mod(vStyle.x, 4.0), floor(vStyle.x / 4.0));
-  // Fire is never one shape: each sprite writhes as it ages. The sample point is
-  // swirled by a per-particle phase (so neighbours move differently), and the two
-  // ragged blob masks (9 and 11) cross-fade, so a billow visibly re-forms into a
-  // different silhouette instead of holding one. Stays inside the tile.
-  bool fireMask = vStyle.x > 7.5 && abs(vStyle.x - 10.0) > 0.5;
-  float seed = vStyle.y * 3.7;
-  float ph = vAge * 11.0 + seed;
-  if (fireMask) {
-    p += (0.035 + 0.05 * vAge) * vec2(sin(p.y * 10.0 + ph), cos(p.x * 9.0 + ph * 1.3));
-    p.y *= 1.0 + 0.22 * sin(ph * 0.8 + 1.0);
-    p = clamp(p, vec2(-0.47), vec2(0.47));
+  float shape = vStyle.x;
+  vec3 col;
+  float a, cover = vStyle.z;
+  if (shape > 11.5) {
+    // Simulated fire and smoke: blend neighbouring frames so 32 of them play
+    // smoothly however long the particle lives.
+    float clip = shape > 12.5 && shape < 13.5 ? 1.0 : 0.0;
+    float f = floor(vFire.x), next = clip > 0.5 ? mod(f + 1.0, 32.0) : min(f + 1.0, 31.0);
+    vec2 uv = clamp(vUv, 0.004, 0.996);
+    vec4 d = mix(fireFrame(clip, f, uv), fireFrame(clip, next, uv), vFire.x - f);
+    a = d.g * vColor.a * clamp(vAboveFloor, 0.0, 1.0);
+    // Melt the burner end of a standing flame, which is a flat cut in the bake.
+    if (clip > 0.5) a *= smoothstep(0.02, 0.17, uv.y);
+    if (shape > 13.5) {
+      col = vColor.rgb * (0.35 + 0.8 * d.b);
+    } else {
+      // Glowing gas plus the dark soot it is turning into. The soot matters as
+      // much as the glow: it is what gives a flame its dark folds.
+      col = fireLight(d.r * vFire.y) * vFire.z + vec3(0.030, 0.024, 0.020) * d.b;
+    }
+  } else {
+    vec2 p = clamp(vUv - 0.5, vec2(-0.49), vec2(0.49));
+    vec2 tile = vec2(mod(shape, 4.0), floor(shape / 4.0));
+    a = texture2D(uAtlas, (tile + p + 0.5) / vec2(4.0, 2.0)).a;
+    // The hard falloff exponent applies to the plain puff only; the authored masks
+    // (ring, arc, spray...) own their own edge. NOTE: no backticks in this shader
+    // source, it lives in a template literal.
+    if (shape < 0.5) a = pow(a, vStyle.w * 0.5);
+    // A short stutter reads as electricity without needing extra particles.
+    if (shape > 2.5 && shape < 3.5) a *= 0.65 + 0.35 * step(0.4, fract(vAge * 6.0));
+    a *= vColor.a;
+    col = vColor.rgb;
   }
-  float a = texture2D(uAtlas, (tile + p + 0.5) / vec2(4.0, 3.0)).a;
-  if (fireMask && (abs(vStyle.x - 9.0) < 0.5 || abs(vStyle.x - 11.0) < 0.5)) {
-    vec2 otherTile = abs(vStyle.x - 9.0) < 0.5 ? vec2(3.0, 2.0) : vec2(1.0, 2.0);
-    float other = texture2D(uAtlas, (otherTile + vec2(-p.y, p.x) + 0.5) / vec2(4.0, 3.0)).a;
-    a = mix(a, other, 0.5 + 0.5 * sin(ph * 0.7));
-  }
-  // The hard falloff exponent applies to the plain puff and to the fire masks;
-  // the authored masks (ring, arc, spray...) own their own edge. NOTE: no
-  // backticks in this shader source, it lives in a template literal.
-  if (vStyle.x < 0.5 || vStyle.x > 7.5) a = pow(a, vHard * 0.5);
-  // A short stutter reads as electricity without needing extra particles.
-  if (vStyle.x > 2.5 && vStyle.x < 3.5) a *= 0.65 + 0.35 * step(0.4, fract(vAge * 6.0));
-  // Fire masks (8 tongue, 9 and 11 blobs; NOT 10, the smoke puff) burn hotter
-  // in their dense centre than at their frayed edge. The mask value is already
-  // in hand, so this is one mix per fragment, no extra fetch. It is what gives
-  // a stream internal detail: overlapping sprites show hot cores inside cooler
-  // rims instead of summing to one flat colour, and dimming the rims keeps the
-  // additive total (and so bloom) concentrated where the fire is hottest.
-  vec3 col = vColor;
-  if (vStyle.x > 7.5 && abs(vStyle.x - 10.0) > 0.5) {
-    float core = smoothstep(0.3, 0.95, a);
-    col *= mix(0.55, 1.25, core);
-    col.g += core * core * 0.1 * vColor.r;
-  }
-  if (fireMask) col *= 0.82 + 0.3 * sin(vAge * 23.0 + seed * 1.7);
-  gl_FragColor = vec4(col, a * vAlpha);
+  gl_FragColor = vec4(col, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   // Additive layer: premultiplied output for (One, OneMinusSrcAlpha) blending.
   // rgb*a is exactly what additive (SrcAlpha, One) added; the alpha channel
   // now carries how much of the background this particle also covers.
-  if (uPremultiplied > 0.5) gl_FragColor = vec4(gl_FragColor.rgb * gl_FragColor.a, gl_FragColor.a * vOcclusion);
+  if (uPremultiplied > 0.5) gl_FragColor = vec4(gl_FragColor.rgb * gl_FragColor.a, gl_FragColor.a * cover);
 }
 `;
+
+/** Floats per instance in the packed GPU buffer (5 vec4s, see VERT). */
+const STRIDE = 20;
+const FLIPBOOK_FRAMES = 32;
+/** Playback rate of the looping standing flame. */
+const FLAME_FPS = 24;
 
 interface LayerOpts {
   capacity: number;
@@ -562,9 +535,11 @@ interface LayerOpts {
   backend: "webgl" | "webgpu";
   renderOrder: number;
   atlas: any;
+  /** Uniform object holding the simulated fire flipbook. */
+  fire: { value: any };
 }
 
-/** One Points object + its SoA particle store. Exactly one draw call. */
+/** One drawable + its SoA particle store. Exactly one draw call. */
 class Layer {
   capacity: number;
   count = 0;
@@ -599,6 +574,13 @@ class Layer {
   fresh: Uint8Array;
   /** Shared across layers: live particles per preset tag. */
   tagCounts: Int32Array;
+  /** Flipbook constants, 7 per particle: clip start/end, heat birth/death, gain,
+   *  stretch, start phase of the looping flame. */
+  fire: Float32Array;
+  /** Shaded path only: what the GPU reads, packed far-to-near each frame. */
+  packed: any = null;
+  private order: Uint16Array;
+  private depth: Float32Array;
   /** Seconds of simulated time; drives the turbulence field. */
   clock = 0;
 
@@ -626,28 +608,34 @@ class Layer {
     this.fadeIn = new Float32Array(n); this.turb = new Float32Array(n); this.seed = new Float32Array(n);
     this.cut = new Float32Array(n); this.cutKeep = new Float32Array(n); this.cutLife = new Float32Array(n);
     this.tag = new Uint8Array(n);
+    this.fire = new Float32Array(n * 7);
+    this.order = new Uint16Array(n); this.depth = new Float32Array(n);
     this.fresh = new Uint8Array(n);
     this.grav = new Float32Array(n); this.drag = new Float32Array(n);
     this.bounce = new Float32Array(n); this.attack = new Float32Array(n);
 
-    this.geo = new THREE.BufferGeometry();
-    this.geo.setAttribute("position", new THREE.BufferAttribute(this.aPos, 3));
-    this.geo.setAttribute("aColor", new THREE.BufferAttribute(this.aCol, 3));
-    this.geo.setAttribute("aSize", new THREE.BufferAttribute(this.aSize, 1));
-    this.geo.setAttribute("aAlpha", new THREE.BufferAttribute(this.aAlpha, 1));
-    this.geo.setAttribute("aHard", new THREE.BufferAttribute(this.aHard, 1));
-    // WebGPU fallback reads `color` for vertexColors; alias the same buffer so
-    // there is no second copy to keep in sync.
-    this.geo.setAttribute("color", new THREE.BufferAttribute(this.aCol, 3));
-    this.geo.setAttribute("aStyle", new THREE.BufferAttribute(this.aStyle, 3));
-    this.geo.setAttribute("aMotion", new THREE.BufferAttribute(this.aMotion, 4));
-    for (const attr of Object.values(this.geo.attributes) as any[]) attr.setUsage(THREE.DynamicDrawUsage);
+    if (this.shaded) {
+      this.geo = new THREE.InstancedBufferGeometry();
+      this.geo.setAttribute("position", new THREE.Float32BufferAttribute([-.5, -.5, 0, .5, -.5, 0, .5, .5, 0, -.5, .5, 0], 3));
+      this.geo.setIndex([0, 1, 2, 0, 2, 3]);
+      this.packed = new THREE.InstancedInterleavedBuffer(new Float32Array(n * STRIDE), STRIDE);
+      this.packed.setUsage(THREE.DynamicDrawUsage);
+      ["aPosSize", "aColorAlpha", "aStyle", "aMotion", "aFire"].forEach((name, k) =>
+        this.geo.setAttribute(name, new THREE.InterleavedBufferAttribute(this.packed, 4, k * 4)));
+      this.geo.instanceCount = 0;
+    } else {
+      this.geo = new THREE.BufferGeometry();
+      this.geo.setAttribute("position", new THREE.BufferAttribute(this.aPos, 3));
+      this.geo.setAttribute("color", new THREE.BufferAttribute(this.aCol, 3));
+      for (const attr of Object.values(this.geo.attributes) as any[]) attr.setUsage(THREE.DynamicDrawUsage);
+      this.geo.setDrawRange(0, 0);
+    }
     this.geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
 
     if (this.shaded) {
       this.mat = new THREE.ShaderMaterial({
         uniforms: {
-          uViewportHeight: { value: 1080 }, uAtlas: { value: opts.atlas },
+          uViewportHeight: { value: 1080 }, uAtlas: { value: opts.atlas }, uFire: opts.fire,
           uPremultiplied: { value: opts.additive ? 1 : 0 },
         },
         vertexShader: VERT,
@@ -671,9 +659,9 @@ class Layer {
       // WebGPU path: no custom shader. Size is per-material, so pick the preset
       // midpoint; alpha rides on the vertex colour (exact under additive).
       const map = opts.atlas.clone();
-      // One fixed tile out of the 4x3 atlas (additive -> flare, alpha -> smoke).
-      map.repeat.set(0.25, 1 / 3);
-      map.offset.set(opts.additive ? 0.5 : 0, 1 / 3);
+      // One fixed tile out of the 4x2 atlas (additive -> flare, alpha -> smoke).
+      map.repeat.set(0.25, 0.5);
+      map.offset.set(opts.additive ? 0.5 : 0, 0.5);
       map.needsUpdate = true;
       this.mat = new THREE.PointsMaterial({
         map,
@@ -687,7 +675,8 @@ class Layer {
       });
     }
 
-    this.points = new THREE.Points(this.geo, this.mat);
+    this.points = this.shaded ? new THREE.Mesh(this.geo, this.mat) : new THREE.Points(this.geo, this.mat);
+    this.points.raycast = () => {};      // effects never block a shot or the camera
     this.points.frustumCulled = false;   // bounds are stale by design
     this.points.renderOrder = opts.renderOrder;
     this.points.matrixAutoUpdate = false;
@@ -729,6 +718,7 @@ class Layer {
     this.fadeIn[to] = this.fadeIn[from]; this.turb[to] = this.turb[from]; this.seed[to] = this.seed[from];
     this.cut[to] = this.cut[from]; this.cutKeep[to] = this.cutKeep[from]; this.cutLife[to] = this.cutLife[from];
     this.tag[to] = this.tag[from];
+    for (let k = 0; k < 7; k++) this.fire[to * 7 + k] = this.fire[from * 7 + k];
     this.fresh[to] = this.fresh[from];
   }
 
@@ -833,7 +823,8 @@ class Layer {
       const fi = this.fadeIn[i];
       const rampIn = t < fi ? 0 : atk > 0 ? Math.min(1, (t - fi) / atk) : 1;
       const shape = this.aStyle[i * 3];
-      const fade = shape >= 2 ? 1 - t * t : (1 - t) * (1 - t);
+      // Simulated clips burn out on their own; only their last moments need help.
+      const fade = shape >= 12 ? Math.min(1, (1 - t) * 3.5) : shape >= 2 ? 1 - t * t : (1 - t) * (1 - t);
       const a = this.alpha0[i] * rampIn * fade;
       this.aAlpha[i] = a;
       this.aMotion[i * 4] = this.vx[i];
@@ -850,15 +841,48 @@ class Layer {
       }
     }
 
-    this.geo.attributes.position.needsUpdate = true;
-    this.geo.attributes.aColor.needsUpdate = true;
-    this.geo.attributes.color.needsUpdate = true;
-    this.geo.attributes.aSize.needsUpdate = true;
-    this.geo.attributes.aAlpha.needsUpdate = true;
-    this.geo.attributes.aHard.needsUpdate = true;
-    this.geo.attributes.aStyle.needsUpdate = true;
-    this.geo.attributes.aMotion.needsUpdate = true;
-    this.geo.setDrawRange(0, this.count);
+    if (!this.shaded) this.flush();
+  }
+
+  /** Hand the live particles to the GPU. The shaded path sorts them far to near
+   *  from `eye` first: fire covers what is behind it, so an unsorted stream shows
+   *  its far end through its near end. */
+  flush(eye?: Vec3Like): void {
+    const n = this.count;
+    if (!this.shaded) {
+      this.geo.attributes.position.needsUpdate = true;
+      this.geo.attributes.color.needsUpdate = true;
+      this.geo.setDrawRange(0, n);
+      return;
+    }
+    this.geo.instanceCount = n;
+    if (n === 0) return;
+    const { order, depth, aPos, aCol, aStyle, aMotion, fire } = this;
+    for (let i = 0; i < n; i++) {
+      order[i] = i;
+      if (eye) {
+        const dx = aPos[i * 3] - eye.x, dy = aPos[i * 3 + 1] - eye.y, dz = aPos[i * 3 + 2] - eye.z;
+        depth[i] = dx * dx + dy * dy + dz * dz;
+      }
+    }
+    if (eye) order.subarray(0, n).sort((a, b) => depth[b] - depth[a]);
+    const out = this.packed.array as Float32Array;
+    for (let k = 0, o = 0; k < n; k++, o += STRIDE) {
+      const i = order[k], i3 = i * 3, i4 = i * 4, i7 = i * 7;
+      const t = aMotion[i4 + 3], shape = aStyle[i3];
+      out[o] = aPos[i3]; out[o + 1] = aPos[i3 + 1]; out[o + 2] = aPos[i3 + 2]; out[o + 3] = this.aSize[i];
+      out[o + 4] = aCol[i3]; out[o + 5] = aCol[i3 + 1]; out[o + 6] = aCol[i3 + 2]; out[o + 7] = this.aAlpha[i];
+      out[o + 8] = shape; out[o + 9] = aStyle[i3 + 1]; out[o + 10] = aStyle[i3 + 2]; out[o + 11] = this.aHard[i];
+      out[o + 12] = aMotion[i4]; out[o + 13] = aMotion[i4 + 1]; out[o + 14] = aMotion[i4 + 2]; out[o + 15] = t;
+      out[o + 16] = shape === 13
+        ? (fire[i7 + 6] + t * this.maxLife[i] * FLAME_FPS) % FLIPBOOK_FRAMES
+        : (fire[i7] + (fire[i7 + 1] - fire[i7]) * t) * (FLIPBOOK_FRAMES - 1);
+      out[o + 17] = fire[i7 + 2] + (fire[i7 + 3] - fire[i7 + 2]) * t;
+      out[o + 18] = fire[i7 + 4]; out[o + 19] = fire[i7 + 5];
+    }
+    this.packed.clearUpdateRanges();
+    this.packed.addUpdateRange(0, n * STRIDE);
+    this.packed.needsUpdate = true;
   }
 
   /** Drop live particles beyond `target`, newest first. O(dropped), not O(n²). */
@@ -870,9 +894,7 @@ class Layer {
       this.aAlpha[i] = 0;
     }
     this.count = Math.max(0, target);
-    this.geo.setDrawRange(0, this.count);
-    this.geo.attributes.aSize.needsUpdate = true;
-    this.geo.attributes.aAlpha.needsUpdate = true;
+    this.flush();
   }
 
   clear(): void {
@@ -880,9 +902,7 @@ class Layer {
     this.aSize.fill(0);
     this.aAlpha.fill(0);
     this.count = 0;
-    this.geo.setDrawRange(0, 0);
-    this.geo.attributes.aSize.needsUpdate = true;
-    this.geo.attributes.aAlpha.needsUpdate = true;
+    this.flush();
   }
 
   dispose(): void {
@@ -933,6 +953,10 @@ export interface ParticleFX {
   setBudget(scale: number): void;
   dispose(): void;
   objects: any[];
+  /** Resolves once the fire flipbook is loaded (or has failed to). */
+  ready: Promise<void>;
+  /** The flipbook texture, for uploading it before it is first needed. */
+  fireTexture(): any;
 }
 
 export interface CreateOptions {
@@ -945,6 +969,9 @@ export interface CreateOptions {
   floorY?: number;
   /** World-space viewer position for distance-based burst density. */
   viewerPosition?: () => Vec3Like;
+  /** World-space camera position, for drawing particles far to near. Falls back
+   *  to viewerPosition. */
+  eyePosition?: () => Vec3Like;
 }
 
 /**
@@ -956,12 +983,13 @@ export function createParticleFX(THREE: any, scene: any, opts: CreateOptions = {
   const backend = opts.backend === "webgpu" ? "webgpu" : "webgl";
   const low = !!opts.lowEnd;
   const atlas = createParticleAtlas(THREE);
+  const fire = backend === "webgl" ? loadFireTexture(THREE, FIRE_FLIPBOOK_URL) : { uniform: { value: null }, ready: Promise.resolve() };
   const tagCounts = new Int32Array(MAX_TAGS);
   const addLayer = new Layer(THREE, {
-    capacity: low ? 520 : 1400, additive: true, backend, renderOrder: 34, atlas,
+    capacity: low ? 520 : 1400, additive: true, backend, renderOrder: 34, atlas, fire: fire.uniform,
   }, tagCounts);
   const alphaLayer = new Layer(THREE, {
-    capacity: low ? 260 : 700, additive: false, backend, renderOrder: 33, atlas,
+    capacity: low ? 260 : 700, additive: false, backend, renderOrder: 33, atlas, fire: fire.uniform,
   }, tagCounts);
   // Per-instance vocabulary, so definePreset/defineEffect never leak between
   // systems (the lab and a test can each build one).
@@ -1040,6 +1068,12 @@ export function createParticleFX(THREE: any, scene: any, opts: CreateOptions = {
     layer.cut[idx] = 0;
     layer.cutKeep[idx] = preset.cutKeep;
     layer.cutLife[idx] = preset.cutLife;
+    const i7 = idx * 7;
+    layer.fire[i7] = preset.clip[0]; layer.fire[i7 + 1] = preset.clip[1];
+    layer.fire[i7 + 2] = preset.heat[0]; layer.fire[i7 + 3] = preset.heat[1];
+    layer.fire[i7 + 4] = preset.gain * (0.85 + Math.random() * 0.3);
+    layer.fire[i7 + 5] = preset.stretch;
+    layer.fire[i7 + 6] = Math.random() * FLIPBOOK_FRAMES;
     const tag = preset.tag | 0;
     layer.tag[idx] = tag;
     layer.fresh[idx] = 0;
@@ -1107,6 +1141,8 @@ export function createParticleFX(THREE: any, scene: any, opts: CreateOptions = {
 
   return {
     objects: [addLayer.points, alphaLayer.points],
+    ready: fire.ready,
+    fireTexture: () => fire.uniform.value,
 
     emit(name, pos, normal, o = {}) {
       const n = normal ?? nx;
@@ -1162,6 +1198,8 @@ export function createParticleFX(THREE: any, scene: any, opts: CreateOptions = {
       const step = Math.min(dt, 0.05);
       addLayer.update(dt, step, defaultFloorY);
       alphaLayer.update(dt, step, defaultFloorY);
+      const eye = opts.eyePosition?.() ?? opts.viewerPosition?.();
+      if (addLayer.shaded) { addLayer.flush(eye); alphaLayer.flush(eye); }
     },
 
     clear() { addLayer.clear(); alphaLayer.clear(); },
@@ -1181,6 +1219,7 @@ export function createParticleFX(THREE: any, scene: any, opts: CreateOptions = {
       addLayer.dispose();
       alphaLayer.dispose();
       atlas.dispose();
+      fire.uniform.value?.dispose();
     },
   };
 }

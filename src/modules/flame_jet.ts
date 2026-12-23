@@ -91,15 +91,15 @@ export const FLAMETHROWER_CONFIG = {
    *  budget / mean life, so these ARE the steady-state counts in open air
    *  (fewer when the stream is cut short by a wall). */
   quality: {
-    low:    { flames: 60,  core: 10, smoke: 8,  embers: 10, residuePatches: 6, impactRate: 7 },
-    medium: { flames: 110, core: 18, smoke: 16, embers: 25, residuePatches: 10, impactRate: 10 },
-    high:   { flames: 180, core: 25, smoke: 25, embers: 40, residuePatches: 16, impactRate: 14 },
+    low:    { flames: 54, core: 16, smoke: 6,  embers: 12, residuePatches: 6,  impactRate: 6 },
+    medium: { flames: 76, core: 20, smoke: 10, embers: 30, residuePatches: 10, impactRate: 8 },
+    high:   { flames: 115, core: 34, smoke: 16, embers: 60, residuePatches: 14, impactRate: 10 },
   } as Record<FireQuality, { flames: number; core: number; smoke: number; embers: number; residuePatches: number; impactRate: number }>,
 
   /** Shared stream behaviour. */
   stream: {
-    /** Share of the flame budget spent on billows (the rest is tongues). */
-    billowShare: 0.3,
+    /** Share of the flame budget spent on billows (the rest is stream). */
+    billowShare: 0.34,
     /** Fraction of the muzzle's own velocity the fuel inherits, and its cap
      *  (m/s). Walking forward then does not outrun your own fire. */
     inherit: 0.6,
@@ -118,76 +118,72 @@ export const FLAMETHROWER_CONFIG = {
     maxPerFrame: 24,
   },
 
-  /** A. Hot core: short, narrow, white-yellow, fastest. Ends ~15–20% out. */
+  /** A. Hot core: short, narrow, near white, fastest. Ends ~15–20% out. */
   core: {
     speed: [27, 31] as [number, number],
     /** Direction jitter, radians (≈ gaussian, so this is a soft half-angle). */
-    spread: 0.02,
+    spread: 0.018,
     rise: 0,
     /** Nozzle radius, metres. */
-    radius: 0.02,
+    radius: 0.015,
     particle: {
-      layer: "add" as const, shape: 8, life: [0.07, 0.12] as [number, number],
-      size: [0.14, 0.5] as [number, number],
-      // Saturated gold, not white: pale yellow over black tone-maps to a
-      // greenish cream. The white comes from the sprite shader's heat
-      // gradient, in each sprite's centre only.
-      color: [0xffc850, 0xff6a18] as [number, number], colorMid: 0xffa020,
-      alpha: 0.55, gravity: 0, drag: 1.0, hard: 2.8, attack: 0,
-      // Low occlusion: the core is the one part meant to sum hot and bloom.
-      occlusion: 0.35, cutKeep: 0, cutLife: 0.3, tag: FLAME_TAG.core,
+      layer: "add" as const, shape: 12, life: [0.09, 0.14] as [number, number],
+      size: [0.2, 0.62] as [number, number], clip: [0.02, 0.2] as [number, number],
+      heat: [1.25, 1.0] as [number, number], gain: 1.7, stretch: 2.6,
+      color: [0xffc850, 0xff6a18] as [number, number],
+      alpha: 0.8, gravity: 0, drag: 1.0, attack: 0,
+      occlusion: 0.5, cutKeep: 0, cutLife: 0.3, tag: FLAME_TAG.core,
     },
   },
 
-  /** B. Main stream: velocity-aligned flame tongues, the dominant layer. */
+  /** B. Main stream: burning fuel drawn out along its flight, the dominant layer. */
   flame: {
-    speed: [24, 29] as [number, number],
-    spread: 0.11,
+    speed: [25, 31] as [number, number],
+    spread: 0.12,
     /** Upward bias on the throw direction. 0: pressurised fuel flies flat;
      *  any lift reads as a campfire column from the over-shoulder camera. */
     rise: 0,
-    radius: 0.035,
+    radius: 0.03,
     particle: {
-      layer: "add" as const, shape: 8, life: [0.55, 0.85] as [number, number],
-      /** Capped growth: the tongue mask fills ~40% of its sprite's width, so
-       *  a 1.6 m sprite is a ~0.65 m wide tongue; the tail cannot balloon. */
-      size: [0.3, 1.6] as [number, number],
+      layer: "add" as const, shape: 12, life: [0.7, 1.0] as [number, number],
+      size: [0.42, 3.4] as [number, number],
       /** Ease-out growth: the stream opens up within a few metres of the
-       *  nozzle (linear growth left the first 4 m a thin fuse), then settles. */
-      sizePow: 0.5,
+       *  nozzle, then settles. */
+      sizePow: 0.62,
+      /** The part of the simulation where fuel is burning; the soot it turns
+       *  into belongs to the billows. */
+      clip: [0.04, 0.56] as [number, number],
+      heat: [1.18, 1.06] as [number, number], gain: 1.25, stretch: 1.7,
       color: [0xffa030, 0x640e03] as [number, number], colorMid: 0xff5a10,
       // Barely buoyant: the jet stays on its line and only the dying tail
       // (billows, smoke) rises.
-      alpha: 0.7, gravity: -1.4, drag: 1.35, hard: 2.3, attack: 0.03,
-      // Full occlusion is what keeps the colour in the GAME: it renders through
-      // an HDR composer, where overlapping additive flames sum past 1 and the
-      // cinematic grade's clamp + bleach-bypass + halation wash them to
-      // peach-white. Premultiplied "over" converges to colour/occlusion, so at
-      // 1 a dense stack never exceeds the flame's own colour. See
-      // Preset.occlusion in particle_fx.ts.
-      occlusion: 1, cutKeep: 0.12, cutLife: 0.45, tag: FLAME_TAG.flame,
+      alpha: 0.95, gravity: -1.4, drag: 1.35, attack: 0.03,
+      // Near-full occlusion keeps the colour in the game's HDR composer, where
+      // additive flames sum past 1 and wash to peach-white. See Preset.occlusion.
+      occlusion: 0.85, cutKeep: 0.12, cutLife: 0.5, tag: FLAME_TAG.flame,
     },
   },
 
-  /** B'. Billows: slower, larger ragged blobs that appear once the stream has
-   *  opened up (invisible for the first ~2 m). They fill the turbulent body. */
+  /** B'. Billows: slower rolling fireballs that appear once the stream has opened
+   *  up, and burn out into soot. They fill the turbulent body and its top edge. */
   billow: {
-    speed: [19, 25] as [number, number],
-    spread: 0.14,
-    rise: 0,
+    speed: [21, 28] as [number, number],
+    spread: 0.15,
+    rise: 0.01,
     radius: 0.05,
     particle: {
-      layer: "add" as const, shape: 9, shapeAlt: 11, life: [0.6, 0.9] as [number, number],
-      size: [0.3, 1.9] as [number, number], sizePow: 0.7,
+      layer: "add" as const, shape: 12, life: [0.75, 1.15] as [number, number],
+      size: [0.5, 4.4] as [number, number], sizePow: 0.75, clip: [0.04, 0.86] as [number, number],
+      heat: [1.16, 1.06] as [number, number], gain: 1.1,
       color: [0xffa020, 0x4a0e03] as [number, number], colorMid: 0xe73a0c,
-      alpha: 0.34, gravity: -3.2, drag: 1.5, hard: 2.1, attack: 0.12, fadeInAt: 0.12,
-      occlusion: 1, cutKeep: 0.12, cutLife: 0.5, tag: FLAME_TAG.flame,
+      alpha: 0.85, gravity: -3.4, drag: 1.6, attack: 0.1, fadeInAt: 0.09,
+      occlusion: 0.9, cutKeep: 0.12, cutLife: 0.6, tag: FLAME_TAG.flame,
     },
   },
 
   /** Turbulence acceleration (m/s²) per component, scaled by each particle's
    *  life fraction — smooth at the nozzle, churning downstream. */
-  turbulence: { core: 0, flame: 46, billow: 58, smoke: 10, embers: 9 },
+  turbulence: { core: 0, flame: 34, billow: 42, smoke: 10, embers: 22 },
 
   /** C. Smoke: slower than flame, so it lags; invisible until ~6 m out; rises. */
   smoke: {
@@ -196,27 +192,28 @@ export const FLAMETHROWER_CONFIG = {
     rise: 0.04,
     radius: 0.05,
     particle: {
-      layer: "alpha" as const, shape: 10, life: [1.3, 1.9] as [number, number],
-      size: [0.5, 2.8] as [number, number],
+      layer: "alpha" as const, shape: 14, life: [1.3, 2.0] as [number, number],
+      size: [0.6, 3.8] as [number, number], clip: [0.5, 0.96] as [number, number],
       // Warm grey, as if lit by the fire under it: true soot black is
       // invisible against a blackout sky.
       color: [0x5c4c42, 0x1c1816] as [number, number], colorMid: 0x3a302a,
-      alpha: 0.34, gravity: -1.8, drag: 1.9, hard: 1.8, attack: 0.18, fadeInAt: 0.36,
+      alpha: 0.5, gravity: -1.8, drag: 1.9, attack: 0.18, fadeInAt: 0.36,
       cutKeep: 0.1, cutLife: 1, tag: FLAME_TAG.smoke,
     },
   },
 
   /** D. Embers: cheap bright points that break away, drift up and linger. */
   embers: {
-    speed: [17, 25] as [number, number],
-    spread: 0.18,
+    speed: [16, 26] as [number, number],
+    spread: 0.2,
     rise: 0.05,
     radius: 0.05,
     particle: {
-      layer: "add" as const, shape: 0, life: [0.8, 1.4] as [number, number],
-      size: [0.075, 0.03] as [number, number],
-      color: [0xffe2a6, 0xb82a06] as [number, number], colorMid: 0xffa040,
-      alpha: 0.9, gravity: -1.6, drag: 1.6, hard: 3.2, attack: 0.05, fadeInAt: 0.1,
+      // Streaks, not dots: a glowing fleck in fast gas smears along its path.
+      layer: "add" as const, shape: 1, life: [0.7, 1.5] as [number, number],
+      size: [0.26, 0.1] as [number, number],
+      color: [0xffe2a6, 0xff3a06] as [number, number], colorMid: 0xffa040,
+      alpha: 1, gravity: -1.6, drag: 1.7, attack: 0.05, fadeInAt: 0.1,
       cutKeep: -0.25, cutLife: 0.7, tag: FLAME_TAG.ember,
     },
   },
@@ -243,32 +240,35 @@ export const FLAMETHROWER_CONFIG = {
     /** Fade the splash in over this many metres so point-blank fire is not
      *  a screen-filling flash. */
     nearFade: 4,
-    effect: [["flameSplash", 1], ["flameCrawl", 0.8], ["flameImpactEmber", 0.5], ["flameImpactSmoke", 0.3]] as Array<[string, number]>,
+    effect: [["flameSplash", 1], ["flameCrawl", 1], ["flameImpactEmber", 1], ["flameImpactSmoke", 0.35]] as Array<[string, number]>,
     presets: {
+      // The fireball rolling back off the surface.
       flameSplash: {
-        layer: "add" as const, shape: 9, shapeAlt: 11, signature: true, count: 1,
-        speed: [0.4, 1.0] as [number, number], life: [0.16, 0.28] as [number, number],
-        size: [0.8, 1.9] as [number, number], color: [0xffbe44, 0xc93407] as [number, number],
-        alpha: 0.4, gravity: -1, drag: 3, hard: 2.0, jitter: 0, rise: 0, occlusion: 0.7, tag: FLAME_TAG.impact,
+        layer: "add" as const, shape: 12, signature: true, count: 1,
+        speed: [0.5, 1.4] as [number, number], life: [0.45, 0.7] as [number, number],
+        size: [0.9, 3.0] as [number, number], sizePow: 0.5, clip: [0.02, 0.8] as [number, number],
+        heat: [1.1, 0.95] as [number, number], gain: 1.1, color: [0xffbe44, 0xc93407] as [number, number],
+        alpha: 0.85, gravity: -2.2, drag: 3, attack: 0.05, jitter: 0.2, rise: 0.1, occlusion: 0.85, tag: FLAME_TAG.impact,
       },
+      // Burning fuel running outward across it.
       flameCrawl: {
-        layer: "add" as const, shape: 9, shapeAlt: 11, count: 3,
-        speed: [2.5, 6] as [number, number], spread: 1, life: [0.25, 0.5] as [number, number],
-        size: [0.3, 0.95] as [number, number], color: [0xffae32, 0xba2b08] as [number, number],
-        alpha: 0.45, gravity: -2.2, drag: 3.2, hard: 2.0, attack: 0.08, jitter: 0.06, rise: 0.2,
-        occlusion: 0.7, tag: FLAME_TAG.impact,
+        layer: "add" as const, shape: 12, count: 2,
+        speed: [3, 7] as [number, number], spread: 1, life: [0.35, 0.65] as [number, number],
+        size: [0.35, 1.5] as [number, number], sizePow: 0.6, clip: [0.04, 0.6] as [number, number], stretch: 1.5,
+        heat: [1.1, 0.9] as [number, number], color: [0xffae32, 0xba2b08] as [number, number],
+        alpha: 0.85, gravity: -2.2, drag: 3.2, attack: 0.06, jitter: 0.06, rise: 0.2, occlusion: 0.85, tag: FLAME_TAG.impact,
       },
       flameImpactEmber: {
-        layer: "add" as const, shape: 1, count: 1, speed: [1.8, 4.2] as [number, number],
-        spread: 0.6, life: [0.5, 1.1] as [number, number], size: [0.2, 0.05] as [number, number],
-        color: [0xffd28a, 0xc72a05] as [number, number], alpha: 0.8,
-        gravity: -1.1, drag: 1.4, hard: 2.4, attack: 0.06, jitter: 0.06, rise: 0.4, tag: FLAME_TAG.impact,
+        layer: "add" as const, shape: 1, count: 3, speed: [2, 7] as [number, number],
+        spread: 0.8, life: [0.5, 1.2] as [number, number], size: [0.24, 0.08] as [number, number],
+        color: [0xffd28a, 0xff3205] as [number, number], alpha: 1,
+        gravity: 1.5, drag: 1.4, hard: 2.4, attack: 0.03, jitter: 0.06, rise: 0.4, bounce: 0.3, tag: FLAME_TAG.impact,
       },
       flameImpactSmoke: {
-        layer: "alpha" as const, shape: 10, count: 1, speed: [0.5, 1.4] as [number, number],
-        spread: 0.9, life: [1.0, 1.9] as [number, number], size: [0.9, 3.0] as [number, number],
-        color: [0x3d3330, 0x14100f] as [number, number], alpha: 0.3,
-        gravity: -2.1, drag: 2.8, hard: 1.8, attack: 0.3, jitter: 0.26, rise: 1.15, tag: FLAME_TAG.impact,
+        layer: "alpha" as const, shape: 14, count: 1, speed: [0.5, 1.4] as [number, number],
+        spread: 0.9, life: [1.0, 1.9] as [number, number], size: [0.9, 3.6] as [number, number], clip: [0.45, 0.96] as [number, number],
+        color: [0x4a3e39, 0x1c1715] as [number, number], alpha: 0.45,
+        gravity: -2.1, drag: 2.8, attack: 0.3, jitter: 0.26, rise: 1.15, tag: FLAME_TAG.impact,
       },
     },
   },
@@ -280,37 +280,32 @@ export const FLAMETHROWER_CONFIG = {
     life: [4, 6.5] as [number, number],
     /** Hits closer than this (m) feed an existing patch instead of starting one. */
     merge: 1.1,
-    /** Emissions per second per patch at full strength. */
-    rate: 16,
+    /** New flames per second per patch at full strength. Each one stands and
+     *  flickers for about a second, so a patch holds roughly this many. */
+    rate: 8,
     /** Metres of surface each patch spreads its flames across. */
-    spread: 1.6,
-    effect: [["flameLick", 1], ["flamePool", 0.5], ["flameResidueEmber", 0.25], ["flameResidueSmoke", 0.15]] as Array<[string, number]>,
+    spread: 2.0,
+    effect: [["flameLick", 1], ["flameResidueEmber", 0.5], ["flameResidueSmoke", 0.22]] as Array<[string, number]>,
     presets: {
-      // Shape 8 is velocity-aligned and these leave with a slow upward
-      // velocity, so they stand as tongues licking up off the surface.
+      // A standing flame playing the simulated loop, rooted where it was born.
       flameLick: {
-        layer: "add" as const, shape: 8, count: 1.4, speed: [0.7, 1.6] as [number, number], spread: 0.22,
-        life: [0.28, 0.55] as [number, number], size: [0.42, 1.1] as [number, number],
-        color: [0xffb44a, 0xb82606] as [number, number], alpha: 0.4,
-        gravity: -2.6, drag: 2.4, hard: 2.2, attack: 0.1, jitter: 0.16, rise: 0.5, occlusion: 0.7, tag: FLAME_TAG.residue,
-      },
-      flamePool: {
-        layer: "add" as const, shape: 9, shapeAlt: 11, count: 1, speed: [0.1, 0.4] as [number, number],
-        spread: 0.6, life: [0.25, 0.45] as [number, number], size: [0.7, 1.35] as [number, number],
-        color: [0xff8a22, 0x6e1403] as [number, number], alpha: 0.28,
-        gravity: -0.6, drag: 4, hard: 2.1, attack: 0.15, jitter: 0.2, rise: 0.1, occlusion: 0.7, tag: FLAME_TAG.residue,
+        layer: "add" as const, shape: 13, count: 1, speed: [0, 0.15] as [number, number], spread: 1,
+        life: [0.7, 1.3] as [number, number], size: [1.5, 2.6] as [number, number],
+        heat: [1.12, 0.95] as [number, number], gain: 1.05,
+        color: [0xffb44a, 0xb82606] as [number, number], alpha: 0.95,
+        gravity: 0, drag: 3, attack: 0.16, jitter: 0.1, rise: 0, occlusion: 0.8, tag: FLAME_TAG.residue,
       },
       flameResidueEmber: {
         layer: "add" as const, shape: 1, count: 1, speed: [1.2, 3] as [number, number], spread: 0.4,
-        life: [0.5, 1.0] as [number, number], size: [0.18, 0.05] as [number, number],
-        color: [0xffd28a, 0xc72a05] as [number, number], alpha: 0.8,
-        gravity: -1.1, drag: 1.4, hard: 2.4, attack: 0.06, jitter: 0.06, rise: 0.4, tag: FLAME_TAG.residue,
+        life: [0.6, 1.3] as [number, number], size: [0.18, 0.06] as [number, number],
+        color: [0xffd28a, 0xff3205] as [number, number], alpha: 1,
+        gravity: -1.1, drag: 1.4, hard: 2.4, attack: 0.06, jitter: 0.3, rise: 0.4, turb: 8, tag: FLAME_TAG.residue,
       },
       flameResidueSmoke: {
-        layer: "alpha" as const, shape: 10, count: 1, speed: [0.5, 1.2] as [number, number], spread: 0.8,
-        life: [1.0, 1.7] as [number, number], size: [0.8, 2.6] as [number, number],
-        color: [0x3d3330, 0x14100f] as [number, number], alpha: 0.28,
-        gravity: -2.1, drag: 2.8, hard: 1.8, attack: 0.3, jitter: 0.26, rise: 1.15, tag: FLAME_TAG.residue,
+        layer: "alpha" as const, shape: 14, count: 1, speed: [0.5, 1.2] as [number, number], spread: 0.8,
+        life: [1.2, 2.0] as [number, number], size: [0.8, 3.0] as [number, number], clip: [0.5, 0.96] as [number, number],
+        color: [0x4a3e39, 0x1c1715] as [number, number], alpha: 0.35,
+        gravity: -2.1, drag: 2.8, attack: 0.3, jitter: 0.26, rise: 1.15, tag: FLAME_TAG.residue,
       },
     },
   },
@@ -323,31 +318,34 @@ export const FLAMETHROWER_CONFIG = {
     radius: 0.42,
     height: 0.7,
     scale: 0.68,
-    effect: [["flameBurnBody", 0.7], ["flameBurnTip", 0.45], ["flameBurnEmber", 0.5], ["flameBurnSmoke", 0.3]] as Array<[string, number]>,
+    effect: [["flameBurnBody", 0.55], ["flameBurnTip", 0.5], ["flameBurnEmber", 0.5], ["flameBurnSmoke", 0.2]] as Array<[string, number]>,
     presets: {
+      // Flames standing on the body...
       flameBurnBody: {
-        layer: "add" as const, shape: 9, shapeAlt: 11, count: 2, signature: true, speed: [0.8, 1.8] as [number, number],
-        spread: 0.3, life: [0.18, 0.32] as [number, number], size: [0.42, 1.65] as [number, number],
-        color: [0xff9a24, 0xa81603] as [number, number], alpha: 0.28,
-        gravity: -2.4, drag: 3.6, hard: 2.0, attack: 0.12, jitter: 0.18, rise: 0.18, occlusion: 0.7, tag: FLAME_TAG.burn,
+        layer: "add" as const, shape: 13, count: 1, speed: [0.3, 0.9] as [number, number],
+        spread: 0.5, life: [0.3, 0.5] as [number, number], size: [1.5, 2.0] as [number, number],
+        heat: [1.1, 0.9] as [number, number], color: [0xff9a24, 0xa81603] as [number, number], alpha: 0.85,
+        gravity: -1.4, drag: 2.6, attack: 0.18, jitter: 0.5, rise: 0.4, occlusion: 0.7, tag: FLAME_TAG.burn,
       },
+      // ...and the fire that tears loose above it.
       flameBurnTip: {
-        layer: "add" as const, shape: 9, shapeAlt: 11, count: 1, speed: [0.6, 1.4] as [number, number],
-        spread: 0.5, life: [0.24, 0.42] as [number, number], size: [0.9, 2.4] as [number, number],
-        color: [0xc0380a, 0x1a0803] as [number, number], alpha: 0.18,
-        gravity: -3.0, drag: 3.8, hard: 1.9, attack: 0.22, jitter: 0.3, rise: 0.3, occlusion: 0.7, tag: FLAME_TAG.burn,
+        layer: "add" as const, shape: 12, count: 1, speed: [0.8, 1.8] as [number, number],
+        spread: 0.4, life: [0.4, 0.65] as [number, number], size: [0.7, 2.0] as [number, number],
+        sizePow: 0.6, clip: [0.1, 0.75] as [number, number], heat: [1.05, 0.9] as [number, number],
+        color: [0xc0380a, 0x1a0803] as [number, number], alpha: 0.7,
+        gravity: -4.0, drag: 2.4, attack: 0.15, jitter: 0.4, rise: 0.5, occlusion: 0.7, tag: FLAME_TAG.burn,
       },
       flameBurnEmber: {
-        layer: "add" as const, shape: 1, count: 1, speed: [1.8, 4.2] as [number, number], spread: 0.28,
-        life: [0.5, 1.1] as [number, number], size: [0.2, 0.05] as [number, number],
-        color: [0xffd28a, 0xc72a05] as [number, number], alpha: 0.8,
-        gravity: -1.1, drag: 1.4, hard: 2.4, attack: 0.06, jitter: 0.06, rise: 0.4, tag: FLAME_TAG.burn,
+        layer: "add" as const, shape: 1, count: 1, speed: [1.8, 4.2] as [number, number], spread: 0.5,
+        life: [0.5, 1.1] as [number, number], size: [0.2, 0.06] as [number, number],
+        color: [0xffd28a, 0xff3205] as [number, number], alpha: 1,
+        gravity: -1.1, drag: 1.4, hard: 2.4, attack: 0.06, jitter: 0.3, rise: 0.4, turb: 8, tag: FLAME_TAG.burn,
       },
       flameBurnSmoke: {
-        layer: "alpha" as const, shape: 10, count: 1, speed: [0.5, 1.4] as [number, number], spread: 0.9,
-        life: [1.0, 1.9] as [number, number], size: [0.9, 3.0] as [number, number],
-        color: [0x3d3330, 0x14100f] as [number, number], alpha: 0.34,
-        gravity: -2.1, drag: 2.8, hard: 1.8, attack: 0.3, jitter: 0.26, rise: 1.15, tag: FLAME_TAG.burn,
+        layer: "alpha" as const, shape: 14, count: 1, speed: [0.5, 1.4] as [number, number], spread: 0.9,
+        life: [1.0, 1.9] as [number, number], size: [0.9, 3.0] as [number, number], clip: [0.5, 0.96] as [number, number],
+        color: [0x4a3e39, 0x1c1715] as [number, number], alpha: 0.4,
+        gravity: -2.1, drag: 2.8, attack: 0.3, jitter: 0.26, rise: 1.15, tag: FLAME_TAG.burn,
       },
     },
   },
@@ -489,8 +487,10 @@ export function createFlameJet(THREE: any, particleFX: any, opts: { quality?: Fi
       if (!oldest.alive || p.life < oldest.life) oldest = p;
     }
     const p = free ?? oldest;
-    // Sit just off the surface so the pool is not half inside the wall.
-    p.x = point.x + normal.x * 0.06; p.y = point.y + normal.y * 0.06; p.z = point.z + normal.z * 0.06;
+    // Flames face the camera, so on a wall they need room or half of each one is
+    // buried in it. On the floor they stand right on the surface.
+    const off = normal.y > 0.5 ? 0.02 : 0.22;
+    p.x = point.x + normal.x * off; p.y = point.y + normal.y * off; p.z = point.z + normal.z * off;
     p.nx = normal.x; p.ny = normal.y; p.nz = normal.z;
     // Tangent basis: anything not parallel to the normal, crossed twice.
     const rx = Math.abs(normal.y) < 0.9 ? 0 : 1, ry = Math.abs(normal.y) < 0.9 ? 1 : 0;
@@ -513,7 +513,6 @@ export function createFlameJet(THREE: any, particleFX: any, opts: { quality?: Fi
   function updateResidue(dt: number): void {
     if (!particleFX) return;
     const period = 1 / C.residue.rate;
-    const spread = C.residue.spread;
     for (const p of patches) {
       if (!p.alive) continue;
       p.life -= dt;
@@ -525,6 +524,8 @@ export function createFlameJet(THREE: any, particleFX: any, opts: { quality?: Fi
       p.accum += dt * (0.35 + 0.65 * level);
       while (p.accum >= period) {
         p.accum -= period;
+        // Walls and props get a tighter patch: past an edge a flame hangs in mid-air.
+        const spread = C.residue.spread * (p.ny > 0.5 ? 1 : 0.4);
         const u = (Math.random() - 0.5) * spread, v = (Math.random() - 0.5) * spread;
         residuePos.x = p.x + p.ax * u + p.bx * v;
         residuePos.y = p.y + p.ay * u + p.by * v;

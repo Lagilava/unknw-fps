@@ -6,6 +6,7 @@ import { createSoundscape } from "./modules/soundscape";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
+import { blastDebris, createMuzzleFlashFX, defineBlastDebris, type MuzzleFlashFX } from "./modules/muzzle_flash";
 ﻿import { createBoltCore, createAbilityImpacts } from "./modules/ability_fx";
 import { createGameHud } from "./modules/game_hud";
 import { createWeaponHud } from "./modules/weapon_hud";
@@ -1377,6 +1378,10 @@ declare module "three" {
   const lanceUpTmp = new THREE.Vector3(0, 1, 0);
   const flashlightMuzzleTmp = new THREE.Vector3();
   const gunFlashMuzzleTmp = new THREE.Vector3();
+  // Simulated muzzle blasts (modules/muzzle_flash.ts). Null on WebGPU, which cannot
+  // compile the shader and keeps the plain flash sprite.
+  let muzzleFlashFX: MuzzleFlashFX | null = null;
+  const blastDirTmp = new THREE.Vector3();
   const movementForwardTmp = new THREE.Vector3();
   const movementRightTmp = new THREE.Vector3();
   const movementDeltaTmp = new THREE.Vector3();
@@ -4295,9 +4300,6 @@ function createLightningEffect() {
     rig.flash.position.set(getMuzzleFlashLocalX(), 0, 0);
     const muzzle = rig.muzzle;
     if (!muzzle?.userData) return;
-    if (muzzle.userData.flashCone) muzzle.userData.flashCone.position.copy(rig.flash.position);
-    if (muzzle.userData.flashGlow) muzzle.userData.flashGlow.position.copy(rig.flash.position);
-    if (muzzle.userData.flash3d) muzzle.userData.flash3d.position.copy(rig.flash.position);
   }
 
   function getActiveMuzzleWorld(target, pelletIndex = 0) {
@@ -4534,6 +4536,7 @@ function createLightningEffect() {
   }
 
   const particleViewportTmp = new THREE.Vector2();
+  const particleEyeTmp = new THREE.Vector3();
 
   let abilityImpacts: ReturnType<typeof createAbilityImpacts> | null = null;
   const celestialFX = createCelestialFX(THREE,scene,camera,lowEndMode);
@@ -4547,8 +4550,10 @@ function createLightningEffect() {
       backend: rendererBackend === "webgpu" ? "webgpu" : "webgl",
       lowEnd: lowEndMode,
       viewerPosition: () => yaw.position,
+      eyePosition: () => camera.getWorldPosition(particleEyeTmp),
       viewportHeight: () => renderer.getDrawingBufferSize(particleViewportTmp).y || 1080,
     });
+    defineBlastDebris(particleFX);
     // The jet emitter is shared with src/fx_lab.html, which drives this exact
     // function against this exact particle system — see modules/flame_jet.ts.
     // Fire quality tier (particle budgets; see FLAMETHROWER_CONFIG.quality).
@@ -5106,9 +5111,9 @@ function createLightningEffect() {
       m.userData.baseRoughness = m.roughness;
     }
 
-    // Shared muzzle rig builder for the mystery-box roster (same sprite/cone/glow
-    // pattern as the three original guns — no lights, additive sprites only).
-    function buildMuzzleRig(mx, my, color, flashScale, coneR, coneLen, glowR, tips?) {
+    // Shared muzzle rig builder for the mystery-box roster (same blast
+    // pattern as the three original guns — no lights).
+    function buildMuzzleRig(mx, my, color, flashScale) {
       const muzzle = new THREE.Object3D();
       muzzle.intensity = 0;
       muzzle.position.set(mx, my, 0);
@@ -5116,24 +5121,8 @@ function createLightningEffect() {
       const flash = createMuzzleFlash(color, flashScale);
       flash.position.set(0.12, 0.0, 0.0);
       muzzle.add(flash);
-      const coneMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: color, emissiveIntensity: 0, roughness: 0.12, metalness: 0, transparent: true, toneMapped: false });
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(coneR, coneLen, 10), coneMat);
-      cone.rotation.z = -Math.PI * 0.5;
-      cone.position.copy(flash.position);
-      cone.visible = false;
-      muzzle.add(cone);
-      const glowMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0, roughness: 0.08, metalness: 0.0, transparent: true });
-      const glow = new THREE.Mesh(new THREE.SphereGeometry(glowR, 8, 6), glowMat);
-      glow.position.copy(flash.position);
-      glow.visible = false;
-      muzzle.add(glow);
-      const flash3d = createPhysicalMuzzleFlash(color, 0.26, coneR * 1.05, glowR * 1.05);
-      flash3d.position.copy(flash.position);
-      muzzle.add(flash3d);
-      muzzle.userData.flashCone = cone;
-      muzzle.userData.flashGlow = glow;
-      muzzle.userData.flash3d = flash3d;
-      muzzle.userData.barrelTips = tips || [new THREE.Vector3(0.14, 0.0, 0.0)];
+      attachMuzzleBlast(muzzle, gunType);
+      muzzle.userData.barrelTips = [new THREE.Vector3(0.14, 0.0, 0.0)];
       return { muzzle, flash };
     }
 
@@ -5154,7 +5143,7 @@ function createLightningEffect() {
       const chamberGlow = addBox(gun, { x: 0.06, y: 0.012, z: 0.012 }, { x: 0.1, y: 0.075, z: -0.054 }, warningMat);
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.PISTOL);
-      const { muzzle, flash } = buildMuzzleRig(0.36, 0.045, 0xffcf7a, 0.3, 0.05, 0.16, 0.034);
+      const { muzzle, flash } = buildMuzzleRig(0.36, 0.045, 0xffcf7a, 0.3);
       installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
@@ -5181,7 +5170,7 @@ function createLightningEffect() {
       const chamberGlow = addBox(gun, { x: 0.07, y: 0.012, z: 0.012 }, { x: 0.12, y: 0.07, z: -0.068 }, warningMat);
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.SMG);
-      const { muzzle, flash } = buildMuzzleRig(0.53, 0.05, 0xffc86a, 0.3, 0.05, 0.18, 0.036);
+      const { muzzle, flash } = buildMuzzleRig(0.53, 0.05, 0xffc86a, 0.3);
       installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
@@ -5211,7 +5200,7 @@ function createLightningEffect() {
       const chamberGlow = addBox(gun, { x: 0.09, y: 0.012, z: 0.014 }, { x: 0.14, y: 0.09, z: -0.094 }, warningMat);
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.LMG);
-      const { muzzle, flash } = buildMuzzleRig(1.18, 0.045, 0xffc06a, 0.4, 0.07, 0.22, 0.05);
+      const { muzzle, flash } = buildMuzzleRig(1.18, 0.045, 0xffc06a, 0.4);
       installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
@@ -5243,7 +5232,7 @@ function createLightningEffect() {
       const chamberGlow = addBox(gun, { x: 0.08, y: 0.012, z: 0.014 }, { x: 0.16, y: 0.075, z: -0.074 }, warningMat);
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.DMR);
-      const { muzzle, flash } = buildMuzzleRig(1.03, 0.03, 0xffd97a, 0.3, 0.05, 0.22, 0.038);
+      const { muzzle, flash } = buildMuzzleRig(1.03, 0.03, 0xffd97a, 0.3);
       installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
@@ -5269,7 +5258,7 @@ function createLightningEffect() {
       const chamberGlow = addBox(gun, { x: 0.06, y: 0.012, z: 0.012 }, { x: 0.1, y: 0.08, z: -0.06 }, warningMat);
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.AKIMBO);
-      const { muzzle, flash } = buildMuzzleRig(0.4, 0.05, 0xffc86a, 0.32, 0.052, 0.16, 0.036);
+      const { muzzle, flash } = buildMuzzleRig(0.4, 0.05, 0xffc86a, 0.32);
       installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
@@ -5297,7 +5286,7 @@ function createLightningEffect() {
       const chamberGlow = addBox(gun, { x: 0.09, y: 0.014, z: 0.014 }, { x: -0.02, y: 0.085, z: -0.09 }, warningMat);
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.FLAK);
-      const { muzzle, flash } = buildMuzzleRig(1.01, 0.04, 0xffbf5a, 0.46, 0.08, 0.24, 0.055);
+      const { muzzle, flash } = buildMuzzleRig(1.01, 0.04, 0xffbf5a, 0.46);
       installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
@@ -5378,24 +5367,7 @@ function createLightningEffect() {
       const flash = createMuzzleFlash(0xffc86a, 0.36);
       flash.position.set(0.12, 0.0, 0.0);
       muzzle.add(flash);
-      // Add a small 3D cone and glow sphere for a physical muzzle flash
-      const coneMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffc86a, emissiveIntensity: 0, roughness: 0.12, metalness: 0, transparent: true, toneMapped: false });
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.22, 10), coneMat);
-      cone.rotation.z = -Math.PI * 0.5;
-      cone.position.copy(flash.position);
-      cone.visible = false;
-      muzzle.add(cone);
-      const glowMat = new THREE.MeshStandardMaterial({ color: 0xffc86a, emissive: 0xffc86a, emissiveIntensity: 0, roughness: 0.08, metalness: 0.0, transparent: true });
-      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), glowMat);
-      glow.position.copy(flash.position);
-      glow.visible = false;
-      muzzle.add(glow);
-      const flash3d = createPhysicalMuzzleFlash(0xffc86a, 0.24, 0.068, 0.046);
-      flash3d.position.copy(flash.position);
-      muzzle.add(flash3d);
-      muzzle.userData.flashCone = cone;
-      muzzle.userData.flashGlow = glow;
-      muzzle.userData.flash3d = flash3d;
+      attachMuzzleBlast(muzzle, gunType);
       muzzle.userData.barrelTips = [new THREE.Vector3(0.14, 0.0, 0.0)];
       installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
@@ -5460,24 +5432,7 @@ function createLightningEffect() {
       const flash = createMuzzleFlash(0xffbf5a, 0.5);
       flash.position.set(0.13, 0.0, 0.0);
       muzzle.add(flash);
-      // Add 3D cone + glow for shotgun muzzle flash
-      const coneMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffbf5a, emissiveIntensity: 0, roughness: 0.12, metalness: 0, transparent: true, toneMapped: false });
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.26, 10), coneMat);
-      cone.rotation.z = -Math.PI * 0.5;
-      cone.position.copy(flash.position);
-      cone.visible = false;
-      muzzle.add(cone);
-      const glowMat = new THREE.MeshStandardMaterial({ color: 0xffbf5a, emissive: 0xffbf5a, emissiveIntensity: 0, roughness: 0.08, metalness: 0.0, transparent: true });
-      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), glowMat);
-      glow.position.copy(flash.position);
-      glow.visible = false;
-      muzzle.add(glow);
-      const flash3d = createPhysicalMuzzleFlash(0xffbf5a, 0.32, 0.102, 0.07);
-      flash3d.position.copy(flash.position);
-      muzzle.add(flash3d);
-      muzzle.userData.flashCone = cone;
-      muzzle.userData.flashGlow = glow;
-      muzzle.userData.flash3d = flash3d;
+      attachMuzzleBlast(muzzle, gunType);
       muzzle.userData.barrelTips = [
         new THREE.Vector3(0.06, 0.0, 0.0),
       ];
@@ -5551,24 +5506,7 @@ function createLightningEffect() {
     const flash = createMuzzleFlash(0xffd97a, 0.28);
     flash.position.set(0.14, 0.0, 0.0);
     muzzle.add(flash);
-    // Add 3D cone + glow for sniper muzzle flash
-    const coneMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffd97a, emissiveIntensity: 0, roughness: 0.12, metalness: 0, transparent: true, toneMapped: false });
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.28, 10), coneMat);
-    cone.rotation.z = -Math.PI * 0.5;
-    cone.position.copy(flash.position);
-    cone.visible = false;
-    muzzle.add(cone);
-    const glowMat = new THREE.MeshStandardMaterial({ color: 0xffd97a, emissive: 0xffd97a, emissiveIntensity: 0, roughness: 0.06, metalness: 0.0, transparent: true });
-    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 6), glowMat);
-    glow.position.copy(flash.position);
-    glow.visible = false;
-    muzzle.add(glow);
-    const flash3d = createPhysicalMuzzleFlash(0xffd97a, 0.3, 0.056, 0.044);
-    flash3d.position.copy(flash.position);
-    muzzle.add(flash3d);
-    muzzle.userData.flashCone = cone;
-    muzzle.userData.flashGlow = glow;
-    muzzle.userData.flash3d = flash3d;
+    attachMuzzleBlast(muzzle, gunType);
     muzzle.userData.barrelTips = [new THREE.Vector3(0.16, 0.0, 0.0)];
     installBlenderWeapon(gun, gunType, muzzle);
     return { gun, muzzle, flash, slide: boltHandle, mag, barrel, animParts: { trigger, boltKnob, chamberGlow } };
@@ -5890,7 +5828,7 @@ function createLightningEffect() {
         cachedWeapon.flash.visible = false;
         cachedWeapon.flash.material.opacity = 0;
       }
-      setPhysicalMuzzleFlash(cachedWeapon?.muzzle, false, 0, 1);
+      setMuzzleBlast(cachedWeapon?.muzzle, false, 0);
     }
 
     weapon = nextWeapon;
@@ -7862,7 +7800,9 @@ function createLightningEffect() {
       const showFlashMesh = shouldUseThirdPersonWeapon() && flashT > 0;
       alignWeaponMuzzleFlash(thirdPerson.weapon);
       applyMuzzleFlashSprite(thirdPerson.weapon.flash, showFlashMesh, flashT, currentGun, 0.74);
-      setPhysicalMuzzleFlash(thirdPerson.weapon.muzzle, showFlashMesh, flashT, 0.7);
+      // Magnified optics would fill the scope with fire: shrink the blast as they zoom.
+      const zoomed = currentGun === GUNS.SNIPER || currentGun === GUNS.DMR ? viewState.ads : 0;
+      setMuzzleBlast(thirdPerson.weapon.muzzle, showFlashMesh, flashT, 1 - 0.6 * zoomed);
       try {
         const tpBase = thirdPerson.weapon.flash.userData?.baseColor ?? null;
         if (tpBase) thirdPerson.weapon.flash.material.color.setHex(tpBase);
@@ -10110,123 +10050,24 @@ function createLightningEffect() {
     return flash;
   }
 
-  function createPhysicalMuzzleFlash(baseColorHex, length = 0.28, radius = 0.07, glowRadius = 0.05) {
-    const group = new THREE.Group();
-    group.visible = false;
-    group.renderOrder = 32;
-    group.frustumCulled = false;
-
-    const flameMat = new THREE.MeshBasicMaterial({
-      color: baseColorHex,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      // depthTest ON so the player body occludes the flash in third-person (no
-      // bleed-through behind the model). Clones below inherit this.
-      depthTest: true,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
-    const hotMat = new THREE.MeshBasicMaterial({
-      color: 0xfff3c7,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      depthTest: true,
-      toneMapped: false,
-    });
-
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, length, 10, 1, true), flameMat);
-    cone.rotation.z = -Math.PI * 0.5;
-    cone.position.x = length * 0.42;
-    cone.frustumCulled = false;
-    group.add(cone);
-
-    const core = new THREE.Mesh(new THREE.ConeGeometry(radius * 0.42, length * 0.68, 8, 1, true), hotMat);
-    core.rotation.z = -Math.PI * 0.5;
-    core.position.x = length * 0.34;
-    core.frustumCulled = false;
-    group.add(core);
-
-    const glow = new THREE.Mesh(new THREE.SphereGeometry(glowRadius, 10, 8), flameMat.clone());
-    glow.position.x = length * 0.08;
-    glow.frustumCulled = false;
-    group.add(glow);
-
-    const planeGeometry = new THREE.PlaneGeometry(length * 1.45, radius * 3.1);
-    const plumeA = new THREE.Mesh(planeGeometry, flameMat.clone());
-    plumeA.position.x = length * 0.45;
-    plumeA.frustumCulled = false;
-    group.add(plumeA);
-
-    const plumeB = new THREE.Mesh(planeGeometry, flameMat.clone());
-    plumeB.position.x = length * 0.43;
-    plumeB.rotation.x = Math.PI * 0.5;
-    plumeB.frustumCulled = false;
-    group.add(plumeB);
-
-    const shockMat = new THREE.MeshBasicMaterial({
-      color: 0xfff1c6,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      depthTest: true,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
-    const shock = new THREE.Mesh(new THREE.RingGeometry(radius * 0.35, radius * 1.55, 18), shockMat);
-    shock.position.x = length * 0.08;
-    shock.rotation.y = Math.PI * 0.5;
-    shock.frustumCulled = false;
-    group.add(shock);
-
-    group.userData.parts = { cone, core, glow, plumeA, plumeB, shock };
-    return group;
+  /** Parent a blast mesh to a gun's muzzle (whose +X points out of the barrel). */
+  function attachMuzzleBlast(muzzle, gunType) {
+    if (rendererBackend === "webgpu") return;
+    muzzleFlashFX ??= createMuzzleFlashFX(THREE);
+    const blast = muzzleFlashFX.create(gunType);
+    muzzle.add(blast);
+    muzzle.userData.blast = blast;
   }
 
-  function setPhysicalMuzzleFlash(muzzle, visible, t, scale = 1) {
-    if (!muzzle) return;
-    const flash3d = muzzle.userData?.flash3d;
-    if (flash3d) {
-      const parts = flash3d.userData.parts || {};
-      flash3d.visible = visible;
-      flash3d.rotation.x = visible ? (Math.random() - 0.5) * 1.6 : 0;
-      flash3d.rotation.z = visible ? (Math.random() - 0.5) * 0.5 : 0;
-      flash3d.scale.setScalar(scale * (0.72 + (1 - t) * 0.32));
-      if (parts.cone?.material)  parts.cone.material.opacity  = visible ? Math.min(0.88, 0.78 * t + 0.10) : 0;
-      if (parts.core?.material)  parts.core.material.opacity  = visible ? Math.min(0.98, 0.92 * t + 0.06) : 0;
-      if (parts.glow?.material)  parts.glow.material.opacity  = visible ? Math.min(0.72, 0.62 * t + 0.08) : 0;
-      if (parts.plumeA?.material) parts.plumeA.material.opacity = visible ? Math.min(0.62, 0.52 * t + 0.06) : 0;
-      if (parts.plumeB?.material) parts.plumeB.material.opacity = visible ? Math.min(0.50, 0.42 * t + 0.05) : 0;
-      if (parts.shock?.material) {
-        parts.shock.material.opacity = visible ? Math.min(0.55, 0.46 * t + 0.06) : 0;
-        parts.shock.scale.setScalar(0.32 + (1 - t) * 1.35);
-      }
-    }
-
-    const cone = muzzle.userData?.flashCone;
-    const glow = muzzle.userData?.flashGlow;
-    const useLegacyFlash = !flash3d;
-    if (cone) {
-      cone.visible = visible && useLegacyFlash;
-      cone.scale.setScalar(scale * (0.48 + (1 - t) * 0.42));
-      if (cone.material) cone.material.emissiveIntensity = visible && useLegacyFlash ? Math.max(0.001, 3.2 * t) : 0;
-    }
-    if (glow) {
-      glow.visible = visible && useLegacyFlash;
-      glow.scale.setScalar(scale * (0.58 + (1 - t) * 0.28));
-      if (glow.material) {
-        glow.material.emissiveIntensity = visible && useLegacyFlash ? Math.max(0.001, 2.4 * t) : 0;
-        glow.material.opacity = visible && useLegacyFlash ? Math.min(0.42, 0.42 * t) : 0;
-      }
-    }
+  function setMuzzleBlast(muzzle, visible, t, scale = 1) {
+    const blast = muzzle?.userData?.blast;
+    if (blast) muzzleFlashFX?.set(blast, visible, t, scale);
   }
 
   function applyMuzzleFlashSprite(flash, visible, t, gunType, thirdPersonScale = 1) {
     if (!flash?.material) return;
+    // The simulated blast replaces the sprite wherever it can run.
+    if (muzzleFlashFX) { flash.visible = false; return; }
     const base = flash.userData?.baseScale || 1;
     const style = gunType === GUNS.SHOTGUN
       ? { x: 1.30, y: 0.78, opacity: 0.82, jitter: 0.55 }
@@ -11748,7 +11589,7 @@ async function spawnEnemies(wave, options: any = {}) {
       warmedWeapon.gun.visible = true;
       warmedWeapon.flash.visible = true;
       warmedWeapon.flash.material.opacity = 0.65;
-      setPhysicalMuzzleFlash(warmedWeapon.muzzle, true, 1, 1);
+      setMuzzleBlast(warmedWeapon.muzzle, true, 1);
       warmedWeaponViewModels.push(warmedWeapon);
 
       let warmedThirdPersonWeapon = thirdPersonWeaponCache.get(gunType);
@@ -11763,7 +11604,7 @@ async function spawnEnemies(wave, options: any = {}) {
       warmedThirdPersonWeapon.gun.visible = true;
       warmedThirdPersonWeapon.flash.visible = true;
       warmedThirdPersonWeapon.flash.material.opacity = 0.65;
-      setPhysicalMuzzleFlash(warmedThirdPersonWeapon.muzzle, true, 1, 1);
+      setMuzzleBlast(warmedThirdPersonWeapon.muzzle, true, 1);
       warmedWeaponViewModels.push(warmedThirdPersonWeapon);
       warmWeaponShootAudio(gunType);
     }
@@ -11773,7 +11614,7 @@ async function spawnEnemies(wave, options: any = {}) {
     for (const warmedWeapon of warmedWeaponViewModels) {
       warmedWeapon.flash.visible = false;
       warmedWeapon.flash.material.opacity = 0;
-      setPhysicalMuzzleFlash(warmedWeapon.muzzle, false, 0, 1);
+      setMuzzleBlast(warmedWeapon.muzzle, false, 0);
       warmedWeapon.gun.visible = false;
     }
     if (weapon?.gun) weapon.gun.visible = !thirdPerson.enabled;
@@ -14345,7 +14186,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (weaponRig.flash) {
       applyMuzzleFlashSprite(weaponRig.flash, showFlash, flashT, enemy.ranged?.gunType || GUNS.RIFLE, 0.9);
     }
-    setPhysicalMuzzleFlash(weaponRig.muzzle, showFlash, flashT, 0.9);
+    setMuzzleBlast(weaponRig.muzzle, showFlash, flashT);
   }
 
   function updateClonedGhostVisual(enemy, dt, movedX, movedZ, dist, los) {
@@ -17717,6 +17558,11 @@ async function spawnEnemies(wave, options: any = {}) {
         : wallPoint || tracerFallbackEndTmp.copy(raycaster.ray.origin).addScaledVector(raycaster.ray.direction, shotRange);
 
       spawnBulletTracer(muzzleWorldTmp, tracerEnd, currentGun);
+      if (i === 0 && particleFX) {
+        // Gas and flecks stay behind in the world; the flash itself rides on the gun.
+        blastDirTmp.copy(tracerEnd).sub(muzzleWorldTmp).normalize();
+        blastDebris(particleFX, currentGun, muzzleWorldTmp, blastDirTmp, player.velX || 0, player.velZ || 0);
+      }
 
       if ((!hitEnemyFirst || specPhys.pierce) && surfaceHit) {
         getHitWorldNormal(surfaceHit, impactNormalTmp);
@@ -21362,7 +21208,7 @@ async function spawnEnemies(wave, options: any = {}) {
     lensGlow.visible = lightingState.flashlightOn && flashlightLevel > 0.05;
 
     const flashT = gunState.muzzleTimer > 0 ? Math.min(1, gunState.muzzleTimer / weaponAnim.animSpec.muzzleFlashDuration) : 0;
-    const baseGunColorHex = currentGun === GUNS.SHOTGUN ? 0xffb14d : currentGun === GUNS.SNIPER ? 0xffd37a : 0xffc24f;
+    const baseGunColorHex = currentGun === GUNS.SHOTGUN ? 0xff9a3c : currentGun === GUNS.SNIPER ? 0xffb765 : 0xffa94e;
     // Per-gun flash-light intensity pattern — the LIGHT itself is the shared
     // gunFlash PointLight, intensity-only (never visibility). Legacy trio keeps
     // its exact values; the roster scales off spec.muzzleFlashScale.
@@ -21409,7 +21255,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const showWeaponFlashMesh = getActiveWeaponForShot() === weapon && gunState.muzzleTimer > 0;
       alignWeaponMuzzleFlash(weapon);
       applyMuzzleFlashSprite(weapon.flash, showWeaponFlashMesh, weaponFlashT, currentGun, 1);
-      setPhysicalMuzzleFlash(weapon.muzzle, showWeaponFlashMesh, weaponFlashT, 1);
+      setMuzzleBlast(weapon.muzzle, showWeaponFlashMesh, weaponFlashT);
       try {
         const flashBase = weapon.flash.userData?.baseColor ?? null;
         if (weapon.flash && weapon.flash.material) {
@@ -21424,8 +21270,8 @@ async function spawnEnemies(wave, options: any = {}) {
     } else {
       weapon.flash.visible = false;
       if (weapon.flash?.material) weapon.flash.material.opacity = 0;
-      setPhysicalMuzzleFlash(weapon.muzzle, false, 0, 1);
-      setPhysicalMuzzleFlash(thirdPerson.weapon?.muzzle, false, 0, 1);
+      setMuzzleBlast(weapon.muzzle, false, 0);
+      setMuzzleBlast(thirdPerson.weapon?.muzzle, false, 0);
     }
 
     weaponAnim.kickVel += (-weaponAnim.kick * weaponAnim.animSpec.recoil.kick - weaponAnim.kickVel * weaponAnim.animSpec.recoil.kickDamping) * dt;
@@ -24413,11 +24259,11 @@ async function spawnEnemies(wave, options: any = {}) {
       name: o.name,
       inScene: !!o.parent,
       material: o.material?.type,
-      slots: o.geometry?.attributes?.position?.count ?? 0,
+      live: o.isMesh ? o.geometry.instanceCount : o.geometry?.drawRange?.count ?? 0,
     }));
     const info = { live: particleFX?.count() ?? 0, capacity: particleFX?.capacity() ?? 0, layers };
     console.log(`particles ${info.live}/${info.capacity} in ${layers.length} draw call(s)`);
-    for (const l of layers) console.log(`  ${l.name} ${l.material} slots=${l.slots} inScene=${l.inScene}`);
+    for (const l of layers) console.log(`  ${l.name} ${l.material} live=${l.live} inScene=${l.inScene}`);
     return info;
   };
 
@@ -24532,6 +24378,29 @@ async function spawnEnemies(wave, options: any = {}) {
     };
     console.log(`flame blackout=${info.blackout} throttle=${info.throttle} burning=${info.burning} residue=${info.residuePatches}`);
     return info;
+  };
+
+  // Muzzle blast tuning aid: draws the held gun's flash `ms` after a shot and reads
+  // the frame back in the same task (a flash is over before a slow browser's next
+  // frame). Returns a PNG data URL. Isolated version: __fxLab.muzzle().
+  window.__rbMuzzle = function (ms = 16) {
+    const muzzle = thirdPerson.weapon?.muzzle;
+    if (!muzzle) return null;
+    const duration = weaponAnim.animSpec.muzzleFlashDuration;
+    const t = Math.max(0, 1 - ms / 1000 / duration);
+    setMuzzleBlast(muzzle, false, 0);
+    setMuzzleBlast(muzzle, true, 1);
+    setMuzzleBlast(muzzle, t > 0, t);
+    muzzle.getWorldPosition(muzzleWorldTmp);
+    blastDirTmp.set(1, 0, 0).transformDirection(muzzle.matrixWorld);
+    blastDebris(particleFX, currentGun, muzzleWorldTmp, blastDirTmp);
+    for (let i = 0; i <= ms / 16; i++) particleFX?.update(1 / 60);
+    gunFlash.position.copy(muzzleWorldTmp).applyMatrix4(camera.matrixWorldInverse);
+    gunFlash.intensity = 85 * t;
+    renderScene();
+    const url = renderer.domElement.toDataURL("image/png");
+    setMuzzleBlast(muzzle, false, 0);
+    return url;
   };
 
   // Relay objective diagnostics: where the randomised beacon landed, how far it
@@ -26640,7 +26509,7 @@ async function spawnEnemies(wave, options: any = {}) {
         rig.flash.visible = visible;
         rig.flash.material.opacity = visible ? 0.65 : 0;
       }
-      setPhysicalMuzzleFlash(rig.muzzle, visible, visible ? 1 : 0, 1);
+      setMuzzleBlast(rig.muzzle, visible, visible ? 1 : 0);
     }
     if (!visible) applyViewModeVisibility();
   }
@@ -26763,6 +26632,16 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     setLoadingProgress("Uploading textures to GPU", 0.86);
     warmObjectTextures(scene);
+    // Fire flipbooks: have them on the GPU before the first shot, but never hold the
+    // boot for a slow network (effects are soft blobs until they arrive).
+    await Promise.race([
+      Promise.all([particleFX?.ready, muzzleFlashFX?.ready]),
+      new Promise((resolve) => setTimeout(resolve, 8000)),
+    ]);
+    if (rendererBackend === "webgl") {
+      initTextureForRenderer(particleFX?.fireTexture());
+      initTextureForRenderer(muzzleFlashFX?.texture());
+    }
     initTextureForRenderer(getMuzzleFlashTexture());
     if (muzzleFlashTexture) initTextureForRenderer(muzzleFlashTexture);
     await waitFrame();

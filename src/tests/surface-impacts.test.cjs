@@ -1,14 +1,17 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
 const vm = require("node:vm");
 const { transformSync } = require("esbuild");
 const THREE = require("three");
 
 function load(file) {
   const module = { exports: {} };
+  // Sibling modules are TypeScript too, so they load the same way.
+  const sibling = (id) => id.startsWith("./") ? load(path.join(path.dirname(file), `${id}.ts`)) : require(id);
   vm.runInNewContext(transformSync(fs.readFileSync(file, "utf8"), { loader: "ts", format: "cjs" }).code,
-    { module, exports: module.exports, require });
+    { module, exports: module.exports, require: sibling });
   return module.exports;
 }
 const { getImpactSurface, normalizeImpactSurface, SURFACE_IMPACTS } = load("src/modules/surface_impacts.ts");
@@ -52,21 +55,21 @@ for (const backend of ["webgl", "webgpu"]) {
   test(`${backend}: material bursts stay in two pooled layers, with sparks reserved for metal/glass`, () => {
     const scene = new THREE.Scene();
     const fx = createParticleFX(THREE, scene, { backend });
-    const points = scene.children.filter(o => o.isPoints);
-    assert.equal(points.length, 2);
-    const additive = points.find(o => o.renderOrder === 34);
+    const layers = () => scene.children.filter(o => o.name.startsWith("particleFX:"));
+    assert.equal(layers().length, 2);
+    const additive = layers().find(o => o.renderOrder === 34);
     for (const [surface, profile] of Object.entries(SURFACE_IMPACTS)) {
       fx.clear();
       fx.emit(profile.effect, new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0));
       fx.update(0);
       assert.ok(fx.count() > 0, `${surface} emits`);
       assert.ok(fx.count() <= fx.capacity());
-      const hasGlints = additive.geometry.drawRange.count > 0;
+      const hasGlints = (additive.isMesh ? additive.geometry.instanceCount : additive.geometry.drawRange.count) > 0;
       assert.equal(hasGlints, surface === "metal" || surface === "glass", `${surface} glow`);
       for (let i = 0; i < 120; i++) fx.update(1 / 60);
       assert.equal(fx.count(), 0, `${surface} drains`);
     }
-    assert.equal(scene.children.filter(o => o.isPoints).length, 2);
+    assert.equal(layers().length, 2);
     assert.equal(scene.children.filter(o => o.isLight).length, 0);
     fx.dispose();
   });

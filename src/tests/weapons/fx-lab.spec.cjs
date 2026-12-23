@@ -16,9 +16,10 @@ const measure = () => {
   const out = { nearestFire: 1e9, farthestFire: 0, nearestSmoke: 1e9, smokeVisible: 0 };
   const [add, alpha] = L.particleFX.objects.map((o) => o.geometry);
   const scan = (g, fn) => {
-    const p = g.attributes.position.array, a = g.attributes.aAlpha.array, n = g.drawRange.count;
-    for (let i = 0; i < n; i++) {
-      if (a[i] > 0.01) fn(Math.hypot(p[i * 3] - M.x, p[i * 3 + 1] - M.y, p[i * 3 + 2] - M.z));
+    // One interleaved buffer: position is floats 0-2 and alpha float 7 of each instance.
+    const { array: d, stride } = g.attributes.aPosSize.data;
+    for (let i = 0, o = 0; i < g.instanceCount; i++, o += stride) {
+      if (d[o + 7] > 0.01) fn(Math.hypot(d[o] - M.x, d[o + 1] - M.y, d[o + 2] - M.z));
     }
   };
   scan(add, (d) => { out.nearestFire = Math.min(out.nearestFire, d); out.farthestFire = Math.max(out.farthestFire, d); });
@@ -103,4 +104,35 @@ test("the flame is a forward-moving stream, not a fireball", async ({ page }) =>
 
   // Still exactly the two shared particle layers: the fire adds no draw calls.
   expect(await page.evaluate(() => window.__fxLab.particleFX.objects.length)).toBe(2);
+});
+
+test("every gun has a muzzle blast that shows from behind and from the side", async ({ page }) => {
+  const errors = [];
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  await page.goto(URL, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.body.dataset.fxLabReady === "1", { timeout: 60000 });
+  const lit = await page.evaluate(async () => {
+    const L = window.__fxLab, out = {};
+    L.setWall(0);
+    // Bright orange pixels: the flash itself, not the grey room it lights.
+    const count = async (url) => {
+      const img = new Image(); img.src = url; await img.decode();
+      const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+      const x = c.getContext("2d"); x.drawImage(img, 0, 0);
+      const d = x.getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i] > d[i + 2] * 1.6) n++;
+      return n;
+    };
+    for (const gun of Object.keys(L.MUZZLE_BLASTS)) {
+      out[gun] = [await count(L.muzzle(gun, 16, "gameplay")), await count(L.muzzle(gun, 16, "muzzleSide")), await count(L.muzzle(gun, 200, "gameplay"))];
+    }
+    return out;
+  });
+  for (const [gun, [behind, side, after]] of Object.entries(lit)) {
+    expect(behind, `${gun} from behind`).toBeGreaterThan(300);
+    expect(side, `${gun} from the side`).toBeGreaterThan(300);
+    expect(after, `${gun} is over`).toBeLessThan(behind / 4);
+  }
+  expect(errors.filter((e) => !/favicon|404/i.test(e))).toEqual([]);
 });
