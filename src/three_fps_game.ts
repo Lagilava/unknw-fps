@@ -15104,6 +15104,11 @@ async function spawnEnemies(wave, options: any = {}) {
       sy = cy + dy * (Number.isFinite(scale) ? scale : 0);
     }
 
+    // Keep the marker off the mission line (top centre) and the radar (top right).
+    if (sy < 150) {
+      if (Math.abs(sx - width * 0.5) < 250) sy = 150;
+      else if (sx > width - 250) sy = Math.min(maxY, 250);
+    } else if (sy < 250 && sx > width - 250) sy = 250;
     const uploading = distance <= 3.5 && !objective.contested;
     const accent = objective.contested ? "#ffb767" : uploading ? "#9ef7a8" : "#79d8d3";
     const pulse = 0.82 + Math.sin(performance.now() * 0.006) * 0.18;
@@ -21368,7 +21373,6 @@ async function spawnEnemies(wave, options: any = {}) {
     if (beacon) {
       const p = projectBlip(beacon.x, beacon.z);
       const color = beacon.contested ? "#ffb054" : "#44eeff";
-      const distance = Math.round(Math.hypot(beacon.x - yaw.position.x, beacon.z - yaw.position.z));
       const pulse = 0.5 + 0.5 * Math.sin(now * 0.008);
       ctx.save();
       ctx.translate(p.sx, p.sy);
@@ -21396,15 +21400,6 @@ async function spawnEnemies(wave, options: any = {}) {
         ctx.globalAlpha = 1;
         ctx.beginPath(); ctx.arc(0, 0, 2.7, 0, Math.PI * 2); ctx.fill();
       }
-      ctx.shadowBlur = 4;
-      ctx.font = "bold 12px 'Share Tech Mono', monospace";
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#eaffff";
-      // Pull the label toward map centre when the icon is rim-clamped so it can
-      // never be cropped by the circular mask.
-      const labelX = p.clamped ? (cx - p.sx) * 0.12 : 0;
-      const labelY = p.clamped ? (cy - p.sy) * 0.12 : -15;
-      ctx.fillText(`OBJ ${distance}m`, labelX, labelY);
       ctx.restore();
     }
     const tPulse = (now * 0.003) % (Math.PI * 2);
@@ -21498,11 +21493,6 @@ async function spawnEnemies(wave, options: any = {}) {
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
 
-    // Wave/hostiles readout inside lower rim
-    ctx.font = "9px 'Share Tech Mono', monospace";
-    ctx.fillStyle = "rgba(150,215,235,0.78)";
-    ctx.textAlign = "center";
-    ctx.fillText(`W${game.wave} · ${Math.max(0, game.totalEnemies - game.killed)} HOSTILES`, cx, h - 9);
     ctx.restore(); // end circular clip
 
     // ── Rim ring + north indicator (unclipped) ──
