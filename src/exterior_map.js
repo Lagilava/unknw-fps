@@ -804,7 +804,7 @@
           // World AABB of everything that matters for gameplay shadows:
           // interior (x ±68, z -40..122) + exterior (x ±74, z 118..232), y 0..26.
           const min = new THREE.Vector3(-76, -1, -42);
-          const max = new THREE.Vector3(76, 28, EXT_Z_FAR + 4);
+          const max = new THREE.Vector3(76, 34, EXT_Z_FAR + 4);
           const look = new THREE.Matrix4().lookAt(sun.position, target, new THREE.Vector3(0, 1, 0));
           const toLight = new THREE.Matrix4().copy(look).transpose(); // rotation only, world->light
           const p = new THREE.Vector3();

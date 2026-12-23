@@ -18,6 +18,8 @@ document.body.append(renderer.domElement);
 const scene=new THREE.Scene();const camera=new THREE.PerspectiveCamera(58,innerWidth/innerHeight,.1,700);
 const env=window.RoomBreachEnvironment;
 env.buildLevel(THREE,scene,renderer,[]);
+const { loadInteriorSet } = await import('./modules/interior_set.ts');
+await loadInteriorSet(THREE,scene,renderer,[],GLTFLoader);
 await window.buildExteriorPlayArea(THREE,scene,renderer);
 const pmrem=new THREE.PMREMGenerator(renderer);
 try {
@@ -33,6 +35,8 @@ const views={
  'Brickwork':[[-35,2.1,149],[-44,3,143]],
  'Paving':[[6,1.8,163],[-2,.15,169]],
  'Construction':[[10,2.5,36],[-12,2,3]],
+ 'NorthHall':[[-30,2.4,-16],[-58,2.2,-34]],
+ 'Yard':[[3,2.4,32],[-14,5,-4]],
  'Blockwork':[[24,3,90],[10,2,66]],
  'District':[[32,10,210],[-15,5,170]],
 };

@@ -4,6 +4,7 @@ import { readPlayerAnimationBank } from "./modules/player_animation_bank";
 import { acceptPosition } from "./modules/network_position";
 import { createSoundscape } from "./modules/soundscape";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
+import { loadInteriorSet } from "./modules/interior_set";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
 import { blastDebris, createMuzzleFlashFX, defineBlastDebris, type MuzzleFlashFX } from "./modules/muzzle_flash";
@@ -4620,6 +4621,7 @@ function createLightningEffect() {
     const shouldDarken = wave > 0 && wave % 10 === 0;
     if (darkWaveActive === shouldDarken && addedLights === 0) return;
     darkWaveActive = shouldDarken;
+    window.RoomBreachEnvironment.setInteriorLamps?.(scene, !shouldDarken);
     document.body.classList.toggle("blackout-hud-disrupted", shouldDarken);
     // Swap the cinematic grade to/from its blackout variant (see CINEMATIC_BLACKOUT_GRADE).
     applyCinematicSettings();
@@ -10719,6 +10721,7 @@ function createLightningEffect() {
       for (let x = 1; x < MAP_W - 1; x++) {
         if (MAP[y][x] === "#") continue;
         const p = mapToWorld(x, y);
+        if (propBlocksAt(p.x, p.z, 0.95, 0.1, PLAYER_H + 1)) continue; // never inside cover or a column
         const dist = Math.hypot(p.x - yaw.position.x, p.z - yaw.position.z);
         allCandidates.push({ x: p.x, z: p.z, dist });
         const neighbors = [wallAt(x - 1, y), wallAt(x + 1, y), wallAt(x, y - 1), wallAt(x, y + 1), wallAt(x - 1, y - 1), wallAt(x + 1, y - 1), wallAt(x - 1, y + 1), wallAt(x + 1, y + 1)];
@@ -18362,8 +18365,12 @@ async function spawnEnemies(wave, options: any = {}) {
         playerShadeDir.set(ux, 0, uz);
         playerShadeSide.set(-uz, 0, ux);
         let hits = 0;
+        const env = window.RoomBreachEnvironment, roofY = scene.userData.interiorRoofs?.y ?? 0;
         for (const off of [-0.35, 0, 0.35]) {
           playerShadeOrigin.set(yaw.position.x + playerShadeSide.x * off, yaw.position.y, yaw.position.z + playerShadeSide.z * off);
+          // Under the cast deck: does the line to the sun leave through the slab?
+          const run = Math.max(0, roofY - yaw.position.y) / tanEl;
+          if (roofY && env.roofedAt(scene, playerShadeOrigin.x + ux * run, playerShadeOrigin.z + uz * run)) { hits++; continue; }
           if (firstWallHitDistance(playerShadeOrigin, playerShadeDir, reach) !== Infinity) hits++;
         }
         target = hits / 3;
@@ -22128,6 +22135,12 @@ async function spawnEnemies(wave, options: any = {}) {
           ctx.fillRect(px, py, sz - 1, sz - 1);
         }
       }
+    }
+    // Interior cover, columns and plant (tall enough to hide behind)
+    ctx.fillStyle = "rgba(150,186,206,0.42)";
+    for (const c of scene.userData.propColliders || []) {
+      if (c.maxZ > 120 || c.maxY < 0.9 || c.minY > 0.5 || c.maxX - c.minX < 0.3) continue;
+      ctx.fillRect((c.minX - MM_WX0) * MM_S, (c.minZ - MM_WZ0) * MM_S, (c.maxX - c.minX) * MM_S, (c.maxZ - c.minZ) * MM_S);
     }
     // Subtle grid over the interior block
     const gx0 = (mapToWorld(0, 0).x - CELL * 0.5 - MM_WX0) * MM_S;
@@ -26989,6 +27002,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
       setLoadingProgress("Building breach room", 0.58);
       buildLevel(THREE, scene, renderer, wallMeshes);
+      await loadInteriorSet(THREE, scene, renderer, wallMeshes, GLTFLoader);
       // Phase 3: mirror the interior wall grid into the Rapier world as fixed
       // colliders (additive — not yet queried for gameplay collision).
       try { buildStaticWallColliders(window.RoomBreachEnvironment); } catch (e) { console.warn("physics colliders:", e); }

@@ -145,6 +145,7 @@
     return material;
   }
   function constructionMaterial(THREE, renderer, kind, repeatX = 1, repeatY = 1) {
+    useSiteSky(THREE);
     let source = constructionTextureCache.get(kind);
     if (!source) {
       const color = document.createElement("canvas"), relief = document.createElement("canvas");
@@ -262,6 +263,43 @@
       shader.vertexShader.replace("#include <worldpos_vertex>", RB_WORLD_VERTEX);
   }
 
+  // Light on the slab, baked with the interior set: R = sky visibility, G = glow of
+  // the festoon lamps (no real lights: the scene's light count must not change). Neutral until
+  // it loads. It dims only the sky's light, never the sun's, so the ground under
+  // the deck goes cool and dark while sun patches on it stay bright.
+  const siteLamp = { value: 1 }; // festoon lamps: 1 = on, 0 = the power is out
+  const siteSky = { value: null }, siteSkyOrigin = { value: null }, siteSkySize = { value: null };
+  function useSiteSky(THREE) {
+    if (siteSky.value) return;
+    siteSky.value = new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
+    siteSky.value.needsUpdate = true;
+    siteSkyOrigin.value = new THREE.Vector2(-MAP_W * CELL / 2, MAP_WORLD_CENTER_Z - MAP_H * CELL / 2);
+    siteSkySize.value = new THREE.Vector2(MAP_W * CELL, MAP_H * CELL);
+  }
+  const RB_SKY_UNIFORMS = "uniform sampler2D rbSky;\nuniform float rbLamp;\nuniform vec2 rbSkyOrigin;\nuniform vec2 rbSkySize;\n";
+  // Interior-set meshes carry their own visibility in vertex alpha; grid walls
+  // read the slab's, a metre out from the face, fading out towards the wall head.
+  const RB_SKY_FRAGMENT = `
+    #include <aomap_fragment>
+    vec2 rbSite2 = texture2D(rbSky, (vRbWorld.xz + normalize(vRbNormal).xz * .9 - rbSkyOrigin) / rbSkySize).rg;
+    #ifdef USE_COLOR_ALPHA
+      float rbSkyVis = vColor.a;
+    #else
+      float rbSkyVis = mix(min(1., rbSite2.r * RB_SKY_FACE), 1., step(5.02, vRbWorld.y));
+    #endif
+    // Never quite black: enemies have to read against the darkest corner.
+    rbSkyVis = .2 + .8 * rbSkyVis;
+    reflectedLight.indirectDiffuse *= rbSkyVis;
+    reflectedLight.indirectSpecular *= rbSkyVis;
+    float rbUnder = 1. - smoothstep(4.9, 5.3, vRbWorld.y);
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1., .60, .27) * (rbSite2.g * rbLamp * rbUnder * .95);
+  `;
+  function patchSky(shader, faceGain) {
+    shader.uniforms.rbSky = siteSky; shader.uniforms.rbLamp = siteLamp; shader.uniforms.rbSkyOrigin = siteSkyOrigin; shader.uniforms.rbSkySize = siteSkySize;
+    shader.fragmentShader = `#define RB_SKY_FACE ${faceGain.toFixed(2)}\n${RB_SKY_UNIFORMS}` +
+      shader.fragmentShader.replace("#include <aomap_fragment>", RB_SKY_FRAGMENT);
+  }
+
   const RB_KIND_ID = { formwork: 0, block: 1, plywood: 2 };
   function patchConstructionSurface(material, kind) {
     const kindId = RB_KIND_ID[kind] ?? 0;
@@ -312,11 +350,16 @@
           // Efflorescence: salt bloom wicking up the lower wall in patches.
           float rbEff = smoothstep(.6, .8, rbFbm(rbP * vec2(.8, 1.3) + rbFace + 41.)) * (1. - smoothstep(.25, 1.7, vRbWorld.y)) * rbSide;
           rbC = mix(rbC, vec3(.62, .61, .57), rbEff * (RB_KIND == 2 ? .08 : .3));
+          #if RB_KIND == 2
+            // Shutter ply is pale birch: keep the scan's grain, drop its dark stain.
+            rbC = mix(rbC, vec3(.50, .35, .19) * rbTone * (.55 + 3.2 * dot(rbC, vec3(.33))), .72);
+          #endif
           diffuseColor.rgb = rbC;
         `).replace("#include <roughnessmap_fragment>", `
           #include <roughnessmap_fragment>
           roughnessFactor = clamp(roughnessFactor - rbFoot * .18 - rbStreak * .08 + (rbTone - 1.) * .6, .45, 1.);
         `);
+      patchSky(shader, 1.7);
     };
   }
 
@@ -351,6 +394,7 @@
           #include <normal_fragment_maps>
           normal = normalize(mix(normal, nonPerturbedNormal, rbWet));
         `);
+      patchSky(shader, 1);
     };
   }
 
@@ -1170,7 +1214,7 @@
     const northZ = mapToWorld(0, 0).z; // wall cell centres at z = -38
 
     // Temporary plywood enclosure in the existing collision openings.
-    const glassMat = constructionMaterial(THREE, renderer, "plywood", 8, 1);
+    const glassMat = constructionMaterial(THREE, renderer, "plywood", 10, 1.15);
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x725234, roughness: .92, metalness: 0 });
     frameMat.userData.impactSurface = "wood";
     const sillMat = frameMat;
@@ -1269,6 +1313,7 @@
     const mul = (i, r, g, b) => { R[i] *= r; G[i] *= g; B[i] *= b; };
     const openAt = (x, z) => !solid(Math.floor((x - x0) / CELL), Math.floor((z - z0) / CELL));
 
+    const bayCache = [];
     // Contact shadow + dust drifts along every wall foot.
     for (let py = 0; py < h; py++) {
       const z = z0 + (py + .5) / PPM, my = Math.floor((z - z0) / CELL);
@@ -1288,6 +1333,20 @@
         const dust = smooth(.1, .45, d) * (1 - smooth(.7, 2.4, d)) * smooth(.35, .7, noise.fbm(x * .7 + 40, z * .7));
         mul(i, ao * (1 + dust * .2), ao * (1 + dust * .18), ao * (1 + dust * .1));
       }
+    }
+
+    // Pour bays: the slab was cast in strips on different days, so each cured to its
+    // own tone, with a darker line and a little spalling along the day joints.
+    const bayTone = (bx, bz) => { const r = seededRandom(`bay-${bx}-${bz}`); r(); return [.86 + r() * .26, r()]; };
+    for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
+      const lx = (px + .5) / PPM, lz = (py + .5) / PPM, bz = Math.floor(lz / 16), sx = lx + (bz % 2) * 6, bx = Math.floor(sx / 12);
+      bayCache[bx + bz * 32] ||= bayTone(bx, bz);
+      const [t, warm] = bayCache[bx + bz * 32], fx = sx - bx * 12, fz = lz - bz * 16;
+      const edge = Math.min(fx, 12 - fx, fz, 16 - fz), j = edge < .3 ? 1 - .3 * noise.fbm(lx * 1.9, lz * 1.9) * 2 * (1 - edge / .3) : 1;
+      // Trowel dust and traffic grime, metres across, much stronger than the scan's own.
+      const grime = .78 + .44 * noise.fbm(lx * .09 + 9, lz * .09) * (.75 + .5 * noise.fbm(lx * .5, lz * .5 + 30));
+      const k = t * j * grime * 1.12;
+      mul(py * w + px, k * (.985 + .04 * warm), k, k * (1.02 - .07 * warm));
     }
 
     // Stamp helper: irregular blob, weight 1 in the middle to 0 at a noisy rim.
@@ -1349,7 +1408,7 @@
         for (const side of [-1, 1]) {
           const wx = x + Math.cos(a) * gauge * side, wz = z - Math.sin(a) * gauge * side;
           const i = Math.floor((wz - z0) * PPM) * w + Math.floor((wx - x0) * PPM);
-          if (i >= 0 && i < n) mul(i, 1 - .1 * fade, 1 - .12 * fade, 1 - .15 * fade);
+          if (i >= 0 && i < n) mul(i, 1 - .24 * fade, 1 - .27 * fade, 1 - .31 * fade);
         }
       }
     }
@@ -1448,18 +1507,18 @@
       c.closePath(); c.fill();
     };
     cell(DECAL.patch, () => {
-      c.shadowColor = "rgba(200,196,184,.9)"; c.shadowBlur = 10;
-      irregular(128, 128, 96, .35, "rgba(196,192,180,.92)");
+      c.shadowColor = "rgba(122,120,112,.6)"; c.shadowBlur = 10;
+      irregular(128, 128, 96, .35, "rgba(122,120,112,.6)");
       c.shadowBlur = 0; c.strokeStyle = "rgba(150,146,134,.5)"; c.lineWidth = 2;
       for (let k = 0; k < 7; k++) { c.beginPath(); c.arc(90 + rng() * 76, 150 + rng() * 60, 50 + rng() * 40, 3.6, 5.6); c.stroke(); }
     });
     cell(DECAL.bloom, () => {
       for (let k = 0; k < 26; k++) {
         const x = 30 + rng() * 196, y = 90 + rng() * 150, r = 14 + rng() * 44;
-        const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, "rgba(236,234,224,.13)"); g.addColorStop(1, "rgba(238,236,226,0)");
+        const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, "rgba(220,216,204,.06)"); g.addColorStop(1, "rgba(238,236,226,0)");
         c.fillStyle = g; c.fillRect(x - r, y - r, r * 2, r * 2);
       }
-      speckle("rgba(240,238,228,.22)", 260, 128, 170, 110);
+      speckle("rgba(230,226,214,.1)", 260, 128, 170, 110);
     });
     cell(DECAL.tape, () => {
       // Barrier tape remnant, stretched 8:1 on its quad, so bands are pre-squashed.
@@ -1497,8 +1556,8 @@
       }
     });
     cell(DECAL.spill, () => {
-      irregular(128, 128, 70, .5, "rgba(214,210,198,.85)");
-      for (let k = 0; k < 14; k++) { const a = rng() * 6.283, d = 80 + rng() * 40; irregular(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 4 + rng() * 12, .4, "rgba(214,210,198,.8)"); }
+      irregular(128, 128, 70, .5, "rgba(160,156,146,.6)");
+      for (let k = 0; k < 14; k++) { const a = rng() * 6.283, d = 80 + rng() * 40; irregular(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 4 + rng() * 12, .4, "rgba(160,156,146,.55)"); }
     });
     cell(DECAL.survey, () => {
       spray(BLUE, 6); c.beginPath(); c.arc(128, 128, 40, 0, 6.283); c.stroke();
@@ -1621,8 +1680,9 @@
 
     const floorMaps = {}; // Photographic maps below replace the uncompressed JPG triplet.
     const siteMap = buildSiteFloorMap(THREE);
+    useSiteSky(THREE);
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0xcecfc9,
+      color: 0x8b8981, // cured concrete, not white: leaves headroom for sunlit patches
       ...floorMaps,
       roughnessMap: null, // Dusty unfinished slab: uniformly dry, never polished
       lightMap: createSurfaceLightMapTexture(THREE, renderer, lightingProfile, "floor"),
@@ -1729,7 +1789,8 @@
     buildInteriorExteriorFacade(THREE, scene, renderer);
     // Cover is now the MAP-grid islands (pathfinding routes around them) rather than
     // free-floating prop crates, so the old soft-cover pass is disabled.
-    if (!devMapRows()) buildInteriorProps(THREE, scene, wallMeshes, renderer);
+    // The building-site set (installInteriorSet) brings its own cover; the plain boxes
+    // of buildInteriorProps are only the fallback when that file cannot load.
   }
 
   // Visual-only finish pass for the original arena. Everything hugs existing
@@ -1880,6 +1941,168 @@
         pc.push({ minX:cx-w/2,maxX:cx+w/2,minZ:cz-d/2,maxZ:cz+d/2,minY:0,maxY:h });
       }
     }
+  }
+
+  // ── Interior set: the building site itself ──────────────────────────────────
+  // assets/world/interior-set.glb, generated by src/scripts/build-interior-set.py:
+  // deck and columns, crane, cores, scaffolds, upper storeys, plant and cover.
+  // Meshes are named <material>_<solid|thin>_<region>; only `solid` ones stop
+  // bullets. Colliders and roofed cells travel in the scene extras.
+  function makeSetSignTexture(THREE, renderer) {
+    const W = 512, H = 256, cv = document.createElement("canvas");
+    cv.width = W * 4; cv.height = H * 4;
+    const c = cv.getContext("2d"), rng = seededRandom("site-signs");
+    const font = (px, face = "Arial Black, Arial") => { c.font = `900 ${px}px ${face}`; };
+    const board = (id, bg, draw) => {
+      c.save(); c.translate(id % 4 * W, Math.floor(id / 4) * H); c.beginPath(); c.rect(0, 0, W, H); c.clip();
+      c.fillStyle = bg; c.fillRect(0, 0, W, H); c.textAlign = "center"; c.textBaseline = "middle"; draw();
+      // Weather: dust from below, runs from the fixings, scuffs.
+      const g = c.createLinearGradient(0, H * .45, 0, H); g.addColorStop(0, "rgba(120,104,80,0)"); g.addColorStop(1, "rgba(120,104,80,.34)");
+      c.fillStyle = g; c.fillRect(0, 0, W, H);
+      for (let i = 0; i < 34; i++) { c.fillStyle = `rgba(70,58,44,${.04 + rng() * .09})`; c.fillRect(rng() * W, rng() * H * .7, 1 + rng() * 3, 20 + rng() * 90); }
+      for (const x of [14, W - 14]) for (const y of [14, H - 14]) { c.fillStyle = "#5b5a55"; c.beginPath(); c.arc(x, y, 5, 0, 7); c.fill(); }
+      c.restore();
+    };
+    const lines = (rows, col, x = W / 2) => { c.fillStyle = col; for (const [t, y, px] of rows) { font(px); c.fillText(t, x, y, W - 50); } };
+    const triangle = (x, y, r) => {
+      c.fillStyle = "#17171a"; c.beginPath(); c.moveTo(x, y - r); c.lineTo(x + r, y + r * .75); c.lineTo(x - r, y + r * .75); c.fill();
+      c.fillStyle = "#e7b01c"; c.beginPath(); c.moveTo(x, y - r * .72); c.lineTo(x + r * .74, y + r * .6); c.lineTo(x - r * .74, y + r * .6); c.fill();
+      c.fillStyle = "#17171a"; font(r * .95); c.fillText("!", x, y + r * .12);
+    };
+    const YEL = "#e2ab1f", INK = "#1b1b1d", WHT = "#dedcd3", BLU = "#1f4a6b", RED = "#a92a1f";
+    board(0, INK, () => { lines([["UNKNW", 104, 128], ["TOWER  \u00b7  LEVEL 01", 204, 40]], WHT); c.fillStyle = YEL; c.fillRect(56, 168, W - 112, 6); });
+    board(1, WHT, () => {
+      c.fillStyle = BLU; c.fillRect(0, 0, W, 62); lines([["SITE SAFETY", 33, 38]], WHT);
+      ["HARD HATS", "HI-VIS", "BOOTS", "EYE CARE"].forEach((t, i) => { const x = 72 + i * 123; c.fillStyle = BLU; c.beginPath(); c.arc(x, 126, 44, 0, 7); c.fill(); c.fillStyle = WHT; font(17); c.fillText(t.split(" ")[0], x, 126); });
+      c.fillStyle = RED; c.fillRect(0, 194, W, 62); lines([["NO UNAUTHORISED ACCESS", 225, 27]], WHT);
+    });
+    board(2, YEL, () => { triangle(96, 128, 74); lines([["DANGER", 74, 60], ["CRANE WORKING", 142, 34], ["OVERHEAD", 186, 34]], INK, 334); });
+    board(3, "#1d6a3e", () => { lines([["SITE EXIT", 104, 78], ["STREET LEVEL", 188, 34]], WHT); });
+    board(4, WHT, () => { c.fillStyle = BLU; c.fillRect(0, 0, 206, H); font(170); c.fillStyle = WHT; c.fillText("A", 103, 136); lines([["LIFT CORE", 92, 40], ["LEVELS 01-24", 158, 28]], INK, 356); });
+    board(5, WHT, () => { c.fillStyle = RED; c.fillRect(0, 0, 206, H); font(170); c.fillStyle = WHT; c.fillText("B", 103, 136); lines([["LIFT CORE", 92, 40], ["POUR IN PROGRESS", 158, 24]], INK, 356); });
+    board(6, BLU, () => { lines([["SITE OFFICE", 100, 62], ["ALL VISITORS REPORT HERE", 184, 27]], WHT); });
+    board(9, YEL, () => { triangle(96, 128, 70); lines([["REBAR ENDS", 96, 42], ["CAP BEFORE CLIMBING", 160, 24]], INK, 336); });
+    board(10, "#c9b48a", () => { c.save(); c.translate(W / 2, H / 2); c.rotate(-.04); c.fillStyle = RED; font(76); c.fillText("POUR 3B", 0, -26); font(34); c.fillText("DO NOT STRIKE", 0, 54); c.restore(); });
+    board(11, BLU, () => { lines([["EYE PROTECTION", 92, 48], ["MUST BE WORN", 164, 48]], WHT); });
+    board(12, YEL, () => { for (let x = -H; x < W; x += 72) { c.fillStyle = INK; c.beginPath(); c.moveTo(x, H); c.lineTo(x + 36, H); c.lineTo(x + 86, H - 50); c.lineTo(x + 50, H - 50); c.fill(); } lines([["PLANT CROSSING", 84, 46], ["GIVE WAY", 150, 40]], INK); });
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = Math.min(8, renderer.capabilities?.getMaxAnisotropy?.() || 1);
+    return tex;
+  }
+
+  function makeNetTexture(THREE) {
+    const cv = document.createElement("canvas"); cv.width = cv.height = 128;
+    const c = cv.getContext("2d"), rng = seededRandom("debris-net");
+    c.fillStyle = "rgba(78,102,86,.5)"; c.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 128; i += 4) { c.fillStyle = "rgba(104,130,110,.5)"; c.fillRect(i, 0, 2, 128); c.fillRect(0, i, 128, 2); }
+    c.fillStyle = "rgba(44,74,56,.85)"; c.fillRect(0, 0, 128, 5); c.fillRect(0, 0, 4, 128);
+    for (let i = 0; i < 26; i++) { c.fillStyle = `rgba(150,140,112,${rng() * .22})`; c.fillRect(rng() * 128, rng() * 128, 2 + rng() * 5, 14 + rng() * 60); }
+    const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    return t;
+  }
+
+  function interiorSetMaterials(THREE, renderer) {
+    // Paint, timber and spoil share one patch: world-space grime over vertex colour.
+    const weathered = (material, id, body) => {
+      material.vertexColors = true;
+      material.customProgramCacheKey = () => `rb-set-${id}`;
+      material.onBeforeCompile = (shader) => {
+        patchWorldVertex(shader);
+        shader.fragmentShader = `${RB_NOISE_GLSL}\n` + shader.fragmentShader.replace("#include <color_fragment>", `
+          #include <color_fragment>
+          vec3 rbN = normalize(vRbNormal);
+          vec2 rbP = abs(rbN.y) > .6 ? vRbWorld.xz : vec2(vRbWorld.x + vRbWorld.z, vRbWorld.y);
+          float rbBroad = rbFbm(rbP * 1.7), rbFine = rbNoise(rbP * 23.);
+          float rbLow = 1. - smoothstep(.05, .9 + rbBroad, vRbWorld.y);
+          float rbTop = smoothstep(.6, .95, rbN.y);
+          ${body}
+        `).replace("#include <roughnessmap_fragment>", `
+          #include <roughnessmap_fragment>
+          roughnessFactor = clamp(roughnessFactor + (rbBroad - .4) * .35 + rbLow * .2, .3, 1.);
+        `);
+        patchSky(shader, 1);
+      };
+      return material;
+    };
+    const paint = new THREE.MeshStandardMaterial({ roughness: .62, metalness: .12, envMapIntensity: .8 });
+    applyPhotographicMaterial(THREE, renderer, paint, "metal"); paint.map = null; paint.metalnessMap = null; paint.roughnessMap = null; paint.aoMap = null;
+    weathered(paint, "paint", `
+      diffuseColor.rgb *= .84 + .3 * rbBroad;
+      // Chips down to primer and rust, gathered in patches; dust on ledges and low down.
+      float rbChip = smoothstep(.76, .82, rbNoise(rbP * 26.) * .42 + rbBroad * .7);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.12, .055, .028), rbChip * .75);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.29, .25, .19), clamp(rbLow * .5 + rbTop * .3 * rbBroad * 1.6, 0., .7));
+    `).userData.impactSurface = "metal";
+    const wood = new THREE.MeshStandardMaterial({ roughness: .92, metalness: 0, color: 0xf2e6cf });
+    applyPhotographicMaterial(THREE, renderer, wood, "wood");
+    weathered(wood, "wood", `
+      // Site timber is pale spruce, so lift the scan and keep only its grain.
+      float rbGrain = dot(sampledDiffuseColor.rgb, vec3(.33));
+      diffuseColor.rgb = vColor.rgb * vec3(.60, .43, .25) * (.62 + 2.6 * rbGrain) * (.86 + .3 * rbBroad);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.21, .19, .16), rbLow * .35);
+    `).userData.impactSurface = "wood";
+    const earth = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
+    applyPhotographicMaterial(THREE, renderer, earth, "asphalt"); earth.map = null; earth.roughnessMap = null; earth.aoMap = null; earth.normalScale.setScalar(1.1);
+    weathered(earth, "earth", "diffuseColor.rgb *= (.62 + .62 * rbBroad) * (.8 + .4 * rbFine);").userData.impactSurface = "concrete";
+    const built = (kind) => { const m = constructionMaterial(THREE, renderer, kind); m.vertexColors = true; return m; };
+    const cast = built("formwork"), block = built("block"), ply = built("plywood");
+    const sign = new THREE.MeshStandardMaterial({ map: makeSetSignTexture(THREE, renderer), roughness: .6, metalness: 0 });
+    sign.userData.impactSurface = "metal";
+    const net = new THREE.MeshStandardMaterial({ map: makeNetTexture(THREE), transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: 1, metalness: 0 });
+    // Lit bulbs without lights: the scene's light count must never change.
+    const lamp = new THREE.MeshStandardMaterial({ color: 0xfff1d6, emissive: 0xffc27a, emissiveIntensity: 2.4, roughness: .4 });
+    const set = { paint, wood, earth, cast, block, ply, sign, net, lamp };
+    for (const [name, material] of Object.entries(set)) material.name = `Interior set / ${name}`;
+    return set;
+  }
+
+  /** Adds the loaded set to the scene. `gltf` null = file missing, use plain cover. */
+  function installInteriorSet(THREE, scene, renderer, wallMeshes, gltf, skyTexture) {
+    if (devMapRows()) return null; // a custom grid has other walls: leave it bare
+    if (!gltf) { buildInteriorProps(THREE, scene, wallMeshes, renderer); return null; }
+    const materials = interiorSetMaterials(THREE, renderer), group = new THREE.Group();
+    group.name = "Interior set";
+    const meshes = [];
+    gltf.scene.updateMatrixWorld(true);
+    gltf.scene.traverse(o => { if (o.isMesh) meshes.push(o); });
+    for (const mesh of meshes) {
+      const [kind, solidity] = mesh.name.split("_");
+      // Unpack quantised positions into world space, so ray tests index plain floats.
+      const src = mesh.geometry.attributes.position, pos = new Float32Array(src.count * 3), v = new THREE.Vector3();
+      for (let i = 0; i < src.count; i++) v.fromBufferAttribute(src, i).applyMatrix4(mesh.matrixWorld).toArray(pos, i * 3);
+      mesh.geometry.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      mesh.geometry.computeBoundingBox(); mesh.geometry.computeBoundingSphere();
+      const out = new THREE.Mesh(mesh.geometry, materials[kind] || materials.paint);
+      out.name = `Interior set / ${kind} ${solidity}`;
+      out.userData.noInstancing = true;
+      out.receiveShadow = kind !== "lamp";
+      out.castShadow = solidity === "solid";
+      out.matrixAutoUpdate = false;
+      if (solidity === "solid") wallMeshes.push(out);
+      group.add(out);
+    }
+    scene.add(group);
+    scene.userData.interiorLampMaterial = materials.lamp;
+    const extras = gltf.scene.userData || {};
+    for (const [minX, maxX, minZ, maxZ, minY, maxY] of extras.colliders || []) scene.userData.propColliders.push({ minX, maxX, minZ, maxZ, minY, maxY });
+    scene.userData.interiorRoofs = { y: extras.roofY || WALL_H, cells: new Set((extras.roofs || []).map(([x, , z]) => `${Math.round(x / CELL)},${Math.round(z / CELL)}`)) };
+    if (skyTexture) {
+      skyTexture.flipY = false; skyTexture.colorSpace = THREE.NoColorSpace; skyTexture.needsUpdate = true;
+      siteSky.value = skyTexture;
+    }
+    return group;
+  }
+
+  /** Festoon lamps on or off (they go out in a blackout wave). */
+  function setInteriorLamps(scene, on) {
+    siteLamp.value = on ? 1 : 0;
+    const lamp = scene.userData.interiorLampMaterial;
+    if (lamp) lamp.emissiveIntensity = on ? 2.4 : 0;
+  }
+
+  /** True where a cast deck hangs over this spot. */
+  function roofedAt(scene, x, z) {
+    return !!scene.userData.interiorRoofs?.cells.has(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`);
   }
 
   function buildInteriorExteriorFacade(THREE, scene, renderer) {
@@ -2162,6 +2385,9 @@
     cellCenter,
     setupEnvironmentLighting,
     buildLevel,
+    installInteriorSet,
+    roofedAt,
+    setInteriorLamps,
     applyDevOverrides,
     applyPhotographicMaterial,
   };
