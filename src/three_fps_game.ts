@@ -11,6 +11,7 @@ import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
 import { blastDebris, createMuzzleFlashFX, defineBlastDebris, type MuzzleFlashFX } from "./modules/muzzle_flash";
 ﻿import { createBoltCore, createAbilityImpacts } from "./modules/ability_fx";
 import { createGameHud } from "./modules/game_hud";
+import { askFlameChoice, flameChoiceOpen } from "./modules/flame_choice";
 import { createWeaponHud } from "./modules/weapon_hud";
 import { AIM_PROFILES, getWeaponAdsFov, createAimSight } from "./modules/weapon_ads";
 ﻿﻿import {
@@ -1383,7 +1384,6 @@ declare module "three" {
   const teslaBranchTmp = new THREE.Vector3();
   const lanceAimTmp = new THREE.Vector3();
   const lanceUpTmp = new THREE.Vector3(0, 1, 0);
-  const flashlightMuzzleTmp = new THREE.Vector3();
   const gunFlashMuzzleTmp = new THREE.Vector3();
   // Simulated muzzle blasts (modules/muzzle_flash.ts). Null on WebGPU, which cannot
   // compile the shader and keeps the plain flash sprite.
@@ -4431,7 +4431,6 @@ function createLightningEffect() {
     if (darkWaveActive === shouldDarken && addedLights === 0) return;
     darkWaveActive = shouldDarken;
     window.RoomBreachEnvironment.setInteriorLamps?.(scene, !shouldDarken);
-    document.body.classList.toggle("blackout-hud-disrupted", shouldDarken);
     // Swap the cinematic grade to/from its blackout variant (see blackoutLook in color_grade.ts).
     applyCinematicSettings();
     // Visually convert the equipped weapon into the blackout incinerator: the
@@ -4507,7 +4506,9 @@ function createLightningEffect() {
     }
     const extHemi = window.__extHemi;
     if (extHemi) {
-      extHemi.intensity = shouldDarken ? 1.1 : (extHemi.userData.baseIntensity ?? extHemi.intensity);
+      // The only fill left in a blackout (there is no flashlight): dim, but enough to
+      // read a room and what is standing in it under the decks.
+      extHemi.intensity = shouldDarken ? 2.4 : (extHemi.userData.baseIntensity ?? extHemi.intensity);
       if (!extHemi.userData.baseSkyHex) {
         extHemi.userData.baseSkyHex = extHemi.color.getHex();
         extHemi.userData.baseGroundHex = extHemi.groundColor.getHex();
@@ -4529,27 +4530,6 @@ function createLightningEffect() {
   // shadow caster's resolution if scene-children order ever changed.)
   if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
 
-  // Flashlight: exact copy of gunFlash — same PointLight type, same camera-child parent,
-  // same position, distance, decay. Only difference: white color + higher intensity.
-  // Critically: do NOT toggle .visible (gunFlash never does — intensity=0 is how it turns off).
-  // Long throw: distance 90 with gentle decay so the beam actually reaches across
-  // rooms / down the street instead of pooling around the player (was 28 / 1.5).
-  const flashlight = new THREE.PointLight(0xe8f4ff, 0, 90, 1.1);
-  flashlight.position.set(0.12, -0.05, -0.45);
-  flashlight.castShadow = false;
-  flashlight.name = "PlayerFlashlightBeam";
-  camera.add(flashlight);
-
-  // Kept so existing references elsewhere compile — always off
-  const flashlightFill = { intensity: 0, visible: false, distance: 0, decay: 0 };
-
-  const lensGlow = new THREE.Mesh(
-    new THREE.SphereGeometry(0.04, 6, 6),
-    new THREE.MeshBasicMaterial({ color: 0xaaddff, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false })
-  );
-  lensGlow.position.set(0, -0.03, 0.13);
-  camera.add(lensGlow);
-
   // Slightly larger range and gentler decay so reflections light nearby surfaces better
   const GUN_FLASH_DISTANCE = 28;
   const gunFlash = new THREE.PointLight(0xffcc88, 0, GUN_FLASH_DISTANCE, 1.5);
@@ -4560,63 +4540,10 @@ function createLightningEffect() {
   camera.add(gunFlash);
 
   const lightingState: any = {
-    flashlightOn: false,
     shootFlash: 0,
     lightningFlash: 0,
     droneGlow: 0,
-    // Blackout flashlight power-up: null = normal (snap on/off), or
-    // { active, t } while the beam struggles to life during the blackout
-    // cutscene's final shot. Armed at wave start, activated on the pack-advance
-    // beat, cleared to steady-on once it stabilises (or when the cutscene ends).
-    flashlightBoot: null,
   };
-
-  // Duration of the blackout flashlight's flicker-to-life (s). It completes partway
-  // through the final cutscene shot so the beam is solid before control returns.
-  const FLASHLIGHT_BOOT_DUR = 2.2;
-  // Realistic failing-bulb power-up: mostly-off flashes early (the "won't start"
-  // struggle), rapid stutter as it warms, then settles solid. Deterministic on t
-  // (framerate-independent, reproducible). Returns 0..1 intensity multiplier.
-  function flashlightBootLevel(t) {
-    if (t >= FLASHLIGHT_BOOT_DUR) return 1;
-    const p = Math.max(0, t) / FLASHLIGHT_BOOT_DUR; // warmup progress 0..1
-    // Jagged electrical flicker: detuned oscillators multiplied → chaotic 0..1.
-    const flick = 0.5 + 0.5 * Math.sin(t * 53.0) * Math.sin(t * 17.3 + 1.2) * Math.sin(t * 7.1 + 0.4);
-    // Duty threshold falls as it warms: early = rare flashes, late = rare dropouts.
-    // Hard on/off (threshold crossing) reads as a failing electrical contact.
-    const on = flick > (1 - p) * (1 - p) ? 1 : 0;
-    // Scripted dead beats early — the light gutters and fails to catch a few times.
-    const dead = (t < 0.1 || (t > 0.32 && t < 0.44) || (t > 0.7 && t < 0.78)) ? 0 : 1;
-    // Warmup ramp on the "on" brightness, plus a settle that forces solid over the
-    // last quarter so it never pops from stutter straight to steady.
-    const warm = 0.35 + 0.65 * p;
-    const settle = Math.max(0, (p - 0.75) / 0.25);
-    return Math.max(on * dead * warm, settle);
-  }
-
-  // Electrical stutter as the blackout flashlight catches — filtered-noise blips.
-  // Kept quiet and low-mid (no piercing high square tones): this reads as a distant
-  // contact fizzle, not a spark in the ear.
-  function sfxFlashlightBoot() {
-    try {
-      playNoise(0.05, 0.016, 1500, "bandpass", 0, 0, 0.6);
-      playTone(760, "triangle", 0.025, 0.014);
-      setTimeout(() => { playNoise(0.045, 0.014, 1200, "bandpass", 0, 0, 0.55); playTone(600, "triangle", 0.025, 0.012); }, 190);
-      setTimeout(() => playNoise(0.08, 0.016, 620, "lowpass", 0, 0, 0.3), 540);
-    } catch (e) {}
-  }
-
-
-  function disablePlayerFlashlightRig() {
-    // Never touch flashlight.visible. three keys its shader program cache on the
-    // number of VISIBLE lights, so hiding this one light invalidates and relinks
-    // every material in the scene. intensity=0 is the off switch — the same rule
-    // gunFlash already follows.
-    flashlight.intensity = 0;
-    flashlightFill.visible = false;
-    flashlightFill.intensity = 0;
-    lensGlow.visible = false;
-  }
 
   function addBox(parent, size, pos, mat, rot: any = {}) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), mat);
@@ -11940,7 +11867,7 @@ async function spawnEnemies(wave, options: any = {}) {
    *  ember bed tracks enemies still burning after the lights return). */
   function setFlameAudio(throttle, idle) {
     const firing = throttle > 0.001;
-    const target = firing ? 0.16 + throttle * 0.52 : (idle && darkWaveActive ? 0.035 : 0);
+    const target = firing ? 0.16 + throttle * 0.52 : (idle && flameEquipped() ? 0.035 : 0);
     // Never build the graph just to silence it -- a wave with no blackout, or a
     // menu session, should allocate no audio nodes at all.
     if (target <= 0 && !flameAudio) return;
@@ -15605,9 +15532,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const { setStartTime = true } = options;
     pendingWeaponSwitch = null;
     cancelCutscene();
-    lightingState.flashlightOn = false;
-    lightingState.flashlightBoot = null;
-    disablePlayerFlashlightRig();
+    clearKeptFlamethrower();
     // Wave 1 opens right at the interior Pack-a-Punch station (createPackStation
     // anchors it at 0,0,22) so the intro cutscene stages there. PvP/other modes
     // keep the legacy corner spawn.
@@ -16491,7 +16416,7 @@ async function spawnEnemies(wave, options: any = {}) {
     syncs.push(bindSettingChoice("opt-inverty", () => invertY ? "on" : "off", value => { invertY = value === "on"; saveSettings({ invertY }); }));
     syncs.push(bindSettingChoice("opt-toggleads", () => toggleAds ? "on" : "off", value => { toggleAds = value === "on"; saveSettings({ toggleAds }); mouse.aiming = false; }));
     syncs.push(bindSettingSlider("opt-motion", () => Math.round(cameraMotionScale * 100), pct => { cameraMotionScale = pct / 100; saveSettings({ cameraMotionScale }); }, pct => pct + "%"));
-    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Grenade", KeyV: "Melee", KeyF: "Flashlight", KeyI: "Inspect", KeyC: "Look back", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])) };
+    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Grenade", KeyV: "Melee", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Look back", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
     const bindingList = document.getElementById("keybinding-list");
     let awaitingBinding: string | null = null;
     const formatKey = code => code.replace("Key", "").replace("Digit", "");
@@ -16603,7 +16528,6 @@ async function spawnEnemies(wave, options: any = {}) {
     if (game.state !== "playing") return;
     game.state = "paused";
     syncGameplayBodyClass();
-    disablePlayerFlashlightRig();
     keys.clear();
     mouse.down = false;
     mouse.aiming = false;
@@ -16714,7 +16638,6 @@ async function spawnEnemies(wave, options: any = {}) {
   function quitToMenu() {
     game.state = "menu";
     syncGameplayBodyClass();
-    disablePlayerFlashlightRig();
     player.pvpDead = false;
     player.respawnTimer = 0;
     if (player.preDeathThirdPerson != null) {
@@ -16737,7 +16660,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!editorWindow) window.location.href = editorUrl;
   }
 
-  let pendingWeaponSwitch: { gun: GunType; elapsed: number; duration: number } | null = null;
+  let pendingWeaponSwitch: { gun: GunType; flame?: boolean; elapsed: number; duration: number } | null = null;
 
   function updateWeaponSwitch(dt) {
     const pending = pendingWeaponSwitch;
@@ -16747,13 +16670,86 @@ async function spawnEnemies(wave, options: any = {}) {
     thirdPerson.equip = lower;
     if (lower >= 1) {
       pendingWeaponSwitch = null;
-      switchGun(pending.gun, { commit: true });
+      if (pending.flame) drawKeptFlamethrower();
+      else switchGun(pending.gun, { commit: true });
     }
+  }
+
+  // -- Kept flamethrower ------------------------------------------------------
+  // At the end of a blackout the player may keep the incinerator (runBlackoutPayoff).
+  // From then on it is one more weapon: drawn with 0 or the wheel, put away by picking
+  // any gun, with one tank of fuel per wave. It is not a GUNS entry because it rides on
+  // the current gun's rig (syncIncineratorModel), exactly as it does in a blackout.
+  const KEPT_FLAME_SECONDS = 12; // trigger time in one tank
+  const keptFlame = { owned: false, out: false, fuel: 0 };
+
+  /** True whenever the weapon in hand is the flamethrower: any blackout, or the kept one drawn. */
+  function flameEquipped() {
+    return darkWaveActive || (keptFlame.owned && keptFlame.out && !(net?.active && gameMode === "pvp"));
+  }
+
+  let guestFlameChoiceWave = 0; // blackout a co-op guest was last asked about
+  function clearKeptFlamethrower() {
+    guestFlameChoiceWave = 0;
+    keptFlame.owned = keptFlame.out = false;
+    keptFlame.fuel = 0;
+    syncIncineratorModel();
+  }
+
+  function resolveFlameChoice(choice) {
+    keptFlame.owned = keptFlame.out = choice !== "leave";
+    keptFlame.fuel = keptFlame.owned ? 1 : 0;
+    addKillFeed(keptFlame.owned ? "FLAMETHROWER KEPT — ONE TANK PER WAVE" : "FLAMETHROWER LEFT BEHIND");
+  }
+
+  function refuelKeptFlamethrower() {
+    if (keptFlame.owned) keptFlame.fuel = 1;
+  }
+
+  /** Bring the weapon in hand up from the holster after a swap that kept the same gun rig. */
+  function raiseSwappedWeapon() {
+    pendingWeaponSwitch = null;
+    syncIncineratorModel();
+    weaponAnim.switchBlend = 1;
+    thirdPerson.equip = 1;
+    thirdPerson.equipTime = weaponAnim.animSpec.equipTime || 0.3;
+    gunState.fireCooldown = Math.max(gunState.fireCooldown, 0.14);
+    sfxEquip(currentGun);
+  }
+
+  /** Ask for the kept flamethrower: holsters the current gun first, like any switch. */
+  function equipFlamethrower() {
+    if (!keptFlame.owned || darkWaveActive || game.state !== "playing" || cutscene.active || player.pvpDead) return;
+    if (keptFlame.out) {
+      if (pendingWeaponSwitch) raiseSwappedWeapon();
+      return;
+    }
+    if (keptFlame.fuel <= 0) {
+      addKillFeed("FLAMETHROWER EMPTY — REFILLS NEXT WAVE");
+      sfxDenied();
+      return;
+    }
+    if (pendingWeaponSwitch) pendingWeaponSwitch.flame = true;
+    else pendingWeaponSwitch = { gun: currentGun, flame: true, elapsed: 0,
+      duration: Math.max(0.16, GUN_SPECS[currentGun].equipTime * 0.65) };
+    gunState.reloadTimer = 0;
+    gunState.isAutoReloading = false;
+    mouse.aiming = false;
+    audioEngine.stopFireLoop(true);
+  }
+
+  function drawKeptFlamethrower() {
+    if (!keptFlame.owned) return;
+    keptFlame.out = true;
+    thirdPerson.reloadTimer = 0;
+    if (thirdPerson.reloadClip) thirdPerson.reloadClip.visible = false;
+    raiseSwappedWeapon();
+    addKillFeed("SWITCHED TO FLAMETHROWER");
   }
 
   function switchGun(gunType, options: any = {}) {
     if (darkWaveActive && game.state === "playing") return; // the incinerator is locked for the event
-    if (gunType === currentGun) {
+    if (gunType === currentGun && !keptFlame.out) {
       if (pendingWeaponSwitch) {
         weaponAnim.switchBlend = pendingWeaponSwitch.elapsed / pendingWeaponSwitch.duration;
         thirdPerson.equip = weaponAnim.switchBlend;
@@ -16772,7 +16768,10 @@ async function spawnEnemies(wave, options: any = {}) {
     if (game.state === "playing" && !options.fromBox && !options.commit) {
       if (cutscene.active || player.pvpDead) return;
       // Coalesce requests during the holster instead of restarting its animation.
-      if (pendingWeaponSwitch) pendingWeaponSwitch.gun = gunType;
+      if (pendingWeaponSwitch) {
+        pendingWeaponSwitch.gun = gunType;
+        pendingWeaponSwitch.flame = false;
+      }
       else pendingWeaponSwitch = { gun: gunType, elapsed: 0,
         duration: Math.max(0.16, GUN_SPECS[currentGun].equipTime * 0.65) };
       gunState.reloadTimer = 0;
@@ -16782,6 +16781,16 @@ async function spawnEnemies(wave, options: any = {}) {
       return;
     }
     pendingWeaponSwitch = null;
+    if (keptFlame.out) {
+      // Give this rig its own model back before leaving it.
+      keptFlame.out = false;
+      syncIncineratorModel();
+      if (gunType === currentGun) {
+        raiseSwappedWeapon();
+        addKillFeed(`SWITCHED TO ${GUN_SPECS[gunType].name.toUpperCase()}`);
+        return;
+      }
+    }
     gunState.reloadTimer = 0;
     gunState.isAutoReloading = false;
     thirdPerson.reloadTimer = 0;
@@ -16832,17 +16841,18 @@ async function spawnEnemies(wave, options: any = {}) {
   function loadIncineratorAsset() {
     if (!incineratorAsset) {
       incineratorAsset = createGLTFLoader().loadAsync(new URL("../assets/models/weapons/flamethrower.glb", import.meta.url).href)
-        .then(gltf => { incineratorGltf = gltf; if (darkWaveActive) syncIncineratorModel(); return gltf; })
+        .then(gltf => { incineratorGltf = gltf; if (flameEquipped()) syncIncineratorModel(); return gltf; })
         .catch(error => { console.warn("Incinerator model unavailable; keeping the weapon's own model", error); return null; });
     }
     return incineratorAsset;
   }
   function syncIncineratorModel() {
     const rigs = [weapon, thirdPerson?.weapon].filter(r => r?.gun && r?.muzzle);
-    if (darkWaveActive) loadIncineratorAsset();
+    const equipped = flameEquipped();
+    if (equipped) loadIncineratorAsset();
     for (const rig of rigs) {
       const gun = rig.gun, muzzle = rig.muzzle, ud = gun.userData;
-      if (darkWaveActive) {
+      if (equipped) {
         const loaded = incineratorGltf;
         if (!ud.incinerator) {
           if (!loaded) continue;
@@ -16918,7 +16928,7 @@ async function spawnEnemies(wave, options: any = {}) {
   const flameFuelPos = { x: 0, y: 0, z: 0 };
 
   function flameTriggerHeld() {
-    return darkWaveActive && mouse.down && game.state === "playing" && !player.pvpDead
+    return flameEquipped() && (darkWaveActive || keptFlame.fuel > 0) && mouse.down && game.state === "playing" && !player.pvpDead
       && player.hp > 0 && !(cutscene.active && cutscene.phase < 2)
       && !pendingWeaponSwitch && weaponAnim.switchBlend <= 0.12;
   }
@@ -17005,7 +17015,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // Fuel left burning where the jet landed keeps going after release (and past
     // the end of the blackout), so it runs before any early-out below.
     flameJetFX?.updateResidue(dt);
-    if (!darkWaveActive) {
+    if (!flameEquipped()) {
       if (flameState.throttle > 0 || flameState.wasFiring) {
         flameState.throttle = 0;
         flameState.wasFiring = false;
@@ -17025,6 +17035,13 @@ async function spawnEnemies(wave, options: any = {}) {
     flameState.throttle = held
       ? Math.min(1, flameState.throttle + dt * FLAME_SPINUP)
       : Math.max(0, flameState.throttle - dt * FLAME_SPINDOWN);
+    if (held && !darkWaveActive) {
+      keptFlame.fuel = Math.max(0, keptFlame.fuel - dt / KEPT_FLAME_SECONDS);
+      if (keptFlame.fuel <= 0) {
+        addKillFeed("FLAMETHROWER EMPTY — REFILLS NEXT WAVE");
+        switchGun(currentGun);
+      }
+    }
 
     const idle = game.state === "playing" && !cutscene.active && player.hp > 0;
     setFlameAudio(flameState.throttle, idle);
@@ -17197,7 +17214,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (pendingWeaponSwitch || weaponAnim.switchBlend > 0.12) return;
     if (gunState.fireCooldown > 0 || gunState.reloadTimer > 0) return;
     if (thirdPerson.inspecting) { thirdPerson.inspecting = false; thirdPerson.inspectT = 0; }
-    if (darkWaveActive) return; // the blackout incinerator is driven by updateFlamethrower
+    if (flameEquipped()) return; // the flamethrower is driven by updateFlamethrower
     if (!player.unlimitedAmmo && gunState.mag <= 0) {
       if (!gunState.isAutoReloading) {
         sfxEmpty();
@@ -17749,67 +17766,67 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   // ── Blackout payoff ────────────────────────────────────────────────────
-  // After the last blackout enemy falls the player is not thrown into the next wave:
-  // they hold E to restart the grid. The hold fills a ring, then the power surges
-  // back — a flicker, a white pulse, the sky returning, a reward — and only then does
-  // the next wave begin. Returns false if the run ended while waiting.
-  function ensurePayoffDom() {
-    let el = document.getElementById("rb-grid-prompt");
-    if (el) return el;
-    const style = document.createElement("style");
-    style.textContent = `
-      #rb-grid-prompt { position: fixed; left: 50%; bottom: 22vh; transform: translateX(-50%); z-index: 55; display: none; text-align: center;
-        font: 600 15px/1.3 "Share Tech Mono", ui-monospace, monospace; letter-spacing: .24em; color: #ffc27a; text-shadow: 0 0 14px rgba(255,120,30,.7); pointer-events: none; }
-      #rb-grid-prompt small { display: block; margin-top: 6px; opacity: .7; font-size: 11px; letter-spacing: .3em; }
-      #rb-grid-prompt .bar { width: 260px; height: 4px; margin: 12px auto 0; background: rgba(255,170,90,.18); border: 1px solid rgba(255,170,90,.45); }
-      #rb-grid-prompt .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg,#ff7a1a,#ffd48a); box-shadow: 0 0 10px #ff8a2a; }
-      #rb-grid-flash { position: fixed; inset: 0; z-index: 62; background: radial-gradient(circle at 50% 55%, #fff6e0, #ffb060 55%, transparent 85%); opacity: 0; pointer-events: none; }
-      #rb-grid-flash.go { animation: rbGridFlash 1.1s ease-out; }
-      @keyframes rbGridFlash { 0% { opacity: 0 } 12% { opacity: .95 } 100% { opacity: 0 } }`;
-    document.head.appendChild(style);
-    el = document.createElement("div");
-    el.id = "rb-grid-prompt";
-    el.innerHTML = `<div>BLACKOUT CLEARED</div><small>HOLD <b class="k">E</b> — RESTART THE GRID</small><div class="bar"><i></i></div>`;
-    document.body.appendChild(el);
-    const flash = document.createElement("div");
-    flash.id = "rb-grid-flash";
-    document.body.appendChild(flash);
-    return el;
+  // After the last blackout enemy falls the player is not thrown into the next wave: they
+  // choose whether to keep the flamethrower, and that choice restarts the grid — a flicker,
+  // a white pulse, the sky returning, a reward — and only then does the next wave begin.
+  // Solo waits for an answer; co-op gives the whole team FLAME_CHOICE_SECONDS, and no answer
+  // keeps the weapon. Returns false if the run ended while waiting.
+  const FLAME_CHOICE_SECONDS = 12;
+  const GRID_REWARD_XP = 300;
+
+  function flashGridRestart() {
+    let flash = document.getElementById("rb-grid-flash");
+    if (!flash) {
+      const style = document.createElement("style");
+      style.textContent = `
+        #rb-grid-flash { position: fixed; inset: 0; z-index: 62; background: radial-gradient(circle at 50% 55%, #fff6e0, #ffb060 55%, transparent 85%); opacity: 0; pointer-events: none; }
+        #rb-grid-flash.go { animation: rbGridFlash 1.1s ease-out; }
+        @keyframes rbGridFlash { 0% { opacity: 0 } 12% { opacity: .95 } 100% { opacity: 0 } }`;
+      document.head.appendChild(style);
+      flash = document.createElement("div");
+      flash.id = "rb-grid-flash";
+      document.body.appendChild(flash);
+    }
+    flash.classList.remove("go"); void flash.offsetWidth; flash.classList.add("go");
+  }
+
+  function promptFlameChoice(seconds?: number) {
+    const keyName = code => (inputBindings[code] || code).replace(/Key|Digit/, "");
+    return askFlameChoice({
+      keepKey: keyName("KeyE"), leaveKey: keyName("KeyF"), seconds,
+      held: choice => keys.has(choice === "keep" ? "KeyE" : "KeyF"),
+      // A pause freezes the prompt, except a guest's own menu: that pauses nobody else.
+      status: () => {
+        if (!darkWaveActive || (game.state !== "playing" && game.state !== "paused")) return "stop";
+        return hostCoopPaused || (game.state === "paused" && !isCoopGuest()) ? "wait" : "run";
+      },
+      onHold: progress => { cameraFX.shake = Math.max(cameraFX.shake, 0.05 + 0.25 * progress); },
+    });
+  }
+
+  // Co-op guests: the host owns the wave, so the last kill shows up in its snapshot. Ask here,
+  // and let the host's next wave close the prompt.
+  function maybeAskGuestFlameChoice() {
+    if (!darkWaveActive || guestFlameChoiceWave === game.wave) return;
+    if (game.totalEnemies <= 0 || game.killed < game.totalEnemies) return;
+    guestFlameChoiceWave = game.wave;
+    void promptFlameChoice(FLAME_CHOICE_SECONDS).then(choice => {
+      if (game.state === "playing" || game.state === "paused") resolveFlameChoice(choice);
+    });
   }
 
   async function runBlackoutPayoff() {
-    const prompt = ensurePayoffDom();
-    const bar = prompt.querySelector(".bar i") as HTMLElement;
-    (prompt.querySelector(".k") as HTMLElement).textContent = (inputBindings.KeyE || "KeyE").replace("Key", "");
     game.state = "playing"; // the player keeps control while they decide
     syncGameplayBodyClass();
     addKillFeed("BLACKOUT CLEARED");
     playEventSound("wave_clear", { volume: 0.6 });
-    prompt.style.display = "block";
-    const NEED = 1.6;
-    let hold = 0, last = performance.now();
-    const t0 = last;
-    await new Promise<void>(resolve => {
-      const tick = () => {
-        const now = performance.now();
-        const dt = Math.min(0.1, (now - last) / 1000);
-        last = now;
-        if (game.state !== "playing") return resolve();
-        hold = keys.has(inputBindings.KeyE || "KeyE") ? Math.min(NEED, hold + dt) : Math.max(0, hold - dt * 1.5);
-        bar.style.width = `${(hold / NEED * 100).toFixed(1)}%`;
-        cameraFX.shake = Math.max(cameraFX.shake, 0.05 + 0.25 * (hold / NEED));
-        if (hold >= NEED || now - t0 > 45000) return resolve();
-        requestAnimationFrame(tick);
-      };
-      tick();
-    });
-    prompt.style.display = "none";
+    const choice = await promptFlameChoice(net?.active ? FLAME_CHOICE_SECONDS : undefined);
     if (game.state !== "playing") return false;
+    resolveFlameChoice(choice);
     // The surge: stutter back to daylight, white pulse, shake, reward.
     game.state = "transition";
     syncGameplayBodyClass();
-    const flash = document.getElementById("rb-grid-flash");
-    flash?.classList.remove("go"); void flash?.offsetWidth; flash?.classList.add("go");
+    flashGridRestart();
     sfxCutsceneHit();
     cameraFX.shake = 1;
     lightingState.shootFlash = Math.max(lightingState.shootFlash, 0.9);
@@ -17819,11 +17836,10 @@ async function spawnEnemies(wave, options: any = {}) {
       sfxCutsceneCut();
     }
     sfxCutsceneRiser();
-    const reward = 300;
-    player.xp += reward;
+    player.xp += GRID_REWARD_XP;
     game.score += 1000;
     player.hp = player.maxHp;
-    addKillFeed(`GRID RESTORED — +${reward} XP · +1000`);
+    addKillFeed(`GRID RESTORED — +${GRID_REWARD_XP} XP · +1000`);
     updateScoreHud();
     await new Promise(r => setTimeout(r, 1100));
     return game.state === "transition";
@@ -17855,33 +17871,23 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       if (isCoopHost() && speedBonus > 0) pendingSpeedBonus = speedBonus;
       // The blackout is beaten: don't snap to the next wave — the player gets to
-      // act first (hold E to restart the grid), and the power comes back as a payoff.
-      if (darkWaveActive && game.wave % 10 === 0 && !net?.active) {
+      // choose first (keep the flamethrower or not), and the power comes back as a payoff.
+      if (darkWaveActive && game.wave % 10 === 0 && gameMode !== "pvp") {
         const finished = await runBlackoutPayoff();
         if (!finished) return;
       }
       announce('vo_wave_clear');
       playEventSound('wave_clear', { volume: 0.6 });
       game.wave++;
+      refuelKeptFlamethrower();
       addKillFeed(`WAVE ${game.wave} INCOMING`);
       // A blackout that opens with its cutscene keeps the world lit until the cutscene
       // turns the power off on camera; only fall back to an instant switch without one.
       const deferDark = game.wave % 10 === 0 && game.wave >= 10 && devVal("cutscenes", "blackoutEnabled", true);
       if (game.wave % 10 === 0) {
-        // Blackout: the flashlight is the rule now — but it doesn't just snap on.
-        // Arm the boot flicker (stays dark through the cutscene's establishing/hero
-        // shots, then guttering-to-life on the final pack-advance beat). Cleared to
-        // steady-on below if no cutscene plays.
-        if (!deferDark) {
-          lightingState.flashlightOn = true;
-          lightingState.flashlightBoot = { active: false, t: 0 };
-        }
         addKillFeed("INCINERATOR ONLINE — UNLIMITED FUEL");
         addKillFeed("BLACKOUT — THEY HUNT FASTER. ×2 XP.");
         announce("vo_wave_start_final"); // the ominous announcer read
-      } else if (game.wave > 10 && (game.wave - 1) % 10 === 0) {
-        // The blackout is over — power returns, kill the flashlight with it.
-        lightingState.flashlightOn = false;
       }
       if (!deferDark) applyWaveLighting(game.wave, true);
       const waveAmmoBonus = 24 + Math.min(26, game.wave * 2);
@@ -17897,12 +17903,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // exist — run the local-only intro cutscene. Non-blocking: gameplay state
       // flips to "playing" below; the cutscene freezes input/AI via its flag.
       if (game.wave % 10 === 0) {
-        // If the cutscene is disabled/blocked, don't leave the beam armed-dark —
-        // clear the boot so the flashlight is simply on for gameplay.
-        if (!startBlackoutCutscene()) {
-          lightingState.flashlightBoot = null;
-          if (deferDark) { lightingState.flashlightOn = true; applyWaveLighting(game.wave, true); }
-        }
+        if (!startBlackoutCutscene() && deferDark) applyWaveLighting(game.wave, true);
       }
       announce('vo_wave_start');
       playEventSound('wave_start', { volume: 0.6 });
@@ -17990,7 +17991,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function tryReload() {
-    if (darkWaveActive) return; // the blackout incinerator has no magazine
+    if (flameEquipped()) return; // the flamethrower has no magazine
     if (pendingWeaponSwitch) return;
     if ((player.nullLockTimer || 0) > 0) return; // Null Field: reload suppressed
     if (gunState.reloadTimer > 0) return;
@@ -18086,7 +18087,6 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     game.state = kind;
     syncGameplayBodyClass();
-    disablePlayerFlashlightRig();
     game.elapsedTime = (performance.now() - game.startTime) / 1000;
     stateOverlay?.classList.add("active");
     document.exitPointerLock?.();
@@ -18322,7 +18322,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const right = thirdPersonRightTmp.set(Math.cos(yaw.rotation.y), 0, -Math.sin(yaw.rotation.y));
     const eyeHeight = PLAYER_H + THIRD_PERSON_CAMERA_HEIGHT;
     const aimT = viewState.ads || 0;
-    const aimProfile = AIM_PROFILES[currentGun];
+    const aimProfile = AIM_PROFILES[aimingGun()];
     const shoulderX = THIRD_PERSON_SHOULDER_X * (1 + aimT * (aimProfile.shoulder - 1));
     const distance = Math.max(0.82, THIRD_PERSON_DISTANCE - aimT * aimProfile.pullIn);
     // Keep the shoulder stable during mouse look. Picking a new side every
@@ -18478,7 +18478,7 @@ async function spawnEnemies(wave, options: any = {}) {
       cutscene.sunPrev = extSun ? extSun.intensity : null;
       cutscene.hemiPrev = extHemi ? extHemi.intensity : null;
       if (extSun) extSun.intensity = darkWaveActive ? 0 : Math.max(extSun.intensity, 2.6);
-      if (extHemi) extHemi.intensity = Math.max(extHemi.intensity, 0.42);
+      if (extHemi) extHemi.intensity = Math.max(extHemi.intensity, darkWaveActive ? 5 : 0.42);
     } else {
       cutscene.lightBoosted = false;
       if (extSun && cutscene.sunPrev !== null) extSun.intensity = darkWaveActive ? 0 : cutscene.sunPrev;
@@ -18528,6 +18528,7 @@ async function spawnEnemies(wave, options: any = {}) {
       #rb-cut-title { position: fixed; left: 0; right: 0; top: 34%; text-align: center; z-index: 62; pointer-events: none; opacity: 0;
         font: 800 clamp(40px, 7.4vw, 96px)/1 "Segoe UI", system-ui, sans-serif; letter-spacing: .17em; text-transform: uppercase; color: #ffe6c6;
         text-shadow: 0 0 26px rgba(255,96,24,.72), 0 0 70px rgba(255,42,0,.5), 0 3px 10px rgba(0,0,0,.92); }
+      #rb-cut-sub:empty { display: none; }
       #rb-cut-sub { position: fixed; left: 0; right: 0; top: calc(34% + clamp(50px, 8.6vw, 118px)); text-align: center; z-index: 62; pointer-events: none; opacity: 0;
         font: 600 clamp(13px, 1.7vw, 21px)/1 "Segoe UI", system-ui, sans-serif; letter-spacing: .46em; text-transform: uppercase; color: #ffe2c8; padding: 12px 0; background: linear-gradient(90deg, rgba(3,8,14,0) 0%, rgba(3,8,14,.66) 22%, rgba(3,8,14,.66) 78%, rgba(3,8,14,0) 100%); text-shadow: 0 0 10px rgba(0,0,0,.95), 0 2px 8px rgba(0,0,0,.95); }
       #hud { transition: opacity .4s; }
@@ -18704,7 +18705,6 @@ async function spawnEnemies(wave, options: any = {}) {
   function finishBlackoutCutsceneWorld() {
     if (cutscene.relight && game.wave % 10 === 0 && game.wave >= 10 && !darkWaveActive) {
       applyWaveLighting(game.wave, false);
-      lightingState.flashlightOn = true;
     }
     cutscene.relight = false;
     if (cutscene.prop) { scene.remove(cutscene.prop); cutscene.prop = null; }
@@ -18741,9 +18741,6 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!cutscene.active && !document.body.classList.contains("rb-cutscene")) return;
     cutscene.active = false;
     finishBlackoutCutsceneWorld();
-    // The cutscene owns the flashlight boot flicker; once it ends the beam is steady
-    // on for gameplay (clearing the boot returns the flashlight to normal behaviour).
-    lightingState.flashlightBoot = null;
     boostCutsceneKeyLight(false);
     // A cancel mid-materialise must never strand a translucent/shrunken operator.
     cutscene.introMode = false;
@@ -18874,14 +18871,6 @@ async function spawnEnemies(wave, options: any = {}) {
     // The blackout opener never shows the enemies: the story is the world changing.
     if (cutscene.phase < 2) for (const e of liveEnemies) if (e.mesh) e.mesh.visible = false;
 
-    // Advance the flashlight boot flicker while it's powering up; once it stabilises
-    // clear the boot so the beam holds steady-on for the rest of the fight.
-    const fb = lightingState.flashlightBoot;
-    if (fb && fb.active) {
-      fb.t += dt;
-      if (fb.t >= FLASHLIGHT_BOOT_DUR) lightingState.flashlightBoot = null;
-    }
-
     // Title card: fades in ~0.4s into phase A, holds, fades out before phase B.
     if (cutscene.titleEl) {
       let o = 0;
@@ -18905,12 +18894,8 @@ async function spawnEnemies(wave, options: any = {}) {
       cutscene.phase = 1;
       cutscene.phaseT = 0;
       // The world is dark now whatever happened to the flicker schedule.
-      if (cutscene.relight && !darkWaveActive) { applyWaveLighting(game.wave, false); lightingState.flashlightOn = true; }
+      if (cutscene.relight && !darkWaveActive) applyWaveLighting(game.wave, false);
       boostCutsceneKeyLight(true);
-      // The beam catches on the dark floor.
-      if (lightingState.flashlightBoot) { lightingState.flashlightBoot.active = true; lightingState.flashlightBoot.t = 0; }
-      else lightingState.flashlightBoot = { active: true, t: 0 };
-      sfxFlashlightBoot();
       sfxCutsceneCut();
       setCutsceneProp();
     } else if (cutscene.phase === 1 && cutscene.phaseT >= cutscene.durB) {
@@ -18923,7 +18908,6 @@ async function spawnEnemies(wave, options: any = {}) {
       // Letterbox releases while the screen is still black; input goes live now.
       setCutsceneDomActive(false);
       betaNotice("cutscene-skip-hint", "");
-      if (darkWaveActive) addKillFeed("FLASHLIGHT ON — PRESS F TO TOGGLE");
     }
 
     if (cutscene.phase === 0) {
@@ -18975,8 +18959,6 @@ async function spawnEnemies(wave, options: any = {}) {
             applyWaveLighting(dark ? game.wave : game.wave - 1, false);
             sfxCutsceneCut();
             if (dark && cutscene.flickerIdx === steps.length) {
-              lightingState.flashlightOn = true;
-              lightingState.flashlightBoot = { active: false, t: 0 };
               sfxCutsceneHit();
             }
           }
@@ -20990,39 +20972,6 @@ async function spawnEnemies(wave, options: any = {}) {
     lightingState.shootFlash = Math.max(0, lightingState.shootFlash - dt * 10.5);
     lightingState.lightningFlash = Math.max(0, lightingState.lightningFlash - dt * 7.5);
 
-    // Flashlight — mirrors gunFlash exactly. Never toggle .visible; use intensity=0 to turn off.
-    // In TP mode reposition to weapon muzzle (same logic as gunFlash) so the player body doesn't block it.
-    const _inExtZone = yaw.position.z > 122;
-    const flashlightEnabled = lightingState.flashlightOn && (game.state === "playing" || _inExtZone);
-    const flashlightFlicker = Math.sin(performance.now() * 0.018) * 0.45 + Math.sin(performance.now() * 0.0047) * 0.3;
-    // Blackout power-up: while `flashlightBoot` is present the beam struggles to
-    // life instead of snapping on — dark while armed (waiting for the final shot),
-    // then a realistic failing-bulb flicker to solid once activated.
-    let flashlightLevel = flashlightEnabled ? 1 : 0;
-    const fboot = lightingState.flashlightBoot;
-    if (fboot && flashlightEnabled) flashlightLevel = fboot.active ? flashlightBootLevel(fboot.t) : 0;
-    // Normal waves: the beam is a subtle aid, not a floodlight — 20% power. Blackout
-    // waves (wave%10) keep the full beam, where it's effectively the only light.
-    flashlight.distance = darkWaveActive ? 34 : 90;
-    const flashlightWaveMul = darkWaveActive ? .72 : 0.2;
-    // Cinematic's grade already lifts glow/bloom around bright sources, so the same
-    // raw intensity read as blown-out under it — 30% dimmer keeps the beam readable
-    // instead of flaring. Cinematic-only: unaffected outside cinematic mode. Not in a
-    // blackout, where the beam is effectively the only light in the world.
-    const flashlightCinematicMul = cinematicState.enabled && !darkWaveActive ? 0.7 : 1;
-    flashlight.intensity = flashlightLevel > 0
-      ? (60 + flashlightFlicker) * flashlightLevel * flashlightWaveMul * flashlightCinematicMul
-      : 0;
-    if (thirdPerson.enabled && thirdPerson.weapon?.muzzle) {
-      thirdPerson.weapon.muzzle.getWorldPosition(flashlightMuzzleTmp);
-      flashlightMuzzleTmp.applyMatrix4(camera.matrixWorldInverse);
-      flashlight.position.copy(flashlightMuzzleTmp);
-    } else {
-      flashlight.position.set(0.12, -0.05, -0.45);
-    }
-    // Lens glow follows the actual beam (so it flickers/darkens with the boot too).
-    lensGlow.visible = lightingState.flashlightOn && flashlightLevel > 0.05;
-
     const flashT = gunState.muzzleTimer > 0 ? Math.min(1, gunState.muzzleTimer / weaponAnim.animSpec.muzzleFlashDuration) : 0;
     const baseGunColorHex = currentGun === GUNS.SHOTGUN ? 0xff9a3c : currentGun === GUNS.SNIPER ? 0xffb765 : 0xffa94e;
     // Per-gun flash-light intensity pattern — the LIGHT itself is the shared
@@ -21057,11 +21006,10 @@ async function spawnEnemies(wave, options: any = {}) {
       gunFlash.position.set(0.12, -0.05, -0.45);
     }
     }
-    const _flashlightExposureBump = flashlightEnabled ? 0.22 * flashlightLevel : 0;   // matches shootFlash*0.2 peak, slightly brighter; scales with the boot
     // Small on purpose: exposure lifts the fire itself too, and that is what
     // turned the stream into a white fireball.
     const _flameExposureBump = flameState.lightActive ? FLAMETHROWER_CONFIG.lighting.exposureBump * flameState.throttle * flameState.light.flicker : 0;
-    const nextExposure = getBaseExposure() + Math.max(lightingState.shootFlash * 0.2, flashT * 0.12, lightingState.lightningFlash * 0.22, _flashlightExposureBump, _flameExposureBump);
+    const nextExposure = getBaseExposure() + Math.max(lightingState.shootFlash * 0.2, flashT * 0.12, lightingState.lightningFlash * 0.22, _flameExposureBump);
     if (Math.abs(nextExposure - renderer.toneMappingExposure) > 0.005) renderer.toneMappingExposure = nextExposure;
 
     if (gunState.muzzleTimer > 0) {
@@ -21355,13 +21303,20 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  /** The gun whose sights, zoom and sway apply. The flamethrower rides on another gun's rig
+   *  but must not borrow its scope, so it aims like an SMG. */
+  function aimingGun() {
+    return flameEquipped() ? GUNS.SMG : currentGun;
+  }
+
   function updateCameraFX(dt) {
     const sprinting = game.state === "playing" && !!thirdPerson.lastMove?.sprinting;
-    const gunSpec = GUN_SPECS[currentGun] || GUN_SPECS[GUNS.RIFLE];
+    const aimGun = aimingGun();
+    const gunSpec = GUN_SPECS[aimGun] || GUN_SPECS[GUNS.RIFLE];
     const lookBackTarget = keys.has("KeyC") && game.state === "playing" && !mouse.aiming ? 1 : 0;
     viewState.lookBack += (lookBackTarget - viewState.lookBack) * Math.min(1, dt * 12);
 
-    const allowAds = !thirdPerson.enabled || mouse.aiming || currentGun === GUNS.SNIPER;
+    const allowAds = !thirdPerson.enabled || mouse.aiming || aimGun === GUNS.SNIPER;
     const adsTarget = mouse.aiming && !sprinting && gunState.reloadTimer <= 0 && game.state === "playing" && viewState.lookBack < 0.1 && allowAds ? 1 : 0;
     const adsSpeed = adsTarget > viewState.ads ? gunSpec.adsInSpeed : gunSpec.adsOutSpeed;
     viewState.ads += (adsTarget - viewState.ads) * Math.min(1, dt * adsSpeed);
@@ -21392,7 +21347,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     // Near clip: FP needs small near for weapon; TP needs larger to avoid wall clipping.
     // For sniper ADS, blend the near plane forward past the gun so it gets cleanly clipped.
-    const sniperNearPush = currentGun === GUNS.SNIPER ? viewState.ads * 0.88 : 0;
+    const sniperNearPush = aimGun === GUNS.SNIPER ? viewState.ads * 0.88 : 0;
     const targetNear = inTP ? 0.10 : (0.05 + sniperNearPush);
     if (Math.abs(camera.near - targetNear) > 0.002) {
       camera.near = targetNear;
@@ -21481,11 +21436,11 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     applyViewModeVisibility();
 
-    updateAimSight(currentGun, viewState.ads, game.state === "playing" && viewState.lookBack < 0.08,
+    updateAimSight(aimGun, viewState.ads, game.state === "playing" && viewState.lookBack < 0.08,
       crosshair.recoilX, crosshair.recoilY);
-    const sniperAds = currentGun === GUNS.SNIPER ? viewState.ads : 0;
-    const scopeSwayX = currentGun === GUNS.SNIPER ? Math.sin(noiseT * 0.34) * sniperAds * 0.00045 : 0;
-    const scopeSwayY = currentGun === GUNS.SNIPER ? Math.cos(noiseT * 0.28) * sniperAds * 0.00038 : 0;
+    const sniperAds = aimGun === GUNS.SNIPER ? viewState.ads : 0;
+    const scopeSwayX = aimGun === GUNS.SNIPER ? Math.sin(noiseT * 0.34) * sniperAds * 0.00045 : 0;
+    const scopeSwayY = aimGun === GUNS.SNIPER ? Math.cos(noiseT * 0.28) * sniperAds * 0.00038 : 0;
 
     const bobLat = (player.bobLateral || 0) * (1 - viewState.ads * 0.7);
     const strafeLean = (weaponAnim?.strafeTilt || 0) * 0.32 * (1 - viewState.ads * 0.6);
@@ -21595,6 +21550,10 @@ async function spawnEnemies(wave, options: any = {}) {
         "background:rgba(8,14,22,0.6);color:#5c7480;transition:color .15s,background .15s,border-color .15s;";
       weaponSlotsRow.appendChild(chip);
     }
+    const flameChip = weaponSlotsRow.lastElementChild!.cloneNode() as HTMLElement;
+    flameChip.dataset.slot = "flame";
+    flameChip.title = "Flamethrower";
+    weaponSlotsRow.appendChild(flameChip);
     endBlock.appendChild(weaponSlotsRow);
     return weaponSlotsRow;
   }
@@ -21602,16 +21561,21 @@ async function spawnEnemies(wave, options: any = {}) {
     const row = ensureWeaponSlots();
     if (!row) return;
     // Cheap dirty-check so we only touch the DOM when ownership/equip changes.
-    const sig = currentGun + "|" + [...player.ownedWeapons].sort().join(",");
+    const flameOut = flameEquipped();
+    const sig = currentGun + "|" + flameOut + darkWaveActive + keptFlame.owned + "|" + [...player.ownedWeapons].sort().join(",");
     if (sig === weaponSlotsSig) return;
     weaponSlotsSig = sig;
+    const flameBtn = document.getElementById("tc-flame");
+    if (flameBtn) flameBtn.style.display = keptFlame.owned ? "" : "none";
     for (const chip of row.children) {
       const g = chip.dataset.slot;
-      const slot = `Digit${Object.values(GUNS).indexOf(g) + 1}`;
+      const isFlame = g === "flame";
+      const slot = isFlame ? "Digit0" : `Digit${Object.values(GUNS).indexOf(g) + 1}`;
       const key = (inputBindings[slot] || slot).replace("Digit", "").replace("Key", "");
-      chip.textContent = `${key} ${WEAPON_SLOT_CODES[g] || g.slice(0, 2).toUpperCase()}`;
-      const owned = ownsWeapon(g);
-      const equipped = g === currentGun;
+      chip.textContent = isFlame ? (darkWaveActive ? "FT" : `${key} FT`) : `${key} ${WEAPON_SLOT_CODES[g] || g.slice(0, 2).toUpperCase()}`;
+      // A blackout locks every gun away, so only the flamethrower is listed.
+      const owned = isFlame ? flameOut || keptFlame.owned : ownsWeapon(g) && !darkWaveActive;
+      const equipped = isFlame ? flameOut : g === currentGun && !flameOut;
       chip.style.display = owned ? "inline-flex" : "none";
       chip.setAttribute("aria-current", equipped ? "true" : "false");
       if (equipped) {
@@ -21746,7 +21710,9 @@ async function spawnEnemies(wave, options: any = {}) {
       setClassIfChanged(hud.hpVal, "hud-value" + (!player.unlimitedHealth && hp < 30 ? " danger" : ""));
     }
     if (hud.hpBar) setStyleIfChanged(hud.hpBar.style, "width", (player.unlimitedHealth ? 100 : clamp(player.hp / Math.max(1, player.maxHp), 0, 1) * 100) + "%");
-    setTextIfChanged(hud.weaponVal, GUN_SPECS[currentGun].name);
+    // null fuel = unlimited (the blackout itself).
+    const flameHud = flameEquipped() ? { fuel: darkWaveActive ? null : keptFlame.fuel } : null;
+    if (!flameHud) setTextIfChanged(hud.weaponVal, GUN_SPECS[currentGun].name);
     updateWeaponSlots();
     if (hud.xpVal) setTextIfChanged(hud.xpVal, player.xp);
     if (hud.packVal) {
@@ -21760,7 +21726,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const combinedPrompt = packState.prompt || perkMachineState.prompt || mysteryBoxState.prompt || carAlarmState.prompt || "";
       updateInteractPrompt(combinedPrompt);
     }
-    if (hud.ammoVal) {
+    if (hud.ammoVal && !flameHud) {
       setTextIfChanged(hud.ammoMag, player.unlimitedAmmo ? "∞" : gunState.mag);
       setTextIfChanged(hud.ammoReserve, gunState.ammo);
       setClassIfChanged(hud.ammoVal, "hud-value" + (player.unlimitedAmmo ? "" : gunState.mag <= 0 ? " danger" : gunState.mag / Math.max(1, gunState.magSize) <= 0.25 ? " low-ammo" : ""));
@@ -21780,12 +21746,14 @@ async function spawnEnemies(wave, options: any = {}) {
       if (gunState.reloadTimer <= 0) finishReload();
     }
 
-    updateWeaponReadout(currentGun, gunState, player.unlimitedAmmo, gunUpgradeLevels[currentGun] || 0);
+    updateWeaponReadout(currentGun, gunState, player.unlimitedAmmo, gunUpgradeLevels[currentGun] || 0, flameHud);
     const relayHud = activeRelay();
+    if (hud.ammoVal && flameHud) setClassIfChanged(hud.ammoVal, "hud-value");
     updateGameReadout({ hp: player.hp, maxHp: player.maxHp, unlimitedHealth: player.unlimitedHealth,
       killed: game.killed, total: game.totalEnemies, grenadeCooldown: player.grenadeCooldown || 0,
       grenadeKey: (inputBindings.KeyG || "KeyG").replace("Key", ""),
       relayProgress: relayHud?.progress, contested: relayHud?.contested, blackout: darkWaveActive,
+      nearestHostile: darkWaveActive ? minimapNearestHostile : undefined,
       objectiveDistance: relayHud ? Math.hypot(yaw.position.x - relayHud.x, yaw.position.z - relayHud.z) : undefined,
       spawnShieldSeconds: player.waveInvulnerabilityTimer || 0, pvp: !!net?.active && gameMode === "pvp" });
 
@@ -21851,6 +21819,8 @@ async function spawnEnemies(wave, options: any = {}) {
   let mmZoom = 0.85;         // px-on-screen per world-texture px (smoothed)
   const MM_ZOOM_WALK = 0.85; // ≈ 28 u visible radius
   const MM_ZOOM_SPRINT = 0.64;
+  const MM_ZOOM_BLACKOUT_MIN = 0.3; // ≈ 80 u visible radius
+  let minimapNearestHostile: number | undefined; // metres, for the blackout map caption
 
   function mmWorldToBase(x, z) {
     return { bx: (x - MM_WX0) * MM_S, by: (z - MM_WZ0) * MM_S };
@@ -21981,7 +21951,22 @@ async function spawnEnemies(wave, options: any = {}) {
     const nowSec = now / 1000;
 
     // Zoom eases out a touch while sprinting
-    const zoomTarget = thirdPerson?.lastMove?.sprinting ? MM_ZOOM_SPRINT : MM_ZOOM_WALK;
+    let zoomTarget = thirdPerson?.lastMove?.sprinting ? MM_ZOOM_SPRINT : MM_ZOOM_WALK;
+    const pvpLayoutOnly = !!(net?.active && gameMode === "pvp");
+    const minimapEnemies = pvpLayoutOnly ? [] : isCoopGuest() && coopMinimapEnemies.length ? coopMinimapEnemies : enemies;
+    if (darkWaveActive) {
+      // Blackout: pull the map back until the farthest hostile is on it.
+      let nearest = Infinity, farthest = 0;
+      for (const enemy of minimapEnemies) {
+        if (!enemy.alive) continue;
+        const d = Math.hypot((enemy.mesh?.position?.x ?? enemy.x) - yaw.position.x, (enemy.mesh?.position?.z ?? enemy.z) - yaw.position.z);
+        nearest = Math.min(nearest, d);
+        farthest = Math.max(farthest, d);
+      }
+      minimapNearestHostile = Number.isFinite(nearest) ? nearest : undefined;
+      // The player sits 0.2 R below centre, so 0.75 R is in range whichever way they face.
+      if (farthest > 0) zoomTarget = clamp((R * 0.75) / (farthest * MM_S), MM_ZOOM_BLACKOUT_MIN, zoomTarget);
+    }
     mmZoom += (zoomTarget - mmZoom) * Math.min(1, dtMs * 0.004);
 
     const ang = yaw.rotation.y;            // map rotates by +ang → forward is up
@@ -22024,8 +22009,6 @@ async function spawnEnemies(wave, options: any = {}) {
       ctx.drawImage(minimapBaseCanvas, 0, 0);
       ctx.restore();
     }
-
-    const pvpLayoutOnly = !!(net?.active && gameMode === "pvp");
 
     // ── Interactable blips ──
     // Pack-a-Punch — yellow diamond
@@ -22124,16 +22107,17 @@ async function spawnEnemies(wave, options: any = {}) {
       ctx.fillText(`OBJ ${distance}m`, labelX, labelY);
       ctx.restore();
     }
-    const minimapEnemies = pvpLayoutOnly ? [] : isCoopGuest() && coopMinimapEnemies.length ? coopMinimapEnemies : enemies;
     const tPulse = (now * 0.003) % (Math.PI * 2);
     for (const enemy of minimapEnemies) {
       if (!enemy.alive) continue;
       const exW = enemy.mesh?.position?.x ?? enemy.x;
       const ezW = enemy.mesh?.position?.z ?? enemy.z;
       // Nearby motion contacts; reveal the final stragglers to avoid a cleanup hunt.
-      if (!net?.active && game.totalEnemies - game.killed > 2 && Math.hypot(exW - yaw.position.x, ezW - yaw.position.z) > 22) continue;
+      // A blackout shows every one of them, at full strength even on the rim.
+      if (!darkWaveActive && !net?.active && game.totalEnemies - game.killed > 2 && Math.hypot(exW - yaw.position.x, ezW - yaw.position.z) > 22) continue;
       const p = projectBlip(exW, ezW);
-      const dim = p.clamped ? 0.55 : 1;
+      const small = p.clamped && !darkWaveActive;
+      const dim = small ? 0.55 : 1;
       if (enemy.aggroed && !p.clamped) {
         const pulse = 3.5 + Math.sin(tPulse + (enemy.animSeed || 0)) * 1.0;
         ctx.strokeStyle = "rgba(255,40,60,0.55)";
@@ -22142,7 +22126,7 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       ctx.fillStyle = enemy.aggroed ? `rgba(255,34,68,${dim})` : `rgba(255,136,34,${dim})`;
       if (enemy.type?.angelModel) {
-        const sz = p.clamped ? 2.6 : 3.4;
+        const sz = small ? 2.6 : darkWaveActive ? 4.4 : 3.4;
         ctx.beginPath();
         ctx.moveTo(p.sx, p.sy - sz);
         ctx.lineTo(p.sx + sz * 0.9, p.sy + sz * 0.8);
@@ -22150,7 +22134,7 @@ async function spawnEnemies(wave, options: any = {}) {
         ctx.closePath();
         ctx.fill();
       } else {
-        ctx.beginPath(); ctx.arc(p.sx, p.sy, p.clamped ? 2.0 : 2.8, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(p.sx, p.sy, small ? 2.0 : darkWaveActive ? 3.6 : 2.8, 0, Math.PI * 2); ctx.fill();
       }
     }
 
@@ -22553,35 +22537,6 @@ async function spawnEnemies(wave, options: any = {}) {
     return sprite;
   }
 
-  function createRemoteFlashlightRig(root) {
-    // Beam pushed 9 units forward (neg-Z) in root space so it lights what the remote player faces
-    const light = new THREE.PointLight(0xe8f4ff, 0, 32, 1.5);
-    light.position.set(0.18, PLAYER_H * 0.78, -9);
-    light.castShadow = false;
-    root.add(light);
-
-    const glow = new THREE.Mesh(
-      new THREE.SphereGeometry(0.045, 6, 6),
-      new THREE.MeshBasicMaterial({ color: 0xaaddff, transparent: true, opacity: 0.24, blending: THREE.AdditiveBlending, depthWrite: false })
-    );
-    glow.position.copy(light.position);
-    glow.visible = false;
-    root.add(glow);
-
-    return { light, glow };
-  }
-
-  function updateRemoteFlashlight(avatar) {
-    const rig = avatar?.runtime?.flashlightRig;
-    if (!rig) return;
-    const enabled = !!avatar.runtime.flashlightOn && !avatar.dead;
-    rig.light.visible = enabled;
-    rig.light.intensity = enabled ? 85 : 0;
-    rig.light.distance = 90;
-    rig.light.decay = 1.1;
-    rig.glow.visible = enabled;
-  }
-
   function createRemotePlayer(id, name) {
     name = sanitizeName(name);
     const root = new THREE.Group();
@@ -22618,8 +22573,6 @@ async function spawnEnemies(wave, options: any = {}) {
     runtime.netCamY = PLAYER_H;
     runtime.netAds = 0;
     runtime.netThirdPerson = false;
-    runtime.flashlightOn = false;
-    runtime.flashlightRig = createRemoteFlashlightRig(root);
     root.userData.clonedGhost = runtime;
 
     const weaponRig = createWeaponViewModel(GUNS.RIFLE, root);
@@ -22723,7 +22676,6 @@ async function spawnEnemies(wave, options: any = {}) {
       melee: !!(player.meleeTimer > 0),
       thirdPerson: !!thirdPerson.enabled,
       ads: +viewState.ads.toFixed(3),
-      flashlight: !!lightingState.flashlightOn,
       packActive: !!packState.active,
       gun: currentGun,
       hp: Math.round(player.hp),
@@ -22763,10 +22715,6 @@ async function spawnEnemies(wave, options: any = {}) {
     });
   }
 
-  function broadcastFlashlightFx() {
-    broadcastVisualFx("flashlight", { on: !!lightingState.flashlightOn });
-  }
-
   function broadcastBulletHoleFx(pos, normal, gunType = currentGun, surface: ImpactSurface = "concrete", impact = false, sound = false) {
     if (!pos || !normal) return;
     broadcastVisualFx("bulletHole", {
@@ -22784,12 +22732,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function applyVisualFx(msg, sourceId) {
-    if (msg.fx === "flashlight") {
-      const avatar = getRemotePlayer(sourceId, msg.name);
-      if (!avatar) return;
-      avatar.runtime.flashlightOn = !!msg.on;
-      updateRemoteFlashlight(avatar);
-    } else if (msg.fx === "bulletHole") {
+    if (msg.fx === "bulletHole") {
       netTmpA.set(clampNetPosition(msg.x), clamp(finiteNumber(msg.y, 0), -1, PLAYER_H + 8), clampNetPosition(msg.z));
       netTmpB.set(clamp(finiteNumber(msg.nx, 0), -1, 1), clamp(finiteNumber(msg.ny, 1), -1, 1), clamp(finiteNumber(msg.nz, 0), -1, 1)).normalize();
       const surface = normalizeImpactSurface(msg.surface);
@@ -23066,7 +23009,6 @@ async function spawnEnemies(wave, options: any = {}) {
       avatar.runtime.netCamY = clamp(finiteNumber(msg.camY, PLAYER_H + finiteNumber(msg.y, 0)), 0.2, PLAYER_H + 3);
       avatar.runtime.netAds = clamp01(finiteNumber(msg.ads, 0));
       avatar.runtime.netThirdPerson = !!msg.thirdPerson;
-      avatar.runtime.flashlightOn = !!msg.flashlight;
       avatar.runtime.packActive = !!msg.packActive;
       avatar.gun = VALID_GUN_NAMES.has(msg.gun) ? msg.gun : GUNS.RIFLE;
       // HP is display-only on remote avatars; cap at true player max.
@@ -23294,7 +23236,6 @@ async function spawnEnemies(wave, options: any = {}) {
       avatar.runtime.netAimPitch = avatar.runtime.netPitch;
       const remotePoseDist = Math.max(1, Math.abs(avatar.runtime.netCamY - avatar.root.position.y) + 8);
       updateClonedGhostWeaponPose({ mesh: avatar.root, ranged: { range: 24 }, visualLean: 0 }, dt, remotePoseDist, true);
-      updateRemoteFlashlight(avatar);
     }
   }
 
@@ -23665,7 +23606,14 @@ async function spawnEnemies(wave, options: any = {}) {
       const sb = clamp(Math.round(finiteNumber(msg.speedBonus, 0)), 0, 2000);
       if (sb > 0) addKillFeed(`+${sb} FAST CLEAR`);
       addKillFeed(`WAVE ${game.wave} INCOMING`);
+      if (darkWaveActive && game.wave % 10 !== 0) {
+        // The host restarted the grid: same surge and reward it gave itself.
+        flashGridRestart();
+        player.xp += GRID_REWARD_XP;
+        addKillFeed(`GRID RESTORED — +${GRID_REWARD_XP} XP`);
+      }
       applyWaveLighting(game.wave, true);
+      refuelKeptFlamethrower();
       const waveAmmoBonus = 24 + Math.min(26, game.wave * 2);
       for (const gun of Object.values(allGuns)) gun.ammo = Math.min(gun.ammo + waveAmmoBonus, 240);
       player.hp = player.maxHp;
@@ -23676,6 +23624,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // the enemy pan — which samples positions at phase B entry — sees them).
       if (game.wave % 10 === 0) startBlackoutCutscene();
     }
+    maybeAskGuestFlameChoice();
     updateScoreHud();
     updateObjective();
 
@@ -24170,6 +24119,8 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     const info = {
       blackout: darkWaveActive,
+      kept: { ...keptFlame },
+      equipped: flameEquipped(),
       throttle: +flameState.throttle.toFixed(3),
       firing: flameState.wasFiring,
       audioLevel: flameAudio ? +flameAudio.level.toFixed(3) : null,
@@ -25339,7 +25290,6 @@ async function spawnEnemies(wave, options: any = {}) {
           viewmodelVisible: !!weapon?.gun?.visible,
           camWorld: { x: +cw.x.toFixed(2), y: +cw.y.toFixed(2), z: +cw.z.toFixed(2) },
           camLocal: { x: +camera.position.x.toFixed(3), y: +camera.position.y.toFixed(3), z: +camera.position.z.toFixed(3) },
-          flashlightOn: lightingState.flashlightOn,
           state: game.state,
           gun: (() => {
             const g = weapon?.gun;
@@ -25637,7 +25587,6 @@ async function spawnEnemies(wave, options: any = {}) {
         }
         return out;
       },
-      isBlackoutHudDisrupted: () => document.body.classList.contains("blackout-hud-disrupted"),
       setUnlimitedHealth: (enabled = true) => {
         setUnlimitedHealth(!!enabled);
         return player.unlimitedHealth;
@@ -25922,7 +25871,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     if (game.state !== "playing" || hostCoopPaused) return;
     if (code === "KeyE") {
-      if (e.repeat) return;
+      if (e.repeat || flameChoiceOpen()) return; // E is answering the prompt
       tryInteract();
     }
     if (code === "KeyR") tryReload();
@@ -25938,11 +25887,6 @@ async function spawnEnemies(wave, options: any = {}) {
       if (e.repeat) return;
       tryInspect();
     }
-    if (code === "KeyF") {
-      lightingState.flashlightOn = !lightingState.flashlightOn;
-      broadcastFlashlightFx();
-      addKillFeed(lightingState.flashlightOn ? "FLASHLIGHT ON" : "FLASHLIGHT OFF");
-    }
     if (code === "Digit1") switchGun(GUNS.RIFLE);
     if (code === "Digit2") switchGun(GUNS.SHOTGUN);
     if (code === "Digit3") switchGun(GUNS.SNIPER);
@@ -25952,6 +25896,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (code === "Digit7") switchGun(GUNS.DMR);
     if (code === "Digit8") switchGun(GUNS.AKIMBO);
     if (code === "Digit9") switchGun(GUNS.FLAK);
+    if (code === "Digit0") equipFlamethrower();
   });
 
   window.addEventListener("keyup", e => keys.delete(inputCode(e.code)));
@@ -25980,13 +25925,16 @@ async function spawnEnemies(wave, options: any = {}) {
     if (Math.abs(wheelSwitchAccum) < 40) return;
     const dir = Math.sign(wheelSwitchAccum);
     wheelSwitchAccum = 0;
-    const owned = Object.values(GUNS).filter(ownsWeapon);
+    const owned: Array<GunType | "flame"> = Object.values(GUNS).filter(ownsWeapon);
+    if (keptFlame.owned && (keptFlame.fuel > 0 || keptFlame.out)) owned.push("flame");
     if (owned.length < 2) return;
-    const selected = pendingWeaponSwitch?.gun || currentGun;
+    const pending = pendingWeaponSwitch;
+    const selected = pending ? (pending.flame ? "flame" : pending.gun) : keptFlame.out ? "flame" : currentGun;
     const idx = owned.indexOf(selected);
     const next = owned[(idx + dir + owned.length) % owned.length];
     nextWheelSwitch = now + 180;
-    switchGun(next);
+    if (next === "flame") equipFlamethrower();
+    else switchGun(next);
   }, { passive: false });
 
   const clickToPlayEl = document.getElementById("click-to-play");
@@ -26163,6 +26111,16 @@ async function spawnEnemies(wave, options: any = {}) {
     tapBtn("tc-w1",     () => switchGun(GUNS.RIFLE));
     tapBtn("tc-w2",     () => switchGun(GUNS.SHOTGUN));
     tapBtn("tc-w3",     () => switchGun(GUNS.SNIPER));
+    // The kept flamethrower's button only exists while there is one (updateWeaponSlots).
+    const sniperBtn = document.getElementById("tc-w3");
+    if (sniperBtn && !document.getElementById("tc-flame")) {
+      const flameBtn = sniperBtn.cloneNode() as HTMLElement;
+      flameBtn.id = "tc-flame";
+      flameBtn.textContent = "FT";
+      flameBtn.style.display = "none";
+      sniperBtn.after(flameBtn);
+    }
+    tapBtn("tc-flame",  () => equipFlamethrower());
     tapBtn("tc-pack",   () => { if (game.state === "playing") tryInteract(); });
     tapBtn("tc-view",   () => toggleThirdPersonView());
     tapBtn("tc-pause",  () => {

@@ -29,6 +29,7 @@ export function createWeaponHud(doc = document) {
     #bottom-hud .weapon-readout[data-ammo-state="reloading"] #reload-bar-wrap { display:block; opacity:1; }
     .weapon-readout #reload-bar { background:var(--weapon-accent); }
     .weapon-readout[data-unlimited="true"] .ammo-reserve,.weapon-readout[data-unlimited="true"] .reserve-label,.weapon-readout[data-unlimited="true"] .weapon-meter { display:none!important; }
+    .weapon-readout[data-flame="true"] .ammo-reserve { display:none!important; }
     .weapon-readout #weapon-slots { max-width:100%; margin-top:4px!important; gap:4px!important; }
     .weapon-readout #weapon-slots span { box-shadow:none!important; font:600 10px/1.2 'Segoe UI',sans-serif; }
     @media(max-width:600px) {
@@ -59,7 +60,28 @@ export function createWeaponHud(doc = document) {
   meter.after(status);
   let previousGun: GunType | null = null;
   let previousMeter = "";
-  return (type: GunType, gun: GunState, unlimited: boolean, level: number) => {
+  // The flamethrower has a fuel tank instead of a magazine; null fuel is unlimited (blackout).
+  const showFlame = (fuel: number | null) => {
+    const unlimited = fuel === null, ratio = fuel ?? 1;
+    panel.dataset.weapon = 'flamethrower';
+    panel.style.setProperty('--weapon-accent', '#ff8a35');
+    setTextIfChanged(code, 'INCINERATOR');
+    setTextIfChanged(tier, '');
+    setTextIfChanged(panel.querySelector('#weapon-val'), 'Flamethrower');
+    if (panel.dataset.unlimited !== String(unlimited)) panel.dataset.unlimited = String(unlimited);
+    setTextIfChanged(panel.querySelector('#ammo-mag'), unlimited ? '\u221e' : `${Math.ceil(ratio * 100)}%`);
+    const state = ratio <= .25 ? 'low' : 'ready';
+    if (panel.dataset.ammoState !== state) panel.dataset.ammoState = state;
+    const filled = Math.ceil(ratio * cells.length);
+    if (previousMeter !== `flame/${filled}`) {
+      previousMeter = `flame/${filled}`;
+      cells.forEach((cell, i) => { cell.hidden = false; cell.classList.toggle('filled', i < filled); });
+    }
+    setTextIfChanged(status, unlimited ? 'UNLIMITED FUEL' : 'FUEL · REFILLS NEXT WAVE');
+  };
+  return (type: GunType, gun: GunState, unlimited: boolean, level: number, flame: { fuel: number | null } | null = null) => {
+    if (String(!!flame) !== panel.dataset.flame) { panel.dataset.flame = String(!!flame); previousGun = null; previousMeter = ''; }
+    if (flame) { showFlame(flame.fuel); return; }
     const accent = ACCENTS[type] || ACCENTS[GUNS.RIFLE];
     if (previousGun !== type) {
       previousGun = type; panel.dataset.weapon = type;

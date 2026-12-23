@@ -6,7 +6,7 @@ export interface GameHudState {
   hp: number; maxHp: number; unlimitedHealth: boolean;
   killed: number; total: number; grenadeCooldown: number;
   grenadeKey?: string;
-  relayProgress?: number; contested?: boolean; blackout?: boolean; objectiveDistance?: number; spawnShieldSeconds?: number; pvp: boolean;
+  relayProgress?: number; contested?: boolean; blackout?: boolean; objectiveDistance?: number; nearestHostile?: number; spawnShieldSeconds?: number; pvp: boolean;
 }
 
 export function createGameHud(doc = document) {
@@ -95,31 +95,6 @@ export function createGameHud(doc = document) {
     #hud.combat-hud #pack-prompt-key,#hud.combat-hud #pack-prompt.pop,#hud.combat-hud #streak-block.active { animation:none; }
     #hud.combat-hud .kill-entry { white-space:normal; overflow-wrap:anywhere; max-width:100%; }
     #hud.combat-hud[data-pvp="true"] #objective,#hud.combat-hud[data-pvp="true"] #wave-badge,#hud.combat-hud[data-pvp="true"] #encounter-summary { display:none; }
-    /* A blackout is played without usable instrumentation. The sparse, unstable
-       interference flashes confirm that the HUD failed instead of looking like a
-       CSS bug, but never reveal health, ammo, radar, objective, or a crosshair. */
-    body.blackout-hud-disrupted #hud.combat-hud > * { visibility:hidden!important; }
-    body.blackout-hud-disrupted #xhair,
-    body.blackout-hud-disrupted #scope-overlay,
-    body.blackout-hud-disrupted #touch-controls { visibility:hidden!important; }
-    body.blackout-hud-disrupted #hud.combat-hud::before,
-    body.blackout-hud-disrupted #hud.combat-hud::after {
-      display:block!important; content:''; position:fixed; inset:0; pointer-events:none;
-      visibility:visible!important; z-index:9997; opacity:.2; mix-blend-mode:screen;
-    }
-    body.blackout-hud-disrupted #hud.combat-hud::before {
-      background:repeating-linear-gradient(0deg,transparent 0 13px,rgba(130,225,255,.16) 14px,transparent 16px),
-        linear-gradient(90deg,transparent 0 18%,rgba(180,240,255,.16) 18.3% 18.8%,transparent 19.2% 72%,rgba(255,255,255,.1) 72.2% 73%,transparent 73.3%);
-      clip-path:polygon(0 8%,100% 8%,100% 11%,0 11%,0 39%,100% 39%,100% 42%,0 42%,0 78%,100% 78%,100% 80%,0 80%);
-      animation:blackoutHudTear .19s steps(2,end) infinite;
-    }
-    body.blackout-hud-disrupted #hud.combat-hud::after {
-      inset:auto 7vw 8vh auto; width:150px; height:2px; background:#b7edff;
-      box-shadow:0 -42vh 0 rgba(183,237,255,.35),-72vw -18vh 0 rgba(183,237,255,.25);
-      animation:blackoutHudDrop 1.7s steps(1,end) infinite;
-    }
-    @keyframes blackoutHudTear { 0%{transform:translate(0)} 35%{transform:translate(7px,-2px)} 70%{transform:translate(-11px,3px)} 100%{transform:translate(2px)} }
-    @keyframes blackoutHudDrop { 0%,82%{opacity:0} 84%{opacity:.48} 87%{opacity:.08} 91%{opacity:.32} 94%,100%{opacity:0} }
     @media(max-width:600px) {
       #hud.combat-hud #center-hud { left:12px; top:12px; width:calc(100% - 176px); padding:10px; }
       #mission-header { flex-wrap:wrap; gap:6px; margin-bottom:8px; }
@@ -161,10 +136,10 @@ export function createGameHud(doc = document) {
     const relay = state.relayProgress !== undefined;
     setTextIfChanged(tracker, relay && Number.isFinite(state.objectiveDistance)
       ? `OBJECTIVE  ${Math.round(state.objectiveDistance!)}m`
-      : 'TACTICAL MAP');
+      : state.nearestHostile !== undefined ? `NEAREST HOSTILE  ${Math.round(state.nearestHostile)}m` : 'TACTICAL MAP');
     root.dataset.relay = String(relay);
     root.dataset.blackout = String(!!state.blackout);
-    setTextIfChanged(eyebrow, state.pvp ? 'MULTIPLAYER' : relay ? state.contested ? 'RELAY CONTESTED' : 'SECURE THE RELAY' : state.blackout ? 'BLACKOUT / SIGNAL LOST' : 'SITE STATUS');
+    setTextIfChanged(eyebrow, state.pvp ? 'MULTIPLAYER' : relay ? state.contested ? 'RELAY CONTESTED' : 'SECURE THE RELAY' : state.blackout ? 'BLACKOUT' : 'SITE STATUS');
     setTextIfChanged(remaining, relay ? `${Math.floor(state.relayProgress!)} / ${RELAY_UPLOAD_SECONDS}s secured` : `${Math.max(0, state.total - state.killed)} HOSTILES`);
     const value = Math.round(Math.max(0, Math.min(1, relay ? state.relayProgress! / RELAY_UPLOAD_SECONDS : state.total > 0 ? state.killed / state.total : 0)) * 100);
     const width = `${value}%`; if (fill.style.width !== width) fill.style.width = width;

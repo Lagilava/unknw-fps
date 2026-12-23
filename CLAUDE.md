@@ -88,8 +88,21 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   `damagePlayer`, `applyCoopTargetDamage` — returns "no local hit", so no flash /
   debuff / streak reset — the co-op guest `edamage` handler, and auras). Test hook
   `__rbTest.isGodMode()`.
+  The HUD stays up, and the minimap shows EVERY enemy: `renderMinimap` zooms out to the
+  farthest one (`MM_ZOOM_BLACKOUT_MIN`) and the caption reads the nearest one's distance.
+- **There is no flashlight** (player, cutscene or remote): it was removed on request. The
+  blackout's only fill is the exterior hemisphere (`applyWaveLighting`, 2.4); raise that if a
+  room is unreadable, do not add a light.
+- **Keep or leave the flamethrower**: when the last blackout enemy dies, `runBlackoutPayoff`
+  asks (`modules/flame_choice.ts`, hold E / hold F) and the answer restarts the grid. Solo waits
+  for an answer; co-op gives everyone `FLAME_CHOICE_SECONDS` (guests are asked by
+  `maybeAskGuestFlameChoice` from the host's snapshot) and no answer keeps it. A kept one
+  (`keptFlame`) is drawn with 0 or the wheel, has one tank (`KEPT_FLAME_SECONDS` of trigger)
+  refilled each wave, and is lost on a new run. Gate anything about "the flamethrower is in
+  hand" on `flameEquipped()`, and only wave rules on `darkWaveActive`.
 - **Blackout incinerator**: during a blackout the weapon is a continuous
-  flamethrower, not an inventory item (no mag, no reload, locked weapon switch).
+  flamethrower, not an inventory item (no mag, no reload, locked weapon switch; see "Keep or
+  leave" above for what happens afterwards).
   `fireGun()` steps aside entirely; `updateFlamethrower(dt)` owns the trigger.
   The stream, its impact splash, residue, burn and pilot effects and its light
   all live in **`modules/flame_jet.ts`**, which **`src/fx_lab.html`** drives
@@ -598,8 +611,8 @@ program cache and relinks**, and these shaders take ~400 ms each to link. That i
 what made "New Mission" freeze for ~10 s: the count swung 6→8→13→17 as things spawned.
 
 Rules:
-- **Turn a light off with `intensity = 0`, never `visible = false`.** `gunFlash` and
-  the player flashlight already follow this.
+- **Turn a light off with `intensity = 0`, never `visible = false`.** `gunFlash`
+  already follows this.
 - A light is counted only if **it and every ancestor** is visible. So a light parented
   to a group whose visibility toggles (an effect, an enemy) changes the count too.
 - **Do not give pooled/spawned objects their own real-time lights.** Enemies, beams and

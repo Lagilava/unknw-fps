@@ -15,9 +15,8 @@ test('wave protection, pursuit, and blackout arc-caster rules', async ({ page })
   await page.waitForFunction(() => window.__rbTest.getEnemyDebug().every(enemy => enemy.aggroed), null, { timeout: 5000 });
 
   await page.evaluate(() => window.__rbTest.setWave(10));
-  expect(await page.evaluate(() => window.__rbTest.isBlackoutHudDisrupted())).toBe(true);
-  await expect(page.locator('#center-hud')).toHaveCSS('visibility', 'hidden');
-  await expect(page.locator('#xhair')).toHaveCSS('visibility', 'hidden');
+  await expect(page.locator('#center-hud')).toHaveCSS('visibility', 'visible');
+  await expect(page.locator('#xhair')).toHaveCSS('visibility', 'visible');
 
   await page.waitForTimeout(500);
   const result = await page.evaluate(() => {
@@ -30,6 +29,5 @@ test('wave protection, pursuit, and blackout arc-caster rules', async ({ page })
   expect(result.diagnostics.lightningEffects).toBeGreaterThan(0);
 
   await page.evaluate(() => window.__rbTest.setWave(11));
-  expect(await page.evaluate(() => window.__rbTest.isBlackoutHudDisrupted())).toBe(false);
   expect(errors).toEqual([]);
 });

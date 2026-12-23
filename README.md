@@ -63,7 +63,8 @@ For internet multiplayer on Windows, run `Start Internet Multiplayer.bat`. It st
 | G | Throw a grenade |
 | E | Use a nearby station or interactable |
 | Mouse wheel / 1–9 | Select an owned weapon |
-| F | Flashlight |
+| E / F (hold) | After a blackout: keep / leave the flamethrower |
+| 0 | Kept flamethrower |
 | I | Inspect weapon |
 | C (hold) | Look back |
 | Esc | Pause / release the cursor |
