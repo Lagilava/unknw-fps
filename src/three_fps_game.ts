@@ -26145,7 +26145,8 @@ async function spawnEnemies(wave, options: any = {}) {
       // or not, so the dome only needs to exist in the scene.
       buildFireSkyDome();
       // In the background: nothing waits for sound, and anything not here yet is just silent.
-      void audio.load({ lite: lowEndMode }).then(() => audio.music.preload());
+      void audio.load({ lite: lowEndMode });
+      void audio.music.preload();
       createPackStation();
       buildCutscenePropShadow();
       createMysteryBox();
@@ -26218,5 +26219,8 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  // The menu score is the first thing fetched, so it plays over the loading screen. A browser holds
+  // it until the first click or key press; from then on it is already waiting.
+  if (!animationLabMode) audio.music.setScene("menu");
   bootGame();
 })();

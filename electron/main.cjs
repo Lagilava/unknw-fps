@@ -18,6 +18,8 @@ protocol.registerSchemesAsPrivileged([
 app.commandLine.appendSwitch("ignore-gpu-blocklist");
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
+// Nobody has clicked yet when the loading screen comes up: let the score play anyway.
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
 function registerAppProtocol() {
   protocol.handle("app", (request) => {
