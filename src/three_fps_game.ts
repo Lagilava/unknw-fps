@@ -14358,7 +14358,10 @@ async function spawnEnemies(wave, options: any = {}) {
     // never updated by the AI, so we project velocity into the enemy's local frame instead).
     const cosY = Math.cos(enemy.mesh.rotation.y);
     const sinY = Math.sin(enemy.mesh.rotation.y);
-    const forwardSpeed = (movedX * sinY + movedZ * cosY) / Math.max(0.001, dt);
+    // The clone faces root -Z (yawFromDirection), like the player: forward is
+    // (-sinY, -cosY) and right is (cosY, -sinY). forwardSpeed used to be measured
+    // along +Z, so a clone running at the player read as backing away.
+    const forwardSpeed = -(movedX * sinY + movedZ * cosY) / Math.max(0.001, dt);
     const lateralSpeed = (movedX * cosY - movedZ * sinY) / Math.max(0.001, dt);
     const forwardNorm  = forwardSpeed  / Math.max(0.001, enemy.speed);
     const lateralNorm  = lateralSpeed  / Math.max(0.001, enemy.speed);
