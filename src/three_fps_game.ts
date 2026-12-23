@@ -14,6 +14,8 @@ import { createGameHud } from "./modules/game_hud";
 import { askFlameChoice, flameChoiceOpen } from "./modules/flame_choice";
 import { prefs, onPrefs, applyPrefStyles, DIFFICULTY } from "./modules/player_prefs";
 import { installSettingsTabs } from "./modules/settings_screen";
+import { installResultScreen, renderResult } from "./modules/result_screen";
+import { installArmory, installBriefing, showCoach } from "./modules/screens";
 import { installArchive } from "./modules/archive";
 import { installMenuShell, showMemoryToast } from "./modules/menu_shell";
 import { recordWaveCleared, recordRunEnd } from "./modules/career";
@@ -1794,8 +1796,7 @@ declare module "three" {
   }
   function showFirstMissionHelp() {
     if (net?.active || onboardingSeen) return;
-    const label = (key: string) => (inputBindings[key] || key).replace(/Key|Digit/g, "").replace("ShiftLeft", "Shift");
-    betaNotice("mission-help", `HOLD THE RELAY FOR ${RELAY_UPLOAD_SECONDS} SECONDS — clear hostiles within 5 m.\n${label("KeyW")}${label("KeyA")}${label("KeyS")}${label("KeyD")} Move · ${label("ShiftLeft")} Sprint · ${label("Space")} Jump · LMB Fire · RMB Aim\n${label("KeyR")} Reload · ${label("KeyE")} Interact · ${label("KeyG")} Grenade · ${label("KeyV")} Melee · Esc Pause`, 10000);
+    showCoach(inputBindings, RELAY_UPLOAD_SECONDS);
     onboardingSeen = true;
     saveSettings({ onboardingSeen: true });
   }
@@ -17266,23 +17267,21 @@ async function spawnEnemies(wave, options: any = {}) {
     const timeStr = `${minutes}:${String(seconds).padStart(2, "0")}`;
 
     if (stateTitle) {
-      stateTitle.textContent = kind === "won" || kind === "waveclear" ? "ROOM CLEARED" : "MISSION FAILED";
+      stateTitle.textContent = kind === "won" || kind === "waveclear" ? "Grid held" : "You went down";
       stateTitle.className = kind === "won" || kind === "waveclear" ? "won" : "dead";
     }
     if (hud.objective) hud.objective.textContent = kind === "won" || kind === "waveclear" ? "OBJECTIVE COMPLETE" : "OPERATOR DOWN";
-    if (stateSub) stateSub.textContent = kind === "dead" ? "OPERATOR DOWN - REVIEW STATS" : "PRESS SPACE TO PLAY AGAIN";
     if (stateActions) stateActions.classList.toggle("hidden", false);
-    if (statsPanel) {
-      statsPanel.innerHTML = `
-        <div class="stat-row"><span>Score</span><span>${game.score.toLocaleString()}</span></div>
-        <div class="stat-row"><span>Best Score</span><span>${Math.max(game.bestScore, game.score).toLocaleString()}</span></div>
-        <div class="stat-row"><span>Wave Reached</span><span>${game.wave}</span></div>
-        <div class="stat-row"><span>Drones Eliminated</span><span>${player.totalKills}</span></div>
-        <div class="stat-row"><span>Accuracy</span><span>${accuracy}%</span></div>
-        <div class="stat-row"><span>Shots Fired</span><span>${player.shotsFired}</span></div>
-        <div class="stat-row"><span>Time Survived</span><span>${timeStr}</span></div>
-      `;
-    }
+    renderResult(stateOverlay, {
+      won: kind !== "dead",
+      score: game.score,
+      bestScore: game.bestScore,
+      wave: game.wave,
+      kills: player.totalKills,
+      accuracy,
+      shots: player.shotsFired,
+      time: timeStr,
+    });
   }
 
   // Returns true if the player's upright body intersects any prop AABB.
@@ -20851,7 +20850,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const el = ensureDeathFade();
     // Force a style flush so the transition runs even if the div was just created.
     void el.offsetWidth;
-    el.style.opacity = "1";
+    el.style.opacity = "0.45"; // the result screen shades the rest; the fall stays visible
   }
   function resetDeathFade() {
     if (!deathFadeEl) return;
@@ -25352,6 +25351,9 @@ async function spawnEnemies(wave, options: any = {}) {
 
   installSettingsScreen();
   installSettingsTabs(document.getElementById("settingsPanel"));
+  installResultScreen(stateOverlay);
+  installArmory(document.getElementById("loadoutPanel"));
+  installBriefing(document.getElementById("briefingPanel"), () => inputBindings);
   // The licence of one of the sound libraries asks for this line (assets/audio/CREDITS.md).
   const soundCredit = document.createElement("p");
   soundCredit.id = "sound-credit";

@@ -293,6 +293,10 @@ their older inline menu styles.
   kind of document (`DOCUMENTS`: voice message, cue cards, chat, night log...). Story text is
   `modules/lore_data.ts`, art is SVG in `modules/lore_art.ts`. Entries unlock by best wave
   cleared (`modules/career.ts`).
+- `modules/result_screen.ts` draws the death screen into `#state-overlay` (score, run stats, the
+  ten-wave track, next locked chapter). `modules/screens.ts` rebuilds Armory and Briefing from the
+  shared markup and draws the first-run coach card (`#mission-help`). Their CSS is at the end of
+  `menu_halo.css`, along with Settings, Multiplayer, Quit and notice styling.
 - `modules/player_prefs.ts` holds the newer preferences (`rb-prefs-v1`); add one to
   `PREF_DEFS` and it gets a settings row. `modules/settings_screen.ts` splits the panel into
   tabs and moves the original rows into them. Difficulty applies to solo runs only.
