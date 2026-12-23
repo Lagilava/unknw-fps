@@ -108,7 +108,7 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
       + `<div class="ar-plate">${plate(open ? chapter.art : "locked", open ? chapter.title : "Unrecovered chapter")}</div>`
       + `<div class="ar-kicker">${escape(chapter.part)}</div><h3>${open ? escape(chapter.title) : "Unrecovered"}</h3>`
       + (open
-        ? chapter.text.map(p => `<p>${escape(p)}</p>`).join("") + `<blockquote><p>“${escape(chapter.quote.line)}”</p><cite>${escape(chapter.quote.who)}</cite></blockquote>`
+        ? `<div class="ar-source">${escape(chapter.source)}</div>` + chapter.text.map(p => `<p>${escape(p).replace(/~~(.+?)~~/g, "<s>$1</s>")}</p>`).join("") + `<blockquote><p>“${escape(chapter.quote.line)}”</p><cite>${escape(chapter.quote.who)}</cite></blockquote>`
         : `<p class="ar-locked">${lockNote(chapter.wave)}</p>`)
       + `<div class="ar-pager"><button type="button" data-step="-1" ${index === 0 ? "disabled" : ""}>◀ Previous</button>`
       + `<span>${index + 1} / ${CHAPTERS.length}</span>`

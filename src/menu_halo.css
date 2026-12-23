@@ -1076,6 +1076,8 @@ body.gameplay-view::after { display: none; }
 .ar-reader blockquote { margin: 20px 0; padding: 14px 18px; border-left: 2px solid #b98cff; background: rgba(30,16,52,0.5); }
 .ar-reader blockquote p { margin: 0; color: #eee4ff; font-style: italic; }
 .ar-reader cite { display: block; margin-top: 8px; font-size: 9px; font-style: normal; letter-spacing: 0.22em; text-transform: uppercase; color: #b98cff; }
+.ar-source { max-width: 68ch; margin-bottom: 16px; padding-bottom: 10px; border-bottom: 1px dashed var(--halo-rule); font: 11px/1.6 ui-monospace, monospace; color: #8fb4d0; }
+.ar-reader s { color: rgba(170,200,225,0.55); }
 .ar-locked { color: #ffb054 !important; }
 .ar-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--halo-rule); font-size: 10px; color: rgba(150,195,228,0.6); }
 .ar-pager button { padding: 9px 14px; font: 600 9px 'Orbitron', sans-serif; letter-spacing: 0.2em; text-transform: uppercase; color: #dff3ff; background: rgba(10,22,36,0.85); border: 1px solid var(--halo-rule); cursor: pointer; }

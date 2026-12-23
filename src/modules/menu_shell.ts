@@ -37,14 +37,14 @@ const ORDER = ["startBtn", "resumeBtn", "restartBtn", "multiplayerBtn", "intelBt
 const GROUPS: Record<string, string> = { startBtn: "Play", intelBtn: "Discover", settingsBtn: "System" };
 
 const TRANSMISSIONS = [
-  "WREN // You're late.",
-  "BROADCAST // Season 32 approval holding at 91 percent.",
-  "WREN // When the seal opens, so does the room.",
-  "CONTAINMENT // Nine clocks nominal. No interval recorded. No interval has ever been recorded.",
-  "WREN // Aim at the light. Not at me.",
-  "JUNO // Say my name back to me.",
-  "BROADCAST // Patrons: gifts sent to Block 9 are subject to handling fees.",
-  "WREN // Hold the relay. Remember something you like.",
+  "WREN // You're late. Sorry. Not you.",
+  "GALLERY // Send something down. It really does help.",
+  "CRADLE HALL // Occupant 32 due turning at 04:00.",
+  "JUNO // Ferry job, yeah?",
+  "UNKNOWN // Have you eaten?",
+  "GALLERY // Flowers have been sent to number 12.",
+  "WREN // What colour is your front door? Take your time.",
+  "MAINTENANCE // Clock fault logged. Equipment fault. Again.",
 ];
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, html = "") => {
@@ -83,7 +83,7 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
   const eyebrow = overlay.querySelector(".ov-eyebrow");
   if (eyebrow) eyebrow.textContent = "Breach Systems presents";
   const tagline = overlay.querySelector(".ov-tagline");
-  if (tagline) tagline.textContent = "Thirty-one went in. None came home.";
+  if (tagline) tagline.textContent = "She thinks you got a job on the ferries.";
 
   const backdrop = el("div", "mm-backdrop", `<div class="mm-grid"></div><div class="mm-beam"></div><div class="mm-beam b"></div>`);
   overlay.prepend(backdrop);
@@ -166,7 +166,7 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
   const syncAll = () => {
     syncFeature(); syncDossier();
     const paused = overlay.dataset.mode === "pause";
-    if (tagline) tagline.textContent = paused ? "Paused" : "Thirty-one went in. None came home.";
+    if (tagline) tagline.textContent = paused ? "Paused" : "She thinks you got a job on the ferries.";
     const quit = document.querySelector("#quitBtn .ov-nav-text");
     if (quit) quit.textContent = paused ? "Quit To Menu" : "Quit";
     if (paused && visible()) syncPause();
