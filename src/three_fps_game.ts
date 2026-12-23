@@ -11775,21 +11775,30 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   const IMPACT_SOUND: Record<ImpactSurface, string> = {
-    concrete: "hit_concrete", brick: "hit_concrete", metal: "hit_metal", wood: "hit_wood",
-    glass: "hit_glass", dirt: "hit_dirt", rubber: "hit_dirt", water: "hit_dirt",
+    concrete: "hit_concrete", brick: "hit_brick", metal: "hit_metal", wood: "hit_wood",
+    glass: "hit_glass", dirt: "hit_dirt", rubber: "hit_rubber", water: "hit_water",
   };
-  let lastSurfaceImpactSound = -Infinity;
-  function emitSurfaceImpact(pos, normal, surface: ImpactSurface, gunType: GunType, sound = true) {
+  /** How often a round skips off a hard surface and whines away. */
+  const RICOCHET_CHANCE: Partial<Record<ImpactSurface, number>> = { metal: .3, concrete: .16, brick: .1 };
+  /** The bullet's flight there plus the sound's way back: what lifts a hit out from under its own shot. */
+  const impactDelay = distance => Math.min(.18, distance * (1 / 800 + 1 / 340));
+  function sfxImpact(pos, normal, surface: ImpactSurface, gunType: GunType, own: boolean) {
+    // Half a metre off the surface, so the wall that was hit does not count as being in the way.
+    const at = pointAt(pos.x + normal.x * .5, pos.y + normal.y * .5, pos.z + normal.z * .5);
+    const delay = impactDelay(Math.hypot(at.x - yaw.position.x, at.y - yaw.position.y, at.z - yaw.position.z));
+    const heavy = GUN_VOICES[gunType]?.weight === "heavy";
+    const shared = { at, delay, inSight: own, jitter: .06 };
+    audio.play(IMPACT_SOUND[surface], { ...shared, volume: own ? 1.2 : .9, rate: heavy ? .9 : 1, near: 11, gap: .04, priority: own ? .65 : .45 });
+    if (Math.random() < (RICOCHET_CHANCE[surface] ?? 0)) audio.play("ricochet", { ...shared, volume: .6, jitter: .12, near: 9, gap: .25, priority: .4 });
+  }
+  function emitSurfaceImpact(pos, normal, surface: ImpactSurface, gunType: GunType, sound = true, own = false) {
     const profile = SURFACE_IMPACTS[surface];
     const multiPellet = gunType === GUNS.SHOTGUN || gunType === GUNS.FLAK;
     particleFX?.emit(profile.effect, pos, normal, {
       intensity: multiPellet ? .65 : gunType === GUNS.SNIPER ? 1.3 : 1,
       scale: multiPellet ? .8 : 1,
     });
-    const now = performance.now();
-    if (!sound || now - lastSurfaceImpactSound < 40) return;
-    lastSurfaceImpactSound = now;
-    audio.play(IMPACT_SOUND[surface], { at: pointAt(pos.x, pos.y, pos.z), volume: .6, near: 6, priority: .4, jitter: .06 });
+    if (sound) sfxImpact(pos, normal, surface, gunType, own);
   }
 
   function createDamageNumberTexture(text, color, strokeColor) {
@@ -13140,7 +13149,10 @@ async function spawnEnemies(wave, options: any = {}) {
     enemyShotEndTmp.copy(enemyShotOriginTmp).addScaledVector(enemyShotDirTmp, Math.min(hitPlayer ? hitDist : maxDist, wallDist));
     spawnBulletTracer(enemyShotOriginTmp, enemyShotEndTmp, spec.gunType || GUNS.RIFLE);
     broadcastCoopTracerFx(enemyShotOriginTmp, enemyShotEndTmp, spec.gunType || GUNS.RIFLE, { enemy: ensureCoopEnemyNetId(enemy) });
-    if (!hitPlayer) sfxNearMiss(enemyShotOriginTmp, enemyShotEndTmp);
+    if (!hitPlayer) {
+      sfxNearMiss(enemyShotOriginTmp, enemyShotEndTmp);
+      if (raycastHitsTmp[0]) shotImpact(raycastHitsTmp[0], spec.gunType || GUNS.RIFLE);
+    }
 
     if (hitPlayer) {
       const playerGunType = spec.gunType || GUNS.RIFLE;
@@ -16569,13 +16581,12 @@ async function spawnEnemies(wave, options: any = {}) {
         // One burst per material, at most four per shot. Mixed shotgun hits
         // still show their own materials without emitting a full burst per pellet.
         const emitImpact = !surfaceImpacts.has(surface) && surfaceImpacts.size < 4;
-        const playSound = surfaceImpacts.size === 0;
         if (emitImpact) {
           surfaceImpacts.add(surface);
-          emitSurfaceImpact(wallPoint, impactNormalTmp, surface, currentGun, playSound);
+          emitSurfaceImpact(wallPoint, impactNormalTmp, surface, currentGun, true, true);
         }
         spawnBulletHole(wallPoint, impactNormalTmp, currentGun, surface);
-        broadcastBulletHoleFx(wallPoint, impactNormalTmp, currentGun, surface, emitImpact, playSound);
+        broadcastBulletHoleFx(wallPoint, impactNormalTmp, currentGun, surface, emitImpact, emitImpact);
       }
       if (!hitEnemyFirst) continue;
 
@@ -21923,8 +21934,10 @@ async function spawnEnemies(wave, options: any = {}) {
     raycastHitsTmp.length = 0;
     raycaster.intersectObjects(wallMeshes, true, raycastHitsTmp);
     raycaster.far = 42;
-    const hit = raycastHitsTmp[0] || null;
-    if (!hit) return;
+    if (raycastHitsTmp[0]) shotImpact(raycastHitsTmp[0], gunType);
+  }
+  /** Mark, sparks and sound where somebody else's round struck the world. */
+  function shotImpact(hit, gunType: GunType) {
     getHitWorldNormal(hit, impactNormalTmp);
     const surface = getImpactSurface(hit);
     spawnBulletHole(hit.point, impactNormalTmp, gunType, surface);

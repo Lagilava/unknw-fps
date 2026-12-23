@@ -26,7 +26,7 @@ OpenGameArt pages (`opengameart.org/content/<name>`): 150-combat-sound-effects,
 80-cc0-creature-sfx, 80-cc0-creture-sfx-2, 75-cc0-breaking-falling-hit-sfx, 50-cc0-sci-fi-sfx,
 100-cc0-sfx-2, misc-sfx-pack, catching-fire, zombies-sound-pack, flare-ignition,
 fire-staff-sound-effects, electricity-game-sound-pack, some-sounds-0, various-sound-effects-0,
-compressed-gas-leak-sfx, 100-cc0-sfx (water), chunky-explosion, cannon-fire, and single files by qubodup.
+compressed-gas-leak-sfx, 100-cc0-sfx (water), 100-cc0-metal-and-wood-sfx (splintering wood), chunky-explosion, cannon-fire, and single files by qubodup.
 
 ## Made for this game
 
