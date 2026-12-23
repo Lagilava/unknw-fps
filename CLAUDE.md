@@ -716,6 +716,12 @@ actually was.
 
 ## Lighting Architecture
 
+**Characters and guns are lit like the world** (`RoomBreachEnvironment.shadeActor`): they
+receive the sun's shadow map and sample the slab's baked sky visibility, so they darken
+behind buildings and under the deck. Call it on any new character or third-person weapon,
+when it is built (not at spawn), so the boot warm-up compiles the final shader. Enemy
+skinned bodies also cast sun shadows outside low-end mode.
+
 See **"The visible-light count is a shader-cache invariant"** above before adding,
 removing, or toggling any light.
 
