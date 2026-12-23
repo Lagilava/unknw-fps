@@ -656,6 +656,9 @@ Rules:
   barrage, lift), so add new ability sounds there, not at the host-only attack code. Strikes on the
   ground are the exception (`sfxStrikeMark`, `sfxSkyStrike`; guests get them in `applyCoopFx`).
 - Puddles: `RoomBreachEnvironment.wetnessAt(x, z)` reads the floor map; over .4 is the `water` surface.
+- **Bullet impacts**: `getImpactSurface` (surface_impacts.ts) says what was hit, `sfxImpact` plays that
+  material's `hit_<surface>` with the travel delay that lifts it out from under the gunshot, plus an
+  occasional `ricochet`. A new surface needs its own `hit_` sound (`npm run test:sound` checks).
 - Announcer text lives once, in `VOICE_LINES`: subtitle and script. Change it → rerun `build-voice.py`.
 - Keep spells (`playSpell`) restrained: they repeat and carry long tails.
 - New sound: build it in `src/scripts/audio/build-sfx.py`, list it in `TAKES`, credit its source in

@@ -266,33 +266,66 @@ def footsteps():
 
 @group
 def impacts():
+    """One voice per material. The first 20 ms say "bullet"; what follows says what it hit, and has to
+    outlast the gunshot it is heard under: grit, ring, splinters, shards, splash."""
     crack = load(SRC / "oga-6/various-sound-effects-0/snd_bullethit.wav")
     rocks = [load(FALLING / f"bfh1_rock_{n}.ogg") for n in ("falling_01", "falling_09", "breaking_02", "falling_02", "falling_03")]
+    WOOD = SRC / "oga-10/100-cc0-metal-and-wood-sfx/100-CC0-wood-metal-SFX"
+    WATER = SRC / "oga-10/100-cc0-sfx/100-CC0-SFX_0"
 
     def snap(i, decay=.035):
         n = bp(noise(.12, 30 + i), 1200, 9000) * env(.12, (0, 1), (decay, .2), (.12, 0))
         return level(n, -14)
 
+    def kenney(name, i, semis=0.0):
+        return level(pitch(trim(load(IMPACT / f"impact{name}_00{i}.ogg")), semis), -14)
+
+    def tail(x, seconds, start=0.0):
+        return level(fade(trim(x)[int(start * SR):int((start + seconds) * SR)], .002, seconds * .6), -14)
+
+    def ring(i, *partials):
+        """A struck plate: inharmonic partials, the high ones dying first."""
+        t = np.arange(int(.75 * SR)) / SR
+        rng = np.random.default_rng(140 + i)
+        base = 1050 * 2 ** (rng.uniform(-5, 5) / 12)
+        x = sum(g * np.sin(2 * np.pi * base * r * t + rng.uniform(0, 6)) * np.exp(-t / d) for r, g, d in partials)
+        return level(np.stack([x, x], 1).astype(np.float32), -14)
+
     def write(name, i, *layers, **kw):
-        x = fx(mix(*layers), pb.HighpassFilter(80), pb.Compressor(-20, 3, 2, 60))
+        x = fx(mix(*layers), pb.HighpassFilter(80), pb.Compressor(-20, 3, 2, 60), *kw.get("tone", ()))
         out(f"hit_{name}_{i + 1}", x, kw.get("target", -14))
 
     for i in range(5):
-        mining = level(trim(load(IMPACT / f"impactMining_00{i}.ogg")), -14)
-        debris = level(fade(trim(rocks[i])[:int(.55 * SR)], 0, .3), -14)
-        write("concrete", i, (snap(i), 0), (level(pitch(crack, -2 + i * .7), -14), -5), (mining, -3), (debris, -9, .03))
-        plate = level(trim(load(IMPACT / f"impactPlate_heavy_00{i}.ogg")), -14)
-        ring = level(trim(load(IMPACT / f"impactMetal_medium_00{i}.ogg")), -14)
-        write("metal", i, (snap(i, .02), -1), (plate, -3), (pitch(ring, 3), -2))
-        wood = level(trim(load(IMPACT / f"impactWood_heavy_00{i}.ogg")), -14)
-        plank = level(trim(load(IMPACT / f"impactPlank_medium_00{i}.ogg")), -14)
-        write("wood", i, (snap(i), -4), (wood, 0), (plank, -3, .004))
-        glass = level(trim(load(IMPACT / f"impactGlass_heavy_00{i}.ogg")), -14)
-        shards = level(trim(load(FALLING / f"bfh1_glass_falling_0{i % 4 + 1}.ogg"))[:int(.7 * SR)], -14)
-        write("glass", i, (snap(i, .02), -3), (glass, 0), (shards, -6, .04))
-        soft = level(trim(load(IMPACT / f"impactSoft_heavy_00{i}.ogg")), -14)
-        spray = level(trim(meta(f"FEETHmn_ShoeDirtRun_OS_0{i + 1}")), -14)
-        write("dirt", i, (soft, 0), (spray, -3), (lp(snap(i), 2500), -6))
+        tune = [-1.5, 1, 0, 2, -.6][i]
+        # Concrete: hard and dry, then grit raining on the slab.
+        grit = hp(tail(rocks[i], .7), 700)
+        write("concrete", i, (snap(i), 1), (level(pitch(crack, -2 + i * .7), -14), -4), (kenney("Mining", i, tune), -2), (grit, -6, .05))
+        # Brick: hollower and softer, chunks instead of grit.
+        chunks = lp(tail(pitch(rocks[(i + 2) % 5], -4), .65), 3800)
+        write("brick", i, (lp(snap(i + 5), 4500), -3), (kenney("Mining", (i + 1) % 5, -5 + tune), 0), (kenney("Generic_light", i, -4), -3), (chunks, -4, .035),
+              tone=(pb.PeakFilter(480, 4, .9), pb.HighShelfFilter(5000, -5, .7)))
+        # Metal: a plate that keeps ringing.
+        write("metal", i, (snap(i, .015), -1), (kenney("Plate_heavy", i, tune), -2), (kenney("Metal_medium", i, 3 + tune), -3),
+              (ring(i, (1, 1, .22), (1.51, .7, .17), (2.76, .6, .11), (4.1, .4, .06), (5.4, .3, .04)), -5, .002))
+        # Wood: a knock with a body, then fibres tearing.
+        split = hp(tail(load(WOOD / f"wood_{['cracking_01', 'cracking_02', 'breaking_01', 'cracking_03', 'breaking_02'][i]}.ogg"), .4), 500)
+        write("wood", i, (snap(i), -7), (kenney("Wood_heavy", i, tune), 0), (kenney("Plank_medium", i, tune), -3, .004), (split, -5, .025),
+              tone=(pb.PeakFilter(320, 3, .9),))
+        # Glass: the break, then shards tinkling down.
+        smash = tail(load(FALLING / f"bfh1_glass_breaking_0{i + 1}.ogg"), .5)
+        shards = hp(tail(load(FALLING / f"bfh1_glass_falling_0{i % 4 + 1}.ogg"), .9), 1500)
+        write("glass", i, (snap(i, .02), -3), (kenney("Glass_heavy", i, tune), -1), (smash, -2), (shards, -5, .12), tone=(pb.HighShelfFilter(6000, 3, .7),))
+        # Dirt: a thud with no edge and a spray of soil.
+        spray = tail(meta(f"FEETHmn_ShoeDirtRun_OS_0{i + 1}"), .35)
+        write("dirt", i, (kenney("Soft_heavy", i, -2 + tune), 0), (hp(spray, 600), 1, .012), (lp(snap(i), 2200), -8), (sweep(130, 60, .12, .03), -9),
+              tone=(pb.LowpassFilter(5500),))
+        # Rubber: a short dead slap, and the tyre letting go of some air.
+        hiss = level(bp(noise(.32, 170 + i), 2500, 7500) * env(.32, (0, 0), (.02, 1), (.1, .4), (.32, 0)), -14)
+        write("rubber", i, (kenney("Punch_medium", i, -3 + tune), 0), (kenney("Soft_medium", i, 3), -3), (sweep(210, 95, .14, .03), -4), (hiss, -13, .015),
+              tone=(pb.LowpassFilter(5000),))
+        # Water: the slap of the surface, the splash, drops coming back down.
+        splash = level(pitch(trim(load(WATER / f"splash_0{i % 2 + 1}.ogg")), [5, 3, 7, 6, 4][i])[:int(.7 * SR)], -14)
+        write("water", i, (hp(snap(i, .02), 1500), -5), (kenney("Soft_medium", i, 5), -5), (fade(splash, 0, .4), 0, .004), (sweep(620, 240, .09, .025), -6))
         punch = level(trim(load(IMPACT / f"impactPunch_heavy_00{i}.ogg")), -14)
         wet = level(meta(f"GORESqsh_BloodSquishSlimy_OS_0{i % 4 + 1}", .05 + .12 * i, .5 + .12 * i), -14)
         write("flesh", i, (punch, 0), (hp(wet, 500), -4), (lp(snap(i), 4000), -8))
@@ -304,6 +337,17 @@ def impacts():
         punch = level(trim(load(IMPACT / f"impactPunch_heavy_00{i + 1}.ogg")), -13)
         ping = level(pitch(trim(load(IMPACT / f"impactBell_heavy_00{i}.ogg")), 12)[:int(.35 * SR)], -13)
         out(f"headshot_{i + 1}", fx(mix((skull, 0), (punch, -2), (fade(hp(ping, 1500), 0, .25), -7), (snap(i, .02), -2)), pb.Compressor(-18, 3, 2, 60)), -13)
+    for i in range(5):  # A deflected round tumbling away: a whine that falls and flutters.
+        rng = np.random.default_rng(200 + i)
+        t = np.arange(int(rng.uniform(.55, .85) * SR)) / SR
+        f = rng.uniform(1900, 3300) * 2 ** (-t * rng.uniform(1.2, 2.4)) * (1 + .012 * np.sin(2 * np.pi * rng.uniform(28, 46) * t))
+        phase = 2 * np.pi * np.cumsum(f) / SR
+        flutter = .55 + .45 * np.sin(2 * np.pi * np.cumsum(rng.uniform(38, 60) * np.exp(-t)) / SR)
+        whine = (np.sin(phase) + .35 * np.sin(2.01 * phase) + .15 * np.sin(3.03 * phase)) * flutter
+        air = bp(noise(len(t) / SR, 210 + i), 1500, 6000)[:len(t)]
+        shape = np.minimum(1, t / .012) * np.exp(-t / .2)
+        x = (whine[:len(air), None] * .5 + air * .5 * flutter[:len(air), None]) * shape[:len(air), None]
+        out(f"ricochet_{i + 1}", fade(x.astype(np.float32), 0, .15), -17)
     for i in range(5):  # supersonic near miss: a crack, then the air closing
         rng = np.random.default_rng(80 + i)
         n = bp(noise(.32, 60 + i, .2), 700, 6500)
