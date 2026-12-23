@@ -1,0 +1,118 @@
+// UNKNW: what sounds exist, how many takes each has, and which bus it plays on.
+//
+// The files are built by scripts/audio/ (sources and licences: assets/audio/CREDITS.md). Every
+// file is already levelled there, so the volumes in the game code ARE the mix.
+// A sound with n takes is <name>_1.ogg … <name>_n.ogg; 0 takes means a single <name>.ogg.
+
+import type { GunType } from "./gun_config";
+
+export type SoundBus = "weapons" | "voices" | "world" | "cinema" | "ui" | "music";
+
+const BANK_URL = "../assets/audio/bank/";
+const VOICE_URL = "../assets/audio/vo/";
+export const MUSIC_URL = "../assets/audio/music/";
+
+const SURFACES = ["concrete", "metal", "wood", "dirt"] as const;
+export type StepSurface = (typeof SURFACES)[number];
+
+const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
+  weapons: {
+    gun_rifle: 4, gun_smg: 4, gun_lmg: 4, gun_dmr: 4, gun_pistol: 4, gun_akimbo: 4, gun_shotgun: 4, gun_sniper: 4, gun_flak: 4,
+    tail_light_in: 2, tail_medium_in: 2, tail_heavy_in: 2, tail_light_out: 2, tail_medium_out: 2, tail_heavy_out: 2,
+    far_light: 3, far_medium: 3, far_heavy: 3,
+    casing_concrete: 3, casing_metal: 3, casing_shell: 3,
+    rl_magout_rifle: 0, rl_magin_rifle: 0, rl_bolt_rifle: 0, rl_boltdrop_rifle: 0,
+    rl_magout_pistol: 0, rl_magin_pistol: 0, rl_slide_pistol: 0, rl_slidedrop_pistol: 0,
+    rl_magout_smg: 0, rl_magin_smg: 0, rl_bolt_smg: 0,
+    rl_drumout: 0, rl_drumin: 0, rl_bolt_lmg: 0, rl_shell: 3, rl_pump: 0,
+    rl_boltup: 0, rl_boltback: 0, rl_boltfwd: 0, rl_round_in: 0, rl_boltcycle: 0,
+    dry: 3, equip: 2, flame_ignite: 2, flame_release: 2, flame_roar: 0, flame_hiss: 0, flame_pilot: 0,
+  },
+  voices: {
+    zombie_idle: 6, zombie_attack: 4, zombie_hurt: 4, zombie_death: 3,
+    warden_attack: 3, warden_hurt: 3, warden_death: 2, warden_step: 4, warden_loop: 0,
+    seraph_idle: 3, seraph_attack: 3, seraph_hurt: 3, seraph_death: 1, seraph_loop: 0,
+    cherub_idle: 3, cherub_attack: 3, cherub_hurt: 3, cherub_death: 1, cherub_loop: 0,
+    ghost_hurt: 3, ghost_death: 3,
+    player_hurt: 3, player_death: 1, breath_loop: 0, heartbeat: 0,
+  },
+  world: {
+    ...Object.fromEntries(SURFACES.flatMap(s => [[`step_${s}_walk`, 5], [`step_${s}_run`, 5], [`land_${s}`, 2]])),
+    jump: 3, step_zombie: 4, gear: 4, cloth: 4,
+    hit_concrete: 5, hit_metal: 5, hit_wood: 5, hit_glass: 5, hit_dirt: 5, hit_flesh: 5, hit_armor: 5,
+    headshot: 3, whizz: 5, swing: 3, melee_hit: 3,
+    explosion: 3, explosion_far: 3, blast_metal: 0, fire_burn: 0,
+    pw_judgmentLance: 0, pw_bulwark: 0, pw_rollingBarrage: 0, pw_blinkStrike: 0, pw_sanctuaryCollapse: 0,
+    pw_afterimageFeint: 0, pw_nullField: 0, pw_lightningCast: 2, thunder_far: 2,
+    pw_beamCharge: 0, pw_beamFire: 0, pw_beamLoop: 0, energy_shot: 3,
+    perk_buy: 0, pack_upgrade: 0, box_open: 0, box_tick: 3, box_reveal: 0, pickup: 0, denied: 0,
+    power_down: 0, power_up: 0, lamp_flicker: 3, breaker: 0,
+    amb_interior: 0, amb_exterior: 0, amb_blackout: 0,
+  },
+  cinema: {
+    cine_riser: 0, cine_whoosh: 0, cine_boom: 0, cine_teleport: 0, cine_grab: 0, cine_servo: 0, cine_tinnitus: 0,
+  },
+  ui: { ui_hover: 0, ui_select: 0, ui_back: 0, ui_open: 0, ui_start: 0, kill_tick: 0, hit_tick: 0, radio: 3, type: 5 },
+};
+
+/** The announcer. One text per take: it is both what is said and the subtitle. */
+export const VOICE_LINES = {
+  vo_game_start: ["Containment protocol active. Hold the relay."],
+  vo_wave_start: ["Hostiles incoming.", "New contacts on the grid.", "Multiple hostiles. Stay sharp."],
+  vo_wave_start_final: ["Power lost. Blackout protocol active."],
+  vo_wave_clear: ["Wave clear.", "Sector secure.", "All hostiles down."],
+  vo_grid_restored: ["Grid restored. Power is back online."],
+  vo_mission_fail: ["Mission failed.", "Operator down. Mission failed."],
+  vo_pack_ready: ["Weapon upgrade ready."],
+  vo_low_health: ["Warning: low health.", "Vitals critical. Find cover."],
+} as const;
+export type VoiceLine = keyof typeof VOICE_LINES;
+
+export interface SoundDef { bus: SoundBus; urls: string[] }
+
+function buildBank(): Map<string, SoundDef> {
+  const bank = new Map<string, SoundDef>();
+  for (const [bus, sounds] of Object.entries(TAKES)) {
+    for (const [name, takes] of Object.entries(sounds)) {
+      const files = takes ? Array.from({ length: takes }, (_, i) => `${name}_${i + 1}`) : [name];
+      bank.set(name, { bus: bus as SoundBus, urls: files.map(f => `${BANK_URL}${f}.ogg`) });
+    }
+  }
+  for (const [name, lines] of Object.entries(VOICE_LINES)) {
+    bank.set(name, { bus: "ui", urls: lines.map((_, i) => `${VOICE_URL}${name}_${i + 1}.ogg`) });
+  }
+  return bank;
+}
+export const SOUND_BANK = buildBank();
+export const ROOM_URLS = { hall: `${BANK_URL}ir_hall.ogg`, street: `${BANK_URL}ir_street.ogg` };
+
+/** How a gun sounds beyond its own shot: the echo class, the brass, and its handling set. */
+export interface GunVoice {
+  weight: "light" | "medium" | "heavy";
+  volume: number;
+  casing: "brass" | "shell" | null;
+  /** Hand-worked action heard after each shot: [sound, seconds after the shot]. */
+  action?: [string, number];
+  /** Reload foley: [sound, fraction of the reload time, volume]. */
+  reload: Array<[string, number, number]>;
+}
+
+const magSwap = (set: string, last: string): GunVoice["reload"] =>
+  [["cloth", 0, .35], [`rl_magout_${set}`, .1, .8], ["gear", .3, .3], [`rl_magin_${set}`, .52, .9], [last, .8, .85]];
+
+export const GUN_VOICES: Record<GunType, GunVoice> = {
+  rifle: { weight: "medium", volume: .8, casing: "brass", reload: magSwap("rifle", "rl_bolt_rifle") },
+  smg: { weight: "light", volume: .74, casing: "brass", reload: magSwap("smg", "rl_bolt_smg") },
+  lmg: { weight: "heavy", volume: .82, casing: "brass",
+    reload: [["cloth", 0, .4], ["rl_drumout", .1, .9], ["gear", .3, .4], ["rl_drumin", .5, 1], ["rl_bolt_lmg", .8, .9]] },
+  dmr: { weight: "medium", volume: .9, casing: "brass", reload: magSwap("rifle", "rl_boltdrop_rifle") },
+  pistol: { weight: "light", volume: .8, casing: "brass", reload: magSwap("pistol", "rl_slidedrop_pistol") },
+  akimbo: { weight: "light", volume: .74, casing: "brass",
+    reload: [...magSwap("pistol", "rl_slide_pistol"), ["rl_magout_pistol", .2, .6], ["rl_magin_pistol", .64, .7]] },
+  shotgun: { weight: "heavy", volume: .95, casing: "shell", action: ["rl_pump", .13],
+    reload: [["cloth", 0, .35], ["rl_shell", .14, .9], ["rl_shell", .36, .9], ["rl_shell", .58, .9], ["rl_pump", .82, .9]] },
+  sniper: { weight: "heavy", volume: 1, casing: "brass", action: ["rl_boltcycle", .32],
+    reload: [["rl_boltup", .04, .8], ["rl_boltback", .14, .85], ["rl_round_in", .44, .9], ["rl_boltfwd", .76, .9]] },
+  flak: { weight: "heavy", volume: .95, casing: "shell",
+    reload: [["cloth", 0, .4], ["rl_drumout", .1, .9], ["gear", .3, .4], ["rl_drumin", .52, 1], ["rl_pump", .82, .9]] },
+};

@@ -90,7 +90,7 @@ Every native option (A, B, C) requires rebuilding, not porting, these systems �
 | Physics | `@dimforge/rapier3d-compat` (WASM) | `rapier3d` (native Rust crate, same author/engine) | **Low** — same engine, different build target |
 | Model loading | three.js `GLTFLoader`/`FBXLoader` | `ufbx` (single-file FBX loader) + `fastgltf`/`cgltf`, or Assimp for both | **Low** — assets are already portable GLB/FBX |
 | Networking | PeerJS (WebRTC signaling + data channels) | `libdatachannel` (native C++ WebRTC data channels, browser-interop compatible) | **Medium** — same protocol family, but `server.js`'s signaling logic and any browser-peer interop need re-verification |
-| Audio | Howler.js (sample layer) + Web Audio API (synth buses/compressor) | A native audio library (e.g. miniaudio) rebuilding the bus/ducking graph from scratch | **Medium-high** — no direct port, the sub-bus routing in `audio_engine.ts` is custom logic that has to be redesigned, not translated |
+| Audio | Web Audio API (`modules/audio_engine.ts`) | A native audio library (e.g. miniaudio) rebuilding the bus/ducking graph from scratch | **Medium-high** — no direct port, the sub-bus routing in `audio_engine.ts` is custom logic that has to be redesigned, not translated |
 | UI/HUD/Menu | DOM + CSS (`menu_halo.css`, `dom_ui.ts`, Intel Records terminal, dev console) | Immediate-mode UI (Dear ImGui) for tooling; fully custom draw-based UI for in-game HUD/menu | **High** — this is greenfield work; there is no library that ports HTML/CSS layout to a native renderer |
 | Windowing/input | Browser (pointer lock, gamepad API, DOM events) | GLFW or SDL3 | **Low** — well-trodden ground |
 

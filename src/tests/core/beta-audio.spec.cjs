@@ -10,28 +10,16 @@ test('arena has an audible bed and movement plays footsteps, jump and landing', 
   await page.evaluate(() => {
     window.__rbTest.setUnlimitedHealth(true);
     window.__rbTest.teleportTo(0, 50);
-    const ctx = window.__rbTest.getAudioContextForTest();
-    const analyser = ctx.createAnalyser(); analyser.fftSize = 2048;
-    window.__rbTest.getAudioBusForTest().master.connect(analyser);
-    window.__betaMeter = analyser;
-    window.__betaMovementSounds = [];
-    const start = AudioBufferSourceNode.prototype.start;
-    AudioBufferSourceNode.prototype.start = function (...args) {
-      for (const key of ['footstep1', 'footstep2', 'land']) {
-        if (this.buffer === window.__rbTest.getSampleForTest(key)) window.__betaMovementSounds.push(key);
-      }
-      return start.apply(this, args);
-    };
+    window.__heard = new Set();
+    setInterval(() => { for (const name of window.__rbAudio().voices) window.__heard.add(name); }, 20);
   });
-  await expect.poll(() => page.evaluate(() => {
-    const data = new Float32Array(2048); window.__betaMeter.getFloatTimeDomainData(data);
-    return Math.sqrt(data.reduce((sum, sample) => sum + sample * sample, 0) / data.length);
-  })).toBeGreaterThan(.00001);
+  const heard = prefix => page.evaluate(p => [...window.__heard].some(name => name.startsWith(p)), prefix);
+  await expect.poll(() => heard('amb_interior'), { timeout: 60000 }).toBe(true);
   await page.keyboard.down('KeyW');
-  await expect.poll(() => page.evaluate(() => window.__betaMovementSounds.filter(name => name.startsWith('footstep')).length)).toBeGreaterThan(1);
+  await expect.poll(() => heard('step_'), { timeout: 20000 }).toBe(true);
   await page.keyboard.up('KeyW');
   await page.keyboard.press('Space', { delay: 150 });
-  await expect.poll(() => page.evaluate(() => window.__betaMovementSounds.includes('land')), { timeout: 6000 }).toBe(true);
+  await expect.poll(() => heard('land_'), { timeout: 20000 }).toBe(true);
   // Freeze playback while paused, then reopen Settings and persist music/motion choices.
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.__rbTest.getState() === 'paused');

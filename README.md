@@ -82,7 +82,7 @@ Settings includes key rebinding, subtitles, camera-motion scale, inverted mouse 
 - **Golden-hour HDR world** — a single HDRI drives both the visible sky and the image-based lighting, with a fixed signature colour grade over it.
 - **Directed cutscenes** — an intro sequence for New Mission and a separate blackout cut, both tunable live from the developer console.
 - **Pooled GPU particles** — every effect in the game (sparks, smoke, blood, debris, explosions) runs through two draw calls total, with a WebGPU fallback path.
-- **Layered audio** — a Howler sample layer over a Web Audio synth fallback, with movement samples, arena ambience and an original looping synth score, mixed through weapons/voices/world/music sub-buses.
+- **Layered audio**: recorded guns with indoor and outdoor echoes, 3D positioned enemies, surface-aware footsteps, a recorded-orchestra and synth score that follows the fight and is cut to the cutscenes, mixed through weapons/voices/world/music buses.
 - **Multiplayer** — peer-to-peer co-op and PvP FFA via PeerJS/WebRTC. Run **`Start Internet Multiplayer.bat`** (needs [cloudflared](https://github.com/cloudflare/cloudflared): `winget install Cloudflare.cloudflared`): it starts the game server plus a free Cloudflare tunnel, opens the game in Chrome, and prints one link to send your friends — no port forwarding. Heads-up: a friend's **first load pulls mission assets** through the tunnel, so the loading screen can take a few minutes once. For friends on mobile data or strict networks, add a free TURN relay: copy `turn-config.example.txt` → `turn-config.txt` and follow the instructions inside.
 - **WebGL + WebGPU aware** — device-appropriate backend selection (desktop → WebGL, mobile → WebGPU) with automatic fallback if a session runs slow.
 
@@ -188,7 +188,7 @@ Automated checks do not replace testing on real GPUs or between friends on diffe
 | `src/modules/netcode.ts` | Peer-to-peer multiplayer |
 | `assets/` | Runtime models, textures and audio |
 
-Built with Three.js r166, TypeScript, Rapier physics, Howler and PeerJS. The world builders remain classic scripts so both entry points can load them.
+Built with Three.js r166, TypeScript, Rapier physics, Web Audio and PeerJS. The world builders remain classic scripts so both entry points can load them.
 
 The renderer keeps pooled lights allocated and changes their intensity rather than their visibility. Changing the light count can invalidate the material shader cache. Boot readiness is exposed as `body[data-rb-ready="1"]`; tests wait for it rather than guessing a loading delay.
 
@@ -198,4 +198,4 @@ The renderer keeps pooled lights allocated and changes their intensity rather th
 - City kit buildings and props — [Kenney](https://kenney.nl), CC0.
 - Landmark models — [Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets), CC0.
 - Character models and animations — [Mixamo](https://www.mixamo.com), Adobe Mixamo license.
-- SFX — [Kenney](https://kenney.nl) audio packs, CC0.
+- Sound, music and voice — see [assets/audio/CREDITS.md](assets/audio/CREDITS.md). Includes "Oculus Audio Pack 01" by Oculus VR, LLC, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), edited.

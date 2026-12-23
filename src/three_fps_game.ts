@@ -2,7 +2,6 @@ import { createDamageIndicators } from "./modules/damage_indicators";
 import { createWeaponMaterials } from "./modules/weapon_materials";
 import { readPlayerAnimationBank } from "./modules/player_animation_bank";
 import { acceptPosition } from "./modules/network_position";
-import { createSoundscape } from "./modules/soundscape";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
@@ -54,8 +53,8 @@ import { sampleAuthoredSkin, compareSolvedSkin } from "./modules/pose_skin_diagn
 import { limitWeaponElevation } from "./modules/weapon_pose_limits";
 import { composeArmedLocomotion } from "./modules/weapon_locomotion";
 import { createWeaponHandFitter, WEAPON_HAND_FITS, supportContact, RELOAD_PITCH_RELIEF } from "./modules/weapon_hand_fit";
-import { SFX_MANIFEST, VO_MANIFEST, HOWLER_MANIFEST } from "./modules/audio_assets.js";
-import { audioEngine } from "./modules/audio_engine.js";
+import { audio, type Voice, type VolumeCategory } from "./modules/audio_engine";
+import { GUN_VOICES, VOICE_LINES, type StepSurface, type VoiceLine } from "./modules/sound_bank";
 import { loadSettings, saveSettings } from "./modules/settings.js";
 import { createGLTFLoader as createConfiguredGLTFLoader } from "./modules/three_loaders.js";
 import {
@@ -719,7 +718,10 @@ declare module "three" {
     };
     dome = new THREE.Mesh(geo, domeMat);
     dome.name = "DaySkyDome"; dome.renderOrder = -10; dome.frustumCulled = false;
-    dome.onBeforeRender = (_r, _s, cam) => dome.position.setFromMatrixPosition(cam.matrixWorld); // world pos — cam.position is local
+    dome.onBeforeRender = (_r, _s, cam) => {
+      dome.position.setFromMatrixPosition(cam.matrixWorld); // world pos — cam.position is local
+      dome.updateMatrixWorld(); // or the sky trails the camera by a frame, and pops on a cutscene cut
+    };
     scene.add(dome);
     window.__rbSkyDome = dome; // dev diagnostic
   }
@@ -743,19 +745,22 @@ declare module "three" {
     Math.cos(THREE.MathUtils.degToRad(16)) * Math.sin(THREE.MathUtils.degToRad(12))
   ).normalize();
 
+  const BLACKOUT_RIM = 0.35; // burning edge of the eclipse; the cutscene ignites it to 1
   function buildFireSkyDomeShader() {
     if (scene.getObjectByName("FireSkyDome")) return;
     const uniforms = {
       uTime: { value: 0 },
       uOpacity: { value: 0 },
       uSunDir: { value: BLACKOUT_SUN_DIR.clone() },
+      uRim: { value: BLACKOUT_RIM },
     };
     const mat = new THREE.ShaderMaterial({
       uniforms,
       side: THREE.BackSide,
       depthWrite: false,
       transparent: true,
-      blending: THREE.AdditiveBlending,
+      // Premultiplied: the glow adds, and the eclipse disc can be darker than the sky behind it.
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       fog: false,
       vertexShader: /* glsl */`
         varying vec3 vDir;
@@ -770,6 +775,7 @@ declare module "three" {
         uniform float uTime;
         uniform float uOpacity;
         uniform vec3 uSunDir;
+        uniform float uRim;
 
         // ── hash / value noise / FBM ──
         float hash21(vec2 p) {
@@ -867,7 +873,7 @@ declare module "three" {
           // A black disc cuts into a dim blood-red corona, behind moving cloud.
           float eclipse = 1.0 - smoothstep(discR * .88, discR, ang);
           col *= 1.0 - eclipse;
-          float ring = exp(-pow((ang - discR) * 155.0, 2.0));
+          float ring = exp(-pow((ang - discR) * 95.0, 2.0));
           col += vec3(.65, .085, .035) * ring * (1.0 - smokeMask * .6);
           col += vec3(.22, .028, .018) * corona * corona * (1.0 - eclipse);
           col *= .22;
@@ -875,7 +881,8 @@ declare module "three" {
           float cloud = smoothstep(.38, .72, fbm(cloudUV));
           col += vec3(.08, .14, .18) * cloud * (1.0 - eclipse);
           col *= uOpacity;
-          gl_FragColor = vec4(col, clamp(max(max(col.r, col.g), col.b) * 1.5, 0.0, 1.0) * uOpacity);
+          float glow = clamp(max(max(col.r, col.g), col.b) * 1.5, 0.0, 1.0) * uOpacity;
+          gl_FragColor = vec4(col * glow + vec3(1.0, .32, .08) * ring * uRim * .6 * uOpacity, eclipse * .92 * uOpacity);
         }
       `,
     });
@@ -1753,7 +1760,6 @@ declare module "three" {
   let onboardingSeen = savedSettings?.onboardingSeen === true;
   let introPlayedThisSession = false;
   let hostCoopPaused = false;
-  let soundscape: ReturnType<typeof createSoundscape> | null = null;
   let footstepDistance = 0;
   let footstepSide = false;
   function betaNotice(id: string, text: string, duration = 0) {
@@ -5815,7 +5821,9 @@ function createLightningEffect() {
     const tpWeaponVisible = (thirdPersonVisible && !cameraInsidePlayer) || (unifiedFp && !UNIFIED_FP_USE_VIEWMODEL);
     if (weapon?.gun) weapon.gun.visible = firstPersonVisible;
     if (thirdPerson.root) thirdPerson.root.visible = bodyVisible && !(unifiedFp && UNIFIED_FP_DEBUG_HIDE_BODY) && !cutscene.introPlayerHidden;
-    if (thirdPerson.weapon?.gun) thirdPerson.weapon.gun.visible = tpWeaponVisible && !cutscene.introPlayerHidden;
+    // The operator arrives unarmed: the pistol is on the floor for them to pick up.
+    const arrivingUnarmed = cutscene.introMode && (thirdPerson.cutsceneAction === "fallenIdle" || (cutscene.phaseT >= INTRO_T_C2 && cutscene.phaseT < INTRO_T_GRAB));
+    if (thirdPerson.weapon?.gun) thirdPerson.weapon.gun.visible = tpWeaponVisible && !cutscene.introPlayerHidden && !arrivingUnarmed;
     // The magnified optic must not be occluded by the local operator's head or gun.
     if (currentGun === GUNS.SNIPER && viewState.ads > 0.7) {
       if (thirdPerson.root) thirdPerson.root.visible = false;
@@ -7190,6 +7198,9 @@ function createLightningEffect() {
     if (cutscene.introMode && intro.gunFloorActive) {
       if (gun.parent !== scene) scene.attach(gun);
       gun.position.copy(intro.gunFloorPos);
+      // Meets the hand over the last moment before it closes, instead of jumping into it.
+      const reach = cutsceneEase((cutscene.phaseT - INTRO_T_GRAB - 0.52 * INTRO_DUR_GRAB) / (0.06 * INTRO_DUR_GRAB));
+      if (reach > 0 && rightReady) gun.position.lerp(rightHandTmp, reach);
       gun.rotation.set(Math.PI / 2, yaw.rotation.y + Math.PI * 0.5, 0); // lying flat
       gun.scale.setScalar(0.6);
       return;
@@ -11086,7 +11097,6 @@ function createLightningEffect() {
   function recycleEnemiesToPool(oldEnemies) {
     for (const enemy of oldEnemies) {
       setEnemyAlive(enemy, false);
-      stopZombieVoiceIfOwner(enemy);
       hideMegaBlast(enemy);
       resetEnemyAura(enemy);
       deactivateEnemyRuntimeLights(enemy);
@@ -11117,7 +11127,6 @@ async function spawnEnemies(wave, options: any = {}) {
     for (let i = 0; i < oldEnemies.length; i++) {
       const enemy = oldEnemies[i];
       setEnemyAlive(enemy, false);
-      stopZombieVoiceIfOwner(enemy);
       hideMegaBlast(enemy);
       resetEnemyAura(enemy);
       deactivateEnemyRuntimeLights(enemy);
@@ -11345,7 +11354,6 @@ async function spawnEnemies(wave, options: any = {}) {
       warmedThirdPersonWeapon.flash.material.opacity = 0.65;
       setMuzzleBlast(warmedThirdPersonWeapon.muzzle, true, 1);
       warmedWeaponViewModels.push(warmedThirdPersonWeapon);
-      warmWeaponShootAudio(gunType);
     }
 
     compileSceneForCurrentRenderer();
@@ -11448,41 +11456,26 @@ async function spawnEnemies(wave, options: any = {}) {
     spawnDamageNumber(enemy, damage, { headshot, melee: !!options.melee, point: options.point });
   }
 
-  let audioCtx = null;
-  let audioBus = null;
-  let droneSfxTimer = 0;
-  // Master volume (0..1) — user-adjustable via the menu/pause volume sliders,
-  // persisted in settings. Scales BOTH the synth bus master gain (base 0.78) and
-  // the Howler sample layer (base 0.82) so the whole mix moves together.
+  // ══ Sound ═══════════════════════════════════════════════════════════════════
+  // The engine (graph, 3D, ducking, voices, music) is modules/audio_engine.ts and the file list
+  // is modules/sound_bank.ts. This section only says what the game sounds like: which event plays
+  // what, how loud, and from where.
   let masterVolume = (typeof savedSettings?.masterVolume === "number")
     ? Math.max(0, Math.min(1, savedSettings.masterVolume)) : 1.0;
-
-  // ── Category mix ──────────────────────────────────────────────────────────
-  // Three real sub-buses sit between the synth voices and the master gain, so
-  // the Audio settings move actual signal rather than pretending to:
-  //   weapons — gunfire (yours and theirs)
-  //   voices  — enemy vocalisations
-  //   world   — everything else: impacts, interface, ambience, abilities
-  // The Howler sample layer has no node graph we can splice, so its per-play
-  // volumes are scaled by the same numbers at the call sites.
   const AUDIO_CATEGORIES = ["weapons", "voices", "world", "music"] as const;
-  const categoryVolume: Record<string, number> = { weapons: 1, voices: 1, world: 1, music: .65 };
+  const categoryVolume: Record<VolumeCategory, number> = { weapons: 1, voices: 1, world: 1, music: .65 };
   for (const cat of AUDIO_CATEGORIES) {
     const saved = savedSettings?.[`vol_${cat}`];
     if (typeof saved === "number") categoryVolume[cat] = Math.max(0, Math.min(1, saved));
+    audio.setCategoryVolume(cat, categoryVolume[cat]);
   }
-  // Mute-when-unfocused: multiplies the master gain without touching the setting.
+  // Mute-when-unfocused: silences the master without touching the setting.
   let muteWhenUnfocused = savedSettings?.muteWhenUnfocused === true;
   let windowFocused = true;
-
-  function effectiveMasterVolume() {
-    return (muteWhenUnfocused && !windowFocused) ? 0 : masterVolume;
-  }
   function applyMasterVolume() {
-    const v = effectiveMasterVolume();
-    if (audioBus?.master) audioBus.master.gain.value = 0.78 * v;
-    audioEngine.setMasterVolume(v);
+    audio.setMasterVolume(muteWhenUnfocused && !windowFocused ? 0 : masterVolume);
   }
+  applyMasterVolume();
   function setMasterVolume(v) {
     masterVolume = Math.max(0, Math.min(1, v));
     applyMasterVolume();
@@ -11491,7 +11484,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function setCategoryVolume(cat, v) {
     if (!(cat in categoryVolume)) return;
     categoryVolume[cat] = Math.max(0, Math.min(1, v));
-    if (audioBus?.cat?.[cat]) audioBus.cat[cat].gain.value = categoryVolume[cat];
+    audio.setCategoryVolume(cat, categoryVolume[cat]);
     saveSettings({ [`vol_${cat}`]: categoryVolume[cat] });
   }
   function setMuteWhenUnfocused(on) {
@@ -11501,1230 +11494,367 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   window.addEventListener("blur", () => { windowFocused = false; keys.clear(); mouse.down = false; mouse.aiming = false; if (game.state === "playing" && !commandPrompt.open) pauseGame(); applyMasterVolume(); });
   window.addEventListener("focus", () => { windowFocused = true; applyMasterVolume(); });
+  window.__rbAudio = () => audio.stats(); // dev diagnostic
 
-  // The synth voices are built by ~40 helper functions that all funnel through
-  // connectWithPan. Rather than thread a category argument through every one,
-  // the few callers that own a category declare it around their (synchronous)
-  // body; connectWithPan reads it. Default is "world".
-  let sfxCategory = "world";
-  function inSfxCategory<T>(cat: string, fn: () => T): T {
-    const prev = sfxCategory;
-    sfxCategory = cat;
-    try { return fn(); } finally { sfxCategory = prev; }
-  }
-  const noiseBufferCache = new Map();
-  const warmedWeaponAudioTypes = new Set();
-  const warmedLiveWeaponAudioTypes = new Set();
-  let warmedEnemyLiveAudio = false;
-  let warmedCommonLiveAudio = false;
-  function getAudioCtx() {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
-    return audioCtx;
-  }
+  // ── Where sounds are ───────────────────────────────────────────────────────
+  // Reused for every positional call: the engine copies the numbers out at once.
+  const soundPoint = { x: 0, y: 0, z: 0 };
+  function pointAt(x, y, z) { soundPoint.x = x; soundPoint.y = y; soundPoint.z = z; return soundPoint; }
+  function chestOf(enemy) { return pointAt(enemy.mesh.position.x, enemy.mesh.position.y + 1.4, enemy.mesh.position.z); }
+  const occlusionFrom = new THREE.Vector3(), occlusionDir = new THREE.Vector3();
+  audio.setOcclusion(at => {
+    occlusionFrom.set(yaw.position.x, 1.5, yaw.position.z);
+    occlusionDir.set(at.x - occlusionFrom.x, 0, at.z - occlusionFrom.z);
+    const distance = occlusionDir.length();
+    if (distance < 1.5) return 0;
+    return firstWallHitDistance(occlusionFrom, occlusionDir.multiplyScalar(1 / distance), distance) < distance - 0.6 ? 1 : 0;
+  });
+  const listenerForward = new THREE.Vector3();
+  let indoors = 1;               // smoothed: 1 in the concrete shell, 0 on the street
 
-  function getAudioBus() {
-    const ctx = getAudioCtx();
-    if (!audioBus) {
-      const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -18;
-      compressor.knee.value = 18;
-      compressor.ratio.value = 5;
-      compressor.attack.value = 0.002;
-      compressor.release.value = 0.16;
-
-      const master = ctx.createGain();
-      master.gain.value = 0.78 * effectiveMasterVolume();
-      compressor.connect(master);
-      master.connect(ctx.destination);
-
-      // Category gains feed the compressor, so the mix is balanced BEFORE the
-      // limiter — turning gunfire down genuinely lets the voices through.
-      const cat: Record<string, GainNode> = {};
-      for (const name of AUDIO_CATEGORIES) {
-        const g = ctx.createGain();
-        g.gain.value = categoryVolume[name];
-        g.connect(compressor);
-        cat[name] = g;
-      }
-      audioBus = { input: compressor, master, cat };
-    }
-    return audioBus.input;
-  }
-
-  function getCategoryInput(category = "world") {
-    getAudioBus();
-    return audioBus.cat?.[category] || audioBus.input;
-  }
-
-  // ── Voice limiter ────────────────────────────────────────────────────────
-  // Procedural SFX create oscillator/noise nodes per sound. During heavy moments
-  // (rapid fire + many enemies firing + hits) the Web Audio thread gets flooded
-  // and the whole bus glitches/cuts out. Capping concurrent voices drops the
-  // least-important new sounds instead, keeping the mix clean and continuous.
-  let activeVoiceCount = 0;
-  const MAX_CONCURRENT_VOICES = 24;
-  function acquireVoice(holdSec) {
-    if (activeVoiceCount >= MAX_CONCURRENT_VOICES) return false;
-    activeVoiceCount++;
-    const ms = Math.max(40, ((holdSec || 0) + 0.12) * 1000);
-    setTimeout(() => { activeVoiceCount = Math.max(0, activeVoiceCount - 1); }, ms);
+  // ── Announcer ──────────────────────────────────────────────────────────────
+  let lastAnnounceAt = -999;
+  function announce(name: VoiceLine, { minGap = 0.7, volume = 1 } = {}) {
+    const now = performance.now() / 1000;
+    if (now - lastAnnounceAt < minGap) return false;
+    const voice = audio.play(name, { volume, jitter: 0, priority: 1 });
+    // The blackout opener carries no text; the voice still plays.
+    const textless = cutscene.active && !cutscene.introMode;
+    if (subtitlesEnabled && !textless) betaNotice("announcer-subtitle", VOICE_LINES[name][voice ? audio.lastTakeOf(name) : 0], 3500);
+    if (!voice) return false;
+    lastAnnounceAt = now;
+    audio.play("radio", { volume: .25 });
+    audio.duck(["music", "world", "voices"], .4, 1.6, .5);
     return true;
   }
 
-  function connectWithPan(ctx, node, pan = 0) {
-    const output = getCategoryInput(sfxCategory);
-    if (ctx.createStereoPanner) {
-      const panner = ctx.createStereoPanner();
-      panner.pan.value = Math.max(-1, Math.min(1, pan));
-      node.connect(panner);
-      panner.connect(output);
+  // ── Guns ───────────────────────────────────────────────────────────────────
+  // A shot is the recorded body, an echo that belongs to the space, the brass landing, and the
+  // hand-worked action. Echoes retrigger: each shot replaces the oldest, so automatic fire
+  // builds one rolling tail instead of a wall of them.
+  const shotTails: Voice[] = [];
+  function sfxShoot() {
+    const voice = GUN_VOICES[currentGun];
+    if (!voice) return;
+    audio.play(`gun_${currentGun}`, { volume: voice.volume, priority: 1 });
+    if ((gunUpgradeLevels[currentGun] || 0) > 0) audio.play("energy_shot", { volume: .22, bus: "weapons", rate: voice.weight === "heavy" ? .8 : 1.1 });
+    const tail = audio.play(`tail_${voice.weight}_${indoors > .5 ? "in" : "out"}`, { volume: voice.volume * .6, priority: .7 });
+    if (tail) shotTails.push(tail);
+    while (shotTails.length > 2) shotTails.shift().stop(.08);
+    if (voice.casing) {
+      const metal = player.jumpOffset > .3;
+      audio.play(voice.casing === "shell" ? "casing_shell" : metal ? "casing_metal" : "casing_concrete",
+        { volume: .22, pan: .3, delay: .38 + Math.random() * .16, priority: .15, jitter: .08 });
+    }
+    if (voice.action && gunState.mag > 1) audio.play(voice.action[0], { volume: .55, delay: voice.action[1], priority: .8 });
+    // The magazine rings hollow over its last rounds.
+    if (gunState.magSize >= 8 && gunState.mag <= 5) audio.play("dry", { volume: .16 + .06 * (5 - gunState.mag), rate: 1.15 });
+    const push = { light: .16, medium: .24, heavy: .4 }[voice.weight];
+    audio.duck(["music", "voices"], push, .04, voice.weight === "heavy" ? .35 : .18);
+  }
+  /** Somebody else's gun: the shot up close, the rolling report from far away, both in 3D. */
+  function sfxGunAt(gunType: GunType, x, y, z, volume = 1) {
+    const voice = GUN_VOICES[gunType] || GUN_VOICES[GUNS.RIFLE];
+    const distance = Math.hypot(x - yaw.position.x, z - yaw.position.z);
+    const far = clamp01((distance - 10) / 25);
+    if (far < 1) audio.play(`gun_${gunType}`, { at: pointAt(x, y, z), volume: voice.volume * volume * (1 - far * .7), near: 5, priority: .7 });
+    if (far > .1) audio.play(`far_${voice.weight}`, { at: pointAt(x, y, z), volume: volume * far, near: 14, priority: .55, room: .5 });
+  }
+  function sfxEmpty() { audio.play("dry", { volume: .7 }); }
+  function sfxEquip(gunType) {
+    const heavy = (GUN_SPECS[gunType]?.equipTime ?? 0) >= .4;
+    audio.play("cloth", { volume: .35 });
+    audio.play("equip", { volume: .6, rate: heavy ? .86 : 1.05 });
+  }
+  let reloadSound: { stop(): void } | null = null;
+  /** Foley laid out over this gun's own reload time, so the last click is the gun being ready. */
+  function sfxReload() {
+    const seconds = gunState.reloadTimer || GUN_SPECS[currentGun].reloadTime || 1;
+    stopReloadSound();
+    reloadSound = audio.sequence(GUN_VOICES[currentGun].reload.map(([name, at, volume]) => [name, at * seconds, { volume, priority: .85, pan: .08 }]));
+  }
+  function stopReloadSound() { reloadSound?.stop(); reloadSound = null; }
+
+  // ── Hits ───────────────────────────────────────────────────────────────────
+  /** Your shot landed: a dry tick for the hand, and the wound where it happened. */
+  function sfxHit(flesh = true, at = null) {
+    audio.play("hit_tick", { volume: .3, gap: .03 });
+    audio.play(flesh ? "hit_flesh" : "hit_armor", { at: at ? pointAt(at.x, at.y, at.z) : undefined, volume: .7, near: 9, gap: .03 });
+  }
+  function sfxHeadshotPing() { audio.play("headshot", { volume: .5, gap: .06 }); }
+  function sfxKill() { audio.play("kill_tick", { volume: .55, gap: .05, priority: .8 }); }
+  function sfxMelee(hit) {
+    audio.play("swing", { volume: .6 });
+    if (hit) audio.play("melee_hit", { volume: .85, delay: .04, priority: .9 });
+  }
+  function sfxDamage() {
+    audio.play("hit_flesh", { volume: .55, rate: .85, gap: .08, priority: .9 });
+    if (player.hp > 0) audio.play("player_hurt", { volume: .6, gap: .45, priority: .9 });
+    audio.duck(["music", "world"], .3, .1, .4);
+  }
+  function sfxExplosion(x, y, z) {
+    const distance = Math.hypot(x - yaw.position.x, z - yaw.position.z);
+    const far = clamp01((distance - 14) / 26);
+    if (far < 1) audio.play("explosion", { at: pointAt(x, y, z), volume: 1 - far * .6, near: 8, priority: 1, room: .6 });
+    if (far > 0) audio.play("explosion_far", { at: pointAt(x, y, z), volume: far, near: 20, priority: .9, room: .6 });
+    audio.duck(["music", "voices", "world"], .5 * (1 - far * .7), .15, .7);
+    audio.concuss(clamp01(1 - distance / 9));
+  }
+
+  // ── Moving about ───────────────────────────────────────────────────────────
+  /** Props are timber and steel; the bare slab carries grit, the street does not. */
+  function stepSurface(): StepSurface {
+    if (player.jumpOffset > .75) return "metal";
+    return player.jumpOffset > .15 ? "wood" : "concrete";
+  }
+  function sfxStep(sprinting, left) {
+    const surface = stepSurface(), gait = sprinting ? "run" : "walk";
+    const pan = left ? -.12 : .12;
+    audio.play(`step_${surface}_${gait}`, { volume: sprinting ? .5 : .34, pan, jitter: .05, room: indoors * .18 });
+    if (surface === "concrete" && indoors > .5) audio.play(`step_dirt_${gait}`, { volume: sprinting ? .16 : .11, pan, jitter: .08 });
+    if (Math.random() < (sprinting ? .5 : .2)) audio.play("gear", { volume: sprinting ? .22 : .12, priority: .2 });
+  }
+  function sfxJump(landed = false) {
+    if (landed) {
+      audio.play(`land_${stepSurface()}`, { volume: .6, room: indoors * .25 });
+      audio.play("gear", { volume: .35 });
       return;
     }
-    node.connect(output);
+    audio.play("jump", { volume: .4 });
+    audio.play("cloth", { volume: .3 });
   }
 
-  // ── File-based audio layer (real SFX + announcer VO) ───────────────────────
-  // Decodes the manifest files into AudioBuffers and plays them through the same bus
-  // as the synth SFX. Any missing/failed file just isn't registered, so callers fall
-  // back to the built-in synthesized sound. Zero cost until files exist.
-  const loadedAudioBuffers = new Map();
-  let audioAssetsLoaded = false;
-  async function loadAudioAssets() {
-    if (audioAssetsLoaded) return;
-    audioAssetsLoaded = true;
-    // Howler sample layer (real recorded SFX). Registered + loaded once; every
-    // call site degrades to the synth voices if this never becomes ready.
-    audioEngine.registerAll(HOWLER_MANIFEST);
-    audioEngine.init().then(() => audioEngine.setMasterVolume(masterVolume)).catch(() => {});
-    const ctx = getAudioCtx();
-    const entries = [...Object.entries(SFX_MANIFEST || {}), ...Object.entries(VO_MANIFEST || {})];
-    await Promise.all(entries.map(async ([name, url]) => {
-      if (!url) return;
-      try {
-        const res = await fetch(url);
-        if (!res.ok) return;
-        const arr = await res.arrayBuffer();
-        const buf = await ctx.decodeAudioData(arr);
-        loadedAudioBuffers.set(name, buf);
-      } catch (e) { /* missing/undecodable → synth fallback */ }
-    }));
+  // ── Interface and pickups ──────────────────────────────────────────────────
+  function sfxMenuMove() { audio.play("ui_hover", { volume: .35, gap: .045 }); }
+  function sfxMenuBack() { audio.play("ui_back", { volume: .45 }); }
+  function sfxDenied() { audio.play("denied", { volume: .6 }); }
+  function sfxPerkPurchase(tier = 0) { audio.play("perk_buy", { volume: .85, rate: 1 + tier * .06, jitter: 0 }); }
+  function sfxPackUpgrade(level = 1) {
+    audio.play("pack_upgrade", { volume: .9, rate: 1 + (level - 1) * .04, jitter: 0, priority: 1 });
+    audio.duck(["music"], .5, 1.2, .8);
+    setTimeout(() => announce("vo_pack_ready", { minGap: 0 }), 900);
   }
-  function hasEventSound(name) { return loadedAudioBuffers.has(name); }
-  function playEventSound(name, { volume = 1, pan = 0, rate = 1 } = {}) {
-    // Prefer the Howler sample layer when it has this sound (real recorded SFX).
-    // The sample layer has no bus to route through, so the caller's active
-    // category is folded into the per-play volume instead (the buffer path
-    // below gets it for free via connectWithPan).
-    const catMul = categoryVolume[sfxCategory] ?? 1;
-    if (audioEngine.has(name) && audioEngine.play(name, { volume: volume * catMul, pan, rate }) >= 0) return true;
-    const buf = loadedAudioBuffers.get(name);
-    if (!buf) return false;
-    if (!acquireVoice(buf.duration / Math.max(0.1, rate))) return false;
-    try {
-      const ctx = getAudioCtx();
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.playbackRate.value = rate;
-      const g = ctx.createGain();
-      g.gain.value = volume;
-      src.connect(g);
-      connectWithPan(ctx, g, pan);
-      src.start();
-      return true;
-    } catch (e) { return false; }
+
+  // ── Enemies ────────────────────────────────────────────────────────────────
+  function enemyVoiceKind(enemy) {
+    if (enemy.mesh.userData.clonedGhost) return "ghost";
+    if (enemy.mesh.userData.zombieCharacterModel === true || enemy.typeName === "Zombie") return "zombie";
+    return enemy.typeName === "Blink Seraph" ? "seraph" : enemy.typeName === "Null Cherub" ? "cherub" : "warden";
   }
-  // Announcer: single-channel VO with a minimum gap so lines don't pile up.
-  let lastAnnounceAt = -999;
-  function announce(name, { minGap = 0.7, volume = 1 } = {}) {
+  function sfxEnemyVoice(enemy, line: "idle" | "attack" | "hurt" | "death", volume = .8) {
+    return audio.play(`${enemyVoiceKind(enemy)}_${line}`, { at: chestOf(enemy), volume, jitter: .06, near: 5, priority: line === "death" ? .75 : .6 });
+  }
+  function sfxEnemyShotgun(enemy) {
+    const p = enemy.mesh.position;
+    audio.play("energy_shot", { at: chestOf(enemy), volume: .8, rate: .75, near: 6, priority: .7 });
+    sfxGunAt(GUNS.SHOTGUN, p.x, p.y + 1.4, p.z, .7);
+  }
+  function sfxClonedGhostShot(enemy) {
+    const p = enemy.mesh.position;
+    sfxGunAt(enemy.ranged?.gunType || GUNS.RIFLE, p.x, p.y + 1.4, p.z, .85);
+  }
+  /** A round that missed you, passing where it passed. */
+  function sfxNearMiss(from, to) {
+    const dx = to.x - from.x, dz = to.z - from.z, length2 = dx * dx + dz * dz;
+    if (length2 < 1) return;
+    const k = clamp01(((yaw.position.x - from.x) * dx + (yaw.position.z - from.z) * dz) / length2);
+    const x = from.x + dx * k, z = from.z + dz * k;
+    if (Math.hypot(x - yaw.position.x, z - yaw.position.z) < 3) audio.play("whizz", { at: pointAt(x, 1.6, z), volume: .7, near: 3, gap: .07, jitter: .1 });
+  }
+  /** Elemental casts. Kept restrained: they repeat, and they carry long tails. */
+  function playSpell(kind, x, z) {
+    audio.play(`pw_${kind}`, { at: pointAt(x, 1.5, z), volume: .55, near: 7, gap: .08, priority: .65 });
+  }
+  function sfxLightning(enemy, intensity = 1) {
+    audio.play("pw_lightningCast", { at: chestOf(enemy), volume: .5 * intensity, near: 7, gap: .12, priority: .6 });
+  }
+  function sfxMegaBlastFire(enemy) {
+    audio.play("pw_beamCharge", { at: chestOf(enemy), volume: .5, near: 9, priority: .8 });
+    audio.play("pw_beamFire", { at: chestOf(enemy), volume: .6, near: 9, delay: .35, priority: .8 });
+  }
+  function sfxMegaBlastBeam(enemy, power = 1) {
+    audio.play("pw_lightningCast", { at: chestOf(enemy), volume: .4 * power, rate: .8, near: 8, gap: .25, priority: .6 });
+  }
+
+  // Everything an enemy says or treads without being asked: hover drones, idle voices, footfalls,
+  // pain and effort. Read off the enemy's own state, so co-op guests hear the same fight.
+  const HOVER_VOLUME = { warden: .5, seraph: .38, cherub: .42 };
+  const enemySounds = new Map<any, { hum: Voice | null, idleAt: number, hp: number, pulse: number, x: number, z: number, walked: number, quietUntil: number }>();
+  let enemySoundTimer = 0;
+  function updateEnemySounds(dt) {
+    enemySoundTimer += dt;
+    if (enemySoundTimer < .1) return;
+    enemySoundTimer = 0;
     const now = performance.now() / 1000;
-    if (now - lastAnnounceAt < minGap) return false;
-    const lines = { vo_game_start: "Containment protocol active. Hold the relay.", vo_wave_start: "Hostiles incoming.", vo_wave_start_final: "Power lost. Blackout protocol active.", vo_wave_clear: "Wave clear.", vo_mission_fail: "Mission failed.", vo_pack_ready: "Weapon upgrade ready.", vo_headshot: "Headshot.", vo_killstreak: "Kill streak.", vo_low_health: "Warning: low health.", vo_reload: "Reload." };
-    if (subtitlesEnabled && lines[name]) betaNotice("announcer-subtitle", lines[name], 3500);
-    if (playEventSound(name, { volume })) { lastAnnounceAt = now; return true; }
-    return false;
+    const audible = game.state === "playing" && !cutscene.active;
+    for (const [enemy, s] of enemySounds) {
+      if (audible && enemy.alive && enemies.includes(enemy)) continue;
+      s.hum?.stop(.5);
+      enemySounds.delete(enemy);
+    }
+    if (!audible) return;
+    let hums = 0;
+    for (const enemy of liveEnemies) {
+      if (!enemy.alive || !enemy.mesh) continue;
+      const kind = enemyVoiceKind(enemy), p = enemy.mesh.position;
+      let s = enemySounds.get(enemy);
+      if (!s) enemySounds.set(enemy, s = { hum: null, idleAt: now + 1 + Math.random() * 5, hp: enemy.hp, pulse: 0, x: p.x, z: p.z, walked: 0, quietUntil: 0 });
+      const distance = Math.hypot(p.x - yaw.position.x, p.z - yaw.position.z);
+
+      if (kind in HOVER_VOLUME) {
+        const wanted = distance < 34 && hums < (lowEndMode ? 2 : 5);
+        if (wanted) hums++;
+        if (wanted && (!s.hum || s.hum.ended)) s.hum = audio.play(`${kind}_loop`, { at: chestOf(enemy), loop: true, volume: HOVER_VOLUME[kind], near: 3.5, rate: .95 + Math.random() * .1, priority: .45 });
+        else if (!wanted && s.hum) { s.hum.stop(.4); s.hum = null; }
+        s.hum?.move(chestOf(enemy));
+        s.hum?.setRate(1 + .25 * (enemy.attackPulse || 0), .1);
+      } else {
+        // On foot: one footfall per stride actually covered.
+        s.walked += Math.hypot(p.x - s.x, p.z - s.z);
+        const stride = kind === "zombie" ? .85 : 1.45;
+        if (s.walked >= stride) {
+          s.walked %= stride;
+          if (distance < 22) audio.play(kind === "zombie" ? "step_zombie" : "step_concrete_run", { at: pointAt(p.x, .1, p.z), volume: .55, near: 3.5, priority: .25, jitter: .08 });
+        }
+      }
+      s.x = p.x; s.z = p.z;
+
+      const pulse = enemy.attackPulse || 0;
+      if (enemy.hp < s.hp - .5 && now > s.quietUntil) {
+        if (sfxEnemyVoice(enemy, "hurt", .7)) s.quietUntil = now + .7 + Math.random() * .6;
+      } else if (kind !== "ghost" && pulse > .74 && s.pulse < .5 && now > s.quietUntil) {
+        if (sfxEnemyVoice(enemy, "attack", .85)) s.quietUntil = now + 1.4;
+      } else if (now > s.idleAt && enemy.aggroed && (kind === "zombie" || kind === "seraph" || kind === "cherub")) {
+        s.idleAt = now + (kind === "zombie" ? 4 + Math.random() * 6 : 8 + Math.random() * 9);
+        if (distance < 32 && now > s.quietUntil) sfxEnemyVoice(enemy, "idle", kind === "zombie" ? .7 : .5);
+      }
+      s.hp = enemy.hp; s.pulse = pulse;
+    }
   }
 
-  function playTone(freq, type, duration, gain, detune = 0, delay = 0, pan = 0, sweepTo = null) {
-    if (!acquireVoice(delay + duration)) return;
-    try {
-      const ctx = getAudioCtx();
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      const t0 = ctx.currentTime + delay;
-      o.connect(g);
-      connectWithPan(ctx, g, pan);
-      o.type = type;
-      o.frequency.setValueAtTime(freq, t0);
-      if (sweepTo) o.frequency.exponentialRampToValueAtTime(Math.max(20, sweepTo), t0 + duration);
-      o.detune.setValueAtTime(detune, t0);
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.linearRampToValueAtTime(gain, t0 + 0.003);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-      o.start(t0);
-      o.stop(t0 + duration + 0.02);
-    } catch (_) {}
-  }
-
-  function playModulatedTone(freq, duration, gain, modFreq = 18, modDepth = 70, delay = 0, pan = 0, sweepTo = null) {
-    if (!acquireVoice(delay + duration)) return;
-    try {
-      const ctx = getAudioCtx();
-      const carrier = ctx.createOscillator();
-      const mod = ctx.createOscillator();
-      const modGain = ctx.createGain();
-      const out = ctx.createGain();
-      const t0 = ctx.currentTime + delay;
-
-      carrier.type = "sawtooth";
-      mod.type = "triangle";
-      carrier.frequency.setValueAtTime(freq, t0);
-      if (sweepTo) carrier.frequency.exponentialRampToValueAtTime(Math.max(20, sweepTo), t0 + duration);
-      mod.frequency.setValueAtTime(modFreq, t0);
-      mod.frequency.exponentialRampToValueAtTime(Math.max(1, modFreq * 0.35), t0 + duration);
-      modGain.gain.setValueAtTime(modDepth, t0);
-      modGain.gain.exponentialRampToValueAtTime(Math.max(1, modDepth * 0.18), t0 + duration);
-      out.gain.setValueAtTime(0.0001, t0);
-      out.gain.linearRampToValueAtTime(gain, t0 + 0.01);
-      out.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-
-      mod.connect(modGain);
-      modGain.connect(carrier.frequency);
-      carrier.connect(out);
-      connectWithPan(ctx, out, pan);
-      carrier.start(t0);
-      mod.start(t0);
-      carrier.stop(t0 + duration + 0.03);
-      mod.stop(t0 + duration + 0.03);
-    } catch (_) {}
-  }
-
-  function getNoiseBuffer(ctx, duration) {
-    const key = `${ctx.sampleRate}:${duration}`;
-    if (noiseBufferCache.has(key)) return noiseBufferCache.get(key);
-
-    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * duration), ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-    noiseBufferCache.set(key, buf);
-    return buf;
-  }
-
-  // -- Flamethrower audio ----------------------------------------------------
-  // A flamethrower is not a one-shot, so it cannot ride the sample/one-shot path
-  // the other weapons use. It is a SUSTAINED voice: built once, left running for
-  // the session, and driven entirely by the trigger throttle each frame -- which
-  // is exactly how the visual jet is driven, so picture and sound stay locked.
-  //
-  // Two looping sources feed everything: white noise, and a baked CRACKLE buffer
-  // (sparse Poisson pops -- the tiny ones are fuel droplets flashing, the rare
-  // big ones are the "pop" of a vapour pocket). Layers on the jet bus (`out`):
-  //   rumble  - noise lowpass ~150 Hz + a 52 Hz sine, both through `throb`, a
-  //             gain pumped by a ~6 Hz LFO: the fuel pump / pressure pulse.
-  //   mid     - two bandpasses with LFO-swept cutoffs: turbulent combustion, the
-  //             part that makes fire sound ALIVE instead of like static.
-  //   rasp    - bandpassed noise amplitude-modulated at ~30/43 Hz (throaty,
-  //             fluttering roar). Grows with reach: a long throw sounds ragged.
-  //   hiss    - highpass ~4.5 kHz, the pressurised gas leaving the nozzle (and,
-  //             with no throttle, the pilot light).
-  //   crackle - crackle buffer highpassed; swells faster than the body.
-  //   sizzle  - crackle at 1.6x rate, bright: fuel frying on a surface / enemy.
-  // A separate `fx` bus (NOT under `out`, so it survives the release fade) holds
-  // the one-shot-scheduled whoosh and tail crackle; `ember` is the quiet panned
-  // crackle of residue and burning enemies, alive after the jet (and blackout) end.
-  // Everything is built once and only parameters move afterwards.
-  let flameAudio: any = null;
+  // ── Flamethrower ───────────────────────────────────────────────────────────
+  // Not a shot but a sustained voice: recorded fire and gas loops, driven every frame by the
+  // same throttle as the visible jet. Rate rises with throttle, so it opens up, not just louder.
+  const flameVoice = { level: 0, roar: null as Voice | null, hiss: null as Voice | null, pilot: null as Voice | null, embers: null as Voice | null, quietSince: 0 };
   let flameAudioHitAt = -1e9; // performance.now() of the last jet tick that hit an enemy
-  function buildFlameCrackleBuffer(ctx) {
-    const sr = ctx.sampleRate, len = Math.floor(sr * 3);
-    const buf = ctx.createBuffer(1, len, sr);
-    const d = buf.getChannelData(0);
-    let i = 0;
-    for (;;) {
-      i += 1 + Math.floor(sr * (-Math.log(1 - Math.random()) / 70)); // ~70 pops/s
-      if (i >= len) break;
-      const big = Math.random() < 0.1;
-      const amp = (big ? 0.65 + Math.random() * 0.35 : 0.12 + Math.random() * Math.random() * 0.6) * (Math.random() < 0.5 ? -1 : 1);
-      const tau = sr * (big ? 0.003 + Math.random() * 0.006 : 0.0003 + Math.random() * 0.0012);
-      const n = Math.min(len - i, Math.floor(tau * 5));
-      d[i] += amp;
-      for (let k = 1; k < n; k++) d[i + k] += amp * Math.exp(-k / tau) * (Math.random() * 1.6 - 0.8);
-    }
-    for (let k = 0; k < len; k++) d[k] = Math.max(-1, Math.min(1, d[k]));
-    return buf;
-  }
-  function ensureFlameAudio() {
-    if (flameAudio !== null) return flameAudio;
-    try {
-      const ctx = getAudioCtx();
-      const out = ctx.createGain();
-      out.gain.value = 0;
-      const fx = ctx.createGain();
-      inSfxCategory("weapons", () => { connectWithPan(ctx, out, 0); connectWithPan(ctx, fx, 0); });
-
-      const noise = ctx.createBufferSource();
-      noise.buffer = getNoiseBuffer(ctx, 2.5);
-      noise.loop = true;
-      const crackleBuf = buildFlameCrackleBuffer(ctx);
-      const crackle = ctx.createBufferSource();
-      crackle.buffer = crackleBuf;
-      crackle.loop = true;
-      const fry = ctx.createBufferSource();      // same pops, faster: denser + brighter
-      fry.buffer = crackleBuf;
-      fry.loop = true;
-      fry.playbackRate.value = 1.6;
-      const embers = ctx.createBufferSource();   // slower, offset: uncorrelated with the jet
-      embers.buffer = crackleBuf;
-      embers.loop = true;
-      embers.playbackRate.value = 0.72;
-
-      const gain = (v: number, dest: AudioNode) => { const g = ctx.createGain(); g.gain.value = v; g.connect(dest); return g; };
-      const filt = (src: AudioNode, type: BiquadFilterType, freq: number, q: number, dest: AudioNode) => {
-        const f = ctx.createBiquadFilter();
-        f.type = type; f.frequency.value = freq; f.Q.value = q;
-        src.connect(f); f.connect(dest);
-        return f;
-      };
-      // LFO -> depth gain -> param. Rates are coprime-ish so nothing audibly loops.
-      const lfo = (rate: number, depth: number, param: AudioParam, type: OscillatorType = "sine") => {
-        const o = ctx.createOscillator();
-        o.type = type;
-        o.frequency.value = rate;
-        const dg = ctx.createGain();
-        dg.gain.value = depth;
-        o.connect(dg); dg.connect(param);
-        o.start();
-        return { osc: o, depth: dg };
-      };
-
-      // Rumble + sub, pumped by the pressure throb.
-      const throb = gain(1, out);
-      const rumbleG = gain(0.5, throb);
-      const rumbleF = filt(noise, "lowpass", 150, 0.7, rumbleG);
-      const sub = ctx.createOscillator();
-      sub.type = "sine"; sub.frequency.value = 52;
-      const subG = gain(0.05, throb);
-      sub.connect(subG);
-      const throbLfo = lfo(6.1, 0.1, throb.gain, "triangle");
-      lfo(1.3, 0.12, rumbleG.gain);
-
-      // Turbulent mid body.
-      const midG = gain(0.2, out);
-      const midA = filt(noise, "bandpass", 650, 0.9, midG);
-      const midB = filt(noise, "bandpass", 1350, 1.4, midG);
-      lfo(3.1, 300, midA.frequency);
-      lfo(4.7, 480, midB.frequency);
-
-      // Rasp: noise AM'd at audio-ish rates.
-      const raspG = gain(0, out);
-      const raspAM = gain(0.5, raspG);
-      const raspF = filt(noise, "bandpass", 1600, 0.8, raspAM);
-      lfo(29, 0.3, raspAM.gain, "triangle");
-      lfo(43, 0.2, raspAM.gain);
-
-      // Nozzle gas / pilot hiss.
-      const hissG = gain(0.5, out);
-      filt(noise, "highpass", 4500, 0.7, hissG);
-      lfo(7.7, 0.08, hissG.gain);
-
-      // Jet crackle and impact sizzle.
-      const crackleG = gain(0, out);
-      const crackleF = filt(crackle, "highpass", 800, 0.7, crackleG);
-      const sizzleG = gain(0, out);
-      filt(fry, "highpass", 3000, 0.6, sizzleG);
-
-      // fx bus: release whoosh + tail crackle (scheduled by ignite/release only).
-      const whooshG = gain(0, fx);
-      const whooshF = filt(noise, "bandpass", 900, 1.2, whooshG);
-      const tailG = gain(0, fx);
-      crackleF.connect(tailG);
-
-      // Ember bed: residue + burning enemies, panned toward where they burn.
-      const emberG = ctx.createGain();
-      emberG.gain.value = 0;
-      let emberPan = null;
-      const weaponsIn = getCategoryInput("weapons");
-      if (ctx.createStereoPanner) { emberPan = ctx.createStereoPanner(); emberG.connect(emberPan); emberPan.connect(weaponsIn); }
-      else emberG.connect(weaponsIn);
-      filt(embers, "bandpass", 1500, 0.5, emberG);
-      filt(noise, "lowpass", 380, 0.7, gain(0.2, emberG));   // soft breath under the pops
-
-      noise.start(); crackle.start(); fry.start(0, 0.7); embers.start(0, 1.9); sub.start();
-      flameAudio = {
-        ctx, out, fx, level: 0, th: 0, far: 0, sizzle: 0, ember: 0, emberPanV: 0,
-        throb: throbLfo, rumbleG, rumbleF, subG, midG, midA, midB, raspG, raspF, hissG,
-        crackleG, crackleF, sizzleG, whooshG, whooshF, tailG, emberG, emberPan,
-      };
-    } catch (_e) {
-      flameAudio = false; // permanently give up rather than retry every frame
-    }
-    return flameAudio;
-  }
-
-  /** Drive the sustained flame voice. `throttle` is the jet's 0..1 output;
-   *  `idle` keeps a quiet pilot-light hiss alive while the weapon is holstered-hot.
-   *  Called every frame by updateFlamethrower (also outside a blackout, so the
-   *  ember bed tracks enemies still burning after the lights return). */
+  /** `throttle` is the jet's 0..1 output; `idle` keeps the pilot light audible. */
   function setFlameAudio(throttle, idle) {
-    const firing = throttle > 0.001;
-    const target = firing ? 0.16 + throttle * 0.52 : (idle && flameEquipped() ? 0.035 : 0);
-    // Never build the graph just to silence it -- a wave with no blackout, or a
-    // menu session, should allocate no audio nodes at all.
-    if (target <= 0 && !flameAudio) return;
-    const a = ensureFlameAudio();
-    if (!a) return;
-
-    // Ember bed: burning enemies (distance-weighted, panned per the positional
-    // convention) plus burning residue patches (no positions: centred).
-    let emberT = 0, panT = 0;
+    const v = flameVoice, now = performance.now();
+    const firing = throttle > .001;
+    const pilot = idle && flameEquipped() ? (firing ? .1 : .4) : 0;
+    // Burning enemies and patches crackle on after the jet (and the blackout) are over.
+    let burning = 0, ex = 0, ez = 0;
     if (game.state === "playing" && !cutscene.active) {
-      let ew = 0, ep = 0;
       for (const e of liveEnemies) {
         if (!e.alive || !(e.burnTimer > 0)) continue;
-        const dx = e.mesh.position.x - yaw.position.x, dz = e.mesh.position.z - yaw.position.z;
-        const dist = Math.max(1, Math.hypot(dx, dz));
-        const w = Math.min(1, e.burnTimer / 1.5) / (1 + dist / 7);
-        ew += w;
-        ep += w * Math.max(-0.9, Math.min(0.9, dx / Math.max(5, dist)));
+        const w = 1 / (1 + Math.hypot(e.mesh.position.x - yaw.position.x, e.mesh.position.z - yaw.position.z) / 7);
+        burning += w; ex += e.mesh.position.x * w; ez += e.mesh.position.z * w;
       }
-      const res = (flameJetFX?.residueCount() ?? 0) * 0.08;
-      const sum = ew * 0.6 + res;
-      emberT = Math.min(1, sum) * 0.26;
-      panT = ew > 0 ? (ep / ew) * (ew * 0.6 / Math.max(1e-4, sum)) : 0;
+      const patches = (flameJetFX?.residueCount() ?? 0) * .06;
+      if (patches > 0) { burning += patches; ex += yaw.position.x * patches; ez += yaw.position.z * patches; }
     }
-
-    const far = firing ? Math.min(1, Math.max(0, (flameFrame.reach || 0) / FLAME_RANGE)) : 0;
-    const enemyHit = firing && performance.now() - flameAudioHitAt < 260;
-    const sizzle = firing ? Math.min(0.7,((flameFrame.surface ? 0.5 * (1 - far * 0.5) : 0) + (enemyHit ? 0.55 : 0)) * throttle) : 0;
-
-    // Skip the param writes when nothing moved (most idle frames).
-    if (Math.abs(target - a.level) < 0.002 && Math.abs(throttle - a.th) < 0.01 && Math.abs(far - a.far) < 0.02
-      && Math.abs(sizzle - a.sizzle) < 0.01 && Math.abs(emberT - a.ember) < 0.004 && Math.abs(panT - a.emberPanV) < 0.03) return;
-    a.level = target; a.th = throttle; a.far = far; a.sizzle = sizzle; a.ember = emberT; a.emberPanV = panT;
-    const t = a.ctx.currentTime;
-    const th = throttle;
-    try {
-      a.out.gain.setTargetAtTime(target, t, target > 0 ? 0.035 : 0.1);
-      // Opening the throttle opens the filters too -- the burn gets bigger and
-      // brighter, not just louder -- and the pump labours faster and harder.
-      a.rumbleF.frequency.setTargetAtTime(120 + th * 110, t, 0.06);
-      a.rumbleG.gain.setTargetAtTime(firing ? 0.6 + th * 0.6 : 0.15, t, 0.06);
-      a.subG.gain.setTargetAtTime(firing ? 0.03 + th * 0.09 : 0, t, 0.06);
-      a.throb.depth.gain.setTargetAtTime(0.06 + th * 0.22, t, 0.08);
-      a.throb.osc.frequency.setTargetAtTime(5.2 + th * 1.6, t, 0.2);
-      a.midG.gain.setTargetAtTime(firing ? 0.15 + th * 0.45 : 0.08, t, 0.05);
-      a.midA.frequency.setTargetAtTime(600 + th * 500, t, 0.08);
-      a.midB.frequency.setTargetAtTime(1300 + th * 700, t, 0.08);
-      a.raspG.gain.setTargetAtTime(th * (0.08 + far * 0.34), t, 0.1);
-      a.raspF.frequency.setTargetAtTime(1500 + far * 900, t, 0.1);
-      a.hissG.gain.setTargetAtTime(firing ? 0.08 + th * 0.12 : 0.55, t, 0.05);
-      a.crackleG.gain.setTargetAtTime(Math.pow(th, 1.5) * 0.55, t, 0.05);
-      a.crackleF.frequency.setTargetAtTime(800 + far * 1200, t, 0.1);
-      a.sizzleG.gain.setTargetAtTime(sizzle, t, 0.06);
-      a.emberG.gain.setTargetAtTime(emberT, t, 0.25);
-      if (a.emberPan) a.emberPan.pan.setTargetAtTime(panT, t, 0.2);
-    } catch (_e) {}
+    v.level = throttle;
+    if (!firing && pilot === 0 && burning === 0) {
+      if (!v.quietSince) v.quietSince = now;
+      if (now - v.quietSince > 400) {
+        for (const key of ["roar", "hiss", "pilot", "embers"] as const) { v[key]?.stop(.3); v[key] = null; }
+        return;
+      }
+    } else v.quietSince = 0;
+    const loop = (key: "roar" | "hiss" | "pilot" | "embers", file: string, volume: number, rate = 1, at = null) => {
+      if (volume > .002 && (!v[key] || v[key].ended)) v[key] = audio.play(file, { loop: true, volume: .001, priority: .95, at: at ?? undefined, bus: "weapons", near: 5 });
+      v[key]?.setVolume(volume, volume > 0 ? .04 : .1);
+      v[key]?.setRate(rate, .08);
+      if (at) v[key]?.move(at);
+    };
+    const reach = firing ? clamp01((flameFrame.reach || 0) / FLAME_RANGE) : 0;
+    const striking = firing && (flameFrame.surface || now - flameAudioHitAt < 260);
+    loop("roar", "flame_roar", firing ? .35 + .6 * throttle : 0, .86 + .16 * throttle + .04 * reach);
+    loop("hiss", "flame_hiss", firing ? .2 * throttle + (striking ? .3 : 0) : 0, striking ? 1.2 : 1);
+    loop("pilot", "flame_pilot", pilot);
+    if (burning > 0) loop("embers", "fire_burn", Math.min(.7, burning * .5), 1, pointAt(ex / burning, .8, ez / burning));
+    else v.embers?.setVolume(0, .3);
+    if (firing) audio.duck(["music"], .3 * throttle, .1, .4);
   }
+  function sfxFlameIgnite() { audio.play("flame_ignite", { volume: .8, priority: .95 }); }
+  function sfxFlameRelease() { audio.play("flame_release", { volume: .7, priority: .95 }); }
 
-  /** Restart a persistent gain/frequency envelope from wherever it currently is. */
-  function flameEnvFrom(param: AudioParam, t: number) {
-    param.cancelScheduledValues(t);
-    param.setValueAtTime(param.value, t);
-  }
-
-  /** Trigger pull: valve cracks (pilot click + gas hiss), then ~30 ms later the
-   *  gas catches -- a sharp low pressure "whump" with a fwoom opening upward. */
-  function sfxFlameIgnite() {
-    inSfxCategory("weapons", () => {
-      playDistorted(0.008, 0.2, 3800, "bandpass", 0, 0, 1.2, "hard");   // pilot/valve click
-      playNoise(0.14, 0.1, 5200, "highpass", 0, 0, 0.7);                 // gas hiss leading the flame
-      playSweep(150, 42, 0.32, 0.36, "sine", 0.028, 0);                  // pressure whump
-      playNoise(0.22, 0.32, 260, "lowpass", 0.028, 0, 0.9);              // whump body
-      playDistorted(0.12, 0.13, 900, "lowpass", 0.03, 0, 0.8, "med");    // combustion push
+  // ── The space, the body and the score (every frame) ────────────────────────
+  const AMBIENCE = { amb_interior: 0, amb_exterior: 0, amb_blackout: 0 };
+  const ambienceVoices: Record<string, Voice | null> = {};
+  let heartbeatAt = 0, farThunderAt = 0;
+  let breath: Voice | null = null;
+  function updateSoundscape(dt) {
+    const outside = yaw.position.z > 122;
+    indoors += ((outside ? 0 : 1) - indoors) * Math.min(1, dt * 2.5);
+    camera.getWorldDirection(listenerForward);
+    const inMenu = game.state === "menu";
+    audio.update({
+      position: pointAt(yaw.position.x, 1.6 + (player.jumpOffset || 0), yaw.position.z),
+      forward: listenerForward.setY(0).normalize(),
+      indoors,
+      health: inMenu || player.unlimitedHealth ? 1 : clamp01(player.hp / Math.max(1, player.maxHp || 100)),
     });
-    const a = ensureFlameAudio();
-    if (!a) return;
-    try {
-      const t = a.ctx.currentTime;
-      // Fwoom: the persistent whoosh band swept upward as the cloud lights.
-      flameEnvFrom(a.whooshF.frequency, t);
-      a.whooshF.frequency.exponentialRampToValueAtTime(2400, t + 0.18);
-      flameEnvFrom(a.whooshG.gain, t);
-      a.whooshG.gain.linearRampToValueAtTime(0.32, t + 0.045);
-      a.whooshG.gain.setTargetAtTime(0, t + 0.12, 0.1);
-      // A fresh pull cuts any release tail still crackling.
-      flameEnvFrom(a.tailG.gain, t);
-      a.tailG.gain.setTargetAtTime(0, t, 0.03);
-    } catch (_e) {}
-  }
+    if (!audio.running) return;
 
-  /** Trigger release: valve shuts, the pressure collapses with a falling whoosh,
-   *  and the fuel already in the air keeps crackling out over ~1.5 s. */
-  function sfxFlameRelease() {
-    inSfxCategory("weapons", () => {
-      playDistorted(0.01, 0.1, 2600, "bandpass", 0, 0, 1.4, "hard");    // valve shut
-      playSweep(110, 40, 0.28, 0.14, "sine", 0.01, 0);                  // pressure collapse
-    });
-    const a = flameAudio;
-    if (!a) return;
-    try {
-      const t = a.ctx.currentTime;
-      const lvl = Math.max(0.3, a.th);
-      flameEnvFrom(a.whooshF.frequency, t);
-      a.whooshF.frequency.setValueAtTime(2200, t);
-      a.whooshF.frequency.exponentialRampToValueAtTime(260, t + 0.55);
-      flameEnvFrom(a.whooshG.gain, t);
-      a.whooshG.gain.linearRampToValueAtTime(0.08 + 0.26 * lvl, t + 0.015);
-      a.whooshG.gain.setTargetAtTime(0, t + 0.04, 0.16);
-      flameEnvFrom(a.tailG.gain, t);
-      a.tailG.gain.linearRampToValueAtTime(0.1 + 0.4 * lvl, t + 0.03);
-      a.tailG.gain.setTargetAtTime(0, t + 0.1, 0.45);
-    } catch (_e) {}
-  }
-
-  // Pre-baked soft-clipping curves — inject into WaveShaper for crunch/saturation
-  const _distHard = (() => { const n=256,a=420,c=new Float32Array(n); for(let i=0;i<n;i++){const x=(i*2/n)-1;c[i]=(Math.PI+a)*x/(Math.PI+a*Math.abs(x));} return c; })();
-  const _distMed  = (() => { const n=256,a=160,c=new Float32Array(n); for(let i=0;i<n;i++){const x=(i*2/n)-1;c[i]=(Math.PI+a)*x/(Math.PI+a*Math.abs(x));} return c; })();
-  const _distSoft = (() => { const n=256,a= 55,c=new Float32Array(n); for(let i=0;i<n;i++){const x=(i*2/n)-1;c[i]=(Math.PI+a)*x/(Math.PI+a*Math.abs(x));} return c; })();
-
-  // Filtered noise driven through a WaveShaper for real gun crunch texture
-  function playDistorted(duration, gain, freq, filterType = "bandpass", delay = 0, pan = 0, q = 0.9, amount = 'med') {
-    if (!acquireVoice(delay + duration)) return;
-    try {
-      const ctx = getAudioCtx();
-      const t0  = ctx.currentTime + delay;
-      const src = ctx.createBufferSource();
-      src.buffer = getNoiseBuffer(ctx, duration);
-      const filt = ctx.createBiquadFilter();
-      filt.type = filterType;
-      filt.frequency.setValueAtTime(freq, t0);
-      filt.Q.value = q;
-      const drive = ctx.createGain();
-      drive.gain.value = amount === 'hard' ? 5.0 : amount === 'soft' ? 1.8 : 3.2;
-      const ws = ctx.createWaveShaper();
-      ws.curve = amount === 'hard' ? _distHard : amount === 'soft' ? _distSoft : _distMed;
-      ws.oversample = '2x';
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.linearRampToValueAtTime(gain, t0 + 0.003);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-      src.connect(filt); filt.connect(drive); drive.connect(ws); ws.connect(g);
-      connectWithPan(ctx, g, pan);
-      src.start(t0); src.stop(t0 + duration + 0.02);
-    } catch (_) {}
-  }
-
-  // Sweeping tone — oscillator that ramps freq over time
-  function playSweep(freqStart, freqEnd, duration, gain, type = "sine", delay = 0, pan = 0) {
-    if (!acquireVoice(delay + duration)) return;
-    try {
-      const ctx = getAudioCtx();
-      const t0  = ctx.currentTime + delay;
-      const o   = ctx.createOscillator();
-      const g   = ctx.createGain();
-      o.type = type;
-      o.frequency.setValueAtTime(freqStart, t0);
-      o.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + duration);
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.linearRampToValueAtTime(gain, t0 + 0.008);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-      o.connect(g); connectWithPan(ctx, g, pan);
-      o.start(t0); o.stop(t0 + duration + 0.02);
-    } catch (_) {}
-  }
-
-  function warmWeaponShootAudio(gunType) {
-    if (warmedWeaponAudioTypes.has(gunType)) return;
-    const ctx = getAudioCtx();
-    getAudioBus();
-
-    const durations = gunType === GUNS.SHOTGUN
-      ? [0.012, 0.022, 0.42, 0.16, 0.065, 0.65]
-      : gunType === GUNS.SNIPER
-        ? [0.010, 0.030, 0.70, 0.26, 1.10, 0.32]
-        : [0.010, 0.018, 0.25, 0.070, 0.46];
-
-    for (const duration of durations) getNoiseBuffer(ctx, duration);
-    warmedWeaponAudioTypes.add(gunType);
-  }
-
-  function warmLiveWeaponShootAudio(gunType) {
-    if (warmedLiveWeaponAudioTypes.has(gunType)) return;
-    warmWeaponShootAudio(gunType);
-    const whisper = 0.00001;
-    if (gunType === GUNS.SHOTGUN) {
-      playNoise(0.028, whisper, 5200, "highpass");
-      playNoise(0.24, whisper, 430, "lowpass", 0.002);
-      playTone(62, "square", 0.04, whisper, -80);
-    } else if (gunType === GUNS.SNIPER) {
-      playNoise(0.04, whisper, 5200, "highpass");
-      playNoise(0.38, whisper, 280, "lowpass", 0.002);
-      playTone(38, "square", 0.05, whisper, -80);
-    } else {
-      playNoise(0.024, whisper, 6500, "highpass");
-      playNoise(0.13, whisper, 650, "lowpass", 0.002);
-      playTone(88, "square", 0.045, whisper, -80);
+    const live = game.state === "playing" || game.state === "transition";
+    const shot = cutscene.active ? .5 : 1; // cutscenes keep the place alive under the score
+    AMBIENCE.amb_blackout = live && darkWaveActive ? .8 * shot : 0;
+    AMBIENCE.amb_interior = live && !darkWaveActive ? .7 * indoors * shot : 0;
+    AMBIENCE.amb_exterior = inMenu ? .35 : live && !darkWaveActive ? (.15 + .6 * (1 - indoors)) * shot : 0;
+    for (const name in AMBIENCE) {
+      const volume = AMBIENCE[name];
+      if (volume > .01 && (!ambienceVoices[name] || ambienceVoices[name].ended)) ambienceVoices[name] = audio.play(name, { loop: true, volume: .001, priority: .9 });
+      ambienceVoices[name]?.setVolume(volume, .6);
     }
-    warmedLiveWeaponAudioTypes.add(gunType);
-  }
 
-  function warmEnemyLiveAudio() {
-    if (warmedEnemyLiveAudio) return;
-    getAudioBus();
-    const whisper = 0.00001;
-    playNoise(0.045, whisper, 7200, "highpass");
-    playNoise(0.18, whisper, 4300, "bandpass", 0.006, 0, 2.6);
-    playModulatedTone(42, 0.08, whisper, 11, 35);
-    playTone(980, "triangle", 0.035, whisper, -120);
-    warmedEnemyLiveAudio = true;
-  }
-
-  function warmCommonLiveAudio() {
-    if (warmedCommonLiveAudio) return;
-    const ctx = getAudioCtx();
-    getAudioBus();
-    for (const duration of [0.010, 0.012, 0.014, 0.018, 0.020, 0.022, 0.025, 0.028, 0.030, 0.032, 0.035, 0.040, 0.042, 0.045, 0.050, 0.055, 0.060, 0.065, 0.070, 0.085, 0.090, 0.095, 0.10, 0.12, 0.14, 0.18, 0.20, 0.22, 0.24]) {
-      getNoiseBuffer(ctx, duration);
-    }
-    const whisper = 0.00001;
-    playNoise(0.04, whisper, 4500, "highpass");
-    playNoise(0.06, whisper, 400, "lowpass", 0.004);
-    playNoise(0.15, whisper, 2000, "bandpass", 0.008);
-    playNoise(0.035, whisper, 1400, "bandpass", 0.014);
-    playNoise(0.022, whisper, 1800, "bandpass", 0.02);
-    playTone(110, "square", 0.04, whisper, -220);
-    playTone(76, "triangle", 0.035, whisper, -40);
-    warmedCommonLiveAudio = true;
-  }
-
-  function primeFirstUseAudio() {
-    for (const gunType of Object.values(GUNS)) warmLiveWeaponShootAudio(gunType);
-    warmEnemyLiveAudio();
-    warmCommonLiveAudio();
-  }
-
-  function playNoise(duration, gain, filter = 800, type = "bandpass", delay = 0, pan = 0, q = 0.9) {
-    if (!acquireVoice(delay + duration)) return;
-    try {
-      const ctx = getAudioCtx();
-      const src = ctx.createBufferSource();
-      const filt = ctx.createBiquadFilter();
-      const g = ctx.createGain();
-      const t0 = ctx.currentTime + delay;
-      src.buffer = getNoiseBuffer(ctx, duration);
-      filt.type = type;
-      filt.frequency.setValueAtTime(filter, t0);
-      filt.Q.value = q;
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.linearRampToValueAtTime(gain, t0 + 0.004);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-      src.connect(filt);
-      filt.connect(g);
-      connectWithPan(ctx, g, pan);
-      src.start(t0);
-      src.stop(t0 + duration + 0.02);
-    } catch (_) {}
-  }
-
-  // Gunfire owns the "weapons" category on both layers (synth voices via
-  // inSfxCategory, recorded samples via the mul passed to audioEngine.fire).
-  function sfxShoot() {
-    return inSfxCategory("weapons", sfxShootVoices);
-  }
-
-  function sfxShootVoices() {
-    // Data-driven fire SFX: each gun's fireCycle (mechanism) picks a distinct synth
-    // voice tuned per-gun (freq/gain/decay), and GUN_SPECS[gun].fireSound is tried
-    // first against the manifest so dropping real files in assets/audio/sfx/ overrides
-    // the synth with zero code changes.
-    // Real recorded fire: automatic weapons drive a sustained loop, semi-autos a
-    // pooled one-shot (see audio_engine.fire). Handled → skip the synth voice.
-    if (audioEngine.fire(currentGun, categoryVolume.weapons)) return;
-    const spec = GUN_SPECS[currentGun] || ({} as any);
-    const cycle = spec.fireCycle || "rifle";
-    const scatterGun = cycle === "pump";
-    const precisionGun = cycle === "bolt" || cycle === "coil";
-    const lightGun = cycle === "slide" || cycle === "rattle";
-    const _rate = (lightGun ? 1.12 : currentGun === GUNS.DMR ? 0.88 : 0.94) + Math.random() * 0.12;
-    if (spec.fireSound && playEventSound(spec.fireSound, { volume: lightGun ? 0.7 : 0.85, rate: _rate })) return;
-
-    // ── PISTOL — "slide": sharp crack + snappy slide clack ──────────────────
-    if (cycle === "slide") {
-      playNoise(0.010, 1.2, 44, "lowpass", 0, 0, 0.3);
-      playTone(52, "sine", 0.06, 0.30, -340, 0, 0, 18);
-      playDistorted(0.014, 1.15, 8600, "highpass", 0, 0, 2.4, 'hard');
-      playDistorted(0.030, 0.85, 2600, "bandpass", 0.001, 0, 2.6, 'med');
-      // Slide clack transient — bright metal snap right after the crack
-      playNoise(0.012, 0.55, 5200, "bandpass", 0.028, 0, 6.0);
-      playTone(1450, "triangle", 0.018, 0.10, -180, 0.030, 0, 700);
-      playNoise(0.18, 0.30, 500, "lowpass", 0.004, 0, 0.7);
-      return;
-    }
-    // ── SMG / AKIMBO — "rattle": buzzy, light, rapid-fire body ──────────────
-    if (cycle === "rattle") {
-      const akimbo = currentGun === GUNS.AKIMBO;
-      playNoise(0.009, 1.0, 46, "lowpass", 0, 0, 0.28);
-      playTone(60, "square", 0.05, 0.22, -300, 0, 0, 16);
-      playDistorted(0.013, 1.0, 7200, "highpass", 0, 0, 2.0, 'med');
-      playDistorted(0.026, 0.72, 2400, "bandpass", 0.001, 0, 2.4, akimbo ? 'soft' : 'med');
-      playNoise(0.16, 0.34, 620, "lowpass", 0.003, 0, 0.6);
-      playNoise(0.030, 0.18, 3400, "bandpass", 0.012, 0, 3.2);
-      return;
-    }
-    // ── LMG — "drum": deep heavy thump + mechanical belt clack ──────────────
-    if (cycle === "drum") {
-      playNoise(0.016, 1.7, 34, "lowpass", 0, 0, 0.22);
-      playTone(40, "sine", 0.11, 0.55, -260, 0, 0, 11);
-      playDistorted(0.020, 1.2, 6800, "highpass", 0, 0, 2.0, 'hard');
-      playDistorted(0.048, 1.15, 700, "lowpass", 0, 0, 0.62, 'hard');
-      // Belt/receiver mechanical clack
-      playNoise(0.020, 0.5, 2200, "bandpass", 0.018, 0, 3.4);
-      playTone(240, "triangle", 0.03, 0.14, -120, 0.02, 0, 140);
-      playNoise(0.34, 0.55, 260, "lowpass", 0.004, 0, 0.55);
-      playNoise(0.60, 0.20, 480, "bandpass", 0.03, 0, 1.2);
-      return;
-    }
-    if (scatterGun) {
-      const flak = currentGun === GUNS.FLAK; // harsher, faster decay than the pump shotgun
-      // Sub-bass pressure dome
-      playNoise(0.014, 1.8,  38,   "lowpass",  0,     0, 0.22);
-      playTone(flak ? 34 : 28, "sine", flak ? 0.07 : 0.10, 0.72, -300, 0, 0, 9);
-      // Distorted muzzle blast — core crunch
-      playDistorted(flak ? 0.040 : 0.055, 1.35, flak ? 520 : 420, "lowpass",  0,     0, 0.55, 'hard');
-      playDistorted(0.032, 1.10, 280, "lowpass",  0.002, 0, 0.42, 'hard');
-      // High crack transient — flak is more ragged/harsh
-      playNoise(0.016, 1.4, flak ? 10200 : 9200, "highpass", 0,     0, 1.8);
-      playDistorted(0.024, 0.85, 5800, "highpass", 0.002, 0, flak ? 3.6 : 2.8, 'med');
-      // Mid-body boom tail — shorter on flak (faster cyclic rate)
-      playNoise(flak ? 0.30 : 0.50, 0.90, 310,  "lowpass",  0.004, 0, 0.60);
-      playDistorted(0.18, 0.70, 1800, "bandpass", 0.010, 0, 1.8, 'soft');
-      // Pellet scatter burst
-      playNoise(0.045, 0.55, 4800, "bandpass", 0.022, 0, 3.5);
-      // Room bloom
-      playNoise(flak ? 0.55 : 0.90, 0.22, 480,  "lowpass",  0.065, 0, 0.90);
-      return;
-    }
-    if (precisionGun) {
-      const dmr = currentGun === GUNS.DMR; // crisp mid-power crack, shorter tail than the sniper
-      // Sub-bass muzzle dome
-      playNoise(0.012, 1.9,  32,   "lowpass",  0,     0, 0.20);
-      playTone(dmr ? 26 : 22, "sine", dmr ? 0.09 : 0.12, 0.68, -350, 0, 0, 7);
-      // Supersonic crack — ultra-brief spike
-      playNoise(0.008, 1.6, 12000, "highpass", 0,     0, 1.5);
-      playDistorted(0.020, 1.3,  8500, "highpass", 0.001, 0, dmr ? 2.6 : 2.0, 'hard');
-      // Combustion body — heavy bloom
-      playDistorted(0.065, 1.2,  190, "lowpass",  0,     0, 0.45, 'hard');
-      playNoise(dmr ? 0.55 : 0.80,  1.15, 145,  "lowpass",  0.006, 0, 0.55);
-      // Muzzle ring overtone
-      playTone(680, "sine", 0.18, 0.07, -90, 0.010, 0, 310);
-      // Mid-distance atmosphere
-      playNoise(0.30, 0.28, 1600, "bandpass", 0.055, 0, 1.8);
-      // Long room decay
-      playNoise(dmr ? 0.90 : 1.40, 0.18, 290,  "lowpass",  0.160, 0, 0.62);
-      // Delayed reflection echo
-      playDistorted(0.15, 0.10, 380, "bandpass", 0.42, 0, 1.2, 'soft');
-      playNoise(0.25, 0.06, 480,  "lowpass",  0.44,  0, 0.50);
-      return;
-    }
-    // RIFLE — punchy distorted crack
-    playNoise(0.012, 1.5,  38,  "lowpass",  0,     0, 0.24);
-    playTone(48, "sine", 0.08, 0.35, -380, 0, 0, 15);
-    playDistorted(0.018, 1.25, 9500, "highpass", 0,     0, 2.2, 'hard');
-    playDistorted(0.042, 1.10, 3800, "bandpass", 0.002, 0, 2.8, 'med');
-    playDistorted(0.038, 0.95, 580,  "lowpass",  0,     0, 0.70, 'hard');
-    playNoise(0.28,  0.82, 420,  "lowpass",  0.003, 0, 0.72);
-    playNoise(0.060, 0.40, 2900, "bandpass", 0.014, 0, 3.0);
-    playNoise(0.55,  0.16, 680,  "bandpass", 0.028, 0, 1.4);
-  }
-
-  function sfxEnemyShotgun(enemy) {
-    const dx = enemy.mesh.position.x - yaw.position.x;
-    const dz = enemy.mesh.position.z - yaw.position.z;
-    const dist = Math.max(1, Math.hypot(dx, dz));
-    const pan = Math.max(-0.85, Math.min(0.85, dx / Math.max(5, dist)));
-    const atten = Math.max(0.15, Math.min(0.95, 1 - dist / 34));
-    // High transient crack
-    playNoise(0.020, 0.46 * atten, 7800, "highpass", 0,     pan, 2.2);
-    // Low boom body
-    playNoise(0.28,  0.72 * atten, 360,  "lowpass",  0.002, pan, 0.60);
-    // Mid punch
-    playNoise(0.09,  0.58 * atten, 2600, "bandpass", 0.004, pan, 1.8);
-    // Sub bass tone
-    playTone(46, "square", 0.18, 0.32 * atten, -190, 0, pan, 18);
-    // Room tail
-    playNoise(0.42, 0.12 * atten, 520, "bandpass", 0.055, pan, 0.8);
-  }
-
-  function sfxClonedGhostShot(enemy) {
-    const dx = enemy.mesh.position.x - yaw.position.x;
-    const dz = enemy.mesh.position.z - yaw.position.z;
-    const dist = Math.max(1, Math.hypot(dx, dz));
-    const pan = Math.max(-0.85, Math.min(0.85, dx / Math.max(5, dist)));
-    const atten = Math.max(0.16, Math.min(0.8, 1 - dist / 36));
-    // Eerie spectral high transient
-    playNoise(0.030, 0.50 * atten, 6200, "highpass", 0,     pan, 2.6);
-    // Ghostly low resonance
-    playNoise(0.20,  0.32 * atten, 740,  "lowpass",  0.003, pan, 0.75);
-    // Supernatural wobble carrier
-    playModulatedTone(115, 0.14, 0.18 * atten, 7, 32, 0, pan, 56);
-    // Thin spectral crack
-    playTone(640, "triangle", 0.065, 0.07 * atten, -220, 0.002, pan, 260);
-    // Hollow mid tail
-    playNoise(0.24, 0.14 * atten, 1200, "bandpass", 0.04, pan, 2.8);
-  }
-
-  // Elemental ability casts (Warden/Seraph/Cherub) + generic lightning telegraph.
-  // One recorded magic-impact sample (and one electric sample for lightning),
-  // re-pitched per ability so each kit reads distinct, positioned relative to the
-  // player. Real-sample only (audioEngine) — a no-op if Howler didn't load.
-  const SPELL_RATE = {
-    judgmentLance: 0.82, bulwark: 0.7, rollingBarrage: 0.9,
-    blinkStrike: 1.16, afterimageFeint: 1.28, nullField: 1.02,
-    sanctuaryCollapse: 0.78, lightningCast: 1.0,
-  };
-  // Teleport-flavoured casts use the crisp whoosh (dry) instead of the reverbed
-  // magic sample; lightning uses the electric sample; everything else the magic.
-  const SPELL_SAMPLE = {
-    lightningCast: "spell_electric",
-    blinkStrike: "whoosh",
-    afterimageFeint: "whoosh",
-  };
-  let _lastSpellAt = 0;
-  function playSpell(kind, wx, wz) {
     const now = performance.now() / 1000;
-    if (now - _lastSpellAt < 0.05) return; // throttle simultaneous casters
-    const dx = wx - yaw.position.x, dz = wz - yaw.position.z;
-    const dist = Math.max(1, Math.hypot(dx, dz));
-    const pan = Math.max(-0.9, Math.min(0.9, dx / Math.max(5, dist)));
-    const vol = Math.max(0.2, Math.min(1, 1 - dist / 46));
-    const sample = SPELL_SAMPLE[kind] || "spell_magic";
-    // Reverbed magic/electric samples are already loud + long-tailed, so keep
-    // their in-world gain modest; the dry whoosh can sit a touch higher.
-    const level = sample === "whoosh" ? 0.8 : 0.55;
-    if (audioEngine.play(sample, { volume: vol * level, pan, rate: SPELL_RATE[kind] || 1 }) >= 0) {
-      _lastSpellAt = now;
-    }
-  }
-
-  function sfxLightning(enemy, intensity = 1) {
-    if (playEventSound('lightning', { volume: Math.min(0.85, 0.45 * (intensity || 1)) })) return;
-    const dx = enemy.mesh.position.x - yaw.position.x;
-    const dz = enemy.mesh.position.z - yaw.position.z;
-    const dist = Math.max(1, Math.hypot(dx, dz));
-    const pan   = Math.max(-0.9, Math.min(0.9, dx / Math.max(5, dist)));
-    const atten = Math.max(0.22, Math.min(1, 1 - dist / 38)) * intensity;
-    // Ionised-air ultra-high sizzle
-    playNoise(0.014, 1.25 * atten, 10500, "highpass", 0,     pan, 1.8);
-    // High-freq crack
-    playNoise(0.10,  0.92 * atten,  6200, "highpass", 0,     pan, 2.2);
-    // Mid snap
-    playNoise(0.40,  0.78 * atten,  3400, "bandpass", 0.008, pan, 2.4);
-    // Low rumble body
-    playNoise(0.62,  0.58 * atten,  420,  "bandpass", 0.022, pan, 1.8);
-    // Sub thunder roll
-    playNoise(0.88,  0.42 * atten,  55,   "lowpass",  0.040, pan, 0.60);
-    // Tesla modulated carrier
-    playModulatedTone(78, 0.44, 0.20 * atten, 36, 160, 0, pan, 38);
-    // Upper harmonic zap
-    playTone(1650, "sawtooth", 0.068, 0.068 * atten, -260, 0.010, pan, 560);
-    // Top shimmer
-    playTone(3200, "triangle", 0.044, 0.040 * atten,  110, 0.050, pan, 1050);
-  }
-
-  function sfxHit() {
-    if (playEventSound('enemy_hit', { volume: 0.6 })) return;
-    // Cinematic sub-bass concussion
-    playNoise(0.022, 1.1,  55,   "lowpass",  0,     0, 0.30);
-    playTone(38, "sine", 0.10, 0.45, -280, 0, 0, 12);
-    // Distorted smack — crunch of impact
-    playDistorted(0.028, 1.0, 2400, "bandpass", 0,     0, 2.5, 'hard');
-    playDistorted(0.018, 0.8, 8200, "highpass", 0.002, 0, 2.0, 'med');
-    // Body thud
-    playNoise(0.10, 0.72, 240,  "lowpass",  0.003, 0, 0.70);
-  }
-
-  // Short bright ping layered over the normal hit sound on a headshot.
-  function sfxHeadshotPing() {
-    playTone(2640, "sine", 0.09, 0.10, 0, 0.002, 0, 1200);
-    playTone(3960, "sine", 0.06, 0.05, 0, 0.002, 0, 1600);
-  }
-
-  function sfxKill() {
-    if (playEventSound('enemy_death', { volume: 0.8 })) return;
-    // Heavy sub-bass body thump
-    playNoise(0.14,  0.62, 52,   "lowpass",  0,     0, 0.32);
-    playDistorted(0.032, 1.0, 5200, "highpass", 0,     0, 2.2, 'med');
-    playNoise(0.20,  0.60, 160,  "lowpass",  0.004, 0, 0.50);
-    // Clean bell ping — satisfying confirm
-    playTone(1320, "sine", 0.18, 0.14,   0, 0.008, 0, 600);
-    playTone(1980, "sine", 0.14, 0.08,   0, 0.014, 0, 820);
-    // Rising tail
-    playSweep(90, 380, 0.28, 0.16, "sine", 0, 0);
-    playNoise(0.055, 0.35, 8800, "highpass", 0.010, 0, 1.6);
-  }
-
-  function sfxMelee(hit) {
-    // Aggressive blade whoosh with air displacement
-    playNoise(0.20, 0.52, 2200, "bandpass", 0,     0, 2.2);
-    playNoise(0.12, 0.28, 5500, "highpass", 0.015, 0, 2.6);
-    playSweep(280, 680, 0.18, 0.07, "sine", 0, 0);
-    if (hit) {
-      // Meaty distorted crunch on impact
-      playDistorted(0.045, 1.2,  180,  "lowpass",  0.040, 0, 0.50, 'hard');
-      playDistorted(0.022, 0.90, 5800, "highpass", 0.040, 0, 2.8, 'med');
-      playTone(62, "sine", 0.12, 0.20, -80, 0.040, 0, 22);
-    }
-  }
-
-  // Reload SFX, dispatched by the equipped gun's reloadStyle so the mag/drum/
-  // shells/topLoad TP staging (see CLAUDE.md "Reload staging") is matched by sound.
-  function sfxReload() {
-    const spec = GUN_SPECS[currentGun] || ({} as any);
-    const style = spec.reloadStyle || "mag";
-    // Real recorded reload, time-fit to this gun's reload duration so the sound
-    // lands exactly as the mechanical reload completes (gunState.reloadTimer was
-    // just set to reloadDuration by tryReload).
-    if (audioEngine.fitPlay('reload', gunState.reloadTimer || spec.reloadTime || 1, { volume: 0.9 })) return;
-    if (spec.reloadSound && playEventSound(spec.reloadSound, { volume: 0.8 })) return;
-    if (playEventSound('reload', { volume: 0.8 })) return;
-    if (style === "shells") { sfxReloadShells(); return; }
-    if (style === "drum") { sfxReloadDrum(); return; }
-    if (style === "topLoad") { sfxReloadTopLoad(); return; }
-    sfxReloadMag();
-  }
-
-  // Quick shell-by-shell chunks (shotgun/flak "shells" reloadStyle) — 3 individual
-  // shell insertions, each a push-thunk + brass rattle, then a pump-forward.
-  function sfxReloadShells(count = 3) {
-    for (let i = 0; i < count; i++) {
-      const t = i * 0.30;
-      playNoise(0.030, 0.30, 2600, "bandpass", t, 0, 4.0);
-      playTone(210, "triangle", 0.03, 0.10, -120, t + 0.004, 0, 130);
-      playNoise(0.045, 0.34, 320, "lowpass", t + 0.03, 0, 0.7);
-      playNoise(0.018, 0.16, 5200, "bandpass", t + 0.05, 0, 5.5);
-    }
-    const tEnd = count * 0.30;
-    // Pump-forward chamber slam
-    playNoise(0.05, 0.42, 1800, "bandpass", tEnd, 0, 3.0);
-    playNoise(0.035, 0.30, 260, "lowpass", tEnd + 0.03, 0, 0.65);
-  }
-
-  // Heavy drum swap (LMG/flak "drum" reloadStyle) — big detach clunk, wide arc
-  // carry, heavier drop-in seat than a mag.
-  function sfxReloadDrum() {
-    playNoise(0.05, 0.5, 220, "lowpass", 0, 0, 0.4);
-    playDistorted(0.04, 0.9, 500, "lowpass", 0.01, 0, 0.5, 'hard');
-    playNoise(0.09, 0.30, 3000, "bandpass", 0.05, 0, 3.0); // carry scrape
-    playNoise(0.10, 0.55, 260, "lowpass", 0.62, 0, 0.6);   // heavy drum seat
-    playDistorted(0.06, 0.85, 700, "lowpass", 0.62, 0, 0.55, 'hard');
-    playTone(150, "triangle", 0.05, 0.14, -90, 0.66, 0, 100);
-    playNoise(0.06, 0.35, 5800, "bandpass", 0.78, 0, 6.0);  // charging handle
-    playNoise(0.05, 0.28, 2200, "bandpass", 0.86, 0, 4.5);
-  }
-
-  // Top-load from above/behind (sniper/railgun "topLoad" reloadStyle) — bolt/hatch
-  // lift, single round or cell drop, seat click.
-  function sfxReloadTopLoad() {
-    playNoise(0.05, 0.30, 4200, "bandpass", 0, 0, 5.0);     // bolt/hatch lift
-    playTone(360, "triangle", 0.03, 0.09, -100, 0.01, 0, 180);
-    playNoise(0.03, 0.20, 1600, "bandpass", 0.35, 0, 3.5);  // round/cell drop
-    playNoise(0.05, 0.34, 300, "lowpass", 0.55, 0, 0.6);    // seat thunk
-    playTone(230, "triangle", 0.04, 0.10, -100, 0.58, 0, 130);
-    playNoise(0.05, 0.32, 4800, "bandpass", 0.70, 0, 5.5);  // hatch/bolt close
-  }
-
-  function sfxReloadMag() {
-    // Magazine eject — sharp metallic click
-    playNoise(0.018, 0.22, 3400, "bandpass", 0,     0, 6.0);
-    playTone(310, "triangle", 0.022, 0.07, -150, 0.002, 0, 190);
-    // Mag sliding out scrape
-    playNoise(0.050, 0.14, 3000, "bandpass", 0.026, 0, 5.0);
-    // New mag insertion thud — low and solid
-    playNoise(0.070, 0.36, 320,  "lowpass",  0.19,  0, 0.85);
-    playNoise(0.032, 0.26, 4600, "bandpass", 0.20,  0, 7.0);
-    // Mag seat click
-    playTone(195, "triangle", 0.042, 0.065, -100, 0.245, 0, 120);
-    // Charging handle pull back
-    playNoise(0.060, 0.38, 6200, "bandpass", 0.31,  0, 7.5);
-    // Charging handle slam forward
-    playNoise(0.045, 0.30, 2400, "bandpass", 0.38,  0, 5.5);
-    playNoise(0.030, 0.22, 180,  "lowpass",  0.385, 0, 0.7);
-    // Final chamber round click
-    playNoise(0.022, 0.20, 1600, "bandpass", 0.42,  0, 4.2);
-    playTone(340, "triangle", 0.034, 0.055, -85, 0.435, 0, 210);
-  }
-
-  function sfxDamage() {
-    if (playEventSound('player_hurt', { volume: 0.8 })) return;
-    // Heavy sub-bass body impact — felt in the chest
-    playNoise(0.025, 1.4,  42,  "lowpass",  0,     0, 0.28);
-    playTone(30, "sine", 0.10, 0.55, -320, 0, 0, 9);
-    playDistorted(0.038, 1.1, 320,  "lowpass",  0,     0, 0.55, 'hard');
-    playNoise(0.22, 0.52, 180,  "lowpass",  0.003, 0, 0.52);
-    // Sharp pain crack
-    playDistorted(0.020, 0.85, 7500, "highpass", 0, 0, 1.8, 'med');
-    // Cinematic tinnitus ring — fades slow
-    playTone(3400, "sine", 0.85, 0.040, 0, 0.042, 0, 1800);
-    playTone(2100, "sine", 0.55, 0.018, 0, 0.055, 0, 1100);
-  }
-
-  function sfxEmpty() {
-    // Dry metallic firing-pin click
-    playNoise(0.014, 0.082, 3800, "bandpass", 0,     0, 7.0);
-    // Firing pin resonance ring
-    playTone(720, "triangle", 0.020, 0.042, -210, 0.004, 0, 360);
-    // Short metallic decay
-    playNoise(0.020, 0.048, 2200, "bandpass", 0.014, 0, 5.0);
-  }
-
-  // Weapon-switch handling sound — quick clothing/strap rustle + a metal clack,
-  // scaled by the incoming gun's equipTime (pistol snappiest, LMG/railgun slowest).
-  function sfxEquip(gunType) {
-    const spec = GUN_SPECS[gunType] || ({} as any);
-    const heavy = spec.equipTime >= 0.4;
-    if (spec.equipSound && playEventSound(spec.equipSound, { volume: 0.5 })) return;
-    playNoise(heavy ? 0.09 : 0.05, 0.20, heavy ? 900 : 1800, "bandpass", 0, 0, 1.4);
-    playNoise(0.03, 0.16, heavy ? 4200 : 5200, "bandpass", heavy ? 0.07 : 0.04, 0, 4.0);
-    playTone(heavy ? 180 : 320, "triangle", 0.03, 0.08, -100, heavy ? 0.08 : 0.05, 0, 140);
-  }
-
-  // ── Interactable feedback SFX (perk statue / mystery box) ───────────────────
-  // Ascending crystalline power-up chime, tier-scaled so each perk tier reads
-  // slightly bigger/brighter than the last.
-  function sfxPerkPurchase(tier = 0) {
-    if (playEventSound('perk_purchase', { volume: 0.85 })) return;
-    const base = 380 + tier * 90;
-    playNoise(0.03, 0.4, 3000, "bandpass", 0, 0, 3.0);
-    playTone(base,        "sine", 0.30, 0.22, 0, 0.00, 0, base * 1.3);
-    playTone(base * 1.5,  "sine", 0.28, 0.18, 0, 0.06, 0, base * 1.9);
-    playTone(base * 2.0,  "sine", 0.26, 0.14, 0, 0.12, 0, base * 2.6);
-    playNoise(0.5, 0.20, 1400, "bandpass", 0.02, 0, 1.4);
-  }
-
-  // ── Menu blips ─────────────────────────────────────────────────────────────
-  // Short, dry and quiet: a console main menu wants a tick under the cursor, not
-  // a chime. Rate-limited so holding an arrow key doesn't machine-gun the bus.
-  let lastMenuBlipAt = -999;
-  function sfxMenuMove() {
-    const t = performance.now() / 1000;
-    if (t - lastMenuBlipAt < 0.045) return;
-    lastMenuBlipAt = t;
-    if (!audioCtx) return; // don't spin up the context just to tick
-    inSfxCategory("world", () => {
-      playTone(1180, "sine", 0.045, 0.05, 0, 0, 0, 2400);
-      playNoise(0.018, 0.035, 4200, "bandpass", 0, 0, 4.0);
-    });
-  }
-  function sfxMenuBack() {
-    if (!audioCtx) return;
-    inSfxCategory("world", () => {
-      playTone(560, "sine", 0.07, 0.06, -160, 0, 0, 1200);
-    });
-  }
-
-  // Low denied buzz — press E without enough XP at a statue/box.
-  function sfxDenied() {
-    if (playEventSound('perk_deny', { volume: 0.6 })) return;
-    playTone(150, "square", 0.09, 0.16, -40, 0, 0, 90);
-    playTone(110, "square", 0.10, 0.14, -40, 0.08, 0, 65);
-    playNoise(0.05, 0.10, 500, "lowpass", 0.02, 0, 0.6);
-  }
-
-  // Mystery-box open — mechanical latch/creak on the lid swinging up.
-  function sfxBoxOpen() {
-    if (playEventSound('box_open', { volume: 0.8 })) return;
-    playNoise(0.06, 0.30, 1400, "bandpass", 0, 0, 2.0);
-    playDistorted(0.10, 0.35, 380, "lowpass", 0.02, 0, 0.5, 'soft');
-    playTone(220, "triangle", 0.14, 0.10, -80, 0.03, 0, 140); // hinge creak
-    playNoise(0.04, 0.18, 2600, "bandpass", 0.14, 0, 3.0);    // latch clack
-  }
-
-  // Rising reveal whoosh while the weapon lifts out of the box.
-  function sfxBoxReveal() {
-    if (playEventSound('box_reveal', { volume: 0.7 })) return;
-    playSweep(220, 900, 0.5, 0.22, "sine", 0, 0);
-    playNoise(0.5, 0.16, 2200, "bandpass", 0.02, 0, 1.4);
-  }
-
-  // Comedic descending-pitch dud sting for the teddy-bear pull.
-  function sfxBoxDud() {
-    if (playEventSound('box_dud', { volume: 0.7 })) return;
-    playSweep(520, 90, 0.32, 0.22, "sawtooth", 0.00, 0);
-    playSweep(360, 70, 0.34, 0.16, "square",   0.10, 0);
-    playSweep(260, 55, 0.36, 0.12, "sawtooth", 0.22, 0);
-  }
-
-  function sfxPackUpgrade(level = 1) {
-    if (playEventSound('pack_ready', { volume: 1.0 })) { announce('vo_pack_ready', { minGap: 0 }); return; }
-    const lift = Math.max(0, level - 1);
-
-    // === PHASE 1 (0s): Weapon locks in — heavy mechanical THUNK ===
-    playDistorted(0.040, 1.6, 95,   "lowpass",  0,     0, 0.32, 'hard'); // sub-bass clunk
-    playDistorted(0.022, 1.3, 3800, "highpass", 0,     0, 3.5, 'hard'); // metallic crack
-    playNoise(0.10, 0.90, 180, "lowpass",  0.004, 0, 0.48); // heavy body
-    playTone(38, "sine", 0.08, 0.55, -320, 0, 0, 10);        // sub-bass thud tone
-
-    // === PHASE 2 (0.05–0.55s): Machine charging — energy build ===
-    // Rising machine whine — sweeps upward
-    playSweep(55, 280 + lift * 65, 0.50, 0.22, "sawtooth", 0.05, 0);
-    playSweep(110, 560 + lift * 120, 0.46, 0.12, "triangle", 0.08, 0);
-    // Electric crackling sizzle — intensifies
-    playNoise(0.18, 0.38, 6500, "bandpass", 0.06, 0, 5.0);
-    playDistorted(0.22, 0.32, 4200, "highpass", 0.10, 0, 2.2, 'med');
-    // Low power hum building
-    playNoise(0.45, 0.55, 380,  "bandpass", 0.05, 0, 3.5);
-    playModulatedTone(68 + lift * 18, 0.50, 0.28, 8, 55, 0.08, 0, 42);
-
-    // === PHASE 3 (0.6s): Discharge + Power-up confirmation ===
-    // Explosive detonation
-    playDistorted(0.020, 2.0, 32,   "lowpass",  0.62, 0, 0.20, 'hard');
-    playDistorted(0.016, 1.8, 14000,"highpass", 0.62, 0, 1.5, 'hard');
-    playNoise(0.30, 1.2, 140,  "lowpass",  0.62, 0, 0.50);
-    // Crystalline bell sequence — ascending power-up chime
-    const base = 550 + lift * 110;
-    playTone(base,        "sine", 0.55, 0.22, 0, 0.64, 0, base * 1.1);
-    playTone(base * 1.26, "sine", 0.48, 0.18, 0, 0.72, 0, base * 1.4);
-    playTone(base * 1.58, "sine", 0.42, 0.14, 0, 0.80, 0, base * 1.7);
-    playTone(base * 2.00, "sine", 0.36, 0.10, 0, 0.88, 0, base * 2.2);
-    playTone(base * 2.52, "sine", 0.30, 0.07, 0, 0.96, 0, base * 2.8);
-    // Energy shimmer tail
-    playNoise(0.60, 0.30, 5500, "bandpass", 0.65, 0, 4.5);
-    playNoise(0.90, 0.18, 820,  "bandpass", 0.66, 0, 1.8);
-    // Long resonant glow
-    playSweep(280 + lift * 55, 80, 1.20, 0.12, "sine", 0.68, 0);
-  }
-
-  function sfxJump(landed = false) {
-    if (playEventSound(landed ? 'land' : 'jump', { volume: 0.55 })) return;
-    if (landed) {
-      // Heavy landing thud
-      playNoise(0.090, 0.28, 105, "lowpass",  0,     0, 0.50);
-      // Floor resonance
-      playTone(50, "triangle", 0.072, 0.08, -65, 0, 0, 36);
-      // Gear and equipment rattle
-      playNoise(0.040, 0.12, 1300, "bandpass", 0.008, 0, 2.2);
-      // Boot impact crunch
-      playNoise(0.025, 0.18, 3200, "bandpass", 0.002, 0, 3.5);
-      return;
-    }
-    // Takeoff effort — low exertion burst
-    playNoise(0.060, 0.16, 190, "lowpass",  0, 0, 0.72);
-    playTone(82, "triangle", 0.072, 0.06, -55, 0, 0, 60);
-    // Clothing/gear rustle
-    playNoise(0.095, 0.08, 900, "bandpass", 0.010, 0, 1.6);
-  }
-
-  function sfxDroneAlien(enemy, intensity = 1) {
-    return inSfxCategory("voices", () => sfxDroneAlienVoices(enemy, intensity));
-  }
-
-  function sfxDroneAlienVoices(enemy, intensity = 1) {
-    const dx = enemy.mesh.position.x - yaw.position.x;
-    const dz = enemy.mesh.position.z - yaw.position.z;
-    const dist = Math.max(1, Math.hypot(dx, dz));
-    const pan = Math.max(-0.9, Math.min(0.9, dx / Math.max(5, dist)));
-    const aura = enemy.aura?.type;
-    const base = enemy.typeName === "Siege Drone" ? 34 : aura === "shock" ? 74 : aura === "burn" ? 52 : aura === "drain" ? 44 : aura === "slow" ? 58 : enemy.ranged ? 38 : 64;
-    const gain = Math.max(0.035, Math.min(0.2, intensity * (1 - Math.min(dist, 28) / 36)));
-    playModulatedTone(base, 0.46, gain * 0.78, enemy.typeName === "Siege Drone" ? 11 : 18, enemy.typeName === "Siege Drone" ? 95 : 62, 0, pan, base * (0.42 + Math.random() * 0.18));
-    playTone(base * 1.47, "triangle", 0.32, gain * 0.22, -180 + Math.random() * 90, 0.015, pan, base * 0.72);
-    playNoise(0.34, gain * 0.86, aura === "shock" ? 1900 : enemy.typeName === "Siege Drone" ? 520 : 720, "bandpass", 0.02, pan, aura === "drain" ? 6 : 3.4);
-    playNoise(0.22, gain * 0.46, 105, "lowpass", 0.04, pan, 0.7);
-    if (enemy.typeName === "Siege Drone") playNoise(0.09, gain * 0.22, 2600, "bandpass", 0.18, pan, 5.5);
-  }
-
-  function sfxMegaBlastFire(enemy) {
-    const dx = enemy.mesh.position.x - yaw.position.x;
-    const dz = enemy.mesh.position.z - yaw.position.z;
-    const dist = Math.max(1, Math.hypot(dx, dz));
-    const pan   = Math.max(-0.9, Math.min(0.9, dx / Math.max(5, dist)));
-    const atten = Math.max(0.30, Math.min(1.0, 1 - dist / 38));
-    // Sub-bass detonation shockwave
-    playNoise(0.014, 1.8 * atten, 40,   "lowpass",  0,     pan, 0.20);
-    // Ultra-high crack / discharge
-    playNoise(0.025, 1.5 * atten, 9200, "highpass", 0,     pan, 2.2);
-    // Long deep beam body
-    playNoise(0.80,  1.2 * atten, 280,  "lowpass",  0.006, pan, 0.48);
-    // Bass tone foundation
-    playTone(44, "sawtooth", 0.85, 0.62 * atten, -260, 0,     pan, 14);
-    // Resonant beam carrier
-    playTone(360, "triangle", 0.85, 0.30 * atten, -90, 0.012, pan, 190);
-    // High energy sizzle
-    playNoise(0.55, 0.78 * atten, 2600, "bandpass", 0.015, pan, 5.5);
-    // Mid crackle layer
-    playNoise(0.35, 0.55 * atten, 820,  "bandpass", 0.008, pan, 3.0);
-  }
-
-  function sfxMegaBlastBeam(enemy, power = 1) {
-    const dx = enemy.mesh.position.x - yaw.position.x;
-    const dz = enemy.mesh.position.z - yaw.position.z;
-    const dist = Math.max(1, Math.hypot(dx, dz));
-    const pan   = Math.max(-0.9, Math.min(0.9, dx / Math.max(5, dist)));
-    const atten = Math.max(0.18, Math.min(0.88, 1 - dist / 36)) * power;
-    // Sustained low beam roar
-    playNoise(0.40, 0.75 * atten, 240,  "lowpass",  0, pan, 0.55);
-    // Modulated energy hum (beam drone)
-    playModulatedTone(130, 0.40, 0.35 * atten, 6, 42, 0, pan, 68);
-    // High static sizzle
-    playNoise(0.40, 0.52 * atten, 1800, "bandpass", 0, pan, 5.2);
-    // Sub bass throb
-    playTone(38, "sawtooth", 0.40, 0.28 * atten, -180, 0, pan, 12);
-  }
-
-  function updateDroneAudio(dt) {
-    if (!audioCtx || game.state !== "playing") return;
-    droneSfxTimer = Math.max(0, droneSfxTimer - dt);
-    if (droneSfxTimer > 0) return;
-
-    let bestEnemy = null;
-    let bestScore = 0;
-    for (const enemy of liveEnemies) {
-      if (!enemy.aggroed) continue;
-      const dist = Math.hypot(enemy.mesh.position.x - yaw.position.x, enemy.mesh.position.z - yaw.position.z);
-      const auraBonus = enemy.aura ? 0.35 : 0;
-      const score = Math.max(0, 1 - dist / 26) + auraBonus + enemy.attackPulse * 0.4;
-      if (score > bestScore) {
-        bestScore = score;
-        bestEnemy = enemy;
-      }
+    const fighting = game.state === "playing" && !cutscene.active && !hostCoopPaused;
+    if (fighting && darkWaveActive && now > farThunderAt) {
+      const a = Math.random() * Math.PI * 2;
+      if (farThunderAt) audio.play("thunder_far", { at: pointAt(yaw.position.x + Math.cos(a) * 45, 15, yaw.position.z + Math.sin(a) * 45), volume: .6, near: 25, priority: .3 });
+      farThunderAt = now + 13 + Math.random() * 12;
     }
 
-    if (bestEnemy && bestScore > 0.08) {
-      // Zombies get real recorded groans (non-overlapping, positional); other
-      // enemy types keep the synth alien vocal. Zombie voices are long, so on a
-      // successful play we hold the timer well past a typical groan.
-      if (bestEnemy.mesh.userData.zombieCharacterModel === true && sfxZombieVoice(bestEnemy, bestScore)) {
-        droneSfxTimer = 2.6 + Math.random() * 1.8;
-      } else {
-        sfxDroneAlien(bestEnemy, bestScore);
-        droneSfxTimer = 0.42 + Math.random() * 0.62 - Math.min(0.22, bestScore * 0.12);
-      }
+    // Badly hurt: your own heart and breath come up as the world goes dull.
+    const danger = fighting && player.hp > 0 && !player.unlimitedHealth ? clamp01(1 - player.hp / 32) : 0;
+    if (danger > 0 && now > heartbeatAt) {
+      heartbeatAt = now + 1 - danger * .38;
+      audio.play("heartbeat", { volume: .45 + .45 * danger, bus: "ui", jitter: 0, priority: .9 });
     }
+    if (danger > .1 && (!breath || breath.ended)) breath = audio.play("breath_loop", { loop: true, volume: .001, bus: "ui", priority: .8 });
+    breath?.setVolume(danger > .1 ? .18 + .3 * danger : 0, .5);
+
+    audio.music.setScene(inMenu ? "menu" : game.state === "dead" || game.state === "won" ? "off" : darkWaveActive ? "dark" : "combat");
+    audio.music.update(fighting ? fightIntensity(danger) : cutscene.active ? .3 : 0);
+    if (game.wave % 10 >= 7 || game.wave % 10 === 0) preloadBlackoutMusic();
+  }
+  let blackoutMusicAsked = false;
+  function preloadBlackoutMusic() {
+    if (blackoutMusicAsked) return;
+    blackoutMusicAsked = true;
+    void audio.music.preloadBlackout();
+  }
+  /** How hard the fight is right now, 0..1: who is close, how late the wave, how much is left of you. */
+  function fightIntensity(danger) {
+    let pressure = 0;
+    for (const e of liveEnemies) {
+      if (!e.alive || !e.mesh) continue;
+      const near = 1 / (1 + Math.hypot(e.mesh.position.x - yaw.position.x, e.mesh.position.z - yaw.position.z) / 14);
+      pressure += near * (e.aggroed ? 1 : .35);
+    }
+    const base = pressure > 0 ? .14 : 0;
+    const firing = mouse.down || flameState.throttle > .1 ? .12 : 0;
+    return clamp01(base + (1 - Math.exp(-pressure / 2.6)) * .75 + Math.min(.14, game.wave * .012) * (pressure > 0 ? 1 : 0) + firing + danger * .25);
   }
 
-  // Recorded zombie vocalisation (two variants). Positional pan + distance gain,
-  // single-voice so groans never stack. Returns true if it actually started one.
-  // Tracks WHICH zombie is voicing so stopZombieVoiceIfOwner() can cut the sample
-  // the instant that specific zombie dies, instead of it playing out to the end.
-  let activeZombieVoiceEnemy = null;
-  let activeZombieVoiceSample = null;
-  function sfxZombieVoice(enemy, intensity = 1) {
-    const dx = enemy.mesh.position.x - yaw.position.x;
-    const dz = enemy.mesh.position.z - yaw.position.z;
-    const dist = Math.max(1, Math.hypot(dx, dz));
-    const pan = Math.max(-0.9, Math.min(0.9, dx / Math.max(5, dist)));
-    const vol = Math.max(0.15, Math.min(0.8, intensity * (1 - Math.min(dist, 30) / 40)));
-    const sample = Math.random() < 0.5 ? "zombie_voice_a" : "zombie_voice_b";
-    const started = audioEngine.playSingle(sample, { volume: vol * categoryVolume.voices, pan, rate: 0.92 + Math.random() * 0.16 });
-    if (started) { activeZombieVoiceEnemy = enemy; activeZombieVoiceSample = sample; }
-    return started;
-  }
-  function stopZombieVoiceIfOwner(enemy) {
-    if (activeZombieVoiceEnemy !== enemy) return;
-    if (activeZombieVoiceSample) audioEngine.stopSingle(activeZombieVoiceSample);
-    activeZombieVoiceEnemy = null;
-    activeZombieVoiceSample = null;
-  }
+  // Menus: one listener for every button, so new screens are never silent.
+  document.addEventListener("click", event => {
+    const button = (event.target as HTMLElement)?.closest?.("button, .ov-nav-item, [role=button]");
+    if (!button || game.state === "playing") return;
+    if (button.id === "startBtn") audio.play("ui_start", { volume: .7 });
+    else if (!/back/i.test(button.id + button.className)) audio.play("ui_select", { volume: .5 });
+  }, true);
 
   /**
    * Back-compat wrapper for the old mesh-pool API. The legacy third argument was
@@ -12738,6 +11868,10 @@ async function spawnEnemies(wave, options: any = {}) {
     });
   }
 
+  const IMPACT_SOUND: Record<ImpactSurface, string> = {
+    concrete: "hit_concrete", brick: "hit_concrete", metal: "hit_metal", wood: "hit_wood",
+    glass: "hit_glass", dirt: "hit_dirt", rubber: "hit_dirt", water: "hit_dirt",
+  };
   let lastSurfaceImpactSound = -Infinity;
   function emitSurfaceImpact(pos, normal, surface: ImpactSurface, gunType: GunType, sound = true) {
     const profile = SURFACE_IMPACTS[surface];
@@ -12749,15 +11883,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const now = performance.now();
     if (!sound || now - lastSurfaceImpactSound < 40) return;
     lastSurfaceImpactSound = now;
-    const dx = pos.x - yaw.position.x, dz = pos.z - yaw.position.z;
-    const distance = Math.hypot(dx, pos.y - yaw.position.y, dz);
-    const gain = .45 / (1 + distance * .12);
-    const pan = clamp((dx * Math.cos(yaw.rotation.y) - dz * Math.sin(yaw.rotation.y)) / Math.max(4, distance), -.85, .85);
-    inSfxCategory("world", () => {
-      playNoise(profile.duration, gain, profile.noise * (.92 + Math.random() * .16), "bandpass", 0, pan, .8);
-      if (profile.tone) playTone(profile.tone * (.9 + Math.random() * .2), "sine",
-        surface === "metal" ? .16 : .08, gain * .35, 0, .005, pan, profile.tone * .65);
-    });
+    audio.play(IMPACT_SOUND[surface], { at: pointAt(pos.x, pos.y, pos.z), volume: .6, near: 6, priority: .4, jitter: .06 });
   }
 
   function createDamageNumberTexture(text, color, strokeColor) {
@@ -14121,6 +13247,7 @@ async function spawnEnemies(wave, options: any = {}) {
     enemyShotEndTmp.copy(enemyShotOriginTmp).addScaledVector(enemyShotDirTmp, Math.min(hitPlayer ? hitDist : maxDist, wallDist));
     spawnBulletTracer(enemyShotOriginTmp, enemyShotEndTmp, spec.gunType || GUNS.RIFLE);
     broadcastCoopTracerFx(enemyShotOriginTmp, enemyShotEndTmp, spec.gunType || GUNS.RIFLE, { enemy: ensureCoopEnemyNetId(enemy) });
+    if (!hitPlayer) sfxNearMiss(enemyShotOriginTmp, enemyShotEndTmp);
 
     if (hitPlayer) {
       const playerGunType = spec.gunType || GUNS.RIFLE;
@@ -15117,8 +14244,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const pool = unowned.length ? unowned : Object.values(GUNS).filter(g => g !== currentGun);
     const resultGun = pool[Math.floor(Math.random() * pool.length)];
     startMysteryBoxRoll(resultGun, teddy, false);
-    sfxBoxOpen();
-    sfxBoxReveal();
+    audio.play("box_open", { volume: 0.8 });
+    audio.play("box_reveal", { volume: 0.7, delay: 0.25 });
     cameraFX.shake = Math.min(1, cameraFX.shake + 0.25);
     if (net?.active) broadcastVisualFx("mysteryBox", { gun: teddy ? "teddy" : resultGun });
     updateHUD(0);
@@ -15134,7 +14261,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const refund = Math.floor(MYSTERY_BOX_COST / 2);
       player.xp += refund;
       addKillFeed(`TEDDY BEAR! REFUNDED ${refund} XP`);
-      sfxBoxDud();
+      audio.play("denied", { volume: 0.7, rate: 0.7 });
     } else if (resultGun && GUN_SPECS[resultGun]) {
       const st = allGuns[resultGun];
       if (st) {
@@ -15146,7 +14273,7 @@ async function spawnEnemies(wave, options: any = {}) {
       updateWeaponSlots();
       if (resultGun !== currentGun) switchGun(resultGun, { fromBox: true });
       addKillFeed(`MYSTERY BOX: ${GUN_SPECS[resultGun].name.toUpperCase()}${wasNew ? " — NEW" : " — AMMO REFILL"}`);
-      playEventSound('pack_ready', { volume: 0.6 });
+      audio.play("pickup", { volume: 0.7 });
     }
     updateHUD(0);
   }
@@ -15249,7 +14376,7 @@ async function spawnEnemies(wave, options: any = {}) {
         rig.gun.visible = true;
         s.cycleGun = pick;
         s.flashPulse = Math.max(s.flashPulse, 0.16); // glint per slot tick
-        playEventSound("ui_click", { volume: 0.22, rate: 1.4 + riseT * 0.6 });
+        audio.play("box_tick", { volume: 0.35, rate: 1 + riseT * 0.4 });
       }
     } else if (!s.locked) {
       s.locked = true;
@@ -15257,7 +14384,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (s.teddy) { if (s.teddyMesh) s.teddyMesh.visible = true; }
       else { getMysteryBoxDisplayRig(s.resultGun).gun.visible = true; }
       s.flashPulse = Math.max(s.flashPulse, 0.6); // lock-in pop
-      playEventSound("box_reveal", { volume: 0.5 });
+      audio.play("pickup", { volume: 0.5 });
     }
     const display = !s.locked
       ? (s.cycleGun ? s.displayCache.get(s.cycleGun)?.gun : null)
@@ -15368,29 +14495,15 @@ async function spawnEnemies(wave, options: any = {}) {
     if (soundLure.until > 0 && nowSec >= soundLure.until) soundLure.until = 0;
   }
 
-  // Two-tone synthesized car alarm (no siren asset in assets/audio — verified),
-  // riding the shared WebAudio bus + voice limiter like every other synth SFX.
-  function playCarAlarmSound(durationSec, pan = 0) {
-    if (!acquireVoice(durationSec)) return;
-    try {
-      const ctx = getAudioCtx();
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.type = "square";
-      const t0 = ctx.currentTime;
-      // Alternate 700/950 Hz every 0.4 s for the whole duration.
-      for (let t = 0; t < durationSec; t += 0.4) {
-        o.frequency.setValueAtTime(Math.floor(t / 0.4) % 2 === 0 ? 950 : 700, t0 + t);
-      }
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.linearRampToValueAtTime(0.055, t0 + 0.03);
-      g.gain.setValueAtTime(0.055, t0 + durationSec - 0.25);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + durationSec);
-      o.connect(g);
-      connectWithPan(ctx, g, pan);
-      o.start(t0);
-      o.stop(t0 + durationSec + 0.05);
-    } catch (_) {}
+  // Two-tone car alarm, 700/950 Hz every 0.4 s, heard from the car.
+  function playCarAlarmSound(car, seconds) {
+    const ctx = audio.context;
+    if (!ctx || !audio.running) return;
+    const siren = ctx.createOscillator();
+    siren.type = "square";
+    for (let t = 0; t < seconds; t += 0.4) siren.frequency.setValueAtTime(Math.floor(t / 0.4) % 2 === 0 ? 950 : 700, ctx.currentTime + t);
+    siren.start();
+    audio.playSource("car_alarm", siren, { at: pointAt(car.x, 1, car.z), volume: 0.16, near: 8, duration: seconds, priority: 0.8 });
   }
 
   // Shared local FX (sound + emissive flash + lure) — used by the local trigger
@@ -15409,7 +14522,7 @@ async function spawnEnemies(wave, options: any = {}) {
       soundLure.z = car.z;
       soundLure.until = nowSec + CAR_ALARM_DURATION;
     }
-    playCarAlarmSound(CAR_ALARM_DURATION);
+    playCarAlarmSound(car, CAR_ALARM_DURATION);
   }
 
   function tryTriggerCarAlarm() {
@@ -16574,7 +15687,6 @@ async function spawnEnemies(wave, options: any = {}) {
     syncGameplayBodyClass();
     overlay?.classList.add("hidden");
     requestCanvasPointerLock();
-    primeFirstUseAudio();
     showTransitionCover(); // hide the world/HUD until the intro cutscene (or gameplay) takes over
 
     try {
@@ -16614,9 +15726,9 @@ async function spawnEnemies(wave, options: any = {}) {
       if (!net?.active || gameMode === "coop") player.waveInvulnerabilityTimer = game.wave <= 2 ? 6 : 5;
       let introStarted = false;
       if (game.wave === 1 && !isCoopGuest()) {
-        announce('vo_game_start', { minGap: 0 });
-        playEventSound('wave_start', { volume: 0.55 });
         introStarted = startIntroCutscene(); // lore opener (skipped in ?test=1 runs)
+        // With the opener, the announcer waits for its last shot (endIntroCutscene).
+        if (!introStarted) { announce('vo_game_start', { minGap: 0 }); audio.music.stinger("sting_wave"); }
       }
       if (!introStarted) { hideTransitionCover(); showFirstMissionHelp(); }
       syncGameplayBodyClass();
@@ -16708,6 +15820,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   /** Bring the weapon in hand up from the holster after a swap that kept the same gun rig. */
   function raiseSwappedWeapon() {
+    stopReloadSound();
     pendingWeaponSwitch = null;
     syncIncineratorModel();
     weaponAnim.switchBlend = 1;
@@ -16734,8 +15847,8 @@ async function spawnEnemies(wave, options: any = {}) {
       duration: Math.max(0.16, GUN_SPECS[currentGun].equipTime * 0.65) };
     gunState.reloadTimer = 0;
     gunState.isAutoReloading = false;
+    stopReloadSound();
     mouse.aiming = false;
-    audioEngine.stopFireLoop(true);
   }
 
   function drawKeptFlamethrower() {
@@ -16776,8 +15889,8 @@ async function spawnEnemies(wave, options: any = {}) {
         duration: Math.max(0.16, GUN_SPECS[currentGun].equipTime * 0.65) };
       gunState.reloadTimer = 0;
       gunState.isAutoReloading = false;
+      stopReloadSound();
       mouse.aiming = false;
-      audioEngine.stopFireLoop(true);
       return;
     }
     pendingWeaponSwitch = null;
@@ -16793,18 +15906,16 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     gunState.reloadTimer = 0;
     gunState.isAutoReloading = false;
+    stopReloadSound();
     thirdPerson.reloadTimer = 0;
     if (thirdPerson.reloadClip) thirdPerson.reloadClip.visible = false;
     allGuns[currentGun] = gunState;
-    audioEngine.stopFireLoop(true); // hard-cut any auto fire loop from the old weapon
     if (weapon?.gun) weapon.gun.visible = false;
     currentGun = gunType;
     gunState = allGuns[gunType];
     selectFirstPersonWeapon(gunType);
     refreshEquippedGunPackVisual(); // show this weapon's own pack-a-punch tier
     weaponAnim.switchBlend = 1;
-    warmWeaponShootAudio(gunType);
-    if (game.state === "playing" || game.state === "transition") warmLiveWeaponShootAudio(gunType);
     if (thirdPerson.ready) createThirdPersonWeapon(gunType);
     // Equip lower/raise on the TP gun, weight-scaled by the incoming gun's
     // equipTime (pistol snappiest, LMG/railgun slowest). weaponAnim was just
@@ -16848,7 +15959,8 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   function syncIncineratorModel() {
     const rigs = [weapon, thirdPerson?.weapon].filter(r => r?.gun && r?.muzzle);
-    const equipped = flameEquipped();
+    // During the blackout cutscene it is still lying on the floor, not in their hands.
+    const equipped = flameEquipped() && !(cutscene.active && !cutscene.introMode && cutscene.phase < 2);
     if (equipped) loadIncineratorAsset();
     for (const rig of rigs) {
       const gun = rig.gun, muzzle = rig.muzzle, ud = gun.userData;
@@ -17451,7 +16563,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
 
     if (shotHitEnemy) {
-      sfxHit();
+      sfxHit(shotHitFlesh, shotEnemyImpactTmp);
       showHitMarker(shotHitHead ? "head" : "body");
       if (shotHitFlesh) {
         impactNormalTmp.copy(raycaster.ray.direction).multiplyScalar(-1);
@@ -17627,7 +16739,6 @@ async function spawnEnemies(wave, options: any = {}) {
   function killEnemy(enemy, killerId = myNetId) {
     if (!enemy.alive) return;
     setEnemyAlive(enemy, false);
-    stopZombieVoiceIfOwner(enemy);
     deactivateEnemyRuntimeLights(enemy);
     // Died mid-ability: drop any telegraph rings it was holding.
     if (enemy.telegraphRing) { fadeTelegraphRing(enemy.telegraphRing); enemy.telegraphRing = null; }
@@ -17688,7 +16799,6 @@ async function spawnEnemies(wave, options: any = {}) {
     for (let i = 0; i < limit && pendingEnemyDeaths.length; i++) {
       const enemy = pendingEnemyDeaths.shift();
       enemy.deathQueued = false;
-      stopZombieVoiceIfOwner(enemy);
       // Dead entities are already excluded from gameplay; finish their visual.
       deactivateEnemyRuntimeLights(enemy);
       beginEnemyDeathVisual(enemy);
@@ -17719,6 +16829,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function beginEnemyDeathVisual(enemy) {
     if (enemyRemovalQueue.includes(enemy)) return;
     enemy.deathVisualRemaining = enemy.mesh.userData.wardenAnim ? 2.65 : 1.2;
+    sfxEnemyVoice(enemy, "death", 0.95);
     enemy.mesh.visible = true;
     const zombie = enemy.mesh.userData.zombieAnim;
     const warden = enemy.mesh.userData.wardenAnim;
@@ -17779,9 +16890,9 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!flash) {
       const style = document.createElement("style");
       style.textContent = `
-        #rb-grid-flash { position: fixed; inset: 0; z-index: 62; background: radial-gradient(circle at 50% 55%, #fff6e0, #ffb060 55%, transparent 85%); opacity: 0; pointer-events: none; }
+        #rb-grid-flash { position: fixed; inset: 0; z-index: 62; background: radial-gradient(circle at 50% 55%, #f4feff, #7fe9ff 55%, transparent 85%); opacity: 0; pointer-events: none; }
         #rb-grid-flash.go { animation: rbGridFlash 1.1s ease-out; }
-        @keyframes rbGridFlash { 0% { opacity: 0 } 12% { opacity: .95 } 100% { opacity: 0 } }`;
+        @keyframes rbGridFlash { 0% { opacity: 0 } 5% { opacity: .95 } 100% { opacity: 0 } }`;
       document.head.appendChild(style);
       flash = document.createElement("div");
       flash.id = "rb-grid-flash";
@@ -17819,23 +16930,24 @@ async function spawnEnemies(wave, options: any = {}) {
     game.state = "playing"; // the player keeps control while they decide
     syncGameplayBodyClass();
     addKillFeed("BLACKOUT CLEARED");
-    playEventSound("wave_clear", { volume: 0.6 });
+    audio.music.stinger("sting_clear");
     const choice = await promptFlameChoice(net?.active ? FLAME_CHOICE_SECONDS : undefined);
     if (game.state !== "playing") return false;
     resolveFlameChoice(choice);
     // The surge: stutter back to daylight, white pulse, shake, reward.
     game.state = "transition";
     syncGameplayBodyClass();
-    flashGridRestart();
-    sfxCutsceneHit();
-    cameraFX.shake = 1;
-    lightingState.shootFlash = Math.max(lightingState.shootFlash, 0.9);
-    for (const [wait, day] of [[0, true], [130, false], [110, true], [90, false], [150, true]] as Array<[number, boolean]>) {
+    // The sting is entered 1.2 s before its impact, and the last step lands on that impact.
+    audio.music.stinger("sting_grid", { from: 1.2 });
+    for (const [wait, day] of [[0, true], [110, false], [420, true], [150, false], [520, true]] as Array<[number, boolean]>) {
       if (wait) await new Promise(r => setTimeout(r, wait));
       applyWaveLighting(day ? game.wave + 1 : game.wave, false);
-      sfxCutsceneCut();
+      audio.play(day ? "breaker" : "lamp_flicker", { volume: 0.7 });
     }
-    sfxCutsceneRiser();
+    flashGridRestart();
+    audio.play("power_up", { volume: 0.8 });
+    cameraFX.shake = 1;
+    announce("vo_grid_restored", { minGap: 0 });
     player.xp += GRID_REWARD_XP;
     game.score += 1000;
     player.hp = player.maxHp;
@@ -17872,12 +16984,9 @@ async function spawnEnemies(wave, options: any = {}) {
       if (isCoopHost() && speedBonus > 0) pendingSpeedBonus = speedBonus;
       // The blackout is beaten: don't snap to the next wave — the player gets to
       // choose first (keep the flamethrower or not), and the power comes back as a payoff.
-      if (darkWaveActive && game.wave % 10 === 0 && gameMode !== "pvp") {
-        const finished = await runBlackoutPayoff();
-        if (!finished) return;
-      }
-      announce('vo_wave_clear');
-      playEventSound('wave_clear', { volume: 0.6 });
+      const gridRestored = darkWaveActive && game.wave % 10 === 0 && gameMode !== "pvp";
+      if (gridRestored && !(await runBlackoutPayoff())) return;
+      if (!gridRestored) { announce('vo_wave_clear'); audio.music.stinger("sting_clear"); }
       game.wave++;
       refuelKeptFlamethrower();
       addKillFeed(`WAVE ${game.wave} INCOMING`);
@@ -17905,8 +17014,8 @@ async function spawnEnemies(wave, options: any = {}) {
       if (game.wave % 10 === 0) {
         if (!startBlackoutCutscene() && deferDark) applyWaveLighting(game.wave, true);
       }
-      announce('vo_wave_start');
-      playEventSound('wave_start', { volume: 0.6 });
+      // A blackout has already been announced, and its cutscene carries its own score.
+      if (!cutscene.active) { announce('vo_wave_start'); audio.music.stinger("sting_wave"); }
       game.waveStartTime = performance.now();
       game.state = "playing";
       if (!net?.active || gameMode === "coop") player.waveInvulnerabilityTimer = game.wave <= 2 ? 6 : 5;
@@ -18002,7 +17111,6 @@ async function spawnEnemies(wave, options: any = {}) {
     thirdPerson.reloadTimer = Math.max(thirdPerson.reloadTimer, gunState.reloadTimer);
     thirdPerson.inspecting = false;
     thirdPerson.inspectT = 0;
-    audioEngine.stopFireLoop(); // trigger released into reload — kill the fire loop
     sfxReload();
   }
 
@@ -18055,6 +17163,7 @@ async function spawnEnemies(wave, options: any = {}) {
       g.muzzleTimer = 0;
       g.isAutoReloading = false;
     }
+    stopReloadSound();
     setThirdPersonEnabled(true, false);
     playLocalDeathAnimation();
     updateStreak();
@@ -18071,7 +17180,6 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function endGame(kind) {
     if (game.state === "dead" || game.state === "won") return;
-    audioEngine.stopFireLoop(true); // silence any sustained fire loop on game end
     cancelCutscene(); // restore camera/HUD/letterbox if a cutscene was running
     if (kind === "dead" && net?.active && gameMode === "coop") {
       beginNetworkedPlayerDeath(COOP_RESPAWN_SECONDS, `DOWNED - RESPAWN IN ${COOP_RESPAWN_SECONDS}`);
@@ -18083,7 +17191,8 @@ async function spawnEnemies(wave, options: any = {}) {
       // death animation plays. Cleared by resetPlayer on restart/new mission.
       startDeathFade();
       announce('vo_mission_fail', { minGap: 0 });
-      playEventSound('mission_fail', { volume: 0.8 });
+      audio.play("player_death", { volume: 0.9, priority: 1 });
+      audio.music.stinger("sting_fail");
     }
     game.state = kind;
     syncGameplayBodyClass();
@@ -18403,8 +17512,6 @@ async function spawnEnemies(wave, options: any = {}) {
     durA: 5.1,
     durB: 4.0,   // hero arc (2.3) + the pack advancing on the player (1.7)
     durC: 0.45,  // settle-behind handoff (cut-on-action), not a long ease-blend
-    cutFired: false, // internal hard-cut accent latch (act 1)
-    cutFired2: false,
     // Pose captured at each phase boundary — the "from" of the current blend.
     blendPos: new THREE.Vector3(),
     blendQuat: new THREE.Quaternion(),
@@ -18445,27 +17552,62 @@ async function spawnEnemies(wave, options: any = {}) {
   const cutsceneSwayQuat = new THREE.Quaternion();
   // Disabled in verification runs (test=1), which assert exact cutscene poses.
   const CUTSCENE_NO_SWAY = typeof window !== "undefined" && window.location.search.includes("test=1");
-  // Soft percussive accent on each hard cut (filmic "thud", not the big engage boom).
-  function sfxCutsceneCut() {
-    playTone(58, "sine", 0.5, 0.2, 0, 0, 0, 40);
-    playNoise(0.28, 0.06, 400, "lowpass", 0, 0, 0.5);
-  }
-
   function cutsceneEase(x) { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); }
   // Softer, slower cinematic curve for the big camera moves (ease-in-out cubic).
   function cutsceneEaseCine(x) { const c = Math.max(0, Math.min(1, x)); return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2; }
 
-  // Cinematic audio: a deep sub "boom" + descending drone when the cutscene
-  // engages, and a short riser as it hands back to gameplay. Uses the shared
-  // WebAudio synth (same bus/limiter as every other SFX).
-  function sfxCutsceneHit() {
-    playTone(46, "sine", 1.5, 0.38, 0, 0, 0, 30);        // deep sub boom, slides 46→30 Hz
-    playSweep(150, 40, 1.7, 0.2, "sawtooth", 0.02, 0);   // ominous descending drone
-    playNoise(1.3, 0.11, 220, "lowpass", 0, 0, 0.7);     // low rumble bed
+  // Cutscene sound: one scored cue (timed to the cut list, see scripts/audio/build-score.py)
+  // plus spot effects. Both follow the picture's clock, so a slow machine stays in sync.
+  type CutsceneSpot = [at: number, sound: string, volume: number, pan?: number, rate?: number];
+  const cutsceneSound = { cue: "", spots: [] as CutsceneSpot[], next: 0 };
+  function startCutsceneSound(cue: string, spots: CutsceneSpot[]) {
+    cutsceneSound.cue = cue;
+    cutsceneSound.spots = spots.sort((a, b) => a[0] - b[0]);
+    cutsceneSound.next = 0;
   }
-  function sfxCutsceneRiser() {
-    playSweep(70, 320, 0.85, 0.20, "sine", 0, 0);        // rising whoosh into the action
-    playTone(120, "triangle", 0.5, 0.16, 0, 0.4, 0, 320);
+  function updateCutsceneSound(t: number) {
+    audio.music.syncCue(cutsceneSound.cue, t);
+    for (; cutsceneSound.next < cutsceneSound.spots.length; cutsceneSound.next++) {
+      const [at, sound, volume, pan = 0, rate = 1] = cutsceneSound.spots[cutsceneSound.next];
+      if (at > t) break;
+      if (t - at < 0.25) audio.play(sound, { volume, pan, rate, bus: "cinema" });
+    }
+  }
+  // Skipped: everything the cutscene was playing fades. Finished: the cue rings out.
+  function endCutsceneSound(skipped: boolean) {
+    if (!cutsceneSound.cue) return;
+    cutsceneSound.cue = "";
+    cutsceneSound.next = cutsceneSound.spots.length;
+    audio.music.releaseCue(skipped);
+    if (skipped) audio.fadeBus("cinema", 0.25);
+  }
+
+  function introSpots(): CutsceneSpot[] {
+    const steps = (from: number, count: number, volume: number): CutsceneSpot[] =>
+      Array.from({ length: count }, (_, k) => [from + k * CHOIR_STEP, "warden_step", volume, k % 2 ? 0.25 : -0.25]);
+    const run = [0.12, 0.34, 0.55, 0.76].map((dt, k) => [INTRO_T_GRAB + dt, "step_concrete_run", 0.35, -0.1 + k * 0.06] as CutsceneSpot);
+    const reveal = INTRO_DUR_A * 0.58, arrive = INTRO_T_C + INTRO_DUR_C * 0.54;
+    return [
+      [0.3, "ui_start", 0.35], [0.45, "pw_beamCharge", 0.2],
+      [reveal, "cine_boom", 0.7], [reveal, "power_up", 0.35],
+      ...steps(INTRO_T_B, 4, 0.7), [INTRO_T_B + 0.7, "warden_attack", 0.35, 0.2],
+      [arrive - 1.15, "cine_teleport", 0.9], // its impact is 1.15 s in
+      [arrive + 0.2, "cloth", 0.4], [arrive + 0.55, "gear", 0.3],
+      ...steps(INTRO_T_C2, 4, 0.55), [INTRO_T_C2 + 0.35, "warden_attack", 0.4, -0.2],
+      ...run,
+      [INTRO_T_GRAB + INTRO_DUR_GRAB * 0.58, "cine_grab", 0.9],
+      [INTRO_T_ZOOM - 0.05, "cine_whoosh", 0.7],
+    ];
+  }
+  function blackoutSpots(): CutsceneSpot[] {
+    const close = 2.95, sun = 5.85, floor = 8.5;
+    return [
+      ...BLACKOUT_FLICKER.slice(0, 4).map(([at, dark], k) => [close + at, dark ? "breaker" : "lamp_flicker", 0.6, k % 2 ? 0.3 : -0.3] as CutsceneSpot),
+      [close + BLACKOUT_FLICKER[4][0], "power_down", 0.9], [close + BLACKOUT_FLICKER[4][0], "breaker", 0.8],
+      [sun - 1.1, "breath_loop", 0.3],
+      [sun, "cine_boom", 0.7], [sun + 0.9, "thunder_far", 0.5, 0.2],
+      [floor + 0.2, "flame_ignite", 0.35, 0.3], [floor + 0.45, "flame_pilot", 0.7, 0.3],
+    ];
   }
 
   // Lift ambient fill for the enemy pan. Eclipse waves keep directional sun
@@ -18478,7 +17620,7 @@ async function spawnEnemies(wave, options: any = {}) {
       cutscene.sunPrev = extSun ? extSun.intensity : null;
       cutscene.hemiPrev = extHemi ? extHemi.intensity : null;
       if (extSun) extSun.intensity = darkWaveActive ? 0 : Math.max(extSun.intensity, 2.6);
-      if (extHemi) extHemi.intensity = Math.max(extHemi.intensity, darkWaveActive ? 5 : 0.42);
+      if (extHemi) extHemi.intensity = Math.max(extHemi.intensity, darkWaveActive ? 3.4 : 0.42);
     } else {
       cutscene.lightBoosted = false;
       if (extSun && cutscene.sunPrev !== null) extSun.intensity = darkWaveActive ? 0 : cutscene.sunPrev;
@@ -18640,7 +17782,7 @@ async function spawnEnemies(wave, options: any = {}) {
     for (let i = 0; i < RESTART_TERM_STRING.length; i++) {
       const ch = RESTART_TERM_STRING[i];
       textEl.textContent += ch;
-      if (ch !== " ") playTone(1500 + Math.random() * 500, "square", 0.018, 0.045);
+      if (ch !== " ") audio.play("type", { volume: 0.4 });
       await sleep(46 + Math.random() * 58); // uneven keystroke cadence, not a metronome
     }
     await sleep(620); // hold on the completed line, cursor still blinking
@@ -18654,6 +17796,9 @@ async function spawnEnemies(wave, options: any = {}) {
     cutscene.blendQuat.copy(quat);
     cutscene.blendFov = fov;
   }
+
+  // The power stuttering out during the close-up: seconds into the shot, and whether it goes dark.
+  const BLACKOUT_FLICKER: Array<[number, boolean]> = [[0.30, true], [0.52, false], [0.72, true], [0.90, false], [1.25, true]];
 
   function startBlackoutCutscene(force = false) {
     if (cutscene.active) return false;
@@ -18680,8 +17825,6 @@ async function spawnEnemies(wave, options: any = {}) {
     cutscene.pilotAcc = 0;
     loadIncineratorAsset();
     cutscene.sunTiltFov = devVal("cutscenes", "blackoutSunTiltFov", 83);
-    cutscene.cutFired = false;
-    cutscene.cutFired2 = false;
     cutscene.advanceLatch = false;
     ensureCutsceneDom();
     if (cutscene.blackEl) cutscene.blackEl.style.opacity = "1"; // open from black
@@ -18695,14 +17838,21 @@ async function spawnEnemies(wave, options: any = {}) {
     captureCutsceneBlendFrom(cutscene.lastPos, cutscene.lastQuat, cutscene.lastFov);
     setCutsceneDomActive(true);
     betaNotice("cutscene-skip-hint", "Hold any key or tap to skip");
-    ensureCutsceneDom();
-    sfxCutsceneHit();
+    betaNotice("mission-help", "");
+    startCutsceneSound("cue_blackout", blackoutSpots());
     return true;
   }
 
   // Everything the blackout cutscene borrows is put back here, whether it ended
   // naturally or was skipped: the world must be dark, the enemies visible, the prop gone.
+  function setBlackoutRim(value) {
+    const rim = window.__rbFireSkyDome?.material?.uniforms?.uRim;
+    if (rim) rim.value = value;
+  }
   function finishBlackoutCutsceneWorld() {
+    setBlackoutRim(BLACKOUT_RIM);
+    gunFlash.intensity = 0;
+    if (cutscene.propShadow) cutscene.propShadow.visible = false;
     if (cutscene.relight && game.wave % 10 === 0 && game.wave >= 10 && !darkWaveActive) {
       applyWaveLighting(game.wave, false);
     }
@@ -18711,6 +17861,24 @@ async function spawnEnemies(wave, options: any = {}) {
     cutscene.propReady = false;
     for (const e of liveEnemies) if (e.mesh && e.alive) e.mesh.visible = true;
     if (cutscene.blackEl && !cutscene.introMode && cutscene.phase !== 0) cutscene.blackEl.style.opacity = "0";
+  }
+
+  // Soft contact shadow under the flamethrower on the floor. Built with the world so
+  // the boot compile covers it.
+  function buildCutscenePropShadow() {
+    const c = document.createElement("canvas"); c.width = c.height = 64;
+    const g = c.getContext("2d");
+    const fall = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+    fall.addColorStop(0, "rgba(0,0,0,0.85)"); fall.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = fall; g.fillRect(0, 0, 64, 64);
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.7, 0.6),
+      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }),
+    );
+    mesh.renderOrder = 1;
+    mesh.visible = false;
+    scene.add(mesh);
+    cutscene.propShadow = mesh;
   }
 
   function setCutsceneProp() {
@@ -18727,18 +17895,33 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!gltf) return;
     const prop = new THREE.Group();
     const model = gltf.scene.clone(true);
-    model.traverse((part: any) => { if (part.isMesh && part.material) { part.material = part.material.clone(); part.castShadow = false; } });
+    model.traverse((part: any) => {
+      if (!part.isMesh || !part.material) return;
+      part.material = part.material.clone();
+      part.castShadow = false;
+      // Bare metal has nothing to reflect in a blackout and turns into a black cut-out.
+      part.material.metalness = Math.min(part.material.metalness ?? 0, 0.35);
+      if (part.material.name === "Nozzle ember") part.material.emissiveIntensity = 1.8;
+      if (part.material.name === "Pilot flame") part.material.emissiveIntensity = 3;
+    });
     prop.add(model);
     prop.scale.setScalar(1.35);
     prop.position.set(px, 0.27, pz);
     prop.rotation.set(0.1, Math.atan2(-right.z, right.x) + 0.35, 0);
     scene.add(prop);
     cutscene.prop = prop;
+    const shadow = cutscene.propShadow;
+    if (shadow) {
+      shadow.position.set(px, 0.014, pz);
+      shadow.rotation.set(-Math.PI / 2, 0, prop.rotation.y);
+      shadow.visible = true;
+    }
     cutscene.propNozzle = model.getObjectByName("FlameNozzle") || null;
   }
 
   function cancelCutscene() {
     if (!cutscene.active && !document.body.classList.contains("rb-cutscene")) return;
+    endCutsceneSound(game.state !== "playing" && game.state !== "transition");
     cutscene.active = false;
     finishBlackoutCutsceneWorld();
     boostCutsceneKeyLight(false);
@@ -18757,6 +17940,7 @@ async function spawnEnemies(wave, options: any = {}) {
   let cutsceneSkipTimer: ReturnType<typeof setTimeout> | null = null;
   function requestCutsceneSkip() {
     if (!cutscene.active) return;
+    endCutsceneSound(true);
     if (cutscene.introMode) endIntroCutscene();
     else cancelCutscene();
     keys.clear(); mouse.down = false; mouse.aiming = false;
@@ -18855,6 +18039,15 @@ async function spawnEnemies(wave, options: any = {}) {
     cutscene.lastFov = fov;
   }
 
+  // Parks the permanent muzzle light at gunFlashMuzzleTmp (world space) for this frame.
+  function placeCutsceneGlow(color, intensity) {
+    camera.updateWorldMatrix(true, false);
+    gunFlash.position.copy(camera.worldToLocal(gunFlashMuzzleTmp));
+    gunFlash.color.setHex(color);
+    gunFlash.distance = 4;
+    gunFlash.intensity = intensity;
+  }
+
   // Runs AFTER updateCameraFX each frame: the camera currently holds the exact
   // gameplay pose for this frame, which phase C samples live as its landing
   // target — guaranteeing a seamless handoff even if the player is mid-motion.
@@ -18868,6 +18061,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     cutscene.t += dt;
     cutscene.phaseT += dt;
+    updateCutsceneSound(cutscene.t);
     // The blackout opener never shows the enemies: the story is the world changing.
     if (cutscene.phase < 2) for (const e of liveEnemies) if (e.mesh) e.mesh.visible = false;
 
@@ -18896,15 +18090,15 @@ async function spawnEnemies(wave, options: any = {}) {
       // The world is dark now whatever happened to the flicker schedule.
       if (cutscene.relight && !darkWaveActive) applyWaveLighting(game.wave, false);
       boostCutsceneKeyLight(true);
-      sfxCutsceneCut();
-      setCutsceneProp();
+        setCutsceneProp();
     } else if (cutscene.phase === 1 && cutscene.phaseT >= cutscene.durB) {
       cutscene.phase = 2;
       cutscene.phaseT = 0;
       boostCutsceneKeyLight(false);
       if (cutscene.prop) { scene.remove(cutscene.prop); cutscene.prop = null; }
+      if (cutscene.propShadow) cutscene.propShadow.visible = false;
       for (const e of liveEnemies) if (e.mesh && e.alive) e.mesh.visible = true;
-      sfxCutsceneRiser();
+      audio.fadeBus("cinema", 0.4);
       // Letterbox releases while the screen is still black; input goes live now.
       setCutsceneDomActive(false);
       betaNotice("cutscene-skip-hint", "");
@@ -18933,39 +18127,32 @@ async function spawnEnemies(wave, options: any = {}) {
         cutsceneSunDirTmp.copy(BLACKOUT_SUN_DIR); cutsceneSunDirTmp.y = 0; cutsceneSunDirTmp.normalize();
         const ek = cutsceneEaseCine(Math.min(1, (cutscene.phaseT - T_BLACK) / T_WIDE));
         cutsceneEyeTmp.set(
-          yaw.position.x - cutsceneSunDirTmp.x * (9 - ek * 1.7) + breatheX * 0.3,
-          10.2 - ek * 0.6 + breatheY * 0.3,
-          yaw.position.z - cutsceneSunDirTmp.z * (9 - ek * 1.7)
+          yaw.position.x - cutsceneSunDirTmp.x * (12.5 - ek * 1.7) + breatheX * 0.3,
+          6.4 - ek * 0.6 + breatheY * 0.3,
+          yaw.position.z - cutsceneSunDirTmp.z * (12.5 - ek * 1.7)
         );
         cutsceneTargetTmp.set(
           yaw.position.x + cutsceneSunDirTmp.x * 30,
-          6.2,
+          1.0, // low enough to keep the operator in the bottom of the frame
           yaw.position.z + cutsceneSunDirTmp.z * 30
         );
         cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
-        applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 46);
+        applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 54);
       } else if (cutscene.phaseT < cutAt) {
         // SHOT 2 — close-up push-in (hard cut from the wide). Ease-OUT only:
         // starts moving, never decelerates into mush — the next cut interrupts it.
-        if (!cutscene.cutFired2) { cutscene.cutFired2 = true; sfxCutsceneCut(); }
         // THE POWER DIES: the lit world stutters off. Each beat flips the same
         // lighting switch the wave uses (intensities only — no light-count change).
         if (cutscene.relight) {
-          const steps = [[0.30, true], [0.52, false], [0.72, true], [0.90, false], [1.25, true]] as Array<[number, boolean]>;
           const c = cutscene.phaseT - T_BLACK - T_WIDE;
-          while (cutscene.flickerIdx < steps.length && c >= steps[cutscene.flickerIdx][0]) {
-            const dark = steps[cutscene.flickerIdx][1];
-            cutscene.flickerIdx++;
+          while (cutscene.flickerIdx < BLACKOUT_FLICKER.length && c >= BLACKOUT_FLICKER[cutscene.flickerIdx][0]) {
+            const dark = BLACKOUT_FLICKER[cutscene.flickerIdx++][1];
             applyWaveLighting(dark ? game.wave : game.wave - 1, false);
-            sfxCutsceneCut();
-            if (dark && cutscene.flickerIdx === steps.length) {
-              sfxCutsceneHit();
-            }
           }
         }
-        const t = (cutscene.phaseT - T_BLACK - T_WIDE) / T_CLOSE;
+        const t = (cutscene.phaseT - T_BLACK - T_WIDE) / (T_CLOSE * 1.25); // still moving when the cut lands
         const k = 1 - (1 - Math.min(1, t)) * (1 - Math.min(1, t));
-        const dist = 3.0 - 0.55 * k;
+        const dist = 3.0 - 0.95 * k;
         cutsceneEyeTmp.set(
           yaw.position.x + fx * dist + breatheX * 0.5,
           1.14 + 0.1 * k + breatheY * 0.5,
@@ -18976,12 +18163,18 @@ async function spawnEnemies(wave, options: any = {}) {
         // Dutch ~4° settling level as the push completes.
         cutsceneQuatTmp.multiply(cutsceneRollQuatTmp.setFromAxisAngle(CUTSCENE_ROLL_AXIS, 0.07 * (1 - k)));
         applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 40 - 3.5 * k);
+        // Once the power is gone the weapon in their hands is what lights the face.
+        // Borrows the permanent muzzle light; updateWeapon takes it back every frame.
+        if (darkWaveActive && thirdPerson.weapon?.muzzle) {
+          thirdPerson.weapon.muzzle.getWorldPosition(gunFlashMuzzleTmp);
+          gunFlashMuzzleTmp.x += fx * 0.3; gunFlashMuzzleTmp.z += fz * 0.3;
+          placeCutsceneGlow(0xff8a3a, 1.2 * cutsceneEase((cutscene.phaseT - T_BLACK - T_WIDE - 1.25) / 0.35));
+        }
       } else {
         // SHOT 2 — the molten sun reveal (hard cut, no blend). KEY: the fire dome
         // is CAMERA-LOCKED, so a HIGH camera gets a clean composition — burning
         // sky filling the frame, the city a dark silhouette below. Tilt-up from
         // the dark city to the sun disc. Tight FOV (44) so the disc reads.
-        if (!cutscene.cutFired) { cutscene.cutFired = true; sfxCutsceneCut(); }
         const k2 = (cutscene.phaseT - cutAt) / (cutscene.durA - cutAt);
         const k = cutsceneEaseCine(k2);
         cutsceneSunDirTmp.copy(BLACKOUT_SUN_DIR).normalize();
@@ -18995,11 +18188,12 @@ async function spawnEnemies(wave, options: any = {}) {
         const tiltUp = cutsceneEaseCine(Math.min(1, k2 / 0.7));
         cutsceneTargetTmp.copy(cutsceneEyeTmp)
           .addScaledVector(cutsceneSunDirTmp, 300);
-        cutsceneTargetTmp.y = cutsceneEyeTmp.y + (-95 + (cutsceneSunDirTmp.y * 300 + 95) * tiltUp);
+        cutsceneTargetTmp.y = cutsceneEyeTmp.y + (-140 + (cutsceneSunDirTmp.y * 300 + 140) * tiltUp);
         cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
-        // Lens polish: slow creep from the dev-tunable base FOV down 2° across the
-        // reveal (subtle zoom INTO the sun disc as the tilt-up completes).
-        applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, (cutscene.sunTiltFov ?? 46) - 2 * k);
+        // The rim of the eclipse ignites as the tilt finds it, and the lens keeps
+        // accelerating into the disc until the cut.
+        setBlackoutRim(BLACKOUT_RIM + (1 - BLACKOUT_RIM) * cutsceneEase((k2 - 0.45) / 0.35));
+        applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, (cutscene.sunTiltFov ?? 46) - 16 * k2 * k2);
       }
     } else if (cutscene.phase === 1) {
       // THE FLAMETHROWER ON THE FLOOR. Low camera, slow push-in, the pilot light
@@ -19007,25 +18201,37 @@ async function spawnEnemies(wave, options: any = {}) {
       // fades to black at the end; the wave starts out of the black.
       if (!cutscene.propReady) setCutsceneProp();
       const pp = cutscene.propPos;
-      const u = cutsceneEaseCine(Math.min(1, cutscene.phaseT / cutscene.durB));
+      // Starts moving on the cut and is still moving in the fade; the aim slides along
+      // the barrel so the flame at the nozzle never leaves the frame.
+      const p = Math.min(1, cutscene.phaseT / cutscene.durB);
+      const u = p * (1.35 - 0.35 * p);
       cutsceneEyeTmp.set(
-        pp.x - pp.fx * (2.5 - 0.9 * u) + pp.rx * (0.55 - 0.35 * u) + breatheX * 0.2,
+        pp.x - pp.fx * (2.5 - 0.9 * u) + pp.rx * (0.55 - 0.11 * u) + breatheX * 0.2,
         0.34 + 0.12 * u + breatheY * 0.2,
-        pp.z - pp.fz * (2.5 - 0.9 * u) + pp.rz * (0.55 - 0.35 * u)
+        pp.z - pp.fz * (2.5 - 0.9 * u) + pp.rz * (0.55 - 0.11 * u)
       );
-      cutsceneTargetTmp.set(pp.x, 0.2, pp.z);
+      cutsceneTargetTmp.set(
+        pp.x + (pp.rx * 0.4 + pp.fx * 0.144) * u,
+        0.2 + 0.06 * u,
+        pp.z + (pp.rz * 0.4 + pp.fz * 0.144) * u
+      );
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
       cutsceneQuatTmp.multiply(cutsceneRollQuatTmp.setFromAxisAngle(CUTSCENE_ROLL_AXIS, 0.05 * (1 - u)));
       applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 36 - 4 * u);
-      // Pilot flame + a smouldering nozzle (existing particle presets; no lights).
+      if (cutscene.propNozzle) {
+        cutscene.propNozzle.getWorldPosition(gunFlashMuzzleTmp);
+        gunFlashMuzzleTmp.x -= pp.fx * 0.35; gunFlashMuzzleTmp.z -= pp.fz * 0.35; gunFlashMuzzleTmp.y += 0.25;
+        placeCutsceneGlow(0xff7a2a, 2.5 + 0.4 * Math.sin(cutscene.t * 17));
+      }
+      // Pilot flame + a smouldering nozzle (existing particle presets).
       if (cutscene.propNozzle && particleFX) {
         cutscene.pilotAcc += dt;
-        if (cutscene.pilotAcc >= 0.07) {
-          cutscene.pilotAcc = 0;
+        if (cutscene.pilotAcc >= 0.033) {
+          cutscene.pilotAcc %= 0.033;
           cutscene.propNozzle.getWorldPosition(flameMuzzleTmp);
           flameDirTmp.set(pp.rx, 0.35, pp.rz).normalize();
           particleFX.emit("flamePilotLight", flameMuzzleTmp, flameDirTmp, { intensity: 0.9, scale: 1.1 });
-          if (Math.random() < 0.3) particleFX.emit("flameBurn", flameMuzzleTmp, flameUpNormal, { scale: 0.22 });
+          if (Math.random() < 0.14) particleFX.emit("flameBurn", flameMuzzleTmp, flameUpNormal, { scale: 0.22 });
         }
       }
       // Fade to black over the closing beat; hold black until the phase ends.
@@ -19118,7 +18324,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // real merged meshes was millions of line segments — 1 fps.)
       intro.wireMat = new THREE.LineBasicMaterial({
         color: 0x22d3ee, transparent: true, opacity: 0.55,
-        blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false,
+        blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false, fog: false,
         clippingPlanes: [intro.clipPlane],
       });
       const pos = [];
@@ -19153,10 +18359,10 @@ async function spawnEnemies(wave, options: any = {}) {
       scene.add(group);
       intro.wireGroup = group;
       // Render frontier: a soft light band + a bright core line spanning the map.
-      const softMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
-      const coreMat = new THREE.MeshBasicMaterial({ color: 0xe0fbff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
-      intro.frontierSoft = new THREE.Mesh(new THREE.PlaneGeometry(320, 34), softMat);
-      intro.frontierCore = new THREE.Mesh(new THREE.PlaneGeometry(320, 1.4), coreMat);
+      const softMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide });
+      const coreMat = new THREE.MeshBasicMaterial({ color: 0xe0fbff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide });
+      intro.frontierSoft = new THREE.Mesh(new THREE.PlaneGeometry(900, 10), softMat);
+      intro.frontierCore = new THREE.Mesh(new THREE.PlaneGeometry(900, 1.4), coreMat);
       intro.frontierSoft.renderOrder = 905; intro.frontierCore.renderOrder = 906;
       softMat.depthTest = false; coreMat.depthTest = false;
       for (const m of [intro.frontierSoft, intro.frontierCore]) { m.visible = false; m.frustumCulled = false; scene.add(m); }
@@ -19167,12 +18373,13 @@ async function spawnEnemies(wave, options: any = {}) {
       const bc = document.createElement("canvas"); bc.width = 64; bc.height = 256;
       const bg = bc.getContext("2d");
       const grad = bg.createLinearGradient(0, 0, 0, 256);
-      grad.addColorStop(0, "rgba(255,255,255,0)");
+      grad.addColorStop(0, "rgba(255,255,255,0.55)");
       grad.addColorStop(0.25, "rgba(255,255,255,0.9)");
       grad.addColorStop(0.75, "rgba(255,255,255,0.9)");
-      grad.addColorStop(1, "rgba(255,255,255,0)");
+      grad.addColorStop(1, "rgba(255,255,255,0.55)");
+      // alphaMap reads the GREEN channel, not alpha: everything is painted over opaque black.
+      bg.fillStyle = "#000"; bg.fillRect(0, 0, 64, 256);
       bg.fillStyle = grad; bg.fillRect(0, 0, 64, 256);
-      bg.globalCompositeOperation = "destination-out";
       for (let i = 0; i < 90; i++) {
         bg.fillStyle = "rgba(0,0,0," + (0.25 + Math.random() * 0.5) + ")";
         bg.fillRect(Math.random() * 64, Math.random() * 256, 2 + Math.random() * 5, 10 + Math.random() * 40);
@@ -19193,6 +18400,16 @@ async function spawnEnemies(wave, options: any = {}) {
       intro.revealRing = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.78, 48), beamCoreMat.clone());
       intro.revealRing.rotation.x = -Math.PI / 2;
       intro.revealRing.material.alphaMap = null; // flat bright ring, not the streak texture
+      // The pool of light where the column meets the deck, so it does not end in a hard edge.
+      const pc = document.createElement("canvas"); pc.width = pc.height = 64;
+      const pg = pc.getContext("2d");
+      const pool = pg.createRadialGradient(32, 32, 4, 32, 32, 32);
+      pool.addColorStop(0, "#fff"); pool.addColorStop(0.45, "#777"); pool.addColorStop(1, "#000");
+      pg.fillStyle = pool; pg.fillRect(0, 0, 64, 64);
+      const poolMat = beamMat.clone();
+      poolMat.alphaMap = new THREE.CanvasTexture(pc);
+      intro.beamPool = new THREE.Mesh(new THREE.RingGeometry(0.02, 1.1, 40), poolMat);
+      intro.beamPool.rotation.x = -Math.PI / 2;
       // Rising halo rings — three thin loops climbing the column on a stagger.
       intro.riseRings = [];
       for (let i = 0; i < 3; i++) {
@@ -19203,7 +18420,7 @@ async function spawnEnemies(wave, options: any = {}) {
         scene.add(rr);
         intro.riseRings.push(rr);
       }
-      for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.revealRing, ...intro.riseRings]) { m.visible = false; m.frustumCulled = false; scene.add(m); }
+      for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool, intro.revealRing, ...intro.riseRings]) { m.visible = false; m.frustumCulled = false; scene.add(m); }
       // TRON cover: a camera-glued black quad that hides the real world while the
       // line grid draws in, then fades to reveal the rendered city.
       intro.blackQuad = new THREE.Mesh(
@@ -19341,6 +18558,18 @@ async function spawnEnemies(wave, options: any = {}) {
     } catch (e) { console.warn("intro choir:", e); intro.choir = []; }
   }
 
+  // Pose the two Wardens for this frame. They hover, so each step (every 0.55 s, on the
+  // score's drum) is a dip of the whole body. Returns the seconds since the last step.
+  const CHOIR_STEP = 0.55;
+  function poseIntroChoir(dt, sinceCut) {
+    const since = sinceCut % CHOIR_STEP;
+    for (const w of intro.choir || []) {
+      try { w.update?.(dt, { alive: true, aggroed: true }); } catch (err) { /* pose-only actors */ }
+      w.root.position.y -= 0.5 + 0.12 * Math.exp(-since * 7);
+    }
+    return since;
+  }
+
   function startIntroCutscene(force = false) {
     if (cutscene.active) return false;
     if (!force && introPlayedThisSession) return false;
@@ -19376,18 +18605,19 @@ async function spawnEnemies(wave, options: any = {}) {
     if (cutscene.blackEl) cutscene.blackEl.style.opacity = "1"; // open from black
     if (cutscene.titleEl) { cutscene.titleEl.textContent = ""; cutscene.titleEl.style.opacity = "0"; }
     if (cutscene.subEl) { cutscene.subEl.textContent = ""; cutscene.subEl.style.opacity = "0"; }
-    if (cutscene.subEl) { cutscene.subEl.textContent = ""; }
-    sfxCutsceneHit();
+    if (cutscene.subEl) { cutscene.subEl.textContent = ""; cutscene.subEl.style.top = "74%"; } // clear of the street the shot is about
+    startCutsceneSound("cue_intro", introSpots());
     return true;
   }
 
   function endIntroCutscene() {
+    endCutsceneSound(game.state !== "playing" && game.state !== "transition");
     cutscene.active = false;
     cutscene.introMode = false;
     cutscene.introPlayerHidden = false;
     if (intro.wireGroup) intro.wireGroup.visible = false;
     if (intro.frontierSoft) { intro.frontierSoft.visible = false; intro.frontierCore.visible = false; }
-    for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.revealRing, ...(intro.riseRings || [])]) if (m) m.visible = false;
+    for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool, intro.revealRing, ...(intro.riseRings || [])]) if (m) m.visible = false;
     if (intro.choir) for (const w of intro.choir) w.root.visible = false;
     if (intro.blackQuad) intro.blackQuad.visible = false;
     intro.gunFloorActive = false;
@@ -19399,13 +18629,23 @@ async function spawnEnemies(wave, options: any = {}) {
     if (intro.beamCore) intro.beamCore.scale.set(1, 1, 1);
     thirdPerson.cutsceneAction = null;
     if (cutscene.blackEl) cutscene.blackEl.style.opacity = "0";
-    if (cutscene.subEl) cutscene.subEl.textContent = "";
+    if (cutscene.subEl) { cutscene.subEl.textContent = ""; cutscene.subEl.style.top = ""; }
     setCutsceneDomActive(false);
     betaNotice("cutscene-skip-hint", "");
     ensureAllLiveEnemiesVisible(); // the wave comes online with the world
+    announce("vo_game_start", { minGap: 0 });
     player.waveInvulnerabilityTimer = Math.max(player.waveInvulnerabilityTimer || 0, 6);
     hideTransitionCover();
     showFirstMissionHelp();
+  }
+
+  // Offsets this frame's live pose to where the final settle begins: slightly behind,
+  // above and tilted down. amount 1 = the start of the settle, 0 = the live camera.
+  function settleStartOffset(amount) {
+    _aimFwdTmp.set(0, 0, 1).applyQuaternion(cutsceneLiveQuatTmp);
+    _aimWantDirTmp.set(0, 1, 0).applyQuaternion(cutsceneLiveQuatTmp);
+    cutsceneLivePosTmp.addScaledVector(_aimFwdTmp, 0.55 * amount).addScaledVector(_aimWantDirTmp, 0.32 * amount);
+    cutsceneLiveQuatTmp.multiply(cutsceneRollQuatTmp.setFromAxisAngle(_aimRightAxisTmp.set(1, 0, 0), -0.1 * amount));
   }
 
   function updateIntroCutscene(dt) {
@@ -19426,6 +18666,7 @@ async function spawnEnemies(wave, options: any = {}) {
     cutscene.t = cutscene.phaseT; // shared clock (specs/probes read t)
     const t = cutscene.phaseT;
     const now = performance.now();
+    updateCutsceneSound(t);
 
     if (t < INTRO_DUR_A) {
       // BEAT A — TRON: the city is a LINE GRID on black. The frontier draws the
@@ -19434,32 +18675,29 @@ async function spawnEnemies(wave, options: any = {}) {
       // which then dissolve. High crane, slow lateral dolly throughout.
       const a = t / INTRO_DUR_A;
       if (cutscene.blackEl) cutscene.blackEl.style.opacity = String(Math.max(0, 1 - t / 0.3));
-      const sweep = cutsceneEaseCine(Math.min(1, a / 0.55));      // grid draw-in
-      const frontier = -50 + sweep * 450;
+      // The grid starts drawing the moment the score does (0.3 s), from just ahead of the lens.
+      const drawn = Math.max(0, Math.min(1, (t - 0.3) / (INTRO_DUR_A * 0.55 - 0.3)));
+      const frontier = 50 + drawn * (1.25 - 0.25 * drawn) * 350;
       intro.clipPlane.constant = frontier;                        // lines where z <= frontier
-      intro.frontierSoft.position.set(0, 15, frontier);
-      intro.frontierCore.position.set(0, 15, frontier);
+      intro.frontierSoft.position.set(0, 5, frontier);
+      intro.frontierCore.position.set(0, 0.7, frontier); // a scan line along the ground
       const flare = Math.exp(-Math.pow((frontier - 150) / 14, 2)) + Math.exp(-Math.pow((frontier - 232) / 10, 2));
-      intro.frontierSoft.material.opacity = (0.10 + flare * 0.10) * (a < 0.62 ? 1 : Math.max(0, 1 - (a - 0.62) / 0.2));
-      intro.frontierCore.material.opacity = (0.45 + flare * 0.4) * (a < 0.62 ? 1 : Math.max(0, 1 - (a - 0.62) / 0.2));
-      if (flare > 0.5 && !intro.flareTick) { intro.flareTick = true; playTone(640, "triangle", 0.08, 0.12); }
-      else if (flare < 0.3) intro.flareTick = false;
+      intro.frontierSoft.material.opacity = (0.10 + flare * 0.10) * (t < 0.3 ? 0 : a < 0.58 ? 1 : Math.max(0, 1 - (a - 0.58) / 0.06));
+      intro.frontierCore.material.opacity = (0.45 + flare * 0.4) * (t < 0.3 ? 0 : a < 0.58 ? 1 : Math.max(0, 1 - (a - 0.58) / 0.06));
       // THE REVEAL DETONATION: the instant the render completes, a light burst
       // snaps the real city in (white flash through the cover quad) over a deep
       // bass hit — then the cover is gone and the grid dissolves.
       if (a >= 0.58 && intro.revealFlash < 0) {
         intro.revealFlash = 0;
         if (intro.blackQuad) intro.blackQuad.material.color.setHex(0xeaf6ff);
-        playTone(38, "sine", 1.1, 0.5, 0, 0, 0, 26);
-        playNoise(0.5, 0.16, 900, "lowpass", 0, 0, 0.6);
       }
       if (intro.revealFlash >= 0) intro.revealFlash += dt;
       if (intro.blackQuad) {
         intro.blackQuad.material.opacity = intro.revealFlash < 0
           ? 1                                                    // black cover (grid phase)
-          : Math.max(0, 0.5 - intro.revealFlash * 1.9);          // white burst decaying
+          : 0.85 * Math.exp(-intro.revealFlash * 8);              // white burst decaying
       }
-      intro.wireMat.opacity = (0.5 + (Math.random() < 0.06 ? 0.3 : 0)) * (a < 0.78 ? 1 : Math.max(0, 1 - (a - 0.78) / 0.22));
+      intro.wireMat.opacity = (0.5 + (a < 0.58 && Math.random() < 0.06 ? 0.3 : 0)) * (a < 0.58 ? 1 : Math.max(0, 1 - (a - 0.58) / 0.2));
       // CAMERA — Hollywood approach vector: a LOW SKIM over the line grid
       // (compressed, slight dutch, drifting with the frontier) that CRANES UP
       // and pulls wide as the city resolves — speed-ramped so the rise
@@ -19467,10 +18705,10 @@ async function spawnEnemies(wave, options: any = {}) {
       const rise = cutsceneEaseCine(Math.max(0, (a - 0.3) / 0.7));
       cutsceneEyeTmp.set(
         38 - 26 * a - 38 * rise,        // lateral drift, widening with the rise
-        8.5 + 81 * rise,                // low skim → high crane
+        8.5 + 62 * rise,                // low skim → high crane
         30 - 18 * a - 20 * rise
       );
-      cutsceneTargetTmp.set(0, 4 + 8 * (1 - rise), 150);
+      cutsceneTargetTmp.set(0, 12, 150);
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
       // Dutch on the skim, easing level as the crane rises.
       cutsceneQuatTmp.multiply(cutsceneRollQuatTmp.setFromAxisAngle(CUTSCENE_ROLL_AXIS, 0.10 * (1 - rise)));
@@ -19478,8 +18716,8 @@ async function spawnEnemies(wave, options: any = {}) {
       // with the reveal rack layered on top.
       applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 44 + 8 * rise - (a > 0.58 ? cutsceneEase((a - 0.58) / 0.3) * 2.5 : 0));
       if (cutscene.subEl) {
-        cutscene.subEl.textContent = a < 0.6 ? "GRID 07 — RENDER IN PROGRESS" : "GRID 07 — RENDER COMPLETE";
-        cutscene.subEl.style.opacity = String(Math.max(0, Math.min(1, (t - 1.2) / 0.5)) * (a < 0.93 ? 1 : (1 - (a - 0.93) / 0.07)));
+        cutscene.subEl.textContent = a < 0.58 ? "GRID 07 — RENDER IN PROGRESS" : "GRID 07 — RENDER COMPLETE";
+        cutscene.subEl.style.opacity = String(Math.max(0, Math.min(1, (t - 0.5) / 0.3)) * (a < 0.93 ? 1 : (1 - (a - 0.93) / 0.07)));
       }
     } else if (t < INTRO_T_C) {
       // BEAT B — the Choir, all THREE in frame (they are the three that stand
@@ -19487,26 +18725,31 @@ async function spawnEnemies(wave, options: any = {}) {
       const b = (t - INTRO_T_B) / INTRO_DUR_B;
       if (intro.beatLatch < 1) {
         intro.beatLatch = 1;
-        sfxCutsceneCut();
         if (intro.blackQuad) intro.blackQuad.visible = false;
         intro.wireGroup.visible = false;
         intro.frontierSoft.visible = false; intro.frontierCore.visible = false;
         if (intro.choir) for (const w of intro.choir) w.root.visible = true;
-        if (cutscene.subEl) cutscene.subEl.style.opacity = "0"; // no text past beat A
-        playSweep(130, 58, 2.0, 0.13, "sawtooth", 0.02, 0);
+        if (cutscene.subEl) { cutscene.subEl.style.opacity = "0"; cutscene.subEl.style.top = ""; } // no text past beat A
         intro.stepT = 0;
       }
       if (intro.choir) {
-        for (const w of intro.choir) {
-          w.root.position.z -= dt * 1.15;
-          try { w.update?.(dt, { alive: true, aggroed: true }); } catch (err) { /* pose-only actors */ }
+        for (const w of intro.choir) w.root.position.z -= dt * 1.15;
+      }
+      const since = poseIntroChoir(dt, t - INTRO_T_B);
+      if (since < intro.stepT) {
+        for (const w of intro.choir || []) {
+          introFxTmp.set(w.root.position.x, 0.05, w.root.position.z);
+          particleFX?.emit("dust", introFxTmp, introFxUp, { scale: 1.6 });
         }
       }
-      intro.stepT = (intro.stepT || 0) + dt;
-      if (intro.stepT >= 0.55) { intro.stepT -= 0.55; playTone(46, "sine", 0.24, 0.3, 0, 0, 0, 34); }
+      intro.stepT = since;
       // Low and close enough that the pair fills the frame (it was ~20 m away, two small shapes), pushing in slowly so the shot is not a still.
-      cutsceneEyeTmp.set(-14.7 + breatheHelperX(now) * 0.2, 0.95, 139.4 - b * 1.1);
+      cutsceneEyeTmp.set(-14.7 + breatheHelperX(now) * 0.2, 0.95, 139.4 + b * 1.4);
       cutsceneTargetTmp.set(-13.3, 2.5 + b * 0.15, 150.2);
+      if (!CUTSCENE_NO_SWAY) { // the ground jumps under each step
+        const kick = Math.exp(-since * 9) * Math.sin(since * 38);
+        cutsceneEyeTmp.y += 0.03 * kick; cutsceneTargetTmp.y -= 0.06 * kick;
+      }
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
       applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 38 - b * 3);
     } else if (t < INTRO_T_C2) {
@@ -19514,11 +18757,8 @@ async function spawnEnemies(wave, options: any = {}) {
       const c = (t - INTRO_T_C) / INTRO_DUR_C;
       if (intro.beatLatch < 2) {
         intro.beatLatch = 2;
-        sfxCutsceneCut();
-        if (intro.choir) for (const w of intro.choir) w.root.visible = false;
-        for (const m of [intro.beam, intro.beamCore, intro.beamRing, ...(intro.riseRings || [])]) if (m) m.visible = true;
-        playEventSound("box_reveal", { volume: 0.55, rate: 0.8 });
-        playSweep(85, 430, 1.3, 0.15, "sine", 0, 0);
+            if (intro.choir) for (const w of intro.choir) w.root.visible = false;
+        for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool, ...(intro.riseRings || [])]) if (m) m.visible = true;
         cutsceneTargetTmp.set(yaw.position.x, 1.2, yaw.position.z);
         let bestAz = yaw.rotation.y + Math.PI, bestClear = -1;
         for (let i = 0; i < 12; i++) {
@@ -19534,31 +18774,37 @@ async function spawnEnemies(wave, options: any = {}) {
         // reveal the mixer has fully settled into the collapsed pose.
         if (thirdPerson.actions.fallenIdle) thirdPerson.cutsceneAction = "fallenIdle";
       }
-      const px = yaw.position.x, pz = yaw.position.z;
+      // The collapsed pose leans ahead of the root: centre the event on the body, not the feet.
+      const px = yaw.position.x - Math.sin(yaw.rotation.y) * 0.28, pz = yaw.position.z - Math.cos(yaw.rotation.y) * 0.28;
       const strike = Math.min(1, c / 0.16);
+      const poured = intro.revealed ? Math.min(1, intro.revealT) : 0; // how much of the column is now body
       // The column blazes for the WHOLE shot — the hard cut to the arrival shot
       // interrupts it mid-stream (it never dies on screen).
       const beamH = TELEPORT_BEAM_TOP_Y * strike;
+      const punch = c > 0.16 ? 1 + 0.8 * Math.exp(-(c - 0.16) * 20) : 1; // the instant it hits the deck
       for (const m of [intro.beam, intro.beamCore]) {
         m.position.set(px, TELEPORT_BEAM_TOP_Y - beamH / 2, pz);
-        m.scale.set(1, strike, 1);
+        const s = punch * (1 - (m === intro.beam ? 0.45 : 0.6) * poured);
+        m.scale.set(s, strike, s);
       }
       // Energy streams upward: scroll the alpha texture; the sheath thins after
       // the reveal so the operator reads through the light.
       if (intro.beamTex) intro.beamTex.offset.y = -now * 0.0011;
+      intro.beamPool.position.set(px, 0.03, pz);
+      intro.beamPool.material.opacity = 0.55 * (c > 0.16 ? 1 : 0) * (1 - 0.4 * poured);
       const thin = intro.revealed ? 0.55 : 1;
       intro.beam.material.opacity = (0.4 + Math.sin(now * 0.02) * 0.08) * strike * thin;
       intro.beamCore.material.opacity = (0.9 + Math.sin(now * 0.05) * 0.1) * strike;
       intro.beamRing.position.set(px, 0.1, pz);
       intro.beamRing.scale.setScalar(0.6 + Math.min(1, c * 1.6) * 2.2);
-      intro.beamRing.material.opacity = 0.5 * Math.max(0, 1 - c * 1.2);
+      intro.beamRing.material.opacity = 0.5 * Math.max(0, 1 - c * 1.9);
       // Rising halo rings loop up the column on a stagger.
       if (intro.riseRings) intro.riseRings.forEach((rr, i) => {
         const u = ((c * 1.4) + i / 3) % 1;
         rr.position.set(px, 0.2 + u * 6.8, pz);
         const sc = 1.15 - u * 0.45;
         rr.scale.set(sc, sc, sc);
-        rr.material.opacity = Math.sin(u * Math.PI) * 0.7 * strike;
+        rr.material.opacity = Math.sin(u * Math.PI) * 0.7 * strike * (rr.position.y > TELEPORT_BEAM_TOP_Y - beamH ? 1 : 0); // no hoops ahead of the beam
       });
       // Reveal fires only AFTER the camera has tilted back down to the deck (see
       // TILT_DOWN_END below), so the operator always materialises in frame.
@@ -19568,8 +18814,7 @@ async function spawnEnemies(wave, options: any = {}) {
         cutscene.introPlayerHidden = false; // body becomes visible but fully transparent
         setOperatorMaterialize(0);
         intro.beamCore.material.opacity = 1;
-        if (intro.revealRing) intro.revealRing.visible = true;
-        playEventSound("lightning", { volume: 0.35, rate: 1.4 });
+        if (intro.revealRing) { intro.revealRing.visible = true; intro.revealRing.material.color.setHex(0xf2ffff); }
         emitTeleportArrival(px, pz);
       }
       // MATERIALISE: the operator resolves out of the column over ~0.55s rather
@@ -19582,10 +18827,6 @@ async function spawnEnemies(wave, options: any = {}) {
         const flicker = k > 0.75 ? 1 : Math.min(1, k * (0.72 + Math.random() * 0.5));
         setOperatorMaterialize(Math.min(1, flicker));
         emitTeleportAssembly(px, pz, k);
-        // Column collapses inward as the body solidifies.
-        const squeeze = 1 - 0.45 * k;
-        intro.beam.scale.set(squeeze, strike, squeeze);
-        intro.beamCore.scale.set(1 - 0.6 * k, strike, 1 - 0.6 * k);
         if (intro.revealRing) {
           const rk = Math.min(1, k * 1.35);
           intro.revealRing.position.set(px, 0.08, pz);
@@ -19636,16 +18877,17 @@ async function spawnEnemies(wave, options: any = {}) {
       const c2 = (t - INTRO_T_C2) / INTRO_DUR_C2;
       if (intro.beatLatch < 3) {
         intro.beatLatch = 3;
-        sfxCutsceneCut();
-        for (const m of [intro.beam, intro.beamCore, intro.beamRing, ...(intro.riseRings || [])]) if (m) m.visible = false;
+            for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool, ...(intro.riseRings || [])]) if (m) m.visible = false;
         const sun = (window as any).__extSun;
-        intro.sunH.set(sun?.position?.x ?? 1, 0, sun?.position?.z ?? 0.4);
+        const aim = sun?.target?.position; // the light's direction, not its position
+        intro.sunH.set((sun?.position?.x ?? 1) - (aim?.x ?? 0), 0, (sun?.position?.z ?? 0.4) - (aim?.z ?? 0));
         if (intro.sunH.lengthSq() < 0.01) intro.sunH.set(1, 0, 0.4);
         intro.sunH.normalize();
-        // Stage the three off-sun from the player, lateral spread, and show them.
+        thirdPerson.cutsceneAction = null; // on their feet again, off camera, before the overhead
+        // Stage the pair off-sun from the player, lateral spread, and show them.
         const latX = intro.sunH.z, latZ = -intro.sunH.x;
         if (intro.choir) intro.choir.forEach((w, i) => {
-          const lat = (i - 0.5) * 2.6;
+          const lat = (i - 0.5) * 2.6 + 0.6;
           w.root.position.set(
             yaw.position.x + intro.sunH.x * (10.5 + (i === 0 ? 0 : 1.6)) + latX * lat,
             0,
@@ -19654,12 +18896,11 @@ async function spawnEnemies(wave, options: any = {}) {
           w.root.rotation.y = Math.atan2(-intro.sunH.x, -intro.sunH.z); // face the operator
           w.root.visible = true;
         });
-        playSweep(140, 62, 1.8, 0.12, "sawtooth", 0.02, 0);
       }
-      if (intro.choir) for (const w of intro.choir) {
-        w.root.position.addScaledVector(intro.sunH, -dt * 1.35); // stride out of the sun
-        try { w.update?.(dt, { alive: true, aggroed: true }); } catch (err) { /* pose-only */ }
-      }
+      // Striding out of the sun: the drift surges on each step instead of gliding.
+      const surge = dt * 1.35 * (1 + 0.6 * Math.cos((t - INTRO_T_C2) * Math.PI * 2 / CHOIR_STEP));
+      for (const w of intro.choir || []) w.root.position.addScaledVector(intro.sunH, -surge);
+      poseIntroChoir(dt, t - INTRO_T_C2);
       // Low camera near the operator, looking INTO the sun — silhouette grammar.
       const push2 = 2.2 - c2 * 0.9; // dolly into the light
       cutsceneEyeTmp.set(
@@ -19669,7 +18910,7 @@ async function spawnEnemies(wave, options: any = {}) {
       );
       cutsceneTargetTmp.set(
         yaw.position.x + intro.sunH.x * 9,
-        1.9 - c2 * 0.35,
+        1.9 + c2 * 0.3, // rises with them, so the halo stays in frame
         yaw.position.z + intro.sunH.z * 9
       );
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
@@ -19682,8 +18923,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const grabFrac = Math.min(1, (t - INTRO_T_GRAB) / INTRO_DUR_GRAB);
       if (intro.beatLatch < 4) {
         intro.beatLatch = 4;
-        sfxCutsceneCut();
-// Choir takes station where the REAL wave stands (enemy centroid — hidden
+    // Choir takes station where the REAL wave stands (enemy centroid — hidden
         // until the handoff), so facing them at the end faces the actual fight.
         const fx = -Math.sin(yaw.rotation.y), fz = -Math.cos(yaw.rotation.y);
         let ecx = 0, ecz = 0, en = 0;
@@ -19701,7 +18941,7 @@ async function spawnEnemies(wave, options: any = {}) {
             0,
             yaw.position.z + cz2 * (3.3 + (i === 0 ? 0.7 : 0)) + pz2 * lat
           );
-          w.root.rotation.y = Math.atan2(-(-cx2), -(-cz2)); // face the operator
+          w.root.rotation.y = Math.atan2(-cx2, -cz2); // face the operator
           w.root.visible = true;
         });
         // Pistol on the floor a short RUN ahead (wall-clamped) — the operator
@@ -19714,6 +18954,12 @@ async function spawnEnemies(wave, options: any = {}) {
         intro.grabFrom.copy(yaw.position);
         intro.grabTo.set(intro.gunFloorPos.x - fx * 0.62, yaw.position.y, intro.gunFloorPos.z - fz * 0.62);
         intro.gunFloorActive = true;
+        intro.overheadYaw = yaw.rotation.y; // the overhead must not swing when the operator turns to the wave
+        if (intro.revealRing) { // cyan locator around a small dark gun on a big slab
+          intro.revealRing.visible = true;
+          intro.revealRing.material.color.setHex(INTRO_FX_CYAN);
+          intro.revealRing.position.set(intro.gunFloorPos.x, 0.07, intro.gunFloorPos.z);
+        }
         thirdPerson.cutsceneAction = "grabPistol";
         const grabAction = thirdPerson.actions.grabPistol;
         if (grabAction) {
@@ -19721,6 +18967,12 @@ async function spawnEnemies(wave, options: any = {}) {
           grabAction.timeScale = clipDur / INTRO_DUR_GRAB; // fit the beat
         }
         // (no caption — action reads on its own)
+      }
+      poseIntroChoir(dt, t - INTRO_T_GRAB);
+      if (intro.revealRing) { // breathes until the hand closes, then snaps outward and is gone
+        const taken = Math.max(0, (grabFrac - 0.58) / 0.12);
+        intro.revealRing.scale.setScalar(0.55 + 1.6 * taken);
+        intro.revealRing.material.opacity = taken > 0 ? 0.8 * Math.max(0, 1 - taken) : 0.45 + 0.15 * Math.sin(now * 0.012);
       }
       // The operator crosses to the weapon through the first part of the beat.
       const stride = cutsceneEase(Math.min(1, grabFrac / 0.45));
@@ -19749,15 +19001,19 @@ async function spawnEnemies(wave, options: any = {}) {
         yaw.rotation.y = bestAz2;
       }
       const zoomK = t < INTRO_T_ZOOM ? 0 : cutsceneEase((t - INTRO_T_ZOOM) / INTRO_DUR_ZOOM);
-      cutsceneEyeTmp.set(yaw.position.x - (-Math.sin(yaw.rotation.y)) * 1.4, (intro.overheadH ?? 15.2) - 1.4 * grabFrac, yaw.position.z - (-Math.cos(yaw.rotation.y)) * 1.4);
-      cutsceneTargetTmp.set(yaw.position.x, 0.6, yaw.position.z);
+      // Framed on where the run ends, so the operator crosses the frame instead of the ground sliding under them.
+      cutsceneEyeTmp.set(intro.grabTo.x + Math.sin(intro.overheadYaw) * 1.4, (intro.overheadH ?? 15.2) - 1.4 * grabFrac, intro.grabTo.z + Math.cos(intro.overheadYaw) * 1.4);
+      cutsceneTargetTmp.set(intro.grabTo.x, 0.6, intro.grabTo.z);
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
       cutsceneQuatTmp.multiply(cutsceneRollQuatTmp.setFromAxisAngle(CUTSCENE_ROLL_AXIS, grabFrac * 0.45)); // slow god-shot twist
       if (zoomK > 0) {
+        // Dives onto the first pose of the settle, not past it; the tilt lags the drop so
+        // the operator stays in frame all the way down.
+        settleStartOffset(1);
         cutsceneEyeTmp.lerp(cutsceneLivePosTmp, zoomK);
-        cutsceneQuatTmp.slerp(cutsceneLiveQuatTmp, zoomK);
+        cutsceneQuatTmp.slerp(cutsceneLiveQuatTmp, zoomK * zoomK);
       }
-      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 44 + (liveFov - 44) * zoomK);
+      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 44 + (liveFov - 5 - 44) * zoomK);
     } else {
       // BEAT D — settle-behind handoff (same grammar as the blackout ending):
       // hard cut to slightly behind/above the live pose, input live NOW, the
@@ -19766,22 +19022,24 @@ async function spawnEnemies(wave, options: any = {}) {
         cutscene.phase = 2;
         thirdPerson.cutsceneAction = null;
         intro.gunFloorActive = false;
-        if (intro.choir) for (const w of intro.choir) w.root.visible = false;
-        for (const m of [intro.beam, intro.beamCore, intro.beamRing]) if (m) m.visible = false;
+        // The two actors break up into the grid as the real wave takes their place.
+        for (const w of intro.choir || []) {
+          introFxTmp.copy(w.root.position); introFxTmp.y = 1.5;
+          particleFX?.emit("energy", introFxTmp, introFxUp, { color: INTRO_FX_CYAN, intensity: 3, scale: 1.2 });
+          w.root.visible = false;
+        }
+        ensureAllLiveEnemiesVisible();
+        if (intro.revealRing) intro.revealRing.visible = false;
+        for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool]) if (m) m.visible = false;
         if (cutscene.subEl) cutscene.subEl.style.opacity = "0";
-        sfxCutsceneRiser();
         setCutsceneDomActive(false);
         betaNotice("cutscene-skip-hint", "");
       }
       const st = Math.min(1, (t - INTRO_T_D) / INTRO_DUR_D);
       const k = 1 - Math.pow(1 - st, 3);
-      _aimFwdTmp.set(0, 0, 1).applyQuaternion(cutsceneLiveQuatTmp);
-      _aimWantDirTmp.set(0, 1, 0).applyQuaternion(cutsceneLiveQuatTmp);
-      cutsceneEyeTmp.copy(cutsceneLivePosTmp)
-        .addScaledVector(_aimFwdTmp, 0.55 * (1 - k))
-        .addScaledVector(_aimWantDirTmp, 0.32 * (1 - k));
-      cutsceneQuatTmp.copy(cutsceneLiveQuatTmp)
-        .multiply(cutsceneRollQuatTmp.setFromAxisAngle(_aimRightAxisTmp.set(1, 0, 0), -0.1 * (1 - k)));
+      if (st < 1) settleStartOffset(1 - k);
+      cutsceneEyeTmp.copy(cutsceneLivePosTmp);
+      cutsceneQuatTmp.copy(cutsceneLiveQuatTmp);
       applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, liveFov - 5 * (1 - k) + Math.sin(st * Math.PI) * 1.2);
       if (st >= 1) {
         applyCutsceneWorldPose(cutsceneLivePosTmp, cutsceneLiveQuatTmp, liveFov);
@@ -19913,7 +19171,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const stride = sprinting ? 1.7 : 1.25;
       if (footstepDistance >= stride) {
         footstepDistance %= stride; footstepSide = !footstepSide;
-        playEventSound(footstepSide ? "footstep1" : "footstep2", { volume: sprinting ? .45 : .3, rate: .95 + Math.random() * .1 });
+        sfxStep(sprinting, footstepSide);
       }
     } else footstepDistance = 0;
     player.jumpCooldown = Math.max(0, player.jumpCooldown - dt);
@@ -20869,16 +20127,7 @@ async function spawnEnemies(wave, options: any = {}) {
             // Begin wind-up — flash body, play alert tone. Zombies swing 2× faster.
             enemy.meleeWindUp = enemy.typeName === "Zombie" ? 0.14 : 0.28;
             enemy.attackPulse = Math.max(enemy.attackPulse, 0.85);
-            if (audioCtx) {
-              const busInput = getAudioBus(); // actual AudioNode (audioBus is a wrapper object)
-              const o = audioCtx.createOscillator();
-              const g = audioCtx.createGain();
-              o.type = 'square'; o.frequency.setValueAtTime(220, audioCtx.currentTime);
-              g.gain.setValueAtTime(0.07, audioCtx.currentTime);
-              g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.22);
-              o.connect(g); g.connect(busInput);
-              o.start(); o.stop(audioCtx.currentTime + 0.22);
-            }
+            audio.play("swing", { at: chestOf(enemy), volume: .8, rate: .85, near: 4, priority: .8 }); // the audible telegraph
           }
           enemy.meleeWindUp -= dt;
           if (enemy.meleeWindUp <= 0) {
@@ -20953,22 +20202,10 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   const updateBlackoutAtmosphere = createBlackoutAtmosphere(THREE, scene, lowEndMode);
-  let blackoutSoundTimer = 6;
 
   function updateWeapon(dt) {
     const haunting = darkWaveActive && game.state === "playing" && !cutscene.active;
     updateBlackoutAtmosphere(dt, haunting, yaw.position);
-    if (haunting) {
-      blackoutSoundTimer -= dt;
-      if (blackoutSoundTimer <= 0) {
-        blackoutSoundTimer = 13 + Math.random() * 9;
-        const pan = Math.sin(performance.now() * .00013) * .7;
-        playNoise(3.8, .035, 180, "lowpass", 0, pan, .5);
-        playTone(46, "sine", 4.2, .022, 0, 0, pan, 33);
-        playTone(113, "sine", 2.8, .009, 0, .8, -pan, 87);
-      }
-    } else blackoutSoundTimer = 6;
-
     lightingState.shootFlash = Math.max(0, lightingState.shootFlash - dt * 10.5);
     lightingState.lightningFlash = Math.max(0, lightingState.lightningFlash - dt * 7.5);
 
@@ -23027,6 +22264,8 @@ async function spawnEnemies(wave, options: any = {}) {
       netTmpA.set(clampNetPosition(msg.ox), clamp(finiteNumber(msg.oy, PLAYER_H), -2, PLAYER_H + 6), clampNetPosition(msg.oz));
       netTmpB.set(clampNetPosition(msg.ex), clamp(finiteNumber(msg.ey, PLAYER_H), -2, PLAYER_H + 6), clampNetPosition(msg.ez));
       spawnBulletTracer(netTmpA, netTmpB, msg.gun || GUNS.RIFLE);
+      sfxGunAt(VALID_GUN_NAMES.has(msg.gun) ? msg.gun : GUNS.RIFLE, netTmpA.x, netTmpA.y, netTmpA.z);
+      if (gameMode === "pvp") sfxNearMiss(netTmpA, netTmpB);
       // Current clients send precise per-pellet surface FX separately.
       if (msg.surfaceFx !== true) spawnRemoteShotImpact(netTmpA, netTmpB, msg.gun || GUNS.RIFLE);
     } else if (msg.t === "hello") {
@@ -23578,7 +22817,6 @@ async function spawnEnemies(wave, options: any = {}) {
     const proxy = coopProxies.get(id);
     if (!proxy) return;
     setEnemyAlive(proxy, false);
-    stopZombieVoiceIfOwner(proxy);
     const idx = enemies.indexOf(proxy);
     if (idx >= 0) { enemies.splice(idx, 1); unregisterEnemy(proxy); }
     scene.remove(proxy.mesh);
@@ -23609,6 +22847,8 @@ async function spawnEnemies(wave, options: any = {}) {
       if (darkWaveActive && game.wave % 10 !== 0) {
         // The host restarted the grid: same surge and reward it gave itself.
         flashGridRestart();
+        audio.music.stinger("sting_grid", { from: 2.4 });
+        audio.play("power_up", { volume: 0.8 });
         player.xp += GRID_REWARD_XP;
         addKillFeed(`GRID RESTORED — +${GRID_REWARD_XP} XP`);
       }
@@ -24123,7 +23363,7 @@ async function spawnEnemies(wave, options: any = {}) {
       equipped: flameEquipped(),
       throttle: +flameState.throttle.toFixed(3),
       firing: flameState.wasFiring,
-      audioLevel: flameAudio ? +flameAudio.level.toFixed(3) : null,
+      audioLevel: +flameVoice.level.toFixed(3),
       burning: enemies.filter((e) => e.alive && (e.burnTimer || 0) > 0).length,
       particles: particleFX?.count() ?? 0,
       residuePatches: flameJetFX?.residueCount() ?? 0,
@@ -24552,7 +23792,8 @@ async function spawnEnemies(wave, options: any = {}) {
     if (idx < 0) return;
     activeGrenades.push({ index: idx, fuse: GRENADE_FUSE });
     player.grenadeCooldown = GRENADE_COOLDOWN;
-    playEventSound("equip_light", { volume: 0.4, rate: 1.5 }); // soft throw click
+    audio.play("cloth", { volume: 0.5 });
+    audio.play("swing", { volume: 0.35, rate: 0.8 });
   }
 
   // Explosion flash pool: additive fireball + ground shockwave ring. Reads as a
@@ -24644,18 +23885,10 @@ async function spawnEnemies(wave, options: any = {}) {
       sfxDamage();
       if (died) endGame("dead");
     }
-    // Feel: fireball flash + shockwave ring + strong shake + boom. The boom is a
-    // world event, so pan + attenuate it (same convention as spells/enemy fire) —
-    // a grenade lobbed across the arena reads off to the side and quieter, not
-    // flat-centre. The 0.9 cap (vs the old 0.95) also leaves low-end headroom for
-    // a point-blank self-detonation, whose sfxDamage() sub-bass fires the same frame.
+    // Feel: fireball flash + shockwave ring + strong shake + boom.
     spawnExplosionFlash(x, y, z);
     cameraFX.shake = Math.min(1.5, cameraFX.shake + 1.25);
-    const eDx = x - yaw.position.x, eDz = z - yaw.position.z;
-    const eDist = Math.max(1, Math.hypot(eDx, eDz));
-    const ePan = Math.max(-0.9, Math.min(0.9, eDx / Math.max(5, eDist)));
-    const eVol = Math.max(0.4, Math.min(0.9, 0.9 - eDist / 60));
-    playEventSound("explosion", { volume: eVol, pan: ePan });
+    sfxExplosion(x, y, z);
   }
 
   function updateGrenades(dt) {
@@ -24697,14 +23930,11 @@ async function spawnEnemies(wave, options: any = {}) {
     try {
       game.frame++;
       if (isCoopGuest() && hostCoopPaused && lastEnemySnapshotTime > 0 && now - lastEnemySnapshotTime > HOST_DOWN_TIMEOUT_MS) hostCoopPaused = false;
-      if (audioCtx?.state === "running") {
-        soundscape ??= createSoundscape(audioCtx, getCategoryInput("world"), getCategoryInput("music"));
-        soundscape.update(game.state === "playing" && !hostCoopPaused && !cutscene.active, Math.min(1, game.wave / 15));
-      }
       const rawDt = (now - game.lastTime) / 1000;
       const { dt, steps } = simulationFrame(rawDt);
       lastSimSteps = steps;
       game.lastTime = now;
+      updateSoundscape(Math.min(rawDt, 0.1));
       recoverFromFrameHitch(rawDt);
       // Process slightly more pending deaths during wave-clear frames to avoid long tail cleanup
       flushPendingEnemyDeaths(game.killed >= game.totalEnemies ? 4 : 1);
@@ -24728,7 +23958,7 @@ async function spawnEnemies(wave, options: any = {}) {
         // The flame voice is sustained, so it must be silenced by anything that
         // stops updateFlamethrower from running (pause, death, wave transition)
         // or it would keep roaring over the pause menu.
-        if (game.state !== "playing" && flameAudio) {
+        if (game.state !== "playing" && flameVoice.roar) {
           flameState.throttle = 0;
           flameState.wasFiring = false;
           flameState.lightActive = false;
@@ -24796,7 +24026,7 @@ async function spawnEnemies(wave, options: any = {}) {
           frameProfileAccum.ai += _aiMs;
           frameProfileAccum.netcode += (_pf2 - _pf1) - _aiMs;
           updateHazardVisuals(dt, now);
-          updateDroneAudio(dt);
+          updateEnemySounds(dt);
           const _pf3 = performance.now(); frameProfileAccum.hazardAudio += _pf3 - _pf2;
           // The incinerator emits from the muzzle's CURRENT pose, so it runs
           // after updateThirdPersonCharacter has posed the weapon (earlier, the
@@ -24827,6 +24057,7 @@ async function spawnEnemies(wave, options: any = {}) {
         } else {
           updateTracers(dt);
           updateDamageNumbers(dt);
+          if (game.state === "transition") updateParticles(dt); // or fire and sparks hang mid-air between waves
           updateThirdPersonCharacter(dt, thirdPerson.lastMove);
           updateCameraFX(dt);
           updateMenuBackdropCamera(dt);
@@ -24946,9 +24177,8 @@ async function spawnEnemies(wave, options: any = {}) {
       getBetaState: () => ({ maxHp: player.maxHp, shield: player.waveInvulnerabilityTimer, packCost: getPackCost(), animationKeys: Object.keys(PLAYER_CHARACTER_ANIMS), performanceMode: performanceModeEnabled, hostPaused: hostCoopPaused, heartbeatTime: lastEnemySnapshotTime }),
       receiveNetForTest: (message, sender = "test-host") => handleNetData(message, sender),
       getNetMessagesForTest: () => testNetMessages.slice(-100),
-      getAudioBusForTest: () => audioBus,
-      getAudioContextForTest: () => audioCtx,
-      getSampleForTest: name => loadedAudioBuffers.get(name),
+      getAudioContextForTest: () => audio.context,
+      getAudioStats: () => audio.stats(),
       getScene: () => scene,
       pauseForAnimationReview: (paused = true) => { animationReviewPaused = paused; },
       setReloadProgressForTest: (fraction: number) => {
@@ -26792,8 +26022,10 @@ async function spawnEnemies(wave, options: any = {}) {
       // must not pay a link hitch. renderer.compile walks the whole graph, visible
       // or not, so the dome only needs to exist in the scene.
       buildFireSkyDome();
-      loadAudioAssets(); // async, non-blocking; SFX/VO fall back to synth until buffers load
+      // In the background: nothing waits for sound, and anything not here yet is just silent.
+      void audio.load({ lite: lowEndMode }).then(() => audio.music.preload());
       createPackStation();
+      buildCutscenePropShadow();
       createMysteryBox();
       warmObjectTextures(scene);
       await waitFrame();
@@ -26850,12 +26082,6 @@ async function spawnEnemies(wave, options: any = {}) {
       updateHUD(0);
       renderMinimap(performance.now());
       renderScene();
-      // Front-load procedural-audio warmup (node graph + buffers) here during the
-      // loading screen instead of at mission start, where it caused a hitch on
-      // wave 1. The AudioContext starts suspended (no gesture yet) and resumes on
-      // the first click; only the one-time node-creation cost is paid here.
-      setLoadingProgress("Warming audio", 0.99);
-      try { primeFirstUseAudio(); } catch (_) { /* resumes on first user gesture */ }
       setLoadingProgress("Ready", 1);
       // The menu's reveal animation has its own watchdog timer and can put the Start
       // button on screen before we get here. Publish readiness so it — and beginMission

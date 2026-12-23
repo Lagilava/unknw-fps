@@ -1,0 +1,35 @@
+# Audio credits
+
+Every file here is built by `src/scripts/audio/` from the libraries below: cut, layered,
+filtered, reverberated and levelled. None is an untouched original.
+
+## Attribution required
+
+**"Oculus Audio Pack 01" by Oculus VR, LLC**
+(https://developers.meta.com/vr/downloads/package/oculus-audio-pack-1/), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Files were renamed to the UCS naming
+convention and OGG previews transcoded from the original WAVs; this project then edited, layered
+and processed them.
+
+The game shows this credit under Settings → Audio. Keep it there while any of these sounds ship.
+
+## Public domain (CC0)
+
+| Library | Used for |
+|---|---|
+| Free Firearm Sound Library | gunshots, echoes, reload handling |
+| [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE), Versilian Studios | the orchestra in the score |
+| [Kenney](https://kenney.nl) Impact Sounds, Interface Sounds | footsteps, impacts, interface |
+| [OpenGameArt](https://opengameart.org) packs, by page name below | creatures, fire, magic, electricity, explosions, sci-fi |
+
+OpenGameArt pages (`opengameart.org/content/<name>`): 150-combat-sound-effects,
+80-cc0-creature-sfx, 80-cc0-creture-sfx-2, 75-cc0-breaking-falling-hit-sfx, 50-cc0-sci-fi-sfx,
+100-cc0-sfx-2, misc-sfx-pack, catching-fire, zombies-sound-pack, flare-ignition,
+fire-staff-sound-effects, electricity-game-sound-pack, some-sounds-0, various-sound-effects-0,
+compressed-gas-leak-sfx, chunky-explosion, cannon-fire, and single files by qubodup.
+
+## Made for this game
+
+- **Score** (`music/`): composed in `build-score.py`; orchestra samples from VSCO 2 CE, synths generated.
+- **Announcer** (`vo/`): spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), then processed in `build-voice.py`.
+- **Room reverbs** (`bank/ir_*.ogg`): simulated with pyroomacoustics.

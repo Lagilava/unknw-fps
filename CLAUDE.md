@@ -16,7 +16,7 @@ Browser third-person wave shooter built on **Three.js r166**, branded **UNKNW** 
 Both load the same `three_fps_game.ts`, so a game fix applies to both — but HTML/CSS
 changes (e.g. the menu-reveal watchdog) must be made in **both** files.
 
-Every runtime string path to `assets/` (in `src/modules/asset_paths.ts`, `audio_assets.ts`,
+Every runtime string path to `assets/` (in `src/modules/asset_paths.ts`, `sound_bank.ts`,
 `landmarks.ts`, `zombie_assets.ts`, `intel_gallery.ts`, and a few call sites in
 `three_fps_game.ts`/`environment.js`/`exterior_map.js`) is written `../assets/...` — one level
 up from wherever the HTML entry point sits, since assets/ is a sibling of `src/`. These are
@@ -41,7 +41,9 @@ Room breach fps11/
 │   │   ├── dom_ui.ts                           ← getHudElements(), getMenuElements(), loading controller
 │   │   ├── netcode.ts                          ← WebRTC peer-to-peer via PeerJS (+ optional TURN)
 │   │   ├── asset_paths.ts                      ← Texture/model URL constants
-│   │   ├── audio_assets.ts                     ← SFX/VO manifest (Kenney packs + TTS announcer)
+│   │   ├── sound_bank.ts                       ← What sounds exist: takes, buses, announcer lines, per-gun voices
+│   │   ├── audio_engine.ts                     ← `audio`: Web Audio graph, 3D voices, rooms, ducking
+│   │   ├── music_director.ts                   ← Reactive score: layers, stingers, cutscene cues
 │   │   ├── settings.ts                         ← Persistent localStorage settings
 │   │   ├── dev_engine.ts                       ← Developer preset engine (schema, presets, resolve/apply)
 │   │   ├── dev_presets.ts                      ← Built-in preset library for the dev console
@@ -128,8 +130,8 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     override with `?fireQuality=` or `__rbFlameQuality(q)`. Live-tune the
     running game with `__rbFlameTune({...})` (not persisted). Gameplay does not
     follow the particles: damage stays one cone test on a 15 Hz tick. Enemies get a
-  `burnTimer` DoT that keeps resolving after the lights come back. Sound is a
-  sustained synth voice (three LFO-modulated noise bands) whose gain and cutoffs
+  `burnTimer` DoT that keeps resolving after the lights come back. Sound is four
+  loops (`setFlameAudio`: roar, gas hiss, pilot, embers) whose level and rate
   track the same throttle the visuals do. Diagnose with `window.__rbFlame()`;
   `__rbFlame(frames)` steps emitter + particles together to build a real 60 fps
   steady state inside one frame, and a second `true` renders and returns a PNG
@@ -280,11 +282,8 @@ Video / Audio / Controls, all applied live and persisted via `saveSettings`:
   (`quality.maxScale`), brightness (`userBrightness` → `baseToneMappingExposure`),
   FOV offset (`userFovOffset`, cancelled out as ADS blends in), cinematic FX (drives
   the legacy hidden `#cinematic-toggle` so the PvP lock stays authoritative), perf overlay.
-- **Audio** — master plus three **real Web Audio sub-buses** (`weapons` / `voices` /
-  `world`) feeding the compressor. Synth voices pick a bus through `connectWithPan`,
-  which reads an ambient `sfxCategory` set by `inSfxCategory(...)` at the few call
-  sites that own a category; the Howler sample layer has no graph to splice, so the
-  same numbers are folded into per-play volumes (`audioEngine.fire(gun, mul)`).
+- **Audio** — master plus `weapons` / `voices` / `world` / `music` (see "Sound"), and the
+  library credit line the CC BY licence requires (`#sound-credit`).
   Plus mute-when-unfocused.
 
 ### Intel Records (`#intelPanel`)
@@ -580,6 +579,32 @@ capped the whole game at 36 particles (36 draws).
 - **Testing note:** particles age in *game* time and headless Chrome runs this
   scene at ~2.5 fps, so never assert "drained" after a fixed `waitForTimeout` —
   poll with `waitForFunction`.
+
+## Sound
+
+Plain Web Audio, no library. Four files, each with one job:
+- **`modules/sound_bank.ts`** — the manifest. Every sound is `assets/audio/bank/<name>[_take].ogg`;
+  `GUN_VOICES` gives each gun its echo class, brass, hand action and reload foley. The files are
+  levelled at build time, so **the volumes in the code are the mix**.
+- **`modules/audio_engine.ts`** (`audio`) — `play(name, {at, volume, rate, delay, loop, bus, gap,
+  priority, near, room})`. Buses `weapons|voices|world|cinema|ui|music` → duck gains → muffle filter
+  (near death, concussion) → glue compressor → limiter. `at` makes it 3D (HRTF, air absorption, wall
+  occlusion). One reverb send crossfades hall ↔ street with `indoors`. A missing file is silence.
+- **`modules/music_director.ts`** (`audio.music`) — combat score in synced 16-bar layers mixed by
+  `fightIntensity()`, separate blackout and menu music, stingers, and cutscene cues.
+- **`three_fps_game.ts` "Sound" section** — what each event plays. `updateSoundscape` (every frame:
+  listener, ambience, heartbeat, score) and `updateEnemySounds` (10 Hz: hover loops, footfalls,
+  voices, read off enemy state so co-op guests hear them too).
+
+Rules:
+- **Cutscene cues are cut to the shots.** `cue_intro` / `cue_blackout` are composed against `CUTS` in
+  `src/scripts/audio/build-score.py`. Move a cut in the game and you must move it there and rebuild.
+  `introSpots()` / `blackoutSpots()` hold the sound effects, on the cutscene clock.
+- The score is orchestral with Tron-style synths (D minor, 100 BPM); new pieces keep that key and tempo.
+- Announcer text lives once, in `VOICE_LINES`: subtitle and script. Change it → rerun `build-voice.py`.
+- Keep spells (`playSpell`) restrained: they repeat and carry long tails.
+- New sound: build it in `src/scripts/audio/build-sfx.py`, list it in `TAKES`, credit its source in
+  `assets/audio/CREDITS.md`, run `npm run test:sound`. Diagnose in-game with `window.__rbAudio()`.
 
 ## Performance notes (perf-critical)
 
