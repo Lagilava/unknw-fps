@@ -5017,7 +5017,9 @@ function createLightningEffect() {
       const authored = gltf.scene.clone(true);
       gun.add(authored);
       // Keep the original rig as a fallback until the authored asset has loaded.
-      originalParts.forEach(part => { part.visible = false; });
+      // The fire/reload poses still drive some of these parts (and switch the
+      // chamber glow back on), so take them off every render layer as well.
+      originalParts.forEach(part => { part.visible = false; part.traverse(o => o.layers.disableAll()); });
       // Hand-fit measurements taken while the fallback mesh was visible are
       // stale once the authored Blender geometry replaces it.
       delete gun.userData.handFitLength;
@@ -5179,7 +5181,7 @@ function createLightningEffect() {
       const chamberGlow = addBox(gun, { x: 0.07, y: 0.012, z: 0.012 }, { x: 0.12, y: 0.07, z: -0.068 }, warningMat);
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.SMG);
-      const { muzzle, flash } = buildMuzzleRig(0.66, 0.02, 0xffc86a, 0.3, 0.05, 0.18, 0.036);
+      const { muzzle, flash } = buildMuzzleRig(0.53, 0.05, 0xffc86a, 0.3, 0.05, 0.18, 0.036);
       installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
@@ -5209,7 +5211,7 @@ function createLightningEffect() {
       const chamberGlow = addBox(gun, { x: 0.09, y: 0.012, z: 0.014 }, { x: 0.14, y: 0.09, z: -0.094 }, warningMat);
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.LMG);
-      const { muzzle, flash } = buildMuzzleRig(1.13, 0.02, 0xffc06a, 0.4, 0.07, 0.22, 0.05);
+      const { muzzle, flash } = buildMuzzleRig(1.18, 0.045, 0xffc06a, 0.4, 0.07, 0.22, 0.05);
       installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
@@ -5241,7 +5243,7 @@ function createLightningEffect() {
       const chamberGlow = addBox(gun, { x: 0.08, y: 0.012, z: 0.014 }, { x: 0.16, y: 0.075, z: -0.074 }, warningMat);
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.DMR);
-      const { muzzle, flash } = buildMuzzleRig(1.17, 0.03, 0xffd97a, 0.3, 0.05, 0.22, 0.038);
+      const { muzzle, flash } = buildMuzzleRig(1.03, 0.03, 0xffd97a, 0.3, 0.05, 0.22, 0.038);
       installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
@@ -5295,7 +5297,7 @@ function createLightningEffect() {
       const chamberGlow = addBox(gun, { x: 0.09, y: 0.014, z: 0.014 }, { x: -0.02, y: 0.085, z: -0.09 }, warningMat);
       chamberGlow.visible = false;
       if (firstPersonModel) attachFirstPersonHands(gun, GUNS.FLAK);
-      const { muzzle, flash } = buildMuzzleRig(0.72, 0.03, 0xffbf5a, 0.46, 0.08, 0.24, 0.055);
+      const { muzzle, flash } = buildMuzzleRig(1.01, 0.04, 0xffbf5a, 0.46, 0.08, 0.24, 0.055);
       installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide, mag, receiver, animParts: { trigger, chamberGlow } };
     }
@@ -5453,7 +5455,7 @@ function createLightningEffect() {
 
       const muzzle = new THREE.Object3D();
       muzzle.intensity = 0;
-      muzzle.position.set(1.0, 0.05, 0);
+      muzzle.position.set(0.84, 0.052, 0);
       gun.add(muzzle);
       const flash = createMuzzleFlash(0xffbf5a, 0.5);
       flash.position.set(0.13, 0.0, 0.0);
@@ -5477,8 +5479,7 @@ function createLightningEffect() {
       muzzle.userData.flashGlow = glow;
       muzzle.userData.flash3d = flash3d;
       muzzle.userData.barrelTips = [
-        new THREE.Vector3(0.15, 0.0, 0.06),
-        new THREE.Vector3(0.15, 0.0, -0.06),
+        new THREE.Vector3(0.06, 0.0, 0.0),
       ];
       installBlenderWeapon(gun, gunType, muzzle);
       return { gun, muzzle, flash, slide: pump, mag, animParts: { trigger, chamberGlow } };

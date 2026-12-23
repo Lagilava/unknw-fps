@@ -429,6 +429,9 @@ the hit point (`spawnDamageNumber` `options.point`).
 3. Add geometry in `createWeaponViewModel(gunType)` (three_fps_game.js ~2587)
 4. Add to `allGuns`, `gunUpgradeLevels`, `firstPersonWeaponCache` initialization
 
+**Weapon models** are baked Blender GLBs (one material, one mesh per moving part): see
+`docs/blender-weapons.md`. On-player size is `length` in `WEAPON_HAND_FITS`.
+
 **FP gun animation pipeline (runs every frame ~line 10570):**
 1. Reset: `weapon.gun.rotation.copy(weaponAnim.baseRot)` (always canonical `{0, π/2, 0}`)
 2. Apply ADS pose blend (`aimPose` × `viewState.ads`)

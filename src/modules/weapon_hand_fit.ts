@@ -4,14 +4,14 @@ import * as THREE from 'three';
 // contacts are separate: scaling a long gun never changes the operator's size.
 export const WEAPON_HAND_FITS = {
   rifle:  { length: .86, right: [-.12,-.20,.02], left: [.37,-.03,0] },
-  shotgun:{ length: .98, right: [-.08,-.22,.02], left: [.36,-.01,0] },
+  shotgun:{ length: .84, right: [-.08,-.22,.02], left: [.37,-.075,0] },
   sniper: { length: .96,right: [-.12,-.17,.02], left: [.45,-.01,0] },
   pistol: { length: .216, right: [-.174,-.144,.047], left: [-.093,-.186,-.077] },
   smg:    { length: .56, right: [-.10,-.20,.02], left: [.32,-.01,0] },
   lmg:    { length: .90,right: [-.24,-.20,.02], left: [.36,-.03,0] },
   dmr:    { length: .94, right: [-.12,-.18,.02], left: [.45,-.01,0] },
   akimbo: { length: .239, right: [-.08,-.20,.02], left: [-.02,-.16,-.02] },
-  flak:   { length: .72, right: [.16,-.19,.02], left: [.48,-.08,0] },
+  flak:   { length: .62, right: [.16,-.19,.02], left: [.48,-.08,0] },
 };
 
 // Fraction of aim pitch the gun gives up at full reload (0 = old behaviour),

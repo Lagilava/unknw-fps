@@ -8,7 +8,7 @@ Parasite-Motion.blend holds the zombie rotation actions. The runtime retains ori
 
 1. Run Blender with --background --factory-startup --python-exit-code 1 --python choreography/bake.py. This reads base.gz and the original zombie GLBs in this directory. It writes the two skeletal scenes, motion.gz and the runtime zombie GLBs.
 2. Copy choreography/motion.gz to assets/models/player/animation-bank.json.gz. The generic FBX animation optimizer replaces this bank, so repeat the copy after using it.
-3. Run Blender with --background --factory-startup --python-exit-code 1 --python src/scripts/blender-arsenal.py -- --sidearms to regenerate the two pistol models and their .blend files.
+3. Run Blender with --background --factory-startup --python-exit-code 1 --python src/scripts/blender-arsenal.py to regenerate the two pistol models and their .blend files, then node src/scripts/pack-weapons.mjs on the two GLBs. See docs/blender-weapons.md.
 4. Run Blender with --background --factory-startup --python-exit-code 1 --python choreography/celestial.py to regenerate the celestial scene and sampled curves.
 5. Run node choreography/check.cjs, then npm run typecheck and npm run build with Node 24.
 6. Run npx playwright test -c playwright.offline.config.cjs motion-offline pose-review reload-contact angel-offline in the built project.
