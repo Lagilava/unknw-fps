@@ -15,6 +15,7 @@ function load(file) {
   return module.exports;
 }
 const { getImpactSurface, normalizeImpactSurface, SURFACE_IMPACTS } = load("src/modules/surface_impacts.ts");
+const { defineSurfaceHits, emitSurfaceHit } = load("src/modules/surface_hits.ts");
 const { createParticleFX } = load("src/modules/particle_fx.ts");
 const { accelerateStaticRaycasts } = load("src/modules/static_raycast.ts");
 
@@ -52,21 +53,22 @@ test("authored tags override appearance; transparency and invalid network tags a
 });
 
 for (const backend of ["webgl", "webgpu"]) {
-  test(`${backend}: material bursts stay in two pooled layers, with sparks reserved for metal/glass`, () => {
+  test(`${backend}: material bursts stay in two pooled layers, and only hard surfaces throw light`, () => {
     const scene = new THREE.Scene();
     const fx = createParticleFX(THREE, scene, { backend });
+    defineSurfaceHits(fx);
     const layers = () => scene.children.filter(o => o.name.startsWith("particleFX:"));
     assert.equal(layers().length, 2);
     const additive = layers().find(o => o.renderOrder === 34);
-    for (const [surface, profile] of Object.entries(SURFACE_IMPACTS)) {
+    for (const surface of Object.keys(SURFACE_IMPACTS)) {
       fx.clear();
-      fx.emit(profile.effect, new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0));
+      emitSurfaceHit(fx, surface, new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.6, -0.8, 0), 1);
       fx.update(0);
       assert.ok(fx.count() > 0, `${surface} emits`);
       assert.ok(fx.count() <= fx.capacity());
       const hasGlints = (additive.isMesh ? additive.geometry.instanceCount : additive.geometry.drawRange.count) > 0;
-      assert.equal(hasGlints, surface === "metal" || surface === "glass", `${surface} glow`);
-      for (let i = 0; i < 120; i++) fx.update(1 / 60);
+      assert.equal(hasGlints, ["metal", "glass", "concrete", "brick"].includes(surface), `${surface} glow`);
+      for (let i = 0; i < 180; i++) fx.update(1 / 60);
       assert.equal(fx.count(), 0, `${surface} drains`);
     }
     assert.equal(layers().length, 2);

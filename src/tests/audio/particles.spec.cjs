@@ -32,7 +32,7 @@ test("particle FX render in exactly two draw calls and never leak", async ({ pag
   expect(info.capacity).toBeGreaterThan(500);
 
   // 2. Every composite effect actually emits.
-  for (const kind of ["bulletWall", "bulletConcrete", "bulletBrick", "bulletMetal", "bulletWood", "bulletGlass", "bulletDirt", "bulletRubber", "bulletWater", "bulletFlesh", "headshot", "enemyDeath", "energyImpact", "explosion"]) {
+  for (const kind of ["bulletWall", "hit:concrete", "hit:brick", "hit:metal", "hit:wood", "hit:glass", "hit:dirt", "hit:rubber", "hit:water", "bulletFlesh", "headshot", "enemyDeath", "energyImpact", "explosion"]) {
     const live = await page.evaluate((k) => {
       const before = window.__rbParticles().live;
       window.__rbFx(k, 4);

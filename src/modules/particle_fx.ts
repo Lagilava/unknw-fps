@@ -115,7 +115,9 @@ export interface Preset {
    *  and seen down its own axis a stream stacks into one bright blob. With
    *  occlusion, near flame covers far flame and the colour stays saturated.
    *  Same draw call: the layer blends premultiplied (One, OneMinusSrcAlpha),
-   *  which at occlusion 0 is exactly the old additive result. */
+   *  which at occlusion 0 is exactly the old additive result.
+   *  Alpha layer: how much the particle follows the scene's light level (see
+   *  setAmbient). 0 keeps its colour in a blackout, 1 goes dark with the walls. */
   occlusion: number;
   /** Flipbook shapes: part of the clip played over the particle's life, 0..1.
    *  Shapes 13, 15 and 16 loop the whole clip in real time and ignores this. */
@@ -181,51 +183,6 @@ const PRESETS: Record<string, Preset> = {
     size: [0.08, 0.058], color: [0x8c8378, 0x554e46], alpha: 0.95,
     gravity: 20, drag: 0.8, hard: 3, bounce: 0.32, attack: 0, rise: 0.5,
   }),
-  concreteDust: P({
-    layer: "alpha", shape: 4, count: 5, speed: [1, 2.8], spread: .8,
-    life: [.3, .75], size: [.14, .65], color: [0xc9c6bd, 0x827e76],
-    alpha: .6, gravity: .8, drag: 4, attack: .05,
-  }),
-  brickDust: P({
-    layer: "alpha", shape: 4, count: 5, speed: [1, 3], spread: .85,
-    life: [.3, .8], size: [.16, .7], color: [0xbd7954, 0x765042],
-    alpha: .65, gravity: 1.2, drag: 3.5,
-  }),
-  woodSplinter: P({
-    layer: "alpha", shape: 1, count: 7, speed: [3, 7], spread: .6,
-    life: [.25, .65], size: [.3, .1], color: [0xd9ab6e, 0x755133],
-    alpha: .95, gravity: 14, drag: 1, bounce: .15,
-  }),
-  woodDust: P({
-    layer: "alpha", shape: 4, count: 3, speed: [.7, 1.8], spread: .9,
-    life: [.25, .6], size: [.12, .4], color: [0xc29b64, 0x806347],
-    alpha: .4, gravity: 2, drag: 4,
-  }),
-  glassShard: P({
-    layer: "alpha", shape: 7, count: 9, speed: [3.5, 8], spread: .9,
-    life: [.3, .8], size: [.16, .05], color: [0xd3eff6, 0x7195a5],
-    alpha: .85, gravity: 18, drag: .8, bounce: .3,
-  }),
-  glassGlint: P({
-    layer: "add", shape: 7, count: 3, speed: [3, 7], spread: .9,
-    life: [.1, .25], size: [.14, .02], color: [0xe7fbff, 0x7cbbd3],
-    gravity: 18, drag: 1,
-  }),
-  dirtPuff: P({
-    layer: "alpha", shape: 4, count: 6, speed: [.7, 2.5], spread: 1,
-    life: [.35, .85], size: [.2, .85], color: [0x8c7755, 0x544938],
-    alpha: .65, gravity: 3, drag: 3, rise: .5,
-  }),
-  rubberChip: P({
-    layer: "alpha", shape: 7, count: 4, speed: [2, 4], spread: .8,
-    life: [.2, .55], size: [.09, .035], color: [0x38383c, 0x18181c],
-    alpha: .95, gravity: 12, drag: 1.6, bounce: .4,
-  }),
-  waterDrop: P({
-    layer: "alpha", shape: 1, count: 9, speed: [2, 5], spread: .75,
-    life: [.25, .6], size: [.18, .045], color: [0xc1e6f4, 0x688da5],
-    alpha: .7, gravity: 12, drag: 1.4, rise: .8,
-  }),
   // Fine aerosol at the moment of penetration — the readable "you hit it" cue.
   bloodMist: P({
     layer: "alpha", shape: 4, count: 3, speed: [1.5, 3.5], spread: 0.9, life: [0.28, 0.55],
@@ -279,6 +236,7 @@ const PRESETS: Record<string, Preset> = {
     life: [0.4, 0.65], size: [0.6, 1.6], color: [0x327cc9, 0x25255d],
     alpha: 0.32, gravity: -0.6, drag: 3, attack: 0.12, jitter: 0.2,
   }),
+  // Bullets into the world: modules/surface_hits.ts. Drone strikes: modules/strike_fx.ts.
   // Flamethrower vocabulary (the jet, its impact, residue, burning enemies,
   // pilot light) is NOT defined here: modules/flame_jet.ts owns it in
   // FLAMETHROWER_CONFIG and registers it through definePreset/defineEffect,
@@ -303,14 +261,6 @@ const PRESETS: Record<string, Preset> = {
 const EFFECTS: Record<string, Array<[string, number]>> = {
   bulletWall: [["flash", 1], ["spark", 1], ["dust", 1], ["debris", 0.7]],
   bulletFlesh: [["bloodSpray", 1], ["bloodMist", 0.7], ["blood", 0.8]],
-  bulletMetal: [["flash", 1], ["spark", 1.5], ["debris", 0.4]],
-  bulletConcrete: [["concreteDust", 1], ["debris", 1]],
-  bulletBrick: [["brickDust", 1], ["debris", .8]],
-  bulletWood: [["woodSplinter", 1], ["woodDust", 1]],
-  bulletGlass: [["glassShard", 1], ["glassGlint", 1]],
-  bulletDirt: [["dirtPuff", 1], ["debris", .4]],
-  bulletRubber: [["rubberChip", 1]],
-  bulletWater: [["waterDrop", 1]],
   headshot: [["deathSpray", 1], ["bloodMist", 1.5], ["blood", 1.6]],
   enemyDeath: [["deathSpray", 1], ["bloodMist", 1.2], ["blood", 1.6]],
   enemyArmorHit: [["shieldCore", 1], ["shieldArc", 1], ["shieldSpark", 0.7], ["spark", 0.3]],
@@ -473,6 +423,7 @@ varying float vAboveFloor;
 uniform sampler2D uAtlas;
 uniform sampler2D uFire;
 uniform float uPremultiplied;
+uniform vec3 uAmbient;
 ${FIRE_GLSL}
 // One frame of the simulation. Clips are 32 frames, 8 to a row, 4 rows each.
 vec4 fireFrame(float clip, float f, vec2 uv) {
@@ -517,6 +468,7 @@ void main() {
     a *= vColor.a;
     col = vColor.rgb;
   }
+  if (uPremultiplied < 0.5) col *= mix(vec3(1.0), uAmbient, cover);
   gl_FragColor = vec4(col, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -640,7 +592,7 @@ class Layer {
       this.mat = new THREE.ShaderMaterial({
         uniforms: {
           uViewportHeight: { value: 1080 }, uAtlas: { value: opts.atlas }, uFire: opts.fire,
-          uPremultiplied: { value: opts.additive ? 1 : 0 },
+          uPremultiplied: { value: opts.additive ? 1 : 0 }, uAmbient: { value: new THREE.Color(1, 1, 1) },
         },
         vertexShader: VERT,
         fragmentShader: FRAG,
@@ -955,6 +907,8 @@ export interface ParticleFX {
   /** Drop newest particles when over budget — the adaptive-quality hook. */
   trim(fraction: number): void;
   setBudget(scale: number): void;
+  /** Light level for dust, chips and the like (linear RGB, 1 = daylight). */
+  setAmbient(r: number, g: number, b: number): void;
   dispose(): void;
   objects: any[];
   /** Resolves once the fire flipbook is loaded (or has failed to). */
@@ -1214,6 +1168,8 @@ export function createParticleFX(THREE: any, scene: any, opts: CreateOptions = {
       addLayer.truncate(Math.floor(addLayer.capacity * fraction));
       alphaLayer.truncate(Math.floor(alphaLayer.capacity * fraction));
     },
+
+    setAmbient(r, g, b) { alphaLayer.mat.uniforms?.uAmbient.value.setRGB(r, g, b); },
 
     setBudget(scale) { budget = Math.max(0, Math.min(1, scale)); },
 

@@ -2104,7 +2104,7 @@
     `).userData.impactSurface = "wood";
     const earth = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
     applyPhotographicMaterial(THREE, renderer, earth, "asphalt"); earth.map = null; earth.roughnessMap = null; earth.aoMap = null; earth.normalScale.setScalar(1.1);
-    weathered(earth, "earth", "diffuseColor.rgb *= (.62 + .62 * rbBroad) * (.8 + .4 * rbFine);").userData.impactSurface = "concrete";
+    weathered(earth, "earth", "diffuseColor.rgb *= (.62 + .62 * rbBroad) * (.8 + .4 * rbFine);").userData.impactSurface = "dirt";
     const built = (kind) => { const m = constructionMaterial(THREE, renderer, kind); m.vertexColors = true; return m; };
     const cast = built("formwork"), block = built("block"), ply = built("plywood");
     const sign = new THREE.MeshStandardMaterial({ map: makeSetSignTexture(THREE, renderer), roughness: .6, metalness: 0 });

@@ -1,14 +1,16 @@
 export type ImpactSurface = "concrete" | "brick" | "metal" | "wood" | "glass" | "dirt" | "rubber" | "water";
 
+/** The burst and the hole are in surface_hits.ts, the sound is hit_<name> in
+ *  sound_bank.ts. The fields here are the plain bullet hole of the WebGPU path. */
 export const SURFACE_IMPACTS = {
-  concrete: { effect: "bulletConcrete", decal: "chip", tint: 0xaaa69e, size: 1.15, noise: 1500, duration: .08, tone: 0 },
-  brick: { effect: "bulletBrick", decal: "chip", tint: 0xb77b58, size: 1.25, noise: 1100, duration: .09, tone: 0 },
-  metal: { effect: "bulletMetal", decal: "dent", tint: 0xc0c8cc, size: .65, noise: 6200, duration: .055, tone: 2600 },
-  wood: { effect: "bulletWood", decal: "splinter", tint: 0xc59a65, size: 1.05, noise: 650, duration: .07, tone: 180 },
-  glass: { effect: "bulletGlass", decal: "crack", tint: 0xcde9f4, size: 1.8, noise: 9500, duration: .12, tone: 4200 },
-  dirt: { effect: "bulletDirt", decal: "chip", tint: 0x70604a, size: 1.35, noise: 380, duration: .09, tone: 0 },
-  rubber: { effect: "bulletRubber", decal: "dent", tint: 0x363638, size: .8, noise: 450, duration: .055, tone: 0 },
-  water: { effect: "bulletWater", decal: null, tint: 0xffffff, size: 0, noise: 2400, duration: .14, tone: 0 },
+  concrete: { decal: "chip", tint: 0xaaa69e, size: 1.15 },
+  brick: { decal: "chip", tint: 0xb77b58, size: 1.25 },
+  metal: { decal: "dent", tint: 0xc0c8cc, size: .65 },
+  wood: { decal: "splinter", tint: 0xc59a65, size: 1.05 },
+  glass: { decal: "crack", tint: 0xcde9f4, size: 1.8 },
+  dirt: { decal: "chip", tint: 0x70604a, size: 1.35 },
+  rubber: { decal: "dent", tint: 0x363638, size: .8 },
+  water: { decal: null, tint: 0xffffff, size: 0 },
 } as const;
 
 export function normalizeImpactSurface(value: unknown): ImpactSurface {

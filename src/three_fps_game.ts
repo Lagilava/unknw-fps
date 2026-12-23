@@ -44,6 +44,8 @@ import { initPhysics, buildStaticWallColliders, buildExteriorColliders, physicsB
          initDebrisPool, spawnDebrisBurst, spawnCasing, updateDebris, forEachDebris, DEBRIS_POOL_SIZE,
          initGrenadePool, throwGrenade, grenadeTranslation, grenadeRotation, despawnGrenade, GRENADE_POOL_SIZE } from "./modules/physics";
 import { createParticleFX, type ParticleFX } from "./modules/particle_fx";
+import { createStrikeFX, type StrikeFX, type ZoneKind } from "./modules/strike_fx";
+import { createBulletMarks, defineSurfaceHits, emitSurfaceHit } from "./modules/surface_hits";
 import { SURFACE_IMPACTS, getImpactSurface, normalizeImpactSurface, drawImpactDecal, type ImpactSurface } from "./modules/surface_impacts";
 import { celestialPlates } from "./modules/celestial_plates.js";
 import { celestialKind, createCelestialFX } from "./modules/celestial_fx.js";
@@ -2709,7 +2711,7 @@ declare module "three" {
   const tracerPool: Record<string, any> = {};
   for (const gt of Object.values(GUNS)) tracerPool[gt] = []; // one pool per roster gun
   const bulletHolePool = [];
-  const activeBulletHoles = [];
+  const activeBulletHoles = [];   // WebGPU only; see bulletMarks
   const MAX_ACTIVE_BULLET_HOLES = 48;
 
   function createTracerAlphaMap() {
@@ -3878,7 +3880,7 @@ function createLightningEffect() {
     mesh.visible = false;
     mesh.frustumCulled = false;
     scene.add(mesh);
-    return { mesh, mode: "idle", t: 0, life: 0, dur: 0, radius: 1, peak: 0.5, pulse: true };
+    return { mesh, zone: null, mode: "idle", t: 0, life: 0, dur: 0, radius: 1, peak: 0.5, pulse: true };
   }
   // Modes: "charge" (opacity ramps up over dur, then holds) → "detonate" (bright
   // expand-and-vanish flash) or "fade" (gentle fade-out). Callers may mutate
@@ -3886,7 +3888,9 @@ function createLightningEffect() {
   // sanctuary) — the update loop re-applies them.
   function spawnTelegraphRing(x, z, radius, color, chargeDur, opts: any = {}) {
     const ring = telegraphRingPool.length ? telegraphRingPool.pop() : createTelegraphRing();
-    ring.mesh.visible = true;
+    // With WebGL the ring is only the clock: strike_fx draws the warning itself.
+    ring.zone = strikeFX?.addZone(x, z, radius, color, (opts.kind ?? "strike") as ZoneKind) ?? null;
+    ring.mesh.visible = !ring.zone;
     ring.mesh.position.set(x, opts.y ?? 0.06, z);
     ring.mesh.material.color.setHex(color);
     ring.mesh.material.opacity = 0;
@@ -3915,6 +3919,7 @@ function createLightningEffect() {
     if (!ring || ring.mode === "idle") return;
     ring.mode = "idle";
     ring.mesh.visible = false;
+    if (ring.zone) { strikeFX.removeZone(ring.zone); ring.zone = null; }
     ring.mesh.material.opacity = 0;
     const i = activeTelegraphRings.indexOf(ring);
     if (i >= 0) activeTelegraphRings.splice(i, 1);
@@ -3942,6 +3947,14 @@ function createLightningEffect() {
       } else if (r.mode === "fade") {
         r.mesh.material.opacity = Math.max(0, r.mesh.material.opacity - dt * 2.4);
         if (r.mesh.material.opacity <= 0.005) { releaseTelegraphRing(r); continue; }
+      }
+      if (r.zone) {
+        const zone = r.zone;
+        zone.x = r.mesh.position.x; zone.z = r.mesh.position.z; zone.radius = r.radius;
+        if (r.mode === "charge") { zone.progress = Math.min(1, r.t / r.dur); zone.fade = Math.min(1, r.life / 0.08); }
+        else if (r.mode === "hold") zone.progress = zone.fade = 1;
+        else if (r.mode === "detonate") zone.fade = 1 - Math.min(1, r.t / r.dur);
+        else zone.fade = Math.max(0, zone.fade - dt * 4);
       }
       if (r.life > TELEGRAPH_MAX_LIFE) releaseTelegraphRing(r); // leak guard
     }
@@ -4134,6 +4147,10 @@ function createLightningEffect() {
   function spawnBulletHole(pos, normal, gunType: GunType = GUNS.RIFLE, surface: ImpactSurface = "concrete") {
     const profile = SURFACE_IMPACTS[surface];
     if (!profile.decal) return;
+    if (bulletMarks) {
+      bulletMarks.add(pos, normal, surface, gunType === GUNS.SNIPER ? 1.4 : gunType === GUNS.SHOTGUN || gunType === GUNS.PISTOL ? 0.85 : 1);
+      return;
+    }
     if (activeBulletHoles.length >= MAX_ACTIVE_BULLET_HOLES) {
       recycleBulletHole(activeBulletHoles.shift());
     }
@@ -4157,6 +4174,7 @@ function createLightningEffect() {
   }
 
   function updateBulletHoles(dt) {
+    bulletMarks?.update(dt);
     for (let i = activeBulletHoles.length - 1; i >= 0; i--) {
       const hole = activeBulletHoles[i];
       hole.life -= dt;
@@ -4287,11 +4305,22 @@ function createLightningEffect() {
   const particleViewportTmp = new THREE.Vector2();
   const particleEyeTmp = new THREE.Vector3();
 
-  let abilityImpacts: ReturnType<typeof createAbilityImpacts> | null = null;
+  // Drone strikes and warnings (modules/strike_fx.ts) and bullet holes (surface_hits.ts).
+  // Both are custom shaders, so WebGPU keeps the plain meshes they replaced.
+  let strikeFX: StrikeFX | null = null;
+  let bulletMarks: ReturnType<typeof createBulletMarks> | null = null;
+  let abilityImpacts: StrikeFX | ReturnType<typeof createAbilityImpacts> | null = null;
   const celestialFX = createCelestialFX(THREE,scene,camera,lowEndMode);
   const celestialContact = new THREE.Vector3();
+  /** Sparks streaming in to a drone that is winding something up. */
+  function gatherCharge(core, enemy, dt) {
+    if (!strikeFX || !enemy?.alive || !(dt > 0)) return;
+    if (!(enemy.empWindUp > 0) && !(enemy.lightningWindUp > 0) && !(enemy.megaBlastTimer > 0) && !enemy.barrageActive) return;
+    core.getWorldPosition(celestialContact);
+    if (celestialContact.distanceToSquared(yaw.position) > 40 * 40) return;
+    strikeFX.gather(celestialContact.x, celestialContact.y, celestialContact.z, getLightningTint(enemy).ring, Math.min(dt, .05), 1.5, lowEndMode ? 24 : 60);
+  }
   function prewarmEffectPools() {
-    abilityImpacts ??= createAbilityImpacts(THREE, scene, lowEndMode ? 6 : 12, rendererBackend);
     // The two Points layers are permanent scene members and always visible (an
     // empty layer draws zero pixels because dead slots are parked off-screen),
     // so their programs link once here and never relink.
@@ -4303,6 +4332,13 @@ function createLightningEffect() {
       viewportHeight: () => renderer.getDrawingBufferSize(particleViewportTmp).y || 1080,
     });
     defineBlastDebris(particleFX);
+    defineSurfaceHits(particleFX);
+    if (rendererBackend === "webgpu") {
+      abilityImpacts = createAbilityImpacts(THREE, scene, lowEndMode ? 6 : 12, rendererBackend);
+    } else {
+      abilityImpacts = strikeFX = createStrikeFX(THREE, scene, () => particleFX, lowEndMode);
+      bulletMarks = createBulletMarks(THREE, scene, lowEndMode ? 64 : 160);
+    }
     // The jet emitter is shared with src/fx_lab.html, which drives this exact
     // function against this exact particle system — see modules/flame_jet.ts.
     // Fire quality tier (particle budgets; see FLAMETHROWER_CONFIG.quality).
@@ -4327,7 +4363,7 @@ function createLightningEffect() {
       }
     }
 
-    for (let i = 0; i < MAX_ACTIVE_BULLET_HOLES; i++) {
+    for (let i = 0; i < (bulletMarks ? 0 : MAX_ACTIVE_BULLET_HOLES); i++) {
       const mesh = new THREE.Mesh(bulletHoleGeometry, bulletHoleMaterial.clone());
       mesh.visible = false;
       scene.add(mesh);
@@ -4374,6 +4410,9 @@ function createLightningEffect() {
     window.RoomBreachEnvironment.setInteriorLamps?.(scene, !shouldDarken);
     // Swap the cinematic grade to/from its blackout variant (see blackoutLook in color_grade.ts).
     applyCinematicSettings();
+    // Dust and chips are unlit sprites: tell them how dark it is.
+    if (shouldDarken) particleFX?.setAmbient(0.16, 0.19, 0.24); else particleFX?.setAmbient(1, 1, 1);
+    strikeFX?.setDaylight(shouldDarken ? 0 : 1);
     // Visually convert the equipped weapon into the blackout incinerator: the
     // casing runs fuel-hot orange. Preserve
     // every material's authored/Pack-a-Punch emissive state for exact restoration.
@@ -10081,6 +10120,7 @@ function createLightningEffect() {
       root.userData.mixer = { update: (dt) => {
         warden.update(dt,root.userData.enemyRef);
         celestialFX.charge(warden.rig.reactorCore,root.userData.enemyRef);
+        gatherCharge(warden.rig.reactorCore,root.userData.enemyRef,dt);
       }};
       root.userData.walkAction = null;
       root.userData.walkClipDuration = 0;
@@ -11791,13 +11831,21 @@ async function spawnEnemies(wave, options: any = {}) {
     audio.play(IMPACT_SOUND[surface], { ...shared, volume: own ? 1.2 : .9, rate: heavy ? .9 : 1, near: 11, gap: .04, priority: own ? .65 : .45 });
     if (Math.random() < (RICOCHET_CHANCE[surface] ?? 0)) audio.play("ricochet", { ...shared, volume: .6, jitter: .12, near: 9, gap: .25, priority: .4 });
   }
-  function emitSurfaceImpact(pos, normal, surface: ImpactSurface, gunType: GunType, sound = true, own = false) {
-    const profile = SURFACE_IMPACTS[surface];
-    const multiPellet = gunType === GUNS.SHOTGUN || gunType === GUNS.FLAK;
-    particleFX?.emit(profile.effect, pos, normal, {
-      intensity: multiPellet ? .65 : gunType === GUNS.SNIPER ? 1.3 : 1,
-      scale: multiPellet ? .8 : 1,
-    });
+  /** The material a shot landed on; standing water counts, though it is painted on the slab. */
+  function shotSurface(hit, normal): ImpactSurface {
+    return normal.y > .7 && hit.point.y < .1 && inPuddle(hit.point.x, hit.point.z) ? "water" : getImpactSurface(hit);
+  }
+
+  /** `along`: the way the round was flying, so it can ricochet; null when unknown. */
+  function emitSurfaceImpact(pos, normal, surface: ImpactSurface, gunType: GunType, sound = true, own = false, along = null) {
+    if (particleFX) {
+      // A little larger with distance: at 25 m an honest puff of dust is four pixels.
+      const far = 1 + Math.min(.8, Math.max(0, pos.distanceTo(yaw.position) - 5) * .035);
+      const round = gunType === GUNS.SHOTGUN || gunType === GUNS.FLAK ? .7 : gunType === GUNS.SNIPER ? 1.6
+        : gunType === GUNS.PISTOL || gunType === GUNS.SMG ? .85 : 1;
+      emitSurfaceHit(particleFX, surface, pos, normal, along, round * far);
+    }
+    if (surface === "water") strikeFX?.ripple(pos.x, pos.y, pos.z);
     if (sound) sfxImpact(pos, normal, surface, gunType, own);
   }
 
@@ -11996,8 +12044,15 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function impactFx(x, y, z, color, radius = 2, kind = "strike") {
-    abilityImpacts ??= createAbilityImpacts(THREE, scene, lowEndMode ? 6 : 12, rendererBackend);
-    abilityImpacts.spawn(x, y, z, color, radius, kind);
+    abilityImpacts?.spawn(x, y, z, color, radius, kind as any);
+    if (strikeFX) {
+      // The ground jumps. Harder the closer it lands; the hit itself adds its own.
+      const near = 1 - Math.hypot(x - yaw.position.x, z - yaw.position.z) / 16;
+      if (near > 0 && game.state === "playing") {
+        cameraFX.damageShake = Math.min(1, cameraFX.damageShake + near * near * (kind === "strike" ? .5 : .3));
+      }
+      return;
+    }
     if(kind==='emp')celestialFX.burst('cherub','release',celestialContact.set(x,y,z),radius,true);
   }
 
@@ -12015,7 +12070,16 @@ async function spawnEnemies(wave, options: any = {}) {
     effect.reshuffleTimer = undefined;
     camera.getWorldPosition(cameraWorldTmp);
     if (options.rings === true) impactFx(end.x, end.y, end.z, tint.ring, Math.min(3.2, 0.8 + power), power < 1 ? "blink" : "strike");
-    if(options.rings && tint!==LIGHTNING_DEFAULT_TINT) {
+    if (strikeFX && options.rings === true) {
+      // A bolt that lands is also a shaft of light: one instant, far wider than the bolt.
+      if (power >= 1) strikeFX.beam(end.x, end.y, end.z, start.x, start.y, start.z, tint.ring, start.y > 20 ? 2.6 : 1.1, start.y > 20 ? .34 : .24);
+      else {
+        // The Seraph: gone from here, there again.
+        strikeFX.shell(start.x, 0, start.z, 1.1, tint.ring, .22, 0, 1.6);
+        strikeFX.beam(end.x, 0, end.z, end.x, end.y + 5, end.z, tint.ring, 1.8, .3);
+      }
+    }
+    if(options.rings && tint!==LIGHTNING_DEFAULT_TINT && !strikeFX) {
       const variant=tint.ring===LIGHTNING_TINTS["Null Cherub"].ring?'cherub':
         tint.ring===LIGHTNING_TINTS["Blink Seraph"].ring?'seraph':'warden';
       if(variant==='seraph' && power<1) {
@@ -12075,7 +12139,7 @@ async function spawnEnemies(wave, options: any = {}) {
     effect.sourceRing.position.copy(start);
     effect.sourceRing.scale.setScalar(electric ? 0.08 + power * 0.03 : 0.12 + power * 0.055);
     effect.sourceScale = electric ? 0.08 + power * 0.03 : 0.12 + power * 0.055;
-    effect.ringsVisible = options.rings !== false;
+    effect.ringsVisible = options.rings !== false && !strikeFX;
     effect.ring.visible = effect.ringsVisible;
     effect.sourceRing.visible = effect.ringsVisible;
     effect.lightPower = electric ? 0.5 + power * 0.9 : 1.35 + power * 2.8;
@@ -12350,7 +12414,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const mainOpts = { segments: 16, branches: 6, sourceBranches: 3, jitter: 0.22, lift: 0.05, life: 0.12, rings: true, electric: true, maxActive: LIGHTNING_MAX_VISIBLE_EFFECTS, tint };
     spawnLightningEffect(enemyShotOriginTmp, lanceAimTmp, 1.8, mainOpts);
     broadcastCoopLightningFx(enemyShotOriginTmp, lanceAimTmp, 1.8, { enemy: ensureCoopEnemyNetId(enemy), ...mainOpts });
-    spawnImpactParticles(new THREE.Vector3(aimX, 0.05, aimZ), lanceUpTmp, 1.8, "energyImpact");
+    if (!strikeFX) spawnImpactParticles(new THREE.Vector3(aimX, 0.05, aimZ), lanceUpTmp, 1.8, "energyImpact");
 
     // Secondary forks from the arm/keel nodes rake outward from the impact.
     for (let i = 1; i < Math.min(3, nodes.length); i++) {
@@ -12402,7 +12466,11 @@ async function spawnEnemies(wave, options: any = {}) {
       spawnLightningEffect(enemyShotOriginTmp, teslaBranchTmp, 1.2, opts);
       if (i % 2 === 0) broadcastCoopLightningFx(enemyShotOriginTmp, teslaBranchTmp, 1.2, { enemy: ensureCoopEnemyNetId(enemy), ...opts });
     }
-    spawnImpactParticles(new THREE.Vector3(cx, 0.05, cz), lanceUpTmp, 2.6, "energyImpact");
+    if (strikeFX) {
+      impactFx(cx, 0.08, cz, tint.ring, 3.4, "strike");
+      strikeFX.shell(cx, 0, cz, novaRadius, tint.ring, 0.38, 0, 0.5);
+    }
+    if (!strikeFX) spawnImpactParticles(new THREE.Vector3(cx, 0.05, cz), lanceUpTmp, 2.6, "energyImpact");
 
     if (canDamagePlayer) {
       const hitDist = Math.hypot(px - cx, pz - cz);
@@ -12500,7 +12568,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const opts = { segments: 14, branches: 3, sourceBranches: 1, jitter: 0.18, lift: 0.05, life: 0.14, rings: true, electric: true, maxActive: LIGHTNING_MAX_VISIBLE_EFFECTS, tint: getLightningTint(enemy) };
       spawnLightningEffect(megaBlastOriginTmp, megaBlastEndTmp, 2.0, opts);
       broadcastCoopLightningFx(megaBlastOriginTmp, megaBlastEndTmp, 2.0, { enemy: ensureCoopEnemyNetId(enemy), ...opts });
-      spawnImpactParticles(new THREE.Vector3(s.x, 0.05, s.z), lanceUpTmp, 3, "energyImpact");
+      if (!strikeFX) spawnImpactParticles(new THREE.Vector3(s.x, 0.05, s.z), lanceUpTmp, 3, "energyImpact");
       lightingState.lightningFlash = Math.max(lightingState.lightningFlash, 0.35);
       const hd = Math.hypot(px - s.x, pz - s.z);
       if (hd < 2.2) {
@@ -12588,7 +12656,7 @@ async function spawnEnemies(wave, options: any = {}) {
         teslaBranchTmp.set(enemy.mesh.position.x + Math.cos(a) * 1.6, 0.08, enemy.mesh.position.z + Math.sin(a) * 1.6);
         spawnLightningEffect(enemyShotOriginTmp, teslaBranchTmp, 0.7, { segments: 4, branches: 1, sourceBranches: 0, jitter: 0.2, lift: 0.04, life: 0.06, rings: false, electric: true, maxActive: LIGHTNING_MAX_VISIBLE_EFFECTS, tint: blinkTint });
       }
-      spawnImpactParticles(new THREE.Vector3(enemy.mesh.position.x, 0.05, enemy.mesh.position.z), lanceUpTmp, 3, "energyImpact");
+      if (!strikeFX) spawnImpactParticles(new THREE.Vector3(enemy.mesh.position.x, 0.05, enemy.mesh.position.z), lanceUpTmp, 3, "energyImpact");
 
       // Point-blank arrival discharge — punishes standing on the marked ring.
       const hd = Math.hypot(px - enemy.mesh.position.x, pz - enemy.mesh.position.z);
@@ -12630,7 +12698,7 @@ async function spawnEnemies(wave, options: any = {}) {
     enemy.teleportCooldown = enemy.teleport.cooldown;
     enemy.attackPulse = Math.max(enemy.attackPulse, 1.2);
     if (enemy.blinkRing) releaseTelegraphRing(enemy.blinkRing);
-    enemy.blinkRing = spawnTelegraphRing(spot.x, spot.z, 0.9, 0xb28cff, 0.35, { peak: 0.6 });
+    enemy.blinkRing = spawnTelegraphRing(spot.x, spot.z, 0.9, 0xb28cff, 0.35, { peak: 0.6, kind: "blink" });
     return true;
   }
 
@@ -12651,7 +12719,7 @@ async function spawnEnemies(wave, options: any = {}) {
     enemy.sanctX = px;
     enemy.sanctZ = pz;
     enemy.sanctR = 7.0;
-    enemy.sanctuaryRing = spawnTelegraphRing(px, pz, 7.0, 0x62ffd6, 0.3, { peak: 0.42 });
+    enemy.sanctuaryRing = spawnTelegraphRing(px, pz, 7.0, 0x62ffd6, 0.3, { peak: 0.42, kind: "safe" });
     enemy.megaBlastTimer = spec.duration;
     enemy.megaBlastCooldown = 0;
     enemy.megaBlastDamageTimer = 0;
@@ -12742,7 +12810,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Casting arc: cherub → the strike's sky origin, so every bolt visibly comes FROM it.
       getMegaBlastOrigin(enemy, megaBlastCasterTmp);
       spawnLightningEffect(megaBlastCasterTmp, megaBlastOriginTmp, 1.1, { segments: 8, branches: 2, sourceBranches: 2, jitter: 0.3, lift: 0.25, life: 0.13, rings: false, electric: true, maxActive: LIGHTNING_MAX_VISIBLE_EFFECTS, tint: cherubTint });
-      spawnImpactParticles(new THREE.Vector3(sxp, 0.05, szp), impactNormalTmp.set(0, 1, 0), 2.4, "energyImpact");
+      if (!strikeFX) spawnImpactParticles(new THREE.Vector3(sxp, 0.05, szp), impactNormalTmp.set(0, 1, 0), 2.4, "energyImpact");
       lightingState.lightningFlash = Math.max(lightingState.lightningFlash, 0.5);
       sfxSkyStrike(sxp, szp, 0.45);
 
@@ -16577,13 +16645,13 @@ async function spawnEnemies(wave, options: any = {}) {
 
       if ((!hitEnemyFirst || specPhys.pierce) && surfaceHit) {
         getHitWorldNormal(surfaceHit, impactNormalTmp);
-        const surface = getImpactSurface(surfaceHit);
+        const surface = shotSurface(surfaceHit, impactNormalTmp);
         // One burst per material, at most four per shot. Mixed shotgun hits
         // still show their own materials without emitting a full burst per pellet.
         const emitImpact = !surfaceImpacts.has(surface) && surfaceImpacts.size < 4;
         if (emitImpact) {
           surfaceImpacts.add(surface);
-          emitSurfaceImpact(wallPoint, impactNormalTmp, surface, currentGun, true, true);
+          emitSurfaceImpact(wallPoint, impactNormalTmp, surface, currentGun, true, true, raycaster.ray.direction);
         }
         spawnBulletHole(wallPoint, impactNormalTmp, currentGun, surface);
         broadcastBulletHoleFx(wallPoint, impactNormalTmp, currentGun, surface, emitImpact, emitImpact);
@@ -19575,7 +19643,7 @@ async function spawnEnemies(wave, options: any = {}) {
             if (enemyPathBlocked(enemy, enemy.mesh.position.x, enemy.mesh.position.z, hx, hz)) continue;
             const fromX = enemy.mesh.position.x, fromZ = enemy.mesh.position.z;
             // Afterimage: a fading ring + a brief fizzing pillar where it WAS.
-            const ghost = spawnTelegraphRing(fromX, fromZ, 0.7, 0xb28cff, 0.05, { peak: 0.4, pulse: false });
+            const ghost = spawnTelegraphRing(fromX, fromZ, 0.7, 0xb28cff, 0.05, { peak: 0.4, pulse: false, kind: "blink" });
             playSpell("afterimageFeint", fromX, fromZ);
             fadeTelegraphRing(ghost);
             enemyShotOriginTmp.set(fromX, 0.06, fromZ);
@@ -19609,7 +19677,7 @@ async function spawnEnemies(wave, options: any = {}) {
           enemy.liftPhase = Math.max(enemy.liftPhase || 0, 0.5);
           enemy.liftDuration = Math.max(enemy.liftDuration || 0, 0.65);
           if (enemy.empRing) releaseTelegraphRing(enemy.empRing);
-          enemy.empRing = spawnTelegraphRing(enemy.mesh.position.x, enemy.mesh.position.z, 0.3, 0x62ffd6, 0.6, { peak: 0.5 });
+          enemy.empRing = spawnTelegraphRing(enemy.mesh.position.x, enemy.mesh.position.z, 0.3, 0x62ffd6, 0.6, { peak: 0.5, kind: "field" });
         }
       }
       // Warden signature: creeping artillery line (independent of the lance cooldown).
@@ -21939,9 +22007,9 @@ async function spawnEnemies(wave, options: any = {}) {
   /** Mark, sparks and sound where somebody else's round struck the world. */
   function shotImpact(hit, gunType: GunType) {
     getHitWorldNormal(hit, impactNormalTmp);
-    const surface = getImpactSurface(hit);
+    const surface = shotSurface(hit, impactNormalTmp);
     spawnBulletHole(hit.point, impactNormalTmp, gunType, surface);
-    emitSurfaceImpact(hit.point, impactNormalTmp, surface, gunType);
+    emitSurfaceImpact(hit.point, impactNormalTmp, surface, gunType, true, false, raycaster.ray.direction);
   }
 
   function syncMultiplayerModeLabels() {
@@ -24072,8 +24140,9 @@ async function spawnEnemies(wave, options: any = {}) {
     try {
       particleFX?.clear();
       flameJetFX?.clearResidue();
-    abilityImpacts?.clear();
-    celestialFX.clear();
+      abilityImpacts?.clear();
+      bulletMarks?.clear();
+      celestialFX.clear();
 
       for (const t of tracers) {
         recycleTracer(t);
@@ -24376,10 +24445,30 @@ async function spawnEnemies(wave, options: any = {}) {
         abilityImpacts?.setTimeScale(1);
         const color = kind === 'emp' ? 0x62ffd6 : kind === 'blink' ? 0xbc8cff : 0x8bdfff;
         impactFx(x, .08, z, color, kind === 'emp' ? 4.4 : kind === 'blink' ? 2 : 2.5, kind);
-        abilityImpacts?.update(age);
+        for (let t = 0; t < age; t += 1 / 60) { abilityImpacts?.update(1 / 60); if (strikeFX) particleFX?.update(1 / 60); }
         abilityImpacts?.setTimeScale(0);
         return { active: abilityImpacts?.activeCount, light: abilityImpacts?.lightIntensity };
       },
+      // The whole thing as players see it: bolt, shaft of light, then the ground.
+      castDroneStrike: (kind: 'strike' | 'blink', x: number, z: number) => {
+        const tint = LIGHTNING_TINTS[kind === 'blink' ? "Blink Seraph" : "Siege Drone"];
+        spawnLightningEffect(new THREE.Vector3(kind === 'blink' ? x - 5 : x, kind === 'blink' ? 0 : 34, z), new THREE.Vector3(x, 0.06, z),
+          kind === 'blink' ? .7 : 2, { segments: 14, branches: 3, sourceBranches: 1, jitter: .18, lift: .05, life: .14, rings: true, electric: true, tint });
+      },
+      droneZone: (kind: ZoneKind, x: number, z: number, radius: number, progress = .7) => {
+        const zone = strikeFX?.addZone(x, z, radius, kind === 'strike' ? 0x77cfff : kind === 'blink' ? 0xb28cff : 0x62ffd6, kind);
+        if (zone) { zone.progress = progress; zone.fade = 1; }
+      },
+      clearDroneFx: () => { abilityImpacts?.clear(); particleFX?.clear(); },
+      /** One round from the camera into whatever it looks at. */
+      shootSurface: (gunType: GunType = GUNS.RIFLE, dx = 0, dy = 0) => {
+        raycaster.setFromCamera(new THREE.Vector2(dx, dy), camera);
+        const hit = getShotSurfaceHit(scene.userData.environmentSurfaces?.floor || null);
+        if (!hit) return null;
+        shotImpact(hit, gunType);
+        return { surface: shotSurface(hit, impactNormalTmp), distance: hit.distance, object: hit.object.name };
+      },
+      stepFx: (seconds: number) => { for (let t = 0; t < seconds; t += 1 / 60) { updateLightningEffects(1 / 60); updateBulletHoles(1 / 60); particleFX?.update(1 / 60); } },
       renderDroneReview: () => {
         // Camera-locked sky domes reposition in onBeforeRender. One settling
         // render lets their world matrices catch a large review-camera jump.
@@ -24545,7 +24634,9 @@ async function spawnEnemies(wave, options: any = {}) {
         pendingEnemyDeaths: pendingEnemyDeaths.length,
         enemyRemovalQueue: enemyRemovalQueue.length,
       }),
-      getSurfaceImpacts: () => activeBulletHoles.map(hole => ({
+      getSurfaceImpacts: () => bulletMarks ? bulletMarks.live.map(mark => ({
+        surface: mark.surface, texture: mark.tile, position: [mark.x, mark.y, mark.z],
+      })) : activeBulletHoles.map(hole => ({
         surface: hole.impactSurface,
         texture: hole.mesh.material.map?.uuid,
         tint: hole.mesh.material.color.getHex(),
@@ -25678,6 +25769,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // instanced shards, bolt vertices, and point halos. Draw one real strike
     // behind the loading screen with the final shadow/light state established.
     abilityImpacts.spawn(yaw.position.x, .1, yaw.position.z - 2, 0x8bdfff, 2);
+    strikeFX?.beam(yaw.position.x, 0, yaw.position.z - 2, yaw.position.x, 5, yaw.position.z - 2, 0x8bdfff);
     abilityImpacts.update(.1);
     spawnLightningEffect(
       new THREE.Vector3(yaw.position.x, 3, yaw.position.z - 2),

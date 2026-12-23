@@ -49,6 +49,8 @@ Room breach fps11/
 │   │   ├── dev_presets.ts                      ← Built-in preset library for the dev console
 │   │   ├── landmarks.ts                        ← GLB landmark manifest (city skyline, statue)
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
+│   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
+│   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
 │   │   ├── burn_marks.ts                      ← Burning fuel, soot and glow drawn on surfaces
 │   │   ├── zombie_character.ts                 ← Skinned Mixamo zombie controller (clip layering)
 │   │   ├── zombie_assets.ts                    ← Zombie model/animation asset list
@@ -153,6 +155,19 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
 - **Burning enemies**: `emitEnemyBurn` picks a point along the bones (`getBurnLimbs`), or on the
   mesh surface for the boneless drones (`getBurnPoints`), and `flame_jet.emitBody` lights a
   `flameBody` there that rides with the body. See one with `__fxLab.burnBody(true, { speed })`.
+- **Drone strikes and warnings** (`modules/strike_fx.ts`): everything an ability does to the ground.
+  Three instanced meshes (floor quads, shells, beams) plus particles, one shared light. A strike is
+  flash → pressure wave → dust and rubble → a glowing scar that cools for ~7 s. `impactFx()` and
+  `spawnLightningEffect({ rings: true })` start one; `spawnTelegraphRing(..., { kind })` draws the
+  warning (`strike` fills up, `safe`, `blink`, `field`). Colours are deepened in daylight (`uDay`)
+  because pale energy over sunlit concrete washes out white. WebGPU keeps `createAbilityImpacts`.
+  Look with `__fxLab.strike(kind, ms, view)` / `__fxLab.zone(kind, t)`, in-game
+  `__rbTest.castDroneStrike(kind, x, z)`.
+- **Bullets into materials** (`modules/surface_hits.ts`): a burst per `ImpactSurface` (`HITS`; metal
+  and stone sparks leave along the ricochet) and all holes in one draw call. Holes MULTIPLY the wall
+  (0.5 = no change), so they need no lighting. `shotSurface(hit, normal)` says what was hit (puddles
+  are `water`); the tag is `userData.impactSurface` on the material. A new surface also needs a
+  `hit_<name>` sound. Look with `__fxLab.hit(surface, ms)`.
 - **Muzzle flashes** (`modules/muzzle_flash.ts`): one mesh per gun, two cards (plume along
   the barrel + star facing the camera) from `muzzle-blast.webp`, crossfaded by view angle.
   Per-gun style/size/gain/smoke is `MUZZLE_BLASTS`. Gas and sparks are particles
@@ -223,7 +238,9 @@ Earned the hard way on the flamethrower:
    `age`, surface `cut` age, zero allocation). A spawned particle's FIRST
    `update()` does not move or age it — it is already where it belongs for this
    frame's render; advancing it would open a speed×dt gap at the emitter.
-9. Other per-preset knobs: `colorMid` (3-stop colour ramp), `sizePow` (growth
+9. The alpha layer is UNLIT. Set `occlusion: 1` there and the particle follows `setAmbient()`
+   (dark in a blackout); at 0 pale dust glows in the dark.
+10. Other per-preset knobs: `colorMid` (3-stop colour ramp), `sizePow` (growth
    curve), `fadeInAt` (invisible until a life fraction), `turb` (coherent
    turbulence that grows with age), `cutKeep`/`cutLife`, `tag` (live counts).
 - **Relay objective placement is randomised.** `beginRelay` floods the whole

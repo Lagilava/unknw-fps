@@ -26,6 +26,9 @@
                            map, like the game) or "direct" (canvas, per-sprite
                            tone mapping — NOT what players see)
     __fxLab.muzzle(gun, ms, view)  one muzzle flash, ms after the shot -> PNG
+    __fxLab.hit(surface, ms, view, opts)  one round into a panel of that material -> PNG
+    __fxLab.strike(kind, ms, view)  a drone strike (strike | blink | emp) -> PNG
+    __fxLab.zone(kind, t, view)  a ground warning (strike | safe | blink | field) -> PNG
     __fxLab.setDay(on)     daylight, for judging muzzle flashes
     __fxLab.motion({vx, vz, yawRate})  move/turn the muzzle while firing
                            (walk, strafe, whip-pan) — reset() clears it
@@ -61,6 +64,8 @@
 import * as THREE from "three";
 import { createParticleFX } from "./modules/particle_fx.js";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet.js";
+import { createStrikeFX } from "./modules/strike_fx.js";
+import { createBulletMarks, defineSurfaceHits, emitSurfaceHit } from "./modules/surface_hits.js";
 import { createMuzzleFlashFX, defineBlastDebris, blastDebris, MUZZLE_BLASTS } from "./modules/muzzle_flash.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
@@ -230,11 +235,63 @@ function muzzle(gun = "rifle", ms = 16, viewName = "gameplay", duration = 80) {
   barrel.visible = false; fireLight.color.setHex(FLAMETHROWER_CONFIG.lighting.color);
   return url;
 }
+// ── Bullets into materials ──────────────────────────────────────────────────
+const PANELS = { concrete: [0x9a958b, 0.95, 0], brick: [0x8f5a45, 0.95, 0], metal: [0x5d666c, 0.45, 0.6], wood: [0xa98254, 0.85, 0],
+  glass: [0x33434c, 0.1, 0.2], dirt: [0x5a4934, 1, 0], rubber: [0x1d1d1f, 0.9, 0], water: [0x2c3338, 0.15, 0.1] };
+const FLAT = { dirt: 1, water: 1 };
+const panel = new THREE.Mesh(new THREE.BoxGeometry(3, 3, 0.2), grey(0x999999)); panel.visible = false; scene.add(panel);
+defineSurfaceHits(particleFX);
+const holes = createBulletMarks(THREE, scene);
+const strikes = createStrikeFX(THREE, scene, () => particleFX);
+let bench = null;
+function clearBench() {
+  jet.stop(); jet.clearResidue(); particleFX.clear(); holes.clear(); strikes.clear();
+  fireLight.intensity = 0; panel.visible = false; for (const m of marks) m.visible = false; wall.visible = false; post.visible = false;
+}
+function snap() { render(); return renderer.domElement.toDataURL("image/png"); }
+function runFx(ms) { for (let i = 0, n = Math.max(1, Math.round(ms / 16.7)); i < n; i++) { strikes.update(1 / 60); holes.update(1 / 60); particleFX.update(1 / 60); } }
+function hit(surface = "metal", ms = 60, { angle = 0.5, dist = 2.6, side = 0.7, shots = 1, power = 1 } = {}) {
+  clearBench();
+  const flat = FLAT[surface], [hex, rough, metal] = PANELS[surface];
+  panel.visible = true; panel.material.color.setHex(hex); panel.material.roughness = rough; panel.material.metalness = metal;
+  panel.position.set(0, flat ? -0.09 : 1.5, flat ? -3 : -3.1); panel.rotation.x = flat ? -Math.PI / 2 : 0;
+  const n = new THREE.Vector3(0, flat ? 1 : 0, flat ? 0 : 1);
+  const y = flat ? 0.011 : 1.4;
+  camera.position.set(side, flat ? 1.1 : 1.65, -3 + dist); camera.lookAt(0, flat ? 0.35 : 1.4, -3); camera.updateProjectionMatrix();
+  const along = new THREE.Vector3(Math.sin(angle), flat ? -0.35 : -0.05, -Math.cos(angle)).normalize();
+  for (let i = 0; i < shots; i++) {
+    const at = { x: shots > 1 ? (i % 4) * 0.42 - 0.63 : 0, y: y + (flat ? 0 : (i >> 2) * 0.42), z: -3 - (flat && shots > 1 ? (i >> 2) * 0.42 : 0) };
+    holes.add(at, n, surface);
+    if (i === 0) { emitSurfaceHit(particleFX, surface, at, n, along, power); if (surface === "water") strikes.ripple(at.x, at.y, at.z); }
+  }
+  runFx(ms); return snap();
+}
+const TINT = { strike: 0x6fc4ff, blink: 0xcf9bff, emp: 0x62ffd6, safe: 0x62ffd6, field: 0x62ffd6 };
+function frameStrike(v) {
+  const [x, y, z, ty] = { low: [2.2, 1.7, 1.2, 0.8], far: [3, 2.2, 6, 1], top: [0, 7, -2, 0], player: [0.8, 1.9, 2.5, 1.1] }[v] || [2.2, 1.7, 1.2, 0.8];
+  camera.position.set(x, y, z); camera.lookAt(0, ty, -5); camera.updateProjectionMatrix();
+}
+function strike(kind = "strike", ms = 100, v = "low") {
+  clearBench(); frameStrike(v);
+  if (kind === "strike") strikes.beam(0, 0, -5, 0, 34, -5, TINT.strike, 2.4, 0.34);
+  if (kind === "blink") strikes.beam(0, 0, -5, 0, 5, -5, TINT.blink, 1.8, 0.3);
+  strikes.spawn(0, 0.08, -5, TINT[kind], kind === "emp" ? 4.4 : kind === "blink" ? 2 : 2.8, kind);
+  runFx(ms); return snap();
+}
+function zone(kind = "strike", t = 0.6, v = "low") {
+  clearBench(); frameStrike(v);
+  const z = strikes.addZone(0, -5, kind === "safe" ? 4 : kind === "blink" ? 0.9 : kind === "field" ? 4 * t : 2.2, TINT[kind], kind);
+  z.fade = 1;
+  for (let i = 0; i < 40; i++) { z.progress = t * i / 39; runFx(16); }
+  return snap();
+}
+
 /** Daylight, roughly the game's normal waves, for judging muzzle flashes. */
 function setDay(on = true) {
   ambient.intensity = on ? 2.2 : 0.16; ambient.color.setHex(on ? 0xffffff : 0x2a3340);
   fill.intensity = on ? 1.5 : 0.18; fill.color.setHex(on ? 0xcfe0ff : 0x22303f); fill.groundColor.setHex(on ? 0x8a8078 : 0x0a0c10);
   scene.background.setHex(on ? 0xa4978e : 0x05070a);
+  particleFX.setAmbient(...(on ? [1, 1, 1] : [0.16, 0.19, 0.24])); strikes.setDaylight(on ? 1 : 0);
   setLook(cinematic, on);
 }
 
@@ -385,7 +442,7 @@ function stats() {
 
 window.__fxLab = {
   THREE, scene, camera, renderer, particleFX, jet, fireLight, FLAMETHROWER_CONFIG, VIEWS, MUZZLE, DIR,
-  step, view, orbit, render, shot, stats, setWall, burnBody, muzzle, setDay, look: setLook, MUZZLE_BLASTS,
+  step, view, orbit, render, shot, stats, setWall, burnBody, muzzle, hit, strike, zone, strikes, holes, setDay, look: setLook, MUZZLE_BLASTS,
   settle: (n = 70) => step(n),
   reset: () => {
     particleFX.clear(); jet.clearResidue(); jet.stop(); burnBody(false); simTime = 0;

@@ -627,7 +627,7 @@
     for (const [name, mat] of Object.entries(M)) {
       mat.name = `Exterior / ${name}`;
       mat.userData.impactSurface = name === "wood" ? "wood"
-        : /^(glass|win)/.test(name) ? "glass"
+        : /^(glass|win|neon)/.test(name) ? "glass"
         : name === "water" ? "water"
         : /^brick/.test(name) ? "brick"
         : /metal|lampPole|rust|manhole/.test(name) ? "metal" : "concrete";
