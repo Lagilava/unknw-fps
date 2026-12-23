@@ -40,6 +40,8 @@
 // Lights: 0 of its own. The game re-purposes its permanent gunFlash light with
 // `lightSample()` (see the light-count invariant in CLAUDE.md).
 
+import { BURN_SIDES, createBurnMarks, type BurnMark } from "./burn_marks";
+
 export interface Vec3 { x: number; y: number; z: number; }
 
 export interface FlameJetFrame {
@@ -91,9 +93,9 @@ export const FLAMETHROWER_CONFIG = {
    *  budget / mean life, so these ARE the steady-state counts in open air
    *  (fewer when the stream is cut short by a wall). */
   quality: {
-    low:    { flames: 54, core: 16, smoke: 6,  embers: 12, residuePatches: 6,  impactRate: 6 },
-    medium: { flames: 76, core: 20, smoke: 10, embers: 30, residuePatches: 10, impactRate: 8 },
-    high:   { flames: 115, core: 34, smoke: 16, embers: 60, residuePatches: 14, impactRate: 10 },
+    low:    { flames: 54, core: 16, smoke: 6,  embers: 12, residuePatches: 8,  impactRate: 6 },
+    medium: { flames: 76, core: 20, smoke: 10, embers: 30, residuePatches: 14, impactRate: 8 },
+    high:   { flames: 115, core: 34, smoke: 16, embers: 60, residuePatches: 22, impactRate: 10 },
   } as Record<FireQuality, { flames: number; core: number; smoke: number; embers: number; residuePatches: number; impactRate: number }>,
 
   /** Shared stream behaviour. */
@@ -273,79 +275,95 @@ export const FLAMETHROWER_CONFIG = {
     },
   },
 
-  /** Burning fuel left where the jet lands. Pooled patches, no lights; the
-   *  live cap per tier is quality.residuePatches. Never on ceilings. */
+  /** Burning fuel left where the jet lands: a mark on the surface itself
+   *  (burn_marks.ts: crawling fire, glow, soot, embers) with flames standing in
+   *  it. Pooled patches, no lights; the number burning at once per tier is
+   *  quality.residuePatches. Never on ceilings. */
   residue: {
     /** [min,max] seconds a patch keeps burning after the jet last touched it. */
     life: [4, 6.5] as [number, number],
+    /** Seconds the soot stays, and the embers in it glow, once the fire is out. */
+    soot: 22,
+    ember: 5,
+    /** Seconds a new patch takes to spread to its full size. */
+    grow: 0.5,
+    /** Radius of a patch, metres. */
+    size: [1.05, 1.5] as [number, number],
     /** Hits closer than this (m) feed an existing patch instead of starting one. */
-    merge: 1.1,
-    /** New flames per second per patch at full strength. Each one stands and
-     *  flickers for about a second, so a patch holds roughly this many. */
-    rate: 8,
-    /** Metres of surface each patch spreads its flames across. */
-    spread: 2.0,
-    effect: [["flameLick", 1], ["flameResidueEmber", 0.5], ["flameResidueSmoke", 0.22]] as Array<[string, number]>,
+    merge: 0.95,
+    /** New flames per second per patch at full strength. */
+    rate: 6,
+    /** Patches share the flames of this many: a lone one burns up to twice as
+     *  thick, a floor full of them thinner each. */
+    fullRatePatches: 20,
+    /** What each new flame brings along, as a chance. */
+    emberChance: 0.45,
+    smokeChance: 0.16,
     presets: {
-      // A standing flame playing the simulated loop, rooted where it was born.
-      flameLick: {
-        layer: "add" as const, shape: 13, count: 1, speed: [0, 0.15] as [number, number], spread: 1,
-        life: [0.7, 1.3] as [number, number], size: [1.5, 2.6] as [number, number],
-        heat: [1.12, 0.95] as [number, number], gain: 1.05,
+      // Ground: wide, ragged lines of fire that overlap into one another.
+      flameBed: {
+        layer: "add" as const, shape: 15, life: [0.8, 1.5] as [number, number], size: [2.1, 2.7] as [number, number],
+        heat: [1.12, 0.98] as [number, number], gain: 1.05,
         color: [0xffb44a, 0xb82606] as [number, number], alpha: 0.95,
-        gravity: 0, drag: 3, attack: 0.16, jitter: 0.1, rise: 0, occlusion: 0.8, tag: FLAME_TAG.residue,
+        gravity: 0, drag: 3, attack: 0.22, occlusion: 0.75, tag: FLAME_TAG.residue,
+      },
+      // Walls and props: fire clinging to the face, with no base line.
+      flameWallLick: {
+        layer: "add" as const, shape: 16, life: [0.6, 1.1] as [number, number], size: [2.3, 3.0] as [number, number],
+        heat: [1.1, 0.92] as [number, number],
+        color: [0xffb44a, 0xb82606] as [number, number], alpha: 0.9,
+        gravity: -0.5, drag: 2, attack: 0.25, occlusion: 0.7, tag: FLAME_TAG.residue,
       },
       flameResidueEmber: {
-        layer: "add" as const, shape: 1, count: 1, speed: [1.2, 3] as [number, number], spread: 0.4,
-        life: [0.6, 1.3] as [number, number], size: [0.18, 0.06] as [number, number],
+        layer: "add" as const, shape: 1, life: [0.7, 1.6] as [number, number], size: [0.16, 0.05] as [number, number],
         color: [0xffd28a, 0xff3205] as [number, number], alpha: 1,
-        gravity: -1.1, drag: 1.4, hard: 2.4, attack: 0.06, jitter: 0.3, rise: 0.4, turb: 8, tag: FLAME_TAG.residue,
+        gravity: -1.3, drag: 1.2, attack: 0.06, turb: 9, tag: FLAME_TAG.residue,
       },
       flameResidueSmoke: {
-        layer: "alpha" as const, shape: 14, count: 1, speed: [0.5, 1.2] as [number, number], spread: 0.8,
-        life: [1.2, 2.0] as [number, number], size: [0.8, 3.0] as [number, number], clip: [0.5, 0.96] as [number, number],
-        color: [0x4a3e39, 0x1c1715] as [number, number], alpha: 0.35,
-        gravity: -2.1, drag: 2.8, attack: 0.3, jitter: 0.26, rise: 1.15, tag: FLAME_TAG.residue,
+        layer: "alpha" as const, shape: 14, life: [1.6, 2.6] as [number, number],
+        size: [0.9, 3.4] as [number, number], clip: [0.45, 0.96] as [number, number],
+        color: [0x4a3e39, 0x1c1715] as [number, number], alpha: 0.32,
+        gravity: -1.6, drag: 1.6, attack: 0.3, tag: FLAME_TAG.residue,
       },
     },
   },
 
-  /** An enemy on fire (emitted by the game's burn DoT). */
+  /** Something on fire: an enemy (the game picks points along its limbs) or the
+   *  lab's dummy. Flames are born on the body and carried along with it. */
   burn: {
-    // Repeated short-lived puffs stay on a moving enemy while the burn lasts.
-    // The first puff is emitted on contact; later puffs follow its hit centre.
-    interval: 0.065,
-    radius: 0.42,
-    height: 0.7,
-    scale: 0.68,
-    effect: [["flameBurnBody", 0.55], ["flameBurnTip", 0.5], ["flameBurnEmber", 0.5], ["flameBurnSmoke", 0.2]] as Array<[string, number]>,
+    /** Flames per second on a man-sized body. */
+    rate: 44,
+    /** Share of the body's own velocity a flame keeps. */
+    follow: 0.95,
+    emberChance: 0.3,
+    smokeChance: 0.14,
+    /** For small fires that are not a body (the cutscene's smouldering nozzle). */
+    effect: [["flameBody", 0.55], ["flameBodyEmber", 0.5], ["flameBodySmoke", 0.2]] as Array<[string, number]>,
     presets: {
-      // Flames standing on the body...
-      flameBurnBody: {
-        layer: "add" as const, shape: 13, count: 1, speed: [0.3, 0.9] as [number, number],
-        spread: 0.5, life: [0.3, 0.5] as [number, number], size: [1.5, 2.0] as [number, number],
-        heat: [1.1, 0.9] as [number, number], color: [0xff9a24, 0xa81603] as [number, number], alpha: 0.85,
-        gravity: -1.4, drag: 2.6, attack: 0.18, jitter: 0.5, rise: 0.4, occlusion: 0.7, tag: FLAME_TAG.burn,
+      flameBody: {
+        layer: "add" as const, shape: 16, count: 1, speed: [0.2, 0.5] as [number, number],
+        life: [0.5, 0.9] as [number, number], size: [1.15, 1.6] as [number, number],
+        heat: [1.12, 0.92] as [number, number], color: [0xff9a24, 0xa81603] as [number, number], alpha: 0.9,
+        // Barely rises: the simulation inside the sprite does the climbing.
+        gravity: 0, drag: 0.15, attack: 0.22, occlusion: 0.65, tag: FLAME_TAG.burn,
       },
-      // ...and the fire that tears loose above it.
-      flameBurnTip: {
-        layer: "add" as const, shape: 12, count: 1, speed: [0.8, 1.8] as [number, number],
-        spread: 0.4, life: [0.4, 0.65] as [number, number], size: [0.7, 2.0] as [number, number],
-        sizePow: 0.6, clip: [0.1, 0.75] as [number, number], heat: [1.05, 0.9] as [number, number],
-        color: [0xc0380a, 0x1a0803] as [number, number], alpha: 0.7,
-        gravity: -4.0, drag: 2.4, attack: 0.15, jitter: 0.4, rise: 0.5, occlusion: 0.7, tag: FLAME_TAG.burn,
+      // The light the fire throws on the body: a soft halo, not a real light.
+      flameBodyGlow: {
+        layer: "add" as const, shape: 0, life: [0.25, 0.4] as [number, number], size: [1.6, 2.1] as [number, number],
+        color: [0xff7a26, 0xc93407] as [number, number], alpha: 0.12,
+        gravity: 0, drag: 0.4, hard: 2, attack: 0.4, tag: FLAME_TAG.burn,
       },
-      flameBurnEmber: {
+      flameBodyEmber: {
         layer: "add" as const, shape: 1, count: 1, speed: [1.8, 4.2] as [number, number], spread: 0.5,
-        life: [0.5, 1.1] as [number, number], size: [0.2, 0.06] as [number, number],
+        life: [0.5, 1.2] as [number, number], size: [0.18, 0.05] as [number, number],
         color: [0xffd28a, 0xff3205] as [number, number], alpha: 1,
-        gravity: -1.1, drag: 1.4, hard: 2.4, attack: 0.06, jitter: 0.3, rise: 0.4, turb: 8, tag: FLAME_TAG.burn,
+        gravity: -1.3, drag: 1.3, attack: 0.06, jitter: 0.3, rise: 0.4, turb: 9, tag: FLAME_TAG.burn,
       },
-      flameBurnSmoke: {
+      flameBodySmoke: {
         layer: "alpha" as const, shape: 14, count: 1, speed: [0.5, 1.4] as [number, number], spread: 0.9,
-        life: [1.0, 1.9] as [number, number], size: [0.9, 3.0] as [number, number], clip: [0.5, 0.96] as [number, number],
+        life: [1.0, 1.9] as [number, number], size: [0.7, 2.7] as [number, number], clip: [0.45, 0.96] as [number, number],
         color: [0x4a3e39, 0x1c1715] as [number, number], alpha: 0.4,
-        gravity: -2.1, drag: 2.8, attack: 0.3, jitter: 0.26, rise: 1.15, tag: FLAME_TAG.burn,
+        gravity: -2.1, drag: 2.2, attack: 0.3, jitter: 0.26, rise: 1.15, tag: FLAME_TAG.burn,
       },
     },
   },
@@ -381,12 +399,29 @@ function ageAtDistance(v: number, k: number, d: number): number {
   return x >= 0.999 ? 0 : -Math.log(1 - x) / k;
 }
 
+export interface FlameJetOptions {
+  quality?: FireQuality;
+  /** Scene for the marks fire leaves on surfaces; without it there are none
+   *  (the WebGPU backend cannot compile their shader). */
+  scene?: any;
+  /** Is there surface at this point, facing along the normal? Keeps a patch from
+   *  hanging past the edge of a crate. Asked a few times per new patch. */
+  hasSurface?: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => boolean;
+}
+
+/** Distances along each side at which a patch asks for surface, far to near. */
+const REACH_STEPS = [1.3, 0.65];
+const REACH_FULL = 9;       // nothing cuts it off
+const REACH_NONE = 0.35;
+/** hasSurface calls allowed per frame, across all patches. */
+const PROBES_PER_FRAME = 2;
+
 /**
  * Build the fire bound to one particle system. `THREE` is passed in (this
  * module is loaded by both entry points and by the lab, which must all share
  * one THREE instance).
  */
-export function createFlameJet(THREE: any, particleFX: any, opts: { quality?: FireQuality } = {}) {
+export function createFlameJet(THREE: any, particleFX: any, opts: FlameJetOptions = {}) {
   const C = FLAMETHROWER_CONFIG;
   let quality: FireQuality = opts.quality && C.quality[opts.quality] ? opts.quality : "high";
 
@@ -418,7 +453,6 @@ export function createFlameJet(THREE: any, particleFX: any, opts: { quality?: Fi
       for (const [name, preset] of Object.entries(group.presets)) particleFX.definePreset(name, preset);
     }
     particleFX.defineEffect("flameWall", C.impact.effect);
-    particleFX.defineEffect("flameResidue", C.residue.effect);
     particleFX.defineEffect("flameBurn", C.burn.effect);
     particleFX.defineEffect("flamePilotLight", C.pilot.effect);
     deriveRates();
@@ -441,58 +475,65 @@ export function createFlameJet(THREE: any, particleFX: any, opts: { quality?: Fi
   }
 
   // ── Residue patches: fuel that keeps burning where the jet landed ──────────
-  // Flat pool of plain objects, allocated once at the largest tier's cap.
-  interface Patch {
-    x: number; y: number; z: number;
-    nx: number; ny: number; nz: number;
-    /** Two tangents spanning the surface, for spreading flames across it. */
-    ax: number; ay: number; az: number;
+  // Flat pool of plain objects, allocated once. A patch burns (life > 0), then
+  // stays as cooling soot until that has faded or the slot is needed.
+  interface Patch extends BurnMark {
     bx: number; by: number; bz: number;
     life: number; maxLife: number;
     strength: number; accum: number;
-    alive: boolean;
+    /** Full radius; `size` grows towards it. */
+    fullSize: number;
+    /** Where each side's reach is heading, and how many probes are done. */
+    target: Float32Array; probed: number;
   }
-  const patchCap = Math.max(...Object.values(C.quality).map((q) => q.residuePatches));
+  const burningCap = Math.max(...Object.values(C.quality).map((q) => q.residuePatches));
   const patches: Patch[] = [];
-  for (let i = 0; i < patchCap; i++) patches.push({
+  for (let i = 0; i < burningCap * 2; i++) patches.push({
     x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, ax: 1, ay: 0, az: 0, bx: 0, by: 0, bz: 1,
-    life: 0, maxLife: 1, strength: 0, accum: 0, alive: false,
+    life: 0, maxLife: 1, strength: 0, accum: 0, size: 0, fullSize: 1, level: 0, ember: 0, soot: 0,
+    reach: new Float32Array(BURN_SIDES), target: new Float32Array(BURN_SIDES), probed: 0,
   });
-  const residuePos = { x: 0, y: 0, z: 0 };
-  const residueDir = { x: 0, y: 1, z: 0 };
+  const visible = (p: Patch) => p.life > 0 || p.soot > 0;
+  const marks = opts.scene ? createBurnMarks(THREE, opts.scene, patches.length) : null;
 
   function deposit(point: Vec3, normal: Vec3, strength: number): void {
     // Fuel does not stay on a ceiling.
     if (normal.y < -0.5) return;
-    const cap = Math.min(patchCap, C.quality[quality].residuePatches);
+    const cap = C.quality[quality].residuePatches;
     if (cap <= 0) return;
     const [lo, hi] = C.residue.life;
     const life = lo + Math.random() * (hi - lo);
     const merge2 = C.residue.merge * C.residue.merge;
-    // Merge into a nearby patch, else take a free slot, else replace the patch
-    // closest to burning out.
-    let free: Patch | null = null;
-    let oldest: Patch = patches[0];
-    for (let i = 0; i < cap; i++) {
-      const p = patches[i];
-      if (!p.alive) { free ??= p; continue; }
-      const dx = p.x - point.x, dy = p.y - point.y, dz = p.z - point.z;
-      if (dx * dx + dy * dy + dz * dz < merge2) {
-        // Still being hosed: keep it burning and let it build up.
-        p.life = Math.max(p.life, life);
-        p.maxLife = p.life;
-        p.strength = Math.min(1, Math.max(p.strength, strength) + 0.04);
-        return;
+    let slot: Patch = patches[0];
+    let slotScore = Infinity;
+    let dying: Patch | null = null;
+    let burning = 0;
+    for (const p of patches) {
+      if (visible(p)) {
+        const dx = p.x - point.x, dy = p.y - point.y, dz = p.z - point.z;
+        if (dx * dx + dy * dy + dz * dz < merge2 && p.nx * normal.x + p.ny * normal.y + p.nz * normal.z > 0.7) {
+          // Still being hosed (or relit): keep it burning and let it build up.
+          p.life = Math.max(p.life, life);
+          p.maxLife = p.life;
+          p.strength = Math.min(1, Math.max(p.strength, strength) + 0.04);
+          return;
+        }
       }
-      if (!oldest.alive || p.life < oldest.life) oldest = p;
+      if (p.life > 0) {
+        burning++;
+        if (!dying || p.life < dying.life) dying = p;
+      }
+      // Take an empty slot, else the most faded soot, else the weakest fire.
+      const score = p.life > 0 ? 100 + p.life : p.soot;
+      if (score < slotScore) { slotScore = score; slot = p; }
     }
-    const p = free ?? oldest;
-    // Flames face the camera, so on a wall they need room or half of each one is
-    // buried in it. On the floor they stand right on the surface.
-    const off = normal.y > 0.5 ? 0.02 : 0.22;
-    p.x = point.x + normal.x * off; p.y = point.y + normal.y * off; p.z = point.z + normal.z * off;
+    // Over budget: the oldest fire goes out early, but it still cools down.
+    if (burning >= cap && dying && dying !== slot) dying.life = 1e-3;
+    const p = slot;
+    p.x = point.x; p.y = point.y; p.z = point.z;
     p.nx = normal.x; p.ny = normal.y; p.nz = normal.z;
-    // Tangent basis: anything not parallel to the normal, crossed twice.
+    // Tangent basis: anything not parallel to the normal, crossed twice. On a
+    // wall this makes `a` horizontal and `b` straight up.
     const rx = Math.abs(normal.y) < 0.9 ? 0 : 1, ry = Math.abs(normal.y) < 0.9 ? 1 : 0;
     let ax = ry * normal.z, ay = -rx * normal.z, az = rx * normal.y - ry * normal.x;
     const al = Math.hypot(ax, ay, az) || 1;
@@ -502,8 +543,53 @@ export function createFlameJet(THREE: any, particleFX: any, opts: { quality?: Fi
     p.by = normal.z * ax - normal.x * az;
     p.bz = normal.x * ay - normal.y * ax;
     p.life = life; p.maxLife = life;
-    p.strength = strength; p.accum = Math.random() / C.residue.rate;
-    p.alive = true;
+    p.strength = strength; p.accum = Math.random();
+    p.fullSize = C.residue.size[0] + Math.random() * (C.residue.size[1] - C.residue.size[0]);
+    p.size = 0.3; p.level = 0; p.ember = 0; p.soot = 0;
+    p.probed = opts.hasSurface ? 0 : BURN_SIDES;
+    p.target.fill(opts.hasSurface ? REACH_NONE : REACH_FULL);
+    p.reach.set(p.target);
+  }
+
+  /** Measure one more side of a patch. */
+  function probe(p: Patch): void {
+    const side = p.probed++;
+    const turn = (side / BURN_SIDES) * Math.PI * 2, c = Math.cos(turn), s = Math.sin(turn);
+    for (let k = 0; k < REACH_STEPS.length; k++) {
+      const d = REACH_STEPS[k];
+      if (opts.hasSurface!(p.x + (p.ax * c + p.bx * s) * d, p.y + (p.ay * c + p.by * s) * d, p.z + (p.az * c + p.bz * s) * d, p.nx, p.ny, p.nz)) {
+        p.target[side] = k === 0 ? REACH_FULL : d + 0.1;
+        return;
+      }
+    }
+  }
+
+  /** One new flame on a patch, big in the middle and small at the edge. */
+  function growFlame(p: Patch, level: number): void {
+    const R = C.residue;
+    const side = Math.random() * BURN_SIDES, turn = (side / BURN_SIDES) * Math.PI * 2;
+    const c = Math.cos(turn), s = Math.sin(turn);
+    const lo = Math.floor(side) % BURN_SIDES, hi = (lo + 1) % BURN_SIDES;
+    const out = Math.sqrt(Math.random());
+    const d = out * Math.min(p.size * 0.85, Math.min(p.reach[lo], p.reach[hi]) * 0.8);
+    const ground = p.ny > 0.5;
+    // Flames face the camera, so on a wall they need room or half of each one is
+    // buried in it. On the ground they stand right on it.
+    const lift = ground ? 0 : 0.2 + Math.random() * 0.12;
+    const x = p.x + (p.ax * c + p.bx * s) * d + p.nx * lift;
+    const y = p.y + (p.ay * c + p.by * s) * d + p.ny * lift;
+    const z = p.z + (p.az * c + p.bz * s) * d + p.nz * lift;
+    // Mostly low fire with a tall tongue now and then: even heights read as a hedge.
+    const tall = Math.random();
+    const size = (1.25 - 0.6 * out) * (0.6 + 0.4 * tall + 0.75 * tall ** 5) * (0.45 + 0.55 * level) * (0.6 + 0.4 * p.size / p.fullSize);
+    particleFX.spawn(ground ? "flameBed" : "flameWallLick", x, y, z, p.nx * 0.05, 0.02, p.nz * 0.05, 0, 0, size);
+    if (Math.random() < R.emberChance) {
+      particleFX.spawn("flameResidueEmber", x, y + 0.2, z,
+        (Math.random() - 0.5) * 1.2 + p.nx * 0.4, 1.2 + Math.random() * 1.8, (Math.random() - 0.5) * 1.2 + p.nz * 0.4);
+    }
+    if (Math.random() < R.smokeChance) {
+      particleFX.spawn("flameResidueSmoke", x + p.nx * 0.3, y + 0.9 * size, z + p.nz * 0.3, p.nx * 0.3, 0.9, p.nz * 0.3);
+    }
   }
 
   /**
@@ -512,42 +598,62 @@ export function createFlameJet(THREE: any, particleFX: any, opts: { quality?: Fi
    */
   function updateResidue(dt: number): void {
     if (!particleFX) return;
-    const period = 1 / C.residue.rate;
+    const R = C.residue;
+    const burning = residueCount();
+    const rate = R.rate * Math.min(2, R.fullRatePatches / Math.max(1, burning));
+    let probes = PROBES_PER_FRAME;
     for (const p of patches) {
-      if (!p.alive) continue;
-      p.life -= dt;
-      if (p.life <= 0) { p.alive = false; continue; }
-      // Burns steadily, then gutters out over the last part of its life.
-      const f = Math.min(1, p.life / p.maxLife / 0.6);
-      const level = p.strength * f;
-      // Seconds of burn owed; a weaker patch emits less often as well as less.
-      p.accum += dt * (0.35 + 0.65 * level);
-      while (p.accum >= period) {
-        p.accum -= period;
-        // Walls and props get a tighter patch: past an edge a flame hangs in mid-air.
-        const spread = C.residue.spread * (p.ny > 0.5 ? 1 : 0.4);
-        const u = (Math.random() - 0.5) * spread, v = (Math.random() - 0.5) * spread;
-        residuePos.x = p.x + p.ax * u + p.bx * v;
-        residuePos.y = p.y + p.ay * u + p.by * v;
-        residuePos.z = p.z + p.az * u + p.bz * v;
-        // Flames rise whatever they are stuck to; a wall adds a little lean out.
-        residueDir.x = p.nx * 0.3; residueDir.y = 1; residueDir.z = p.nz * 0.3;
-        particleFX.emit("flameResidue", residuePos, residueDir, {
-          intensity: 0.35 + 0.65 * level,
-          scale: 0.55 + 0.5 * f,
-        });
+      if (!visible(p)) continue;
+      while (probes > 0 && p.probed < BURN_SIDES) { probe(p); probes--; }
+      const ease = Math.min(1, dt * 7);
+      for (let i = 0; i < BURN_SIDES; i++) p.reach[i] += (Math.min(p.target[i], 3) - p.reach[i]) * ease;
+      if (p.life > 0) {
+        p.life = Math.max(0, p.life - dt);
+        // Burns steadily, then gutters out over the last part of its life.
+        const want = p.strength * Math.min(1, p.life / p.maxLife / 0.6);
+        p.level += (want - p.level) * Math.min(1, dt / R.grow * 2);
+        p.size += (p.fullSize - p.size) * Math.min(1, dt / R.grow);
+        p.soot = Math.min(1, p.soot + dt * 0.9);
+        p.ember = Math.max(p.ember, p.level);
+        // At most a few flames after a hitch, not a second's worth at once.
+        p.accum = Math.min(3, p.accum + dt * rate * (0.35 + 0.65 * p.level));
+        while (p.accum >= 1) { p.accum -= 1; growFlame(p, p.level); }
+      } else {
+        p.level = Math.max(0, p.level - dt * 1.5);
+        p.ember = Math.max(0, p.ember - dt / R.ember);
+        p.soot = Math.max(0, p.soot - dt / R.soot);
       }
     }
+    marks?.update(patches, visible as any, dt);
+  }
+
+  /**
+   * One new flame on a burning body, at a point on it. `size` is 1 for a torso
+   * and smaller for limbs; the velocity is the body's own.
+   */
+  function emitBody(x: number, y: number, z: number, vx: number, vy: number, vz: number, size = 1): void {
+    if (!particleFX) return;
+    const B = C.burn;
+    const k = B.follow;
+    const s = size * (0.7 + Math.random() * 0.55);
+    particleFX.spawn("flameBody", x, y, z, vx * k, vy * k + 0.12, vz * k, 0, 0, s);
+    if (Math.random() < 0.3) particleFX.spawn("flameBodyGlow", x, y, z, vx * k, vy * k, vz * k, 0, 0, size);
+    if (Math.random() < B.emberChance) {
+      particleFX.spawn("flameBodyEmber", x, y + 0.2, z,
+        vx * 0.4 + (Math.random() - 0.5) * 1.6, 1.4 + Math.random() * 2, vz * 0.4 + (Math.random() - 0.5) * 1.6);
+    }
+    if (Math.random() < B.smokeChance) particleFX.spawn("flameBodySmoke", x, y + 0.6 * size, z, vx * 0.4, 1.1, vz * 0.4);
   }
 
   function clearResidue(): void {
-    for (const p of patches) p.alive = false;
+    for (const p of patches) p.life = p.level = p.ember = p.soot = 0;
+    marks?.update(patches, visible as any, 0);
   }
 
-  /** Live patch count, for diagnostics. */
+  /** Patches still burning. */
   function residueCount(): number {
     let n = 0;
-    for (const p of patches) if (p.alive) n++;
+    for (const p of patches) if (p.life > 0) n++;
     return n;
   }
 
@@ -733,7 +839,7 @@ export function createFlameJet(THREE: any, particleFX: any, opts: { quality?: Fi
   applyConfig();
 
   return {
-    emit, stop, emitSurface, stick, lightSample, updateResidue, clearResidue, residueCount,
+    emit, stop, emitSurface, emitBody, stick, lightSample, updateResidue, clearResidue, residueCount,
     stats, setQuality, applyConfig, getQuality: () => quality,
   };
 }

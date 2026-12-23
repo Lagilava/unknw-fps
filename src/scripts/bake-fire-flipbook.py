@@ -3,9 +3,12 @@
     pip install numpy scipy numba pillow
     python src/scripts/bake-fire-flipbook.py [fire] [muzzle] [--draft] [--out assets/textures/fx]
 
-fire-flipbook.webp (2048x2048), 8 columns of 256 px tiles, 32 frames per clip:
-  rows 0-3  BURST  a rolling ball of burning fuel that cools into soot (plays once)
-  rows 4-7  FLAME  a standing flame, base at the bottom of the tile (loops)
+fire-flipbook.webp (2048x4096), 8 columns of 256 px tiles, 32 frames per clip:
+  rows 0-3    BURST  a rolling ball of burning fuel that cools into soot (plays once)
+  rows 4-7    FLAME  a standing flame, base at the bottom of the tile (loops)
+  rows 8-11   BED    a wide ragged line of ground fire, many tongues merging (loops);
+                     the tile is squeezed: draw it 1.7 times as wide as it is high
+  rows 12-15  CLING  fire wrapped round something, with no base line of its own (loops)
 muzzle-blast.webp (2048x1024), one row per style (rifle, compact, shot, brake), and in
   each row two variants of: side view, front view, late side view, late front view.
 Channels: R = temperature of what you can see (0 cold soot .. 1 white hot),
@@ -208,6 +211,70 @@ def flame():
     return out[:FRAMES]
 
 
+def loop(shape, k, source, frame, sigma, seed, buoy, burn, warm=40, overlap=12):
+    """Run a burner until it is steady and return a looping clip.
+    source(t) gives the burning region (0..1) for sub-step t; frame() crops the render."""
+    rng = np.random.default_rng(seed)
+    s = Fluid(shape)
+    y = np.arange(shape[1])[None, :, None] + .5
+    sponge = np.clip((shape[1] - y) / (14 * k), 0, 1).astype(np.float32)
+    drift = [noise(shape, 3.0 * k, rng) for _ in range(3)]
+    out = []
+    for i in range(warm + FRAMES + overlap):
+        for q in range(3):
+            t = i * 3 + q
+            fl = np.roll(drift, (t * k, 2 * t * k), (1, 2))
+            base = source(t)
+            src = base * np.clip(.9 + .6 * fl[0], 0, 1.4)
+            s.y = np.maximum(s.y, np.clip(src, 0, 1)); s.rho = np.maximum(s.rho, np.clip(src * 1.2, 0, 1))
+            s.u += base * fl[1] * .07 * k; s.w += base * fl[2] * .07 * k
+            s.step(.9, buoy * k, burn, .075, .13, .012)
+            for f in (s.u, s.v, s.w, s.y, s.rho): f *= sponge
+        if i >= warm:
+            out.append(tile(frame(render(s, sigma / k)), (0, 1, 0, 1)))
+            print("loop", seed, i - warm, flush=True)
+    for i in range(overlap):
+        a = (i + 1) / (overlap + 1)
+        out[i] = out[i] * a + out[FRAMES + i] * (1 - a)
+    return out[:FRAMES]
+
+
+def spots(shape, places, rng):
+    """Burning spots that swell and die at their own pace. places: (x, y, z, radius)."""
+    g = np.meshgrid(*[np.arange(n, dtype=np.float32) + .5 for n in shape], indexing="ij")
+    shapes = [np.clip(1.5 - np.sqrt((g[0] - x) ** 2 + ((g[1] - y) * 1.5) ** 2 + (g[2] - z) ** 2) / r, 0, 1) for x, y, z, r in places]
+    phase = rng.uniform(0, 6.28, len(places)); rate = rng.uniform(.05, .12, len(places))
+    def source(t):
+        out = np.zeros(shape, np.float32)
+        for b, p, w in zip(shapes, phase, rate):
+            out = np.maximum(out, b * np.clip(.74 + .36 * np.sin(p + t * w), 0, 1))
+        return out
+    return source
+
+
+def bed():
+    k = 1 if DRAFT else 2
+    w, h, d = 128, 76, 40; rng = np.random.default_rng(23)
+    places = []
+    for i in range(26):
+        x = rng.uniform(-1, 1); edge = 1 - abs(x) ** 2.2
+        places.append(((w / 2 + x * w * .37) * k, (6 + rng.uniform(0, 4)) * k, (d / 2 + rng.uniform(-9, 9)) * k, (2.2 + 3.4 * edge * rng.uniform(.4, 1)) * k))
+    return loop((w * k, h * k, d * k), k, spots((w * k, h * k, d * k), places, rng), lambda im: im, .27, 23, .115, .0135)
+
+
+def cling():
+    k = 1 if DRAFT else 2
+    w, h, d = 60, 84, 48; rng = np.random.default_rng(31)
+    places = []
+    for i in range(20):
+        t = i / 19; a = rng.uniform(0, 6.28); r = 8 * np.sin(np.pi * (.12 + .8 * t))
+        places.append(((w / 2 + np.cos(a) * r) * k, (10 + 32 * t) * k, (d / 2 + np.sin(a) * r) * k, rng.uniform(2.2, 4.4) * k))
+    def frame(im):
+        pad = (h - w) * k // 2
+        return np.pad(im, ((0, 0), (0, 0), (pad, pad)))
+    return loop((w * k, h * k, d * k), k, spots((w * k, h * k, d * k), places, rng), frame, .30, 31, .115, .0150)
+
+
 def square(img):
     """The flame domain is twice as tall as wide: keep the lower part, square."""
     c, h, w = img.shape
@@ -295,5 +362,5 @@ def save(tiles, path):
 
 if __name__ == "__main__":
     want = [a for a in sys.argv[1:] if a in ("fire", "muzzle")] or ["fire", "muzzle"]
-    if "fire" in want: save(burst() + flame(), f"{OUT}/fire-flipbook.webp")
+    if "fire" in want: save(burst() + flame() + bed() + cling(), f"{OUT}/fire-flipbook.webp")
     if "muzzle" in want: save(muzzle(), f"{OUT}/muzzle-blast.webp")

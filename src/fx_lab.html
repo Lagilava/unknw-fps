@@ -118,6 +118,7 @@ function setWall(d) {
   wallDist = d;
   wall.visible = d > 0;
   wall.position.set(0, 4.5, -(d + 0.3));
+  wall.updateMatrixWorld();      // hasSurface() may ask before the next render
   return d;
 }
 setWall(wallDist);
@@ -145,7 +146,54 @@ const particleFX = createParticleFX(THREE, scene, {
   eyePosition: () => camera.getWorldPosition(new THREE.Vector3()),
   floorY: 0.02,
 });
-const jet = createFlameJet(THREE, particleFX, { quality: "high" });
+// The surfaces fire can cling to here: the floor, the wall and the blocks. Used to
+// stop burn marks at their edges, as the game does with its own ray-casts.
+const probeRay = new THREE.Raycaster();
+const probeFrom = new THREE.Vector3(), probeDir = new THREE.Vector3();
+function hasSurface(x, y, z, nx, ny, nz) {
+  probeFrom.set(x + nx * 0.25, y + ny * 0.25, z + nz * 0.25);
+  probeDir.set(-nx, -ny, -nz);
+  probeRay.set(probeFrom, probeDir); probeRay.far = 0.4;
+  return probeRay.intersectObjects([floor, ...(wall.visible ? [wall] : []), ...marks], false).length > 0;
+}
+const jet = createFlameJet(THREE, particleFX, { quality: "high", scene, hasSurface });
+
+// ── A burning body ──────────────────────────────────────────────────────────
+// A man-sized dummy whose limbs feed the same emitBody() the game calls with
+// points between an enemy's bones. burnBody(true, { speed }) lights it.
+const dummy = new THREE.Group();
+const LIMBS = [ // from, to, radius, flame size
+  [[0, 0.95, 0], [0, 1.45, 0], 0.19, 1], [[0, 1.55, 0], [0, 1.7, 0], 0.11, 0.6],
+  [[-0.1, 0.9, 0], [-0.14, 0.08, 0.06], 0.08, 0.6], [[0.1, 0.9, 0], [0.16, 0.08, -0.1], 0.08, 0.6],
+  [[-0.2, 1.42, 0], [-0.42, 0.95, 0.1], 0.06, 0.5], [[0.2, 1.42, 0], [0.45, 1.05, 0.2], 0.06, 0.5],
+];
+for (const [a, b, r] of LIMBS) {
+  const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b);
+  const limb = new THREE.Mesh(new THREE.CapsuleGeometry(r, from.distanceTo(to), 4, 10), grey(0x55504a, 0.8));
+  limb.position.copy(from).add(to).multiplyScalar(0.5);
+  limb.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), to.clone().sub(from).normalize());
+  dummy.add(limb);
+}
+dummy.visible = false;
+scene.add(dummy);
+const burning = { on: false, speed: 0, acc: 0 };
+function burnBody(on = true, { speed = 0, x = 0, z = -5 } = {}) {
+  dummy.visible = burning.on = on; burning.speed = speed; burning.acc = 0;
+  dummy.position.set(x, 0, z);
+}
+function stepBody(dt) {
+  if (!burning.on) return;
+  dummy.position.x += burning.speed * dt;
+  burning.acc += dt * FLAMETHROWER_CONFIG.burn.rate;
+  const eye = camera.position;
+  for (; burning.acc >= 1; burning.acc--) {
+    const [a, b, r, size] = LIMBS[Math.random() < 0.3 ? 0 : Math.floor(Math.random() * LIMBS.length)];
+    const u = Math.random(), p = a.map((v, i) => v + (b[i] - v) * u + dummy.position.getComponent(i));
+    const dx = eye.x - p[0], dz = eye.z - p[2], d = Math.hypot(dx, dz) || 1;
+    const out = Math.random() < 0.65 ? r + 0.12 : -0.05;
+    jet.emitBody(p[0] + (dx / d) * out, p[1], p[2] + (dz / d) * out, burning.speed, 0, 0, size);
+  }
+}
 
 // ── Muzzle flash bench ──────────────────────────────────────────────────────
 // A grey barrel with its tip at MUZZLE, firing down -Z like the jet.
@@ -219,6 +267,7 @@ function step(frames = 1) {
     if (throttle > 0) jet.emit(frame); else jet.stop();
     if (hit) jet.emitSurface({ x: MUZZLE.x, y: MUZZLE.y, z: MUZZLE.z + DIR.z * reach },
       { x: 0, y: 0, z: 1 }, DIR, throttle, reach);
+    stepBody(dt);
     jet.updateResidue(dt);
     jet.lightSample(frame, lightSample);
     fireLight.position.set(lightSample.x, lightSample.y, lightSample.z);
@@ -336,10 +385,10 @@ function stats() {
 
 window.__fxLab = {
   THREE, scene, camera, renderer, particleFX, jet, fireLight, FLAMETHROWER_CONFIG, VIEWS, MUZZLE, DIR,
-  step, view, orbit, render, shot, stats, setWall, muzzle, setDay, look: setLook, MUZZLE_BLASTS,
+  step, view, orbit, render, shot, stats, setWall, burnBody, muzzle, setDay, look: setLook, MUZZLE_BLASTS,
   settle: (n = 70) => step(n),
   reset: () => {
-    particleFX.clear(); jet.clearResidue(); jet.stop(); simTime = 0;
+    particleFX.clear(); jet.clearResidue(); jet.stop(); burnBody(false); simTime = 0;
     Object.assign(motion, { vx: 0, vz: 0, yawRate: 0, yaw: 0 });
     Object.assign(MUZZLE, { x: 0, y: 1.45, z: 0 });
     Object.assign(DIR, { x: 0, y: 0, z: -1 });
