@@ -49,6 +49,8 @@ const silhouette = (gun: GunType) => `<svg viewBox="0 0 200 80" aria-hidden="tru
 export function installArmory(panel: HTMLElement | null) {
   const grid = panel?.querySelector<HTMLElement>(".loadout-grid");
   if (!panel || !grid || panel.querySelector(".arm-shell")) return;
+  const title = panel.querySelector(".ov-panel-title");
+  if (title) title.textContent = "Armory"; // the same name as the ticket that opens it
   const shell = document.createElement("div");
   shell.className = "arm-shell";
   const detail = document.createElement("div");
@@ -79,7 +81,7 @@ export function installArmory(panel: HTMLElement | null) {
 
 // ── Briefing ────────────────────────────────────────────────────────────────
 const STEPS = [
-  ["Clear the wave", "Put down everything on the grid. Alone, also stand on the cyan relay marker and hold it."],
+  ["Clear the wave", "Put down everything on the grid. Alone, also stand on the relay marker and hold it."],
   ["Spend what you earn", "XP buys a gun from the mystery box by the spawn, Pack-a-Punch upgrades in the yard, and perks at the statue out in the plaza."],
   ["Survive the blackout", "Every tenth wave the power dies and you get the flamethrower. You cannot be hurt until it comes back."],
   ["Use the street", "Set off a parked car's alarm and they walk to it instead of you."],
@@ -104,10 +106,10 @@ export function installBriefing(panel: HTMLElement | null, bindings: () => Recor
   const shell = document.createElement("div");
   shell.className = "br-shell";
   shell.innerHTML = `<h2>How a run goes</h2>
-    <ol class="br-steps">${STEPS.map(([title, text], i) => `<li><i>${i + 1}</i><b>${title}</b><p>${text}</p></li>`).join("")}</ol>
-    <div class="br-split"><div><h4>What comes for you</h4><ul class="br-threats">${THREATS.map(([art, name, text]) =>
+    <div><ul class="br-steps">${STEPS.map(([title, text]) => `<li><b>${title}</b><p>${text}</p></li>`).join("")}</ul>
+    <h3>What comes for you</h3><ul class="br-threats">${THREATS.map(([art, name, text]) =>
       `<li>${portrait(art, name)}<div><b>${name}</b><p>${text}</p></div></li>`).join("")}</ul></div>
-    <div class="br-side"><h4>Controls</h4><ul class="br-keys"></ul></div></div>`;
+    <div class="br-side"><h3>Keys</h3><ul class="br-keys"></ul></div>`;
   panel.append(shell);
   if (scan) shell.querySelector(".br-side")!.append(scan);
   const list = shell.querySelector<HTMLElement>(".br-keys")!;
@@ -126,7 +128,7 @@ export function showCoach(bindings: Record<string, string>, relaySeconds: number
   el.id = "mission-help";
   el.className = "coach";
   el.setAttribute("role", "status");
-  el.innerHTML = `<b>HOLD THE RELAY FOR ${relaySeconds} SECONDS</b><small>Stand on the cyan marker and keep it clear.</small><ul>${KEYS.map(([label, codes]) =>
+  el.innerHTML = `<b>Hold the relay for ${relaySeconds} seconds</b><small>Stand on the marker and keep it clear.</small><ul>${KEYS.map(([label, codes]) =>
     `<li>${codes.map(code => `<kbd>${keyName(bindings, code)}</kbd>`).join("")}<span>${label}</span></li>`).join("")}</ul>`;
   document.body.append(el);
   setTimeout(() => { el.hidden = true; }, 10000);

@@ -136,7 +136,8 @@ export default defineConfig({
   base: './',
   resolve: { preserveSymlinks },
   plugins: [canonicalGamePage(), serveSiblingAssetsInDev(), copySiblingAssetsOnBuild()],
-  server: { port: 3000 },
+  // assets/ is outside the Vite root; menu_halo.css loads its fonts from there.
+  server: { port: 3000, fs: { allow: [projectRoot] } },
   build: {
     outDir: resolve(projectRoot, 'dist'),
     emptyOutDir: true,

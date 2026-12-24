@@ -1744,7 +1744,7 @@ declare module "three" {
     if (!el) {
       el = document.createElement("div"); el.id = id; el.className = "beta-notice";
       el.setAttribute("role", "status");
-      el.style.cssText = "position:fixed;left:50%;bottom:125px;transform:translateX(-50%);z-index:65;width:max-content;max-width:min(650px,calc(100vw - 32px));box-sizing:border-box;padding:12px 18px;border:1px solid #63ccd180;background:#071921e8;color:#d6f9fa;font:12px/1.7 ui-monospace,monospace;text-align:center;pointer-events:none;white-space:pre-line";
+      el.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);z-index:65;width:max-content;max-width:min(650px,calc(100vw - 32px));box-sizing:border-box;text-align:center;pointer-events:none;white-space:pre-line"; // looks: .beta-notice in menu_halo.css
       el.style.bottom = id === "cutscene-skip-hint" ? "26px" : id === "announcer-subtitle" ? "95px" : "180px";
       document.body.append(el);
     }
@@ -11879,17 +11879,12 @@ async function spawnEnemies(wave, options: any = {}) {
     canvas.height = 128;
     const ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.font = "900 62px Arial, Helvetica, sans-serif";
+    ctx.font = "800 66px 'UNKNW Grotesque', Arial, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
-    ctx.shadowColor = "rgba(0,0,0,0.88)";
-    ctx.shadowBlur = 10;
-    ctx.lineWidth = 14;
+    ctx.lineWidth = 12;
     ctx.strokeStyle = strokeColor;
-    ctx.strokeText(text, 128, 66);
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = "rgba(0,0,0,0.72)";
     ctx.strokeText(text, 128, 66);
     ctx.fillStyle = color;
     ctx.fillText(text, 128, 66);
@@ -15011,7 +15006,7 @@ async function spawnEnemies(wave, options: any = {}) {
   // toward the target. Colour follows the portal: cyan idle, amber contested,
   // and it swaps to the live upload percentage once the player is in the zone.
   let relayWaypointEl: HTMLElement | null = null;
-  let relayWaypointParts: { ring: HTMLElement; caret: HTMLElement; label: HTMLElement } | null = null;
+  let relayWaypointParts: { buoy: HTMLElement; arrow: HTMLElement; label: HTMLElement } | null = null;
   const relayWpCamPos = new THREE.Vector3();
   const relayWpCamDir = new THREE.Vector3();
   const relayWpTarget = new THREE.Vector3();
@@ -15022,32 +15017,26 @@ async function spawnEnemies(wave, options: any = {}) {
     const host = document.getElementById("hud") || document.body;
     const root = document.createElement("div");
     root.id = "relay-waypoint";
-    root.style.cssText =
-      "position:fixed;left:0;top:0;display:none;pointer-events:none;z-index:6;" +
-      "flex-direction:column;align-items:center;gap:3px;will-change:transform;" +
-      "font:700 11px/1 'Rajdhani','Segoe UI',sans-serif;letter-spacing:0.14em;" +
-      "text-transform:uppercase;transform:translate(-50%,-50%);";
-    // Diamond ring — a rotated square outline, so it costs no image/SVG.
-    const ring = document.createElement("div");
-    ring.style.cssText =
-      "width:17px;height:17px;border:2px solid #79d8d3;transform:rotate(45deg);" +
-      "box-shadow:0 0 10px rgba(121,216,211,0.55),inset 0 0 6px rgba(121,216,211,0.35);";
-    // Off-screen caret. Hidden while the portal is actually on screen.
-    const caret = document.createElement("div");
-    caret.style.cssText =
-      "position:absolute;top:50%;left:50%;width:0;height:0;display:none;" +
-      "border-left:7px solid transparent;border-right:7px solid transparent;" +
-      "border-bottom:12px solid #79d8d3;filter:drop-shadow(0 0 5px rgba(121,216,211,0.8));" +
-      "transform-origin:50% 50%;";
-    const label = document.createElement("div");
-    label.style.cssText =
-      "padding:2px 6px;background:rgba(6,16,22,0.62);color:#cdeef0;white-space:nowrap;" +
-      "border:1px solid rgba(121,216,211,0.35);text-shadow:0 0 8px rgba(121,216,211,0.5);";
-    root.append(ring, caret, label);
+    root.className = "waypoint";
+    // A channel buoy while it is in view, an arrow on the edge of the screen while it is not.
+    root.innerHTML = `<svg class="wp-buoy" viewBox="0 0 30 38"><path d="M12 9L6 26H24L18 9Z"/><circle cx="15" cy="6" r="4"/><path d="M2 26H28L24 35H6Z"/></svg>
+      <svg class="wp-arrow" viewBox="0 0 28 28"><path d="M14 3L25 24L14 19L3 24Z"/></svg><span></span>`;
+    const [buoy, arrow, label] = Array.from(root.children) as HTMLElement[];
     host.appendChild(root);
     relayWaypointEl = root;
-    relayWaypointParts = { ring, caret, label };
+    relayWaypointParts = { buoy, arrow, label };
     return root;
+  }
+
+  function drawWaypoint(root: HTMLElement, { buoy, arrow, label }: { buoy: HTMLElement; arrow: HTMLElement; label: HTMLElement }, x: number, y: number, z: number, text: string) {
+    const { sx, sy, offScreen, angle } = placeWaypoint(x, y, z);
+    root.style.display = "flex";
+    root.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%,-50%)`;
+    buoy.style.display = offScreen ? "none" : "block";
+    arrow.style.display = offScreen ? "block" : "none";
+    // The arrow is drawn pointing up, so add a quarter turn to the screen bearing.
+    if (offScreen) arrow.style.transform = `rotate(${(angle * 180 / Math.PI + 90).toFixed(1)}deg)`;
+    if (label.textContent !== text) label.textContent = text;
   }
 
   /** Screen position for a world marker, pinned to the screen edge when off-view. */
@@ -15093,21 +15082,16 @@ async function spawnEnemies(wave, options: any = {}) {
     return { sx, sy, offScreen, angle };
   }
 
-  // Mystery box marker: only while the player can afford a roll. Same parts as the
-  // relay's, in the box's violet (it matches the radar square).
+  // Mystery box marker: only while the player can afford a roll.
   let boxWaypoint: ReturnType<typeof createBoxWaypoint> | null = null;
   function createBoxWaypoint() {
     const root = ensureRelayWaypoint().cloneNode(true) as HTMLElement;
     root.id = "box-waypoint";
-    const [ring, caret, label] = Array.from(root.children) as HTMLElement[];
-    ring.style.borderColor = "#b28cff";
-    ring.style.boxShadow = "0 0 10px rgba(178,140,255,0.55),inset 0 0 6px rgba(178,140,255,0.35)";
-    caret.style.borderBottomColor = "#b28cff";
-    label.style.color = "#d9c6ff";
-    label.style.borderColor = "rgba(178,140,255,0.4)";
+    const [buoy, arrow, label] = Array.from(root.children) as HTMLElement[];
+    delete root.dataset.state;
     root.style.display = "none";
     (document.getElementById("hud") || document.body).appendChild(root);
-    return { root, ring, caret, label };
+    return { root, buoy, arrow, label };
   }
 
   function updateBoxWaypoint() {
@@ -15117,50 +15101,24 @@ async function spawnEnemies(wave, options: any = {}) {
       && player.hp > 0 && !mysteryBoxState.rolling && !mysteryBoxState.active && gameMode !== "pvp";
     if (!show) { if (boxWaypoint) boxWaypoint.root.style.display = "none"; return; }
     boxWaypoint = boxWaypoint || createBoxWaypoint();
-    const { root, ring, caret, label } = boxWaypoint;
-    const { sx, sy, offScreen, angle } = placeWaypoint(station.position.x, 1.9, station.position.z);
-    root.style.display = "flex";
-    root.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%,-50%)`;
-    ring.style.display = offScreen ? "none" : "block";
-    caret.style.display = offScreen ? "block" : "none";
-    caret.style.transform = `translate(-50%,-50%) rotate(${(angle * 180 / Math.PI + 90).toFixed(1)}deg)`;
-    label.textContent = `MYSTERY BOX ${Math.round(distance)}M`;
+    drawWaypoint(boxWaypoint.root, boxWaypoint, station.position.x, 1.9, station.position.z, `Mystery box ${Math.round(distance)} m`);
   }
 
   function updateRelayWaypoint(objective) {
     const el = objective ? ensureRelayWaypoint() : relayWaypointEl;
     if (!el || !relayWaypointParts) return;
     if (!objective) { el.style.display = "none"; return; }
-    const { ring, caret, label } = relayWaypointParts;
 
     const distance = Math.hypot(yaw.position.x - objective.x, yaw.position.z - objective.z);
+    const uploading = distance <= 3.5 && !objective.contested;
+    const state = objective.contested ? "contested" : uploading ? "live" : "far";
+    if (el.dataset.state !== state) el.dataset.state = state;
     // Aim the marker at the top of the portal column, not the floor plate, so it
     // reads as a beacon rather than sinking into the ground up close.
-    const { sx, sy, offScreen, angle } = placeWaypoint(objective.x, 2.1, objective.z);
-    const uploading = distance <= 3.5 && !objective.contested;
-    const accent = objective.contested ? "#ffb767" : uploading ? "#9ef7a8" : "#79d8d3";
-    const pulse = 0.82 + Math.sin(performance.now() * 0.006) * 0.18;
-    el.style.display = "flex";
-    el.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%,-50%)`;
-    el.style.opacity = String(offScreen ? 0.9 : 0.72 + pulse * 0.28);
-    ring.style.display = offScreen ? "none" : "block";
-    ring.style.borderColor = accent;
-    ring.style.boxShadow = `0 0 10px ${accent}8c, inset 0 0 6px ${accent}59`;
-    // Up close the diamond opens up; far away it tightens to a pinpoint.
-    const ringSize = Math.round(13 + Math.min(10, 120 / Math.max(6, distance)));
-    ring.style.width = ring.style.height = `${ringSize}px`;
-    ring.style.transform = `rotate(45deg) scale(${(0.92 + pulse * 0.14).toFixed(3)})`;
-    caret.style.display = offScreen ? "block" : "none";
-    caret.style.borderBottomColor = accent;
-    // The caret art points up (-Y), so add a quarter turn to the screen bearing.
-    caret.style.transform = `translate(-50%,-50%) rotate(${(angle * 180 / Math.PI + 90).toFixed(1)}deg)`;
-    label.style.color = accent;
-    label.style.borderColor = `${accent}59`;
-    label.textContent = objective.contested
-      ? "RELAY CONTESTED"
-      : uploading
-        ? `UPLOAD ${Math.round((objective.progress / RELAY_UPLOAD_SECONDS) * 100)}%`
-        : `RELAY ${Math.round(distance)}M`;
+    drawWaypoint(el, relayWaypointParts, objective.x, 2.1, objective.z,
+      objective.contested ? "Relay contested, clear it"
+        : uploading ? `Holding ${Math.round((objective.progress / RELAY_UPLOAD_SECONDS) * 100)}%`
+          : `Relay ${Math.round(distance)} m`);
   }
 
   function updateRelay(dt) {
@@ -15252,11 +15210,9 @@ async function spawnEnemies(wave, options: any = {}) {
       const objective = activeRelay();
       if (objective) {
         const distance = Math.round(Math.hypot(yaw.position.x - objective.x, yaw.position.z - objective.z));
-        hud.objective.textContent = objective.contested ? "Clear hostiles from the relay" : distance <= 3.5 ? "Uploading: hold position" : `Reach the relay / ${distance}m`;
+        hud.objective.textContent = objective.contested ? "Clear hostiles from the relay" : distance <= 3.5 ? "Hold this spot" : `Reach the relay, ${distance} m`;
       }
       // Blackout polish: the objective line itself burns amber during the event.
-      hud.objective.style.color = blackout ? "#ffb054" : "";
-      hud.objective.style.textShadow = blackout ? "0 0 12px rgba(255,120,30,.55)" : "";
     }
     showWaveCounter();
     if (hud.killsVal) hud.killsVal.textContent = `${game.killed} / ${game.totalEnemies}`;
@@ -15303,7 +15259,7 @@ async function spawnEnemies(wave, options: any = {}) {
     else startBtn?.classList.add("active-nav");
 
     syncHaloNavDescription();
-    if (quitStatus && nextPanel === "quit") quitStatus.textContent = "Awaiting confirmation";
+    if (quitStatus && nextPanel === "quit") quitStatus.textContent = "";
   }
 
   // ── Halo list behaviour ───────────────────────────────────────────────────
@@ -15663,14 +15619,7 @@ async function spawnEnemies(wave, options: any = {}) {
     loadoutLockStyleInjected = true;
     const style = document.createElement("style");
     style.id = "loadout-lock-style";
-    style.textContent =
-      ".loadout-card.locked{cursor:not-allowed;opacity:0.62;filter:grayscale(0.35);}" +
-      ".loadout-card.locked:hover{border-color:var(--line);}" +
-      ".loadout-card.locked .loadout-name{color:#8fa6b4;}" +
-      ".loadout-card.locked::after{content:'\\1F512 FIND IN MYSTERY BOX';position:absolute;" +
-      "left:0;right:0;bottom:0;z-index:3;text-align:center;padding:5px 4px;font-size:9px;" +
-      "font-weight:700;letter-spacing:0.12em;color:#ffd166;background:rgba(8,10,16,0.86);" +
-      "border-top:1px solid rgba(255,209,102,0.35);pointer-events:none;}";
+    style.textContent = ".loadout-card.locked{cursor:pointer;}"; // the Armory says where each gun comes from
     document.head.appendChild(style);
   }
 
@@ -17450,10 +17399,10 @@ async function spawnEnemies(wave, options: any = {}) {
     const timeStr = `${minutes}:${String(seconds).padStart(2, "0")}`;
 
     if (stateTitle) {
-      stateTitle.textContent = kind === "won" || kind === "waveclear" ? "Grid held" : stopped ? "You stopped" : "You went down";
+      stateTitle.textContent = kind === "won" || kind === "waveclear" ? "Grid held" : stopped ? "You stopped" : "You went under";
       stateTitle.className = kind === "won" || kind === "waveclear" ? "won" : "dead";
     }
-    if (hud.objective) hud.objective.textContent = kind === "won" || kind === "waveclear" ? "OBJECTIVE COMPLETE" : "OPERATOR DOWN";
+    if (hud.objective) hud.objective.textContent = kind === "won" || kind === "waveclear" ? "Grid held" : "Under water";
     if (stateActions) stateActions.classList.toggle("hidden", false);
     renderResult(stateOverlay, {
       won: kind !== "dead",
@@ -17848,11 +17797,10 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       /* Title card — driven by JS opacity so its fade is keyed to phase A. */
       #rb-cut-title { position: fixed; left: 0; right: 0; top: 34%; text-align: center; z-index: 62; pointer-events: none; opacity: 0;
-        font: 800 clamp(40px, 7.4vw, 96px)/1 "Segoe UI", system-ui, sans-serif; letter-spacing: .17em; text-transform: uppercase; color: #ffe6c6;
-        text-shadow: 0 0 26px rgba(255,96,24,.72), 0 0 70px rgba(255,42,0,.5), 0 3px 10px rgba(0,0,0,.92); }
+        font: 900 clamp(48px, 9vw, 150px)/.9 var(--slab, Georgia, serif); letter-spacing: -.03em; color: #edf1e8; text-shadow: 0 2px 0 rgba(0,0,0,.6); }
       #rb-cut-sub:empty { display: none; }
       #rb-cut-sub { position: fixed; left: 0; right: 0; top: calc(34% + clamp(50px, 8.6vw, 118px)); text-align: center; z-index: 62; pointer-events: none; opacity: 0;
-        font: 600 clamp(13px, 1.7vw, 21px)/1 "Segoe UI", system-ui, sans-serif; letter-spacing: .46em; text-transform: uppercase; color: #ffe2c8; padding: 12px 0; background: linear-gradient(90deg, rgba(3,8,14,0) 0%, rgba(3,8,14,.66) 22%, rgba(3,8,14,.66) 78%, rgba(3,8,14,0) 100%); text-shadow: 0 0 10px rgba(0,0,0,.95), 0 2px 8px rgba(0,0,0,.95); }
+        font: 500 clamp(17px, 1.9vw, 30px)/1.3 var(--slab, Georgia, serif); color: #edf1e8; text-shadow: 0 1px 4px #000; }
       #hud { transition: opacity .4s; }
       body.rb-cutscene #hud { opacity: 0 !important; }
     `;
@@ -17895,13 +17843,11 @@ async function spawnEnemies(wave, options: any = {}) {
     if (cutscene.blackEl) cutscene.blackEl.style.opacity = "0";
   }
 
-  // ── Restart terminal ("RESTART UNKNW") ──────────────────────────────────────
+  // ── Restart ticket ("One more crossing") ──────────────────────────────────────
   // Plays once, only on restartGame() (never the first New Mission), before the
-  // normal intro cutscene. A green monospace line types itself out on an
-  // otherwise pure-black "monitor" — a beat of diegetic system-reboot flavour
-  // ahead of the Halo-style teleport-in. JS-created DOM/CSS, same reason as
-  // ensureCutsceneDom: shared by both HTML entry points with zero markup edits
-  // and zero shader/light cost.
+  // normal intro cutscene: a fresh ticket is typed out letter by letter and clipped.
+  // JS-created DOM/CSS, same reason as ensureCutsceneDom: shared by both HTML entry
+  // points with zero markup edits and zero shader/light cost.
   //
   // Sequencing for a clean cut into the intro: showRestartTerminal() ends with
   // the overlay still fully opaque (typed line held on screen). Only AFTER the
@@ -17911,7 +17857,7 @@ async function spawnEnemies(wave, options: any = {}) {
   // the swap is invisible; fading ours out before the intro's cover exists would
   // flash the frozen gameplay frame underneath for a beat.
   const restartTerm: any = { domReady: false, root: null, textEl: null };
-  const RESTART_TERM_STRING = "RESTART UNKNW";
+  const RESTART_TERM_STRING = "One more crossing";
   function sleep(ms) {
     return new Promise<void>(resolve => setTimeout(resolve, ms));
   }
@@ -17920,24 +17866,14 @@ async function spawnEnemies(wave, options: any = {}) {
     restartTerm.domReady = true;
     const style = document.createElement("style");
     style.textContent = `
-      #rb-restart-term { position: fixed; inset: 0; z-index: 75; background: #000;
-        display: flex; align-items: center; justify-content: center;
-        opacity: 0; pointer-events: none; transition: opacity .35s ease;
-        font: 400 clamp(20px, 3.2vw, 38px)/1.4 Consolas, "Courier New", ui-monospace, monospace; }
+      #rb-restart-term { position: fixed; inset: 0; z-index: 75; background: #000; display: grid; place-items: center;
+        opacity: 0; pointer-events: none; transition: opacity .35s ease; }
       #rb-restart-term.active { opacity: 1; }
-      #rb-restart-term-inner { position: relative; color: #37ff6b; white-space: pre; letter-spacing: .08em;
-        text-shadow: 0 0 6px rgba(55,255,107,.85), 0 0 24px rgba(55,255,107,.45); }
-      #rb-restart-term-cursor { display: inline-block; width: .5em; height: 1em; margin-left: .06em;
-        background: #37ff6b; box-shadow: 0 0 8px rgba(55,255,107,.9); vertical-align: -0.15em;
-        animation: rbTermBlink .9s steps(1) infinite; }
-      @keyframes rbTermBlink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
-      /* CRT scanlines + edge vignette so the type reads as "on a monitor" — pure
-         compositing, no shader program and no extra light. */
-      #rb-restart-term::before { content: ""; position: absolute; inset: 0; pointer-events: none;
-        background: repeating-linear-gradient(0deg, rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px, rgba(0,0,0,.35) 3px, rgba(0,0,0,0) 4px);
-        mix-blend-mode: multiply; }
-      #rb-restart-term::after { content: ""; position: absolute; inset: 0; pointer-events: none;
-        background: radial-gradient(ellipse 90% 80% at 50% 50%, transparent 55%, rgba(0,0,0,.78) 100%); }
+      #rb-restart-term-inner { position: relative; box-sizing: border-box; width: min(620px, 88vw); padding: clamp(24px, 5vh, 46px) clamp(22px, 4vw, 46px); background: var(--yellow, #f4c544); color: var(--ink, #132621); transform: rotate(-1.4deg);
+        font: 900 clamp(32px, 5.4vw, 66px)/1 var(--slab, Georgia, serif); letter-spacing: -.03em; white-space: pre; }
+      #rb-restart-term-text::after { content: "\\200b"; }
+      #rb-restart-term-cursor { position: absolute; right: -1px; top: 50%; width: 34px; height: 44px; margin-top: -22px; background: #000; clip-path: polygon(100% 0, 0 50%, 100% 100%); visibility: hidden; }
+      #rb-restart-term.clipped #rb-restart-term-cursor { visibility: visible; }
     `;
     document.head.appendChild(style);
     const root = document.createElement("div"); root.id = "rb-restart-term";
@@ -17957,6 +17893,7 @@ async function spawnEnemies(wave, options: any = {}) {
     ensureRestartTerminalDom();
     const { root, textEl } = restartTerm;
     textEl.textContent = "";
+    root.classList.remove("clipped");
     root.classList.add("active");
     await sleep(140); // a beat of plain black before the type starts
     for (let i = 0; i < RESTART_TERM_STRING.length; i++) {
@@ -17965,7 +17902,10 @@ async function spawnEnemies(wave, options: any = {}) {
       if (ch !== " ") audio.play("type", { volume: 0.4 });
       await sleep(46 + Math.random() * 58); // uneven keystroke cadence, not a metronome
     }
-    await sleep(620); // hold on the completed line, cursor still blinking
+    await sleep(160);
+    root.classList.add("clipped"); // the clippers take their notch
+    audio.play("type", { volume: 0.7, rate: 0.6 });
+    await sleep(460);
   }
   function hideRestartTerminal() {
     restartTerm.root?.classList.remove("active");
@@ -20905,18 +20845,11 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!endBlock) return null;
     weaponSlotsRow = document.createElement("div");
     weaponSlotsRow.id = "weapon-slots";
-    weaponSlotsRow.style.cssText =
-      "display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;margin-top:7px;" +
-      "pointer-events:none;font:800 9px/1 'Rajdhani','Segoe UI',sans-serif;letter-spacing:0.08em;";
     for (const gunType of Object.values(GUNS)) {
       const chip = document.createElement("span");
       chip.dataset.slot = gunType;
       chip.textContent = `${Object.values(GUNS).indexOf(gunType) + 1} ${WEAPON_SLOT_CODES[gunType] || gunType.slice(0, 2).toUpperCase()}`;
       chip.title = GUN_SPECS[gunType]?.name || gunType;
-      chip.style.cssText =
-        "display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:16px;" +
-        "padding:0 5px;border:1px solid rgba(120,190,240,0.22);" +
-        "background:rgba(8,14,22,0.6);color:#5c7480;transition:color .15s,background .15s,border-color .15s;";
       weaponSlotsRow.appendChild(chip);
     }
     const flameChip = weaponSlotsRow.lastElementChild!.cloneNode() as HTMLElement;
@@ -20947,22 +20880,6 @@ async function spawnEnemies(wave, options: any = {}) {
       const equipped = isFlame ? flameOut : g === currentGun && !flameOut;
       chip.style.display = owned ? "inline-flex" : "none";
       chip.setAttribute("aria-current", equipped ? "true" : "false");
-      if (equipped) {
-        chip.style.color = "#04121a";
-        chip.style.background = "linear-gradient(180deg,#9fdcff,#66c8ff)";
-        chip.style.borderColor = "#66c8ff";
-        chip.style.boxShadow = "0 0 9px rgba(102,200,255,0.55)";
-      } else if (owned) {
-        chip.style.color = "#c8dbe6";
-        chip.style.background = "rgba(14,26,38,0.78)";
-        chip.style.borderColor = "rgba(120,190,240,0.4)";
-        chip.style.boxShadow = "none";
-      } else {
-        chip.style.color = "#4a5c66";
-        chip.style.background = "rgba(10,16,22,0.5)";
-        chip.style.borderColor = "rgba(90,110,124,0.22)";
-        chip.style.boxShadow = "none";
-      }
     }
   }
 
@@ -20983,27 +20900,13 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!healthBlock) return null;
     perkHudRow = document.createElement("div");
     perkHudRow.id = "perk-row";
-    perkHudRow.style.cssText =
-      "display:flex;flex-wrap:wrap;gap:6px;pointer-events:none;margin-top:6px;" +
-      "padding-top:6px;border-top:1px solid rgba(120,150,170,0.22);" +
-      "font:600 10px/1 'Rajdhani','Segoe UI',sans-serif;letter-spacing:0.08em;";
     for (const def of PERK_DEFS) {
       const chip = document.createElement("div");
       chip.dataset.perk = def.id;
       chip.title = `${def.name} — ${def.desc}`;
-      chip.style.cssText =
-        "display:none;align-items:center;gap:5px;padding:4px 8px 4px 5px;" +
-        "background:rgba(10,18,26,0.72);border:1px solid rgba(120,150,170,0.35);" +
-        "border-left:3px solid " + def.color + ";color:#c8dbe6;text-transform:uppercase;";
-      const badge = document.createElement("span");
-      badge.textContent = def.initial;
-      badge.style.cssText =
-        "display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;" +
-        "border-radius:50%;font-weight:800;color:#06121a;background:" + def.color + ";" +
-        "box-shadow:0 0 8px " + def.color + "66;";
-      const label = document.createElement("span");
-      label.textContent = def.name;
-      chip.append(badge, label);
+      chip.style.display = "none";
+      chip.style.setProperty("--perk", def.color);
+      chip.textContent = def.name;
       perkHudRow.appendChild(chip);
     }
     healthBlock.appendChild(perkHudRow);
@@ -21164,7 +21067,7 @@ async function spawnEnemies(wave, options: any = {}) {
       player.respawnTimer -= dt;
       if (player.respawnTimer <= 0) respawnLocalPlayer();
       else if (hud.objective && net?.active && gameMode === "coop") {
-        hud.objective.textContent = `DOWNED - RESPAWN IN ${Math.ceil(player.respawnTimer)}s`;
+        hud.objective.textContent = `Down, back in ${Math.ceil(player.respawnTimer)}s`;
       }
     }
   }
@@ -21173,10 +21076,9 @@ async function spawnEnemies(wave, options: any = {}) {
   // Full-world layout (interior MAP grid + exterior street from exterior_map.js
   // via window.__extMapFootprints / __extMapLayout) is rasterized ONCE into an
   // offscreen "world texture" at MM_S px per world unit. Per frame we blit the
-  // relevant rotated/zoomed window of it inside a circular clip — the player
-  // arrow stays fixed (slightly below centre) pointing up and the WORLD rotates
-  // around it, GTA style. Blips are projected manually so off-map ones can be
-  // clamped to the rim.
+  // relevant rotated/zoomed window of it inside a square sea chart — the player's
+  // boat stays fixed (slightly below centre) bow up and the WORLD rotates around
+  // it. Marks are projected by hand so off-chart ones can sit on the border.
   let lastMinimapUpdate = 0;
   const MINIMAP_UPDATE_MS = lowEndMode ? 66 : 33; // ~15 / ~30 Hz
   const MM_S = 4;                                  // world-texture px per world unit
@@ -21211,8 +21113,9 @@ async function spawnEnemies(wave, options: any = {}) {
     minimapBaseCanvas.height = H;
     const ctx = minimapBaseCtx;
 
-    // Dark steel base everywhere (out-of-bounds reads as void)
-    ctx.fillStyle = "#04080c";
+    // Drawn like a sea chart: pale water where you can go, buff land where you cannot.
+    const LAND = "#dcc88a", COAST = "#3a4d43", SHOAL = "#cbb574";
+    ctx.fillStyle = LAND;
     ctx.fillRect(0, 0, W, H);
 
     const rect = (x0, z0, x1, z1, fill) => {
@@ -21225,24 +21128,24 @@ async function spawnEnemies(wave, options: any = {}) {
     const eb  = lay?.bounds || window.__extBounds;
     if (eb) {
       // Play-area ground
-      rect(eb.xMin, eb.zNear, eb.xMax, eb.zFar, "rgba(120,150,170,0.10)");
+      rect(eb.xMin, eb.zNear, eb.xMax, eb.zFar, "#bcdce0");
       // Sidewalks
       for (const sw of (lay?.sidewalks || [])) {
-        rect(sw.x - sw.w / 2, eb.zNear, sw.x + sw.w / 2, eb.zFar, "rgba(140,170,190,0.16)");
+        rect(sw.x - sw.w / 2, eb.zNear, sw.x + sw.w / 2, eb.zFar, "#a5ced6");
       }
       // Road asphalt
       const rh = lay?.roadHalfW ?? 19;
-      rect(-rh, eb.zNear, rh, eb.zFar, "rgba(70,95,115,0.30)");
+      rect(-rh, eb.zNear, rh, eb.zFar, "#d9ebe9");
       // Lane markings — centre dashed line + edge lines
-      ctx.fillStyle = "rgba(190,225,240,0.30)";
+      ctx.fillStyle = "#7fa9b3";
       for (let z = eb.zNear + 5; z < eb.zFar; z += 10) {
         ctx.fillRect((0 - MM_WX0) * MM_S - 1, (z - MM_WZ0) * MM_S, 2, 4.2 * MM_S);
       }
-      ctx.fillStyle = "rgba(190,225,240,0.18)";
+      ctx.fillStyle = "#7fa9b3";
       ctx.fillRect((-rh + 0.1 - MM_WX0) * MM_S, (eb.zNear - MM_WZ0) * MM_S, 1.5, (eb.zFar - eb.zNear) * MM_S);
       ctx.fillRect(( rh - 0.1 - MM_WX0) * MM_S - 1.5, (eb.zNear - MM_WZ0) * MM_S, 1.5, (eb.zFar - eb.zNear) * MM_S);
       // Crosswalk band
-      if (lay?.crosswalkZ) rect(-16, lay.crosswalkZ - 6, 16, lay.crosswalkZ + 6, "rgba(190,225,240,0.10)");
+      if (lay?.crosswalkZ) rect(-16, lay.crosswalkZ - 6, 16, lay.crosswalkZ + 6, "#c6e0e2");
 
       // Building / prop footprints (AABB colliders). Skip the thin boundary
       // walls (half-extent > 25 u) and dust off tiny prop colliders.
@@ -21251,55 +21154,37 @@ async function spawnEnemies(wave, options: any = {}) {
         const big = c.hw >= 1.0 && c.hd >= 1.0;
         const px = (c.x - c.hw - MM_WX0) * MM_S, py = (c.z - c.hd - MM_WZ0) * MM_S;
         const pw = c.hw * 2 * MM_S, ph = c.hd * 2 * MM_S;
-        ctx.fillStyle = big ? "rgba(116,146,168,0.62)" : "rgba(116,146,168,0.34)";
+        ctx.fillStyle = COAST;
         ctx.fillRect(px, py, pw, ph);
-        if (big) { // top-left highlight for depth (matches interior walls)
-          ctx.fillStyle = "rgba(160,220,240,0.16)";
-          ctx.fillRect(px, py, pw, 1.5);
-          ctx.fillRect(px, py, 1.5, ph);
-        }
+        ctx.fillStyle = big ? LAND : SHOAL;
+        if (pw > 3 && ph > 3) ctx.fillRect(px + 1.2, py + 1.2, pw - 2.4, ph - 2.4);
       }
     }
 
-    // ── Interior MAP grid ──
+    // ── Interior MAP grid: water, then land with an inked coastline ──
+    const sz = CELL * MM_S;
+    const at = (mx, my) => MAP[my]?.[mx] ?? "#";
     for (let my = 0; my < MAP_H; my++) {
       for (let mx = 0; mx < MAP_W; mx++) {
-        const ch = MAP[my][mx];
         const wc = mapToWorld(mx, my); // cell centre
         const px = (wc.x - CELL * 0.5 - MM_WX0) * MM_S;
         const py = (wc.z - CELL * 0.5 - MM_WZ0) * MM_S;
-        const sz = CELL * MM_S;
-        if (ch === "#") {
-          ctx.fillStyle = "rgba(116,146,168,0.62)";
-          ctx.fillRect(px, py, sz - 1, sz - 1);
-          ctx.fillStyle = "rgba(160,220,240,0.16)";
-          ctx.fillRect(px, py, sz - 1, 1.5);
-          ctx.fillRect(px, py, 1.5, sz - 1);
-        } else if (ch === "+") {
-          ctx.fillStyle = "rgba(90,220,150,0.24)";
-          ctx.fillRect(px, py, sz - 1, sz - 1);
-        } else {
-          ctx.fillStyle = "rgba(190,230,245,0.055)";
-          ctx.fillRect(px, py, sz - 1, sz - 1);
-        }
+        const land = at(mx, my) === "#";
+        ctx.fillStyle = land ? LAND : at(mx, my) === "+" ? "#d9ebe9" : "#bcdce0";
+        ctx.fillRect(px, py, sz, sz);
+        if (!land) continue;
+        ctx.fillStyle = COAST;
+        if (my > 0 && at(mx, my - 1) !== "#") ctx.fillRect(px, py, sz, 1.6);
+        if (my < MAP_H - 1 && at(mx, my + 1) !== "#") ctx.fillRect(px, py + sz - 1.6, sz, 1.6);
+        if (mx > 0 && at(mx - 1, my) !== "#") ctx.fillRect(px, py, 1.6, sz);
+        if (mx < MAP_W - 1 && at(mx + 1, my) !== "#") ctx.fillRect(px + sz - 1.6, py, 1.6, sz);
       }
     }
     // Interior cover, columns and plant (tall enough to hide behind)
-    ctx.fillStyle = "rgba(150,186,206,0.42)";
+    ctx.fillStyle = "#8d9a78";
     for (const c of scene.userData.propColliders || []) {
       if (c.maxZ > 120 || c.maxY < 0.9 || c.minY > 0.5 || c.maxX - c.minX < 0.3) continue;
       ctx.fillRect((c.minX - MM_WX0) * MM_S, (c.minZ - MM_WZ0) * MM_S, (c.maxX - c.minX) * MM_S, (c.maxZ - c.minZ) * MM_S);
-    }
-    // Subtle grid over the interior block
-    const gx0 = (mapToWorld(0, 0).x - CELL * 0.5 - MM_WX0) * MM_S;
-    const gy0 = (mapToWorld(0, 0).z - CELL * 0.5 - MM_WZ0) * MM_S;
-    ctx.strokeStyle = "rgba(80,180,210,0.10)";
-    ctx.lineWidth = 0.6;
-    for (let mx = 0; mx <= MAP_W; mx++) {
-      ctx.beginPath(); ctx.moveTo(gx0 + mx * CELL * MM_S, gy0); ctx.lineTo(gx0 + mx * CELL * MM_S, gy0 + MAP_H * CELL * MM_S); ctx.stroke();
-    }
-    for (let my = 0; my <= MAP_H; my++) {
-      ctx.beginPath(); ctx.moveTo(gx0, gy0 + my * CELL * MM_S); ctx.lineTo(gx0 + MAP_W * CELL * MM_S, gy0 + my * CELL * MM_S); ctx.stroke();
     }
   }
   // Dev-preset map reload → force a texture rebuild next frame.
@@ -21314,7 +21199,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     const w = mmCanvas.width, h = mmCanvas.height;
     const cx = w * 0.5, cy = h * 0.5;
-    const R  = Math.min(w, h) * 0.5 - 3;   // circle radius
+    const R  = Math.min(w, h) * 0.5 - 9;   // half the chart, inside its graduated border
     const pcx = cx, pcy = cy + R * 0.20;   // player anchor, GTA-style below centre
     const ctx = mmCtx;
     const nowSec = now / 1000;
@@ -21343,30 +21228,26 @@ async function spawnEnemies(wave, options: any = {}) {
     const pb = mmWorldToBase(yaw.position.x, yaw.position.z);
 
     // Project a world position into minimap screen space (player-relative,
-    // rotated, zoomed). Clamps to the rim like GTA when out of range.
+    // rotated, zoomed).
     const projectBlip = (wx, wz) => {
       const b = mmWorldToBase(wx, wz);
       const dx = (b.bx - pb.bx) * mmZoom, dy = (b.by - pb.by) * mmZoom;
       let sx = pcx + dx * cosA - dy * sinA;
       let sy = pcy + dx * sinA + dy * cosA;
+      // Off the chart: slide in along the bearing until it sits on the border.
       const ox = sx - cx, oy = sy - cy;
-      const dist = Math.hypot(ox, oy);
-      const lim = R - 9;
-      if (dist > lim) {
-        const k = lim / dist;
-        return { sx: cx + ox * k, sy: cy + oy * k, clamped: true };
-      }
+      const k = Math.max(Math.abs(ox), Math.abs(oy)) / (R - 9);
+      if (k > 1) return { sx: cx + ox / k, sy: cy + oy / k, clamped: true };
       return { sx, sy, clamped: false };
     };
 
     ctx.clearRect(0, 0, w, h);
 
-    // ── Rotated world inside circular clip ──
     ctx.save();
     ctx.beginPath();
-    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.rect(cx - R, cy - R, R * 2, R * 2);
     ctx.clip();
-    ctx.fillStyle = "rgba(3,7,10,0.94)";
+    ctx.fillStyle = "#dcc88a";
     ctx.fillRect(0, 0, w, h);
     if (minimapBaseCanvas && mmBaseBuilt) {
       ctx.save();
@@ -21379,125 +21260,92 @@ async function spawnEnemies(wave, options: any = {}) {
       ctx.restore();
     }
 
-    // ── Interactable blips ──
-    // Pack-a-Punch — yellow diamond
+    if (darkWaveActive) { // the chart by night
+      ctx.globalCompositeOperation = "multiply";
+      ctx.fillStyle = "#3d6470";
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalCompositeOperation = "source-over";
+    }
+
+    // Every mark is flat colour with an ink edge, like the symbols printed on a chart.
+    const INK = "#132621";
+    const mark = (color, path) => {
+      ctx.beginPath();
+      path();
+      ctx.closePath();
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.fill();
+    };
+    const boat = () => { ctx.moveTo(0, -13); ctx.quadraticCurveTo(7, -5, 6, 9); ctx.lineTo(-6, 9); ctx.quadraticCurveTo(-7, -5, 0, -13); };
+    // ── Things to buy: Pack-a-Punch (yellow diamond), statue (orange disc), box (white square) ──
     if (!pvpLayoutOnly && packState.station) {
-      const p = projectBlip(packState.station.position.x, packState.station.position.z);
-      ctx.save();
-      ctx.translate(p.sx, p.sy);
-      ctx.rotate(Math.PI * 0.25);
-      const sz = p.clamped ? 2.6 : 3.6;
-      if (packState.active && !p.clamped) { ctx.shadowColor = "#ffe26a"; ctx.shadowBlur = 7; }
-      ctx.fillStyle = packState.active ? "#ffe26a" : "rgba(255,210,85,0.65)";
-      ctx.fillRect(-sz, -sz, sz * 2, sz * 2);
-      ctx.restore();
+      const { sx, sy, clamped } = projectBlip(packState.station.position.x, packState.station.position.z);
+      const r = clamped ? 5 : 8;
+      mark("#f5bc1e", () => { ctx.moveTo(sx, sy - r); ctx.lineTo(sx + r, sy); ctx.lineTo(sx, sy + r); ctx.lineTo(sx - r, sy); });
     }
-    // Perk statue — amber ringed dot
     if (!pvpLayoutOnly && perkMachineState.station) {
-      const p = projectBlip(perkMachineState.station.position.x, perkMachineState.station.position.z);
-      ctx.fillStyle = perkMachineState.active ? "#ffb020" : "rgba(255,176,32,0.60)";
-      ctx.beginPath(); ctx.arc(p.sx, p.sy, p.clamped ? 2.2 : 3.0, 0, Math.PI * 2); ctx.fill();
-      if (!p.clamped) {
-        ctx.strokeStyle = "rgba(255,205,110,0.7)";
-        ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.arc(p.sx, p.sy, 5, 0, Math.PI * 2); ctx.stroke();
-      }
+      const { sx, sy, clamped } = projectBlip(perkMachineState.station.position.x, perkMachineState.station.position.z);
+      mark("#ee9455", () => ctx.arc(sx, sy, clamped ? 4 : 6, 0, Math.PI * 2));
     }
-    // Mystery box — violet square
     if (!pvpLayoutOnly && mysteryBoxState.station) {
-      const p = projectBlip(mysteryBoxState.station.position.x, mysteryBoxState.station.position.z);
-      const sz = p.clamped ? 2.2 : 3.2;
-      ctx.fillStyle = mysteryBoxState.rolling ? "#c9a0ff" : "rgba(178,140,255,0.8)";
-      ctx.fillRect(p.sx - sz, p.sy - sz, sz * 2, sz * 2);
+      const { sx, sy, clamped } = projectBlip(mysteryBoxState.station.position.x, mysteryBoxState.station.position.z);
+      const r = clamped ? 4 : 6;
+      mark("#ffffff", () => ctx.rect(sx - r, sy - r, r * 2, r * 2));
     }
     // Ringing car alarm — pulsing yellow
     if (!pvpLayoutOnly && carAlarmState.ringing && nowSec < carAlarmState.ringUntil) {
-      const car = carAlarmState.ringing;
-      const p = projectBlip(car.x, car.z);
-      const pulse = 0.6 + 0.4 * Math.sin(now * 0.02);
-      ctx.fillStyle = `rgba(255,224,80,${(0.55 + pulse * 0.45).toFixed(2)})`;
-      ctx.beginPath(); ctx.arc(p.sx, p.sy, 3 + pulse * 1.6, 0, Math.PI * 2); ctx.fill();
-      if (!p.clamped) {
-        ctx.strokeStyle = `rgba(255,224,80,${(0.5 * pulse).toFixed(2)})`;
-        ctx.lineWidth = 1.2;
-        ctx.beginPath(); ctx.arc(p.sx, p.sy, 6 + pulse * 5, 0, Math.PI * 2); ctx.stroke();
-      }
+      const { sx, sy } = projectBlip(carAlarmState.ringing.x, carAlarmState.ringing.z);
+      mark("#f5bc1e", () => ctx.arc(sx, sy, 5 + 2 * Math.sin(now * 0.02), 0, Math.PI * 2));
     }
     // Active sound lure — expanding ring ping
     if (!pvpLayoutOnly && soundLure.until > nowSec) {
       const p = projectBlip(soundLure.x, soundLure.z);
       const t = (now * 0.0012) % 1;
-      ctx.strokeStyle = `rgba(255,240,140,${(0.65 * (1 - t)).toFixed(2)})`;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.arc(p.sx, p.sy, 3 + t * 13, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = `rgba(196,63,34,${(0.9 * (1 - t)).toFixed(2)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p.sx, p.sy, 4 + t * 18, 0, Math.PI * 2); ctx.stroke();
     }
 
-    // ── Enemy blips — red; angels are triangles, ground units dots ──
+    // ── The relay: a buoy on the chart, an arrow on the border when it is off it ──
     const beacon = activeRelay();
     if (beacon) {
-      const p = projectBlip(beacon.x, beacon.z);
-      const color = beacon.contested ? "#ffb054" : "#44eeff";
-      const pulse = 0.5 + 0.5 * Math.sin(now * 0.008);
+      const { sx, sy, clamped } = projectBlip(beacon.x, beacon.z);
+      const color = beacon.contested ? "#c43f22" : "#4fae5a";
       ctx.save();
-      ctx.translate(p.sx, p.sy);
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 9 + pulse * 6;
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
-      ctx.lineWidth = 2.4;
-      if (p.clamped) {
-        // A bold rim chevron always points toward an off-map objective.
-        const angle = Math.atan2(p.sy - cy, p.sx - cx) + Math.PI * 0.5;
-        ctx.rotate(angle);
-        ctx.beginPath();
-        ctx.moveTo(0, -10);
-        ctx.lineTo(7.5, 5.5);
-        ctx.lineTo(0, 2.5);
-        ctx.lineTo(-7.5, 5.5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.rotate(-angle);
+      ctx.translate(sx, sy);
+      if (clamped) {
+        ctx.rotate(Math.atan2(sy - cy, sx - cx) + Math.PI * 0.5);
+        mark(color, () => { ctx.moveTo(0, -12); ctx.lineTo(10, 7); ctx.lineTo(0, 3); ctx.lineTo(-10, 7); });
       } else {
-        ctx.beginPath(); ctx.arc(0, 0, 7.5, 0, Math.PI * 2); ctx.stroke();
-        ctx.globalAlpha = 0.32 * (1 - pulse);
-        ctx.beginPath(); ctx.arc(0, 0, 11 + pulse * 9, 0, Math.PI * 2); ctx.stroke();
-        ctx.globalAlpha = 1;
-        ctx.beginPath(); ctx.arc(0, 0, 2.7, 0, Math.PI * 2); ctx.fill();
+        mark(color, () => { ctx.moveTo(-4, -8); ctx.lineTo(4, -8); ctx.lineTo(7, 3); ctx.lineTo(11, 3); ctx.lineTo(8, 9); ctx.lineTo(-8, 9); ctx.lineTo(-11, 3); ctx.lineTo(-7, 3); });
+        ctx.globalAlpha = 0.5 + 0.5 * Math.sin(now * 0.006);
+        ctx.strokeStyle = color;
+        ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.stroke();
       }
       ctx.restore();
     }
-    const tPulse = (now * 0.003) % (Math.PI * 2);
+
+    // ── Enemies in chart magenta: triangles fly, discs walk, solid means it has seen you ──
+    const hostile = darkWaveActive ? "#ff5fb0" : "#b01e72";
     for (const enemy of minimapEnemies) {
       if (!enemy.alive) continue;
       const exW = enemy.mesh?.position?.x ?? enemy.x;
       const ezW = enemy.mesh?.position?.z ?? enemy.z;
       // Nearby motion contacts; reveal the final stragglers to avoid a cleanup hunt.
-      // A blackout shows every one of them, at full strength even on the rim.
+      // A blackout shows every one of them, at full strength even on the border.
       if (!darkWaveActive && !net?.active && game.totalEnemies - game.killed > 2 && Math.hypot(exW - yaw.position.x, ezW - yaw.position.z) > 22) continue;
-      const p = projectBlip(exW, ezW);
-      const small = p.clamped && !darkWaveActive;
-      const dim = small ? 0.55 : 1;
-      if (enemy.aggroed && !p.clamped) {
-        const pulse = 3.5 + Math.sin(tPulse + (enemy.animSeed || 0)) * 1.0;
-        ctx.strokeStyle = "rgba(255,40,60,0.55)";
-        ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.arc(p.sx, p.sy, pulse, 0, Math.PI * 2); ctx.stroke();
-      }
-      ctx.fillStyle = enemy.aggroed ? `rgba(255,34,68,${dim})` : `rgba(255,136,34,${dim})`;
-      if (enemy.type?.angelModel) {
-        const sz = small ? 2.6 : darkWaveActive ? 4.4 : 3.4;
-        ctx.beginPath();
-        ctx.moveTo(p.sx, p.sy - sz);
-        ctx.lineTo(p.sx + sz * 0.9, p.sy + sz * 0.8);
-        ctx.lineTo(p.sx - sz * 0.9, p.sy + sz * 0.8);
-        ctx.closePath();
-        ctx.fill();
-      } else {
-        ctx.beginPath(); ctx.arc(p.sx, p.sy, small ? 2.0 : darkWaveActive ? 3.6 : 2.8, 0, Math.PI * 2); ctx.fill();
-      }
+      const { sx, sy, clamped } = projectBlip(exW, ezW);
+      const r = clamped && !darkWaveActive ? 4 : 6;
+      mark(enemy.aggroed ? hostile : "#f0b6d3", enemy.type?.angelModel
+        ? () => { ctx.moveTo(sx, sy - r * 1.2); ctx.lineTo(sx + r * 1.1, sy + r * 0.9); ctx.lineTo(sx - r * 1.1, sy + r * 0.9); }
+        : () => ctx.arc(sx, sy, r, 0, Math.PI * 2));
     }
 
-    // ── Remote players — green arrows (coop) / reveal-only amber (pvp) ──
+    // ── Remote players: the same boat as yours, green (coop) / reveal-only orange (pvp) ──
     if (net?.active && remotePlayers?.size) {
       const pvpRevealOnly = gameMode === "pvp";
       for (const avatar of remotePlayers.values()) {
@@ -21507,74 +21355,40 @@ async function spawnEnemies(wave, options: any = {}) {
         ctx.save();
         ctx.translate(p.sx, p.sy);
         ctx.rotate(ang - avatar.root.rotation.y); // world-rotated frame
-        ctx.fillStyle = avatar.dead || avatar.hp <= 0 ? "rgba(140,140,140,0.72)" : pvpRevealOnly ? "#ffb35f" : "#5eff8a";
-        ctx.strokeStyle = pvpRevealOnly ? "rgba(255,225,180,0.88)" : "rgba(220,255,230,0.8)";
-        ctx.lineWidth = 0.9;
-        ctx.beginPath();
-        ctx.moveTo(0, -5.2);
-        ctx.lineTo(4.0, 3.8);
-        ctx.lineTo(-4.0, 3.8);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        mark(avatar.dead || avatar.hp <= 0 ? "#8b968f" : pvpRevealOnly ? "#ee9455" : "#4fae5a", boat);
         ctx.restore();
       }
     }
 
-    // ── Player arrow — fixed, pointing up ──
+    // ── You: a hull seen from above, always bow up ──
     ctx.save();
     ctx.translate(pcx, pcy);
-    const cone = ctx.createRadialGradient(0, 0, 0, 0, -21, 32);
-    cone.addColorStop(0, "rgba(140,225,245,0.18)");
-    cone.addColorStop(1, "rgba(140,225,245,0)");
-    ctx.fillStyle = cone;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(-9.5, -31);
-    ctx.lineTo(9.5, -31);
-    ctx.closePath();
-    ctx.fill();
-    ctx.shadowColor = "#67e8f9";
-    ctx.shadowBlur = 6;
-    ctx.strokeStyle = "rgba(220,245,252,0.96)";
-    ctx.lineWidth = 1.7;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.beginPath();
-    ctx.moveTo(-Math.sin(2.4) * 4.2, 7.5 - Math.cos(2.4) * 4.2);
-    ctx.lineTo(0, -7.5);
-    ctx.lineTo(Math.sin(2.4) * 4.2, 7.5 - Math.cos(2.4) * 4.2);
-    ctx.stroke();
-    ctx.shadowBlur = 4;
-    ctx.fillStyle = "#eafcff";
-    ctx.beginPath(); ctx.arc(0, 0, 1.8, 0, Math.PI * 2); ctx.fill();
+    mark("#ffffff", boat);
+    ctx.fillStyle = "#c43f22";
+    ctx.fillRect(-3, 1, 6, 5);
     ctx.restore();
+    ctx.restore(); // end chart clip
 
-    // Soft vignette toward the circle edge (still clipped)
-    const vig = ctx.createRadialGradient(cx, cy, R * 0.62, cx, cy, R);
-    vig.addColorStop(0, "rgba(0,0,0,0)");
-    vig.addColorStop(1, "rgba(0,0,0,0.52)");
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.restore(); // end circular clip
-
-    // ── Rim ring + north indicator (unclipped) ──
-    ctx.strokeStyle = "rgba(60,200,230,0.55)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = "rgba(34,211,238,0.14)";
-    ctx.lineWidth = 3.5;
-    ctx.beginPath(); ctx.arc(cx, cy, R - 2.5, 0, Math.PI * 2); ctx.stroke();
-
-    // North marker rides the rim (world −z direction, rotated with the map)
-    const nx = cx + sinA * (R - 8);
-    const ny = cy - cosA * (R - 8);
-    ctx.font = "bold 10px 'Share Tech Mono', monospace";
-    ctx.fillStyle = "rgba(230,250,255,0.92)";
+    // ── Border, graduated in ink and white like a chart's edge, and north ──
+    const band = 7, step = (R * 2 + band * 2) / 10, x0 = cx - R - band, y0 = cy - R - band;
+    ctx.fillStyle = "#edf1e8";
+    ctx.fillRect(x0, y0, step * 10, band); ctx.fillRect(x0, cy + R, step * 10, band);
+    ctx.fillRect(x0, y0, band, step * 10); ctx.fillRect(cx + R, y0, band, step * 10);
+    ctx.fillStyle = INK;
+    for (let n = 0; n < 10; n += 2) {
+      ctx.fillRect(x0 + n * step, y0 + 2, step, band - 4); ctx.fillRect(x0 + (n + 1) * step, cy + R + 2, step, band - 4);
+      ctx.fillRect(x0 + 2, y0 + (n + 1) * step, band - 4, step); ctx.fillRect(cx + R + 2, y0 + n * step, band - 4, step);
+    }
+    // World −z, turned with the chart and pushed out to the border.
+    const reach = (R - 13) / Math.max(Math.abs(sinA), Math.abs(cosA));
+    const nx = cx + sinA * reach, ny = cy - cosA * reach;
+    ctx.fillStyle = "#edf1e8";
+    ctx.fillRect(nx - 11, ny - 11, 22, 22);
+    ctx.font = "900 19px 'UNKNW Clarendon', Georgia, serif";
+    ctx.fillStyle = INK;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("N", nx, ny);
+    ctx.fillText("N", nx, ny + 1);
     ctx.textBaseline = "alphabetic";
   }
 
@@ -21593,7 +21407,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     // Background
     ovScanCtx.clearRect(0, 0, w, h);
-    ovScanCtx.fillStyle = "rgba(0,0,0,0.72)";
+    ovScanCtx.fillStyle = "#bcdce0";
     ovScanCtx.fillRect(0, 0, w, h);
 
     // Map grid — walls and open cells
@@ -21601,19 +21415,12 @@ async function spawnEnemies(wave, options: any = {}) {
       for (let mx = 0; mx < MAP_W; mx++) {
         const ch = MAP[my][mx];
         ovScanCtx.fillStyle =
-          ch === "#" ? "rgba(80,140,200,0.50)" :
-          ch === "+" ? "rgba(60,210,140,0.22)" :
-                       "rgba(255,255,255,0.038)";
-        ovScanCtx.fillRect(pad + mx * s, pad + my * s, Math.max(1, s - 0.8), Math.max(1, s - 0.8));
+          ch === "#" ? "#8f7f4c" :
+          ch === "+" ? "#edf1e8" :
+                       "#bcdce0";
+        ovScanCtx.fillRect(pad + mx * s, pad + my * s, Math.ceil(s), Math.ceil(s));
       }
     }
-
-    // Subtle crosshair at map centre
-    const cx = pad + MAP_W * s * 0.5, cy = pad + MAP_H * s * 0.5;
-    ovScanCtx.strokeStyle = "rgba(0,200,255,0.10)";
-    ovScanCtx.lineWidth = 0.8;
-    ovScanCtx.beginPath(); ovScanCtx.moveTo(cx, pad); ovScanCtx.lineTo(cx, h - pad); ovScanCtx.stroke();
-    ovScanCtx.beginPath(); ovScanCtx.moveTo(pad, cy); ovScanCtx.lineTo(w - pad, cy); ovScanCtx.stroke();
 
     // Pack station
     if (packState.station) {
@@ -21623,7 +21430,7 @@ async function spawnEnemies(wave, options: any = {}) {
       ovScanCtx.save();
       ovScanCtx.translate(sx, sy);
       ovScanCtx.rotate(Math.PI * 0.25);
-      ovScanCtx.fillStyle = "rgba(255,210,85,0.85)";
+      ovScanCtx.fillStyle = "#c43f22";
       const hs = Math.max(2, s * 0.55);
       ovScanCtx.fillRect(-hs * 0.5, -hs * 0.5, hs, hs);
       ovScanCtx.restore();
@@ -21640,13 +21447,13 @@ async function spawnEnemies(wave, options: any = {}) {
       const epy = pad + (ec.my + 0.5) * s;
       const r = Math.max(1.8, s * 0.42);
       if (enemy.aggroed) {
-        ovScanCtx.strokeStyle = "rgba(255,60,60,0.50)";
+        ovScanCtx.strokeStyle = "#b01e72";
         ovScanCtx.lineWidth = 0.9;
         ovScanCtx.beginPath();
         ovScanCtx.arc(epx, epy, r + 2.2, 0, Math.PI * 2);
         ovScanCtx.stroke();
       }
-      ovScanCtx.fillStyle = enemy.aggroed ? "#ff2444" : "#ff8833";
+      ovScanCtx.fillStyle = "#b01e72";
       ovScanCtx.beginPath();
       ovScanCtx.arc(epx, epy, r, 0, Math.PI * 2);
       ovScanCtx.fill();
@@ -21657,13 +21464,13 @@ async function spawnEnemies(wave, options: any = {}) {
     const ppx = pad + (pc.mx + 0.5) * s;
     const ppy = pad + (pc.my + 0.5) * s;
     const tickLen = Math.max(5, s * 1.8);
-    ovScanCtx.strokeStyle = "rgba(200,240,255,0.92)";
+    ovScanCtx.strokeStyle = "#132621";
     ovScanCtx.lineWidth = 1.2;
     ovScanCtx.beginPath();
     ovScanCtx.moveTo(ppx, ppy);
     ovScanCtx.lineTo(ppx - Math.sin(yaw.rotation.y) * tickLen, ppy - Math.cos(yaw.rotation.y) * tickLen);
     ovScanCtx.stroke();
-    ovScanCtx.fillStyle = "#d9f3ff";
+    ovScanCtx.fillStyle = "#132621";
     ovScanCtx.beginPath();
     ovScanCtx.arc(ppx, ppy, Math.max(2, s * 0.55), 0, Math.PI * 2);
     ovScanCtx.fill();
@@ -21729,7 +21536,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!hud.killFeed) return;
     const el = document.createElement("div");
     el.className = "kill-entry";
-    el.textContent = "✕ " + text;
+    el.textContent = text;
     hud.killFeed.appendChild(el);
     setTimeout(() => el.remove(), 2200);
   }
@@ -21875,13 +21682,13 @@ async function spawnEnemies(wave, options: any = {}) {
     canvas.height = 64;
     const ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, 256, 64);
-    ctx.font = "bold 32px 'Share Tech Mono', monospace";
+    ctx.font = "800 34px 'UNKNW Grotesque', Arial, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineWidth = 6;
     ctx.strokeStyle = "rgba(0,0,0,0.7)";
     ctx.strokeText(text, 128, 34);
-    ctx.fillStyle = "#7fe0ff";
+    ctx.fillStyle = "#f4c544";
     ctx.fillText(text, 128, 34);
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -25570,7 +25377,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const back = document.createElement("button");
     back.type = "button";
     back.className = "halo-back";
-    back.textContent = "◀ Back";
+    back.textContent = "Back";
     back.addEventListener("click", () => { sfxMenuBack(); setMenuPanel("root"); });
     panel.appendChild(back);
   }

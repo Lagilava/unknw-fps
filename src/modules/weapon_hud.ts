@@ -1,11 +1,6 @@
-﻿import { GUNS, GUN_SPECS, type GunType, type GunState } from './gun_config';
+import { GUN_SPECS, type GunType, type GunState } from './gun_config';
 import { setTextIfChanged } from './dom_ui';
 import { AIM_PROFILES } from './weapon_ads';
-
-const ACCENTS: Record<GunType, string> = {
-  pistol:'#9fdcff', rifle:'#62e4c5', shotgun:'#ffbc70', sniper:'#b8b4ff',
-  smg:'#7ce9ff', lmg:'#e8cf88', dmr:'#a8c9ff', akimbo:'#f3a6dc', flak:'#ff977c',
-};
 
 /** Augments existing ammo IDs, preserving both entry pages and existing HUD consumers. */
 export function createWeaponHud(doc = document) {
@@ -13,32 +8,37 @@ export function createWeaponHud(doc = document) {
   if (!panel) return () => {};
   const style = doc.createElement('style');
   style.textContent = `
-    #bottom-hud .weapon-readout { --weapon-accent:#ed9b34; --wf:Bahnschrift,'DIN Alternate','Roboto Condensed','Segoe UI',system-ui,sans-serif; display:flex; flex-direction:column; align-items:flex-end; width:290px; min-width:0; gap:6px; padding:0; background:transparent; box-sizing:border-box; }
-    .weapon-heading { display:flex; justify-content:flex-end; gap:8px; width:100%; font:700 11px/1 var(--wf); letter-spacing:.2em; color:var(--weapon-accent); }
-    .weapon-heading span:first-child { display:none; }
-    #bottom-hud .weapon-readout #weapon-val { font:600 14px/1.1 var(--wf); letter-spacing:.2em; text-transform:uppercase; margin:0; max-width:100%; text-align:right; color:#c3d2e0; }
-    .weapon-labels { display:none; }
-    #bottom-hud .weapon-readout #ammo-val { width:100%; display:flex; align-items:baseline; justify-content:flex-end; gap:10px; font:700 68px/.85 var(--wf); font-variant-numeric:tabular-nums; color:#fff; letter-spacing:0; }
-    #bottom-hud .weapon-readout .ammo-reserve { font:400 24px/1 var(--wf); color:#c3d2e0; opacity:1; letter-spacing:0; }
-    .weapon-readout .weapon-meter { display:flex; gap:2px; width:100%; height:6px; }
-    .weapon-readout .weapon-meter i { flex:1; background:rgba(255,255,255,.18); }
-    .weapon-readout .weapon-meter i.filled { background:var(--weapon-accent); }
-    .weapon-readout .weapon-status { width:100%; min-height:14px; text-align:right; font:700 12px/1.2 var(--wf); letter-spacing:.14em; text-transform:uppercase; color:#c3d2e0; }
+    /* The magazine is a strip off a roll of tickets: one stub a round, torn off as you fire. */
+    #bottom-hud .weapon-readout { display:grid; grid-template-columns:auto 1fr; align-items:end; width:264px; min-width:0; padding:0; box-sizing:border-box; color:var(--paint,#edf1e8); }
+    #bottom-hud .weapon-readout > * { grid-column:1 / -1; }
+    #bottom-hud .weapon-readout #weapon-val { grid-area:1 / 1; margin:0; padding:9px 0 0 14px; font:700 17px/1.1 var(--grot); letter-spacing:0; text-transform:none; text-align:left; color:var(--paint,#edf1e8); text-shadow:none!important; white-space:nowrap; }
+    .weapon-heading { grid-area:1 / 2!important; justify-self:end; padding-right:14px; font:800 16px/1.1 var(--grot); font-stretch:80%; color:var(--buoy); }
+    .weapon-heading span:first-child,.weapon-labels { display:none; }
+    #bottom-hud .weapon-readout #ammo-val { display:flex; align-items:baseline; gap:10px; margin:0; padding:3px 14px 7px; font:800 74px/.84 var(--grot); font-stretch:68%; font-variant-numeric:tabular-nums; color:var(--paint,#edf1e8); letter-spacing:-.01em; }
+    #bottom-hud .weapon-readout .ammo-reserve { font:600 26px/1 var(--grot); font-stretch:75%; color:var(--shallow); opacity:1; letter-spacing:0; }
+    .weapon-readout .weapon-meter { display:flex; gap:2px; height:20px; margin:0 14px 10px; }
+    .weapon-readout .weapon-meter i { flex:0 1 20px; min-width:0; background:var(--hull-deep); }
+    .weapon-readout .weapon-meter i.filled { background:var(--yellow); }
+    .weapon-readout .weapon-status { padding:5px 14px; font:700 15px/1.25 var(--grot); font-stretch:85%; color:var(--ink); background:var(--shallow); }
     /* The sight name is only news while aiming from empty hands; ammo trouble always shows. */
-    .weapon-readout[data-ammo-state="ready"]:not([data-flame="true"]) .weapon-status { visibility:hidden; }
-    #bottom-hud .weapon-readout[data-ammo-state="low"] #ammo-val,.weapon-readout[data-ammo-state="low"] .weapon-status { color:#ffc477; }
-    #bottom-hud .weapon-readout[data-ammo-state="empty"] #ammo-val,.weapon-readout[data-ammo-state="empty"] .weapon-status { color:#ff8a86; }
-    #bottom-hud .weapon-readout #reload-bar-wrap { width:100%; height:3px; margin:0; display:none; }
+    .weapon-readout[data-ammo-state="ready"]:not([data-flame="true"]) .weapon-status { display:none; }
+    .weapon-readout[data-ammo-state="low"] .weapon-status { background:var(--buoy); }
+    .weapon-readout[data-ammo-state="empty"] .weapon-status { color:#fff; background:var(--lead); }
+    #bottom-hud .weapon-readout[data-ammo-state="low"] #ammo-val,#bottom-hud .weapon-readout[data-ammo-state="empty"] #ammo-val { color:var(--buoy); }
+    #bottom-hud .weapon-readout #reload-bar-wrap { width:auto; height:5px; margin:0; border:0; display:none; background:var(--hull-deep); }
     #bottom-hud .weapon-readout[data-ammo-state="reloading"] #reload-bar-wrap { display:block; opacity:1; }
-    .weapon-readout #reload-bar { background:var(--weapon-accent); }
+    .weapon-readout #reload-bar { background:var(--yellow); }
+    .weapon-readout[data-flame="true"] .weapon-meter i.filled { background:var(--orange); }
     .weapon-readout[data-unlimited="true"] .ammo-reserve,.weapon-readout[data-unlimited="true"] .weapon-meter { display:none!important; }
     .weapon-readout[data-flame="true"] .ammo-reserve { display:none!important; }
-    .weapon-readout #weapon-slots { max-width:100%; margin-top:2px!important; gap:4px!important; }
-    .weapon-readout #weapon-slots span { box-shadow:none!important; font:700 11px/1.2 var(--wf)!important; height:19px!important; border-radius:2px; }
+    #weapon-slots { display:flex; flex-wrap:wrap; gap:1px; pointer-events:none; background:var(--hull-deep); }
+    #weapon-slots span { flex:1; display:inline-flex; align-items:center; justify-content:center; min-width:34px; height:26px; padding:0 7px; font:700 14px/1 var(--grot); font-stretch:80%; color:var(--paint,#edf1e8); background:var(--hull-seam); }
+    #weapon-slots span[aria-current="true"] { color:var(--ink); background:var(--yellow); }
     @media(max-width:600px) {
       #bottom-hud .weapon-readout #ammo-val { font-size:46px; }
-      #bottom-hud .weapon-readout #weapon-val { font-size:11px; }
-      .weapon-readout .weapon-status { font-size:10px; }
+      #bottom-hud .weapon-readout .ammo-reserve { font-size:20px; }
+      #bottom-hud .weapon-readout #weapon-val { font-size:14px; white-space:normal; }
+      .weapon-readout .weapon-status { font-size:13px; }
     }
   `;
   doc.head.appendChild(style);
@@ -66,7 +66,6 @@ export function createWeaponHud(doc = document) {
   const showFlame = (fuel: number | null, level: number) => {
     const unlimited = fuel === null, ratio = fuel ?? 1;
     panel.dataset.weapon = 'flamethrower';
-    panel.style.setProperty('--weapon-accent', '#ff8a35');
     setTextIfChanged(code, 'INCINERATOR');
     setTextIfChanged(tier, level > 0 ? `MK ${level + 1}` : '');
     setTextIfChanged(panel.querySelector('#weapon-val'), 'Flamethrower');
@@ -79,19 +78,17 @@ export function createWeaponHud(doc = document) {
       previousMeter = `flame/${filled}`;
       cells.forEach((cell, i) => { cell.hidden = false; cell.classList.toggle('filled', i < filled); });
     }
-    setTextIfChanged(status, unlimited ? 'UNLIMITED FUEL' : 'FUEL · REFILLS NEXT WAVE');
+    setTextIfChanged(status, unlimited ? 'Unlimited fuel' : 'Fuel refills next wave');
   };
   return (type: GunType, gun: GunState, unlimited: boolean, level: number, flame: { fuel: number | null; level?: number } | null = null) => {
     if (String(!!flame) !== panel.dataset.flame) { panel.dataset.flame = String(!!flame); previousGun = null; previousMeter = ''; }
     if (flame) { showFlame(flame.fuel, flame.level || 0); return; }
-    const accent = ACCENTS[type] || ACCENTS[GUNS.RIFLE];
     if (previousGun !== type) {
       previousGun = type; panel.dataset.weapon = type;
-      panel.style.setProperty('--weapon-accent', accent);
       setTextIfChanged(code, type === 'akimbo' ? 'MACHINE PISTOL' : type.toUpperCase());
     }
     setTextIfChanged(tier, level > 0 ? `MK ${level + 1}` : "");
-    const displayName = type === 'pistol' ? 'SIDEARM' : GUN_SPECS[type].name;
+    const displayName = type === 'pistol' ? 'Sidearm' : GUN_SPECS[type].name;
     setTextIfChanged(panel.querySelector("#weapon-val"), displayName);
     if (panel.dataset.unlimited !== String(unlimited)) panel.dataset.unlimited = String(unlimited);
     setTextIfChanged(panel.querySelector("#ammo-mag"), unlimited ? "\u221e" : gun.mag);
@@ -106,6 +103,6 @@ export function createWeaponHud(doc = document) {
       previousMeter = `${count}/${filled}/${unlimited}`;
       cells.forEach((cell, i) => { cell.hidden = i >= count; cell.classList.toggle('filled', i < filled); });
     }
-    setTextIfChanged(status, state === 'reloading' ? `RELOADING · ${gun.reloadTimer.toFixed(1)}s` : unlimited ? 'UNLIMITED AMMO' : state === 'empty' ? gun.ammo > 0 ? 'EMPTY · RELOAD' : 'OUT OF AMMO · SWITCH WEAPON' : state === 'low' ? gun.ammo > 0 ? 'LOW MAGAZINE · RELOAD' : 'LAST ROUNDS · NO RESERVE' : gun.ammo <= 0 ? 'NO RESERVE · CONSERVE AMMO' : AIM_PROFILES[type].label);
+    setTextIfChanged(status, state === 'reloading' ? `Reloading, ${gun.reloadTimer.toFixed(1)}s` : unlimited ? 'Unlimited ammo' : state === 'empty' ? gun.ammo > 0 ? 'Empty, reload' : 'Out of ammo, switch weapon' : state === 'low' ? gun.ammo > 0 ? 'Low, reload soon' : 'Last rounds' : gun.ammo <= 0 ? 'No spare ammo' : AIM_PROFILES[type].label);
   };
 }

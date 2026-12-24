@@ -33,7 +33,7 @@ Room breach fps11/
 │   ├── environment.js                         ← MAP grid, arena geometry, lighting, collision math
 │   ├── exterior_map.js                        ← Outdoor street/plaza zone (procedural)
 │   ├── server.js                              ← LAN/internet multiplayer server (launched via the root .bat/.ps1 scripts)
-│   ├── menu_halo.css                          ← Halo-CE-style menu shell stylesheet
+│   ├── menu_halo.css                          ← The whole UI's look ("The ferry company")
 │   ├── dev.html                                ← Standalone Developer Console (preset UI, dev-only)
 │   ├── model_preview.html                     ← Standalone character/animation inspector
 │   ├── modules/
@@ -43,6 +43,7 @@ Room breach fps11/
 │   │   ├── asset_paths.ts                      ← Texture/model URL constants
 │   │   ├── sound_bank.ts                       ← What sounds exist: takes, buses, announcer lines, per-gun voices
 │   │   ├── audio_engine.ts                     ← `audio`: Web Audio graph, 3D voices, rooms, ducking
+│   │   ├── ferry_ui.ts                        ← Shared UI drawings: ship's bow, boat, ten-wave punch card
 │   │   ├── music_director.ts                   ← Reactive score: layers, stingers, cutscene cues
 │   │   ├── ambience.ts                         ← Weather, wind and things that happen by themselves
 │   │   ├── settings.ts                         ← Persistent localStorage settings
@@ -308,20 +309,30 @@ Earned the hard way on the flamethrower:
   emissive flash, 30 s per-car cooldown, host-only in coop; enemies steer to the
   global `soundLure` while ringing). Wall-buy crates + horde beacon were removed.
   Currency = `player.xp`. Owned perks show on a JS-created `#perk-row` HUD strip.
-- **Colour**: see "Colour: the two looks". Minimap is cyan/steel.
+- **Radar**: a square sea chart (`buildMinimapWorldTexture`, `renderMinimap`): pale water is floor, buff land is
+  wall, enemies are chart magenta, you are the white boat. Waypoints are buoys (`.waypoint` in `game_hud.ts`).
 - **Rebrand**: user-facing name is UNKNW; `window.RoomBreachEnvironment` and internal
   names deliberately unchanged (API contract across classic scripts).
 
-## Menu shell — `menu_halo.css`
+## The UI: the ferry company (`menu_halo.css`)
 
-The loading screen keeps its Halo-CE homage (hence the file name); the menu is a broadcast frame
-around the live game. The stylesheet is linked **last** in both HTML entry points and overrides
-their older inline menu styles.
+You told Juno you had a job on the ferries, so the whole interface is that company's: a painted hull,
+card tickets, a sea chart, and water. The user rejected the earlier cyan sci-fi looks as "generic", so
+**do not go back to**: dark navy with cyan or neon, glows, backdrop blur, gradients, hairline-bordered
+translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with icons, a circular radar.
 
-- **Loading screen**: pure black, "UNKNW" glowing blue, status + percent + a hairline
-  bar under it. All the legacy chrome (grid, rings, brackets, segment strip,
-  platform/build footer, the card behind the wordmark) is hidden. The legacy sheet
-  sets `.ls-title-breach` colour with `!important`, so the override needs it too.
+- Everything is flat paint or card in the `:root` colours of `menu_halo.css`. Each menu entry has a ticket
+  colour (`data-stock`), and the screen it opens is printed on the same colour.
+- Two faces, in `assets/fonts/` (OFL): `--slab` (Besley) for names and speech, `--grot` (Archivo, width axis
+  62 to 125) for numbers and labels. Sentence case, nothing under 13px.
+- Water means harm: it fills the hull gauge as you lose health, rises on the loading screen, closes over the
+  death screen. The ten-wave punch card (`punchCard`) is the run, on pause and death.
+- It must stay cheap: static SVG and CSS, and only `transform` animates.
+- The stylesheet is linked **last** in both HTML entry points and overrides their older inline styles, which
+  is what the `!important`s are for. The file name is historical.
+
+- **Loading screen**: UNKNW painted on the plating, and the waterline (`--p`, set by `dom_ui.ts`) climbs with
+  the percentage. The legacy chrome is hidden.
 - **Main menu**: `#overlay` is transparent and the **live game scene renders behind
   it** — `menuCam` (a second camera, so the player rig is never touched) drifts slowly over
   the yard north of the spawn, crane behind (`updateMenuBackdropCamera`).
@@ -341,17 +352,17 @@ their older inline menu styles.
 
 ### Grid shell, Archive and preferences (built in code, both entry points)
 
-- `modules/menu_shell.ts` builds the main menu and pause screen around the live 3D scene: profile
-  top right, the highlighted entry written large, the nav list as a row of illustrated tiles along
-  the bottom (arrow keys move it) and the Gallery chyron. The nav ids are unchanged. Styles are
-  "The broadcast frame" block in `menu_halo.css`; sub-screens are full-screen sheets.
+- `modules/menu_shell.ts` builds the main menu and pause screen: the bow on the left (`bow()`) with the nav as
+  a rack of tickets, the highlighted ticket printed large bottom right, the false staff pass top right (opens
+  the Archive), and in pause a card with the run so far. The nav ids are unchanged. A hovered ticket slides
+  by transform only, so rows never move under the cursor.
 - `modules/archive.ts` turns `#intelPanel` into The Archive, full screen: an index on the left and
   Story, Memories, People, Depths, Timeline, Found, Case Files. Each chapter is drawn as its own
   kind of document (`DOCUMENTS`: voice message, cue cards, chat, night log...). Story text is
   `modules/lore_data.ts`, art is SVG in `modules/lore_art.ts`. Entries unlock by best wave
   cleared (`modules/career.ts`).
-- `modules/result_screen.ts` draws the death screen into `#state-overlay` (score, run stats, the
-  ten-wave track, next locked chapter). `modules/screens.ts` rebuilds Armory and Briefing from the
+- `modules/result_screen.ts` draws the death screen into `#state-overlay` (score, the
+  punch card, years gone and Juno's age, next locked chapter). `modules/screens.ts` rebuilds Armory and Briefing from the
   shared markup and draws the first-run coach card (`#mission-help`). Their CSS is at the end of
   `menu_halo.css`, along with Settings, Multiplayer, Quit and notice styling.
 - `modules/player_prefs.ts` holds the newer preferences (`rb-prefs-v1`); add one to

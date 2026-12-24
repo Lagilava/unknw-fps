@@ -6,7 +6,7 @@ test('full combat HUD boots and fits desktop and mobile', async ({ page }) => {
   await page.locator('#startBtn').click();
   await page.waitForFunction(() => window.__rbTest?.getState() === 'playing', null, { timeout:30000 });
   await expect(page.locator('#hud')).toHaveClass(/combat-hud/);
-  await expect(page.locator('#equipment-readout')).toContainText('UTILITY CHARGE');
+  await expect(page.locator('#equipment-readout')).toContainText('Grenade');
   await expect(page.locator('#mission-header #wave-val')).toBeVisible();
   await expect(page.locator('#health-condition')).not.toBeEmpty();
   await expect(page.locator('#encounter-progress')).toHaveAttribute('aria-valuenow', /\d+/);

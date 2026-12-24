@@ -74,7 +74,7 @@ function style() {
   const node = document.createElement("style");
   node.id = "rb-story-style";
   node.textContent = `
-    #rb-story { position: fixed; inset: 0; z-index: 64; background: #000; overflow: hidden; color: #f3efe6; font-family: var(--ui-font, system-ui, sans-serif); cursor: default; }
+    #rb-story { position: fixed; inset: 0; z-index: 64; background: #000; overflow: hidden; color: #f3efe6; font-family: var(--slab, Georgia, serif); cursor: default; }
     #rb-story .rb-stage { position: absolute; inset: 0; width: 100%; height: 100%; }
     #rb-story::before, #rb-story::after { content: ""; position: absolute; left: 0; right: 0; height: 8.5vh; background: #000; z-index: 1; }
     #rb-story::before { top: 0; } #rb-story::after { bottom: 0; }
@@ -87,7 +87,7 @@ function style() {
     .rb-keys { position: absolute; z-index: 3; left: 0; right: 0; bottom: 2.4vh; display: flex; justify-content: center; gap: 28px; opacity: 0; transition: opacity .5s; }
     .rb-keys.on { opacity: 1; } .rb-keys button { all: unset; cursor: pointer; font-size: clamp(13px, 1.8vh, 17px); color: #d9d4c8; padding: 6px 4px; }
     .rb-keys button:focus-visible { outline: 2px solid #f3efe6; outline-offset: 2px; }
-    .rb-keys kbd { font: inherit; font-weight: 600; color: #fff; border: 1px solid rgba(255,255,255,.45); border-radius: 4px; padding: 1px 7px; margin-right: 8px; }
+    .rb-keys kbd { font: inherit; font-weight: 600; color: #fff; background: none; border: 2px solid #f3efe6; padding: 1px 8px; height: auto; margin-right: 8px; }
     .rb-lamps { position: absolute; inset: 0; opacity: 0; background:
       radial-gradient(circle at 22% 24%, #fff 0 3.2vh, rgba(255,236,205,.75) 3.6vh, rgba(255,214,160,.20) 14vh, transparent 34vh),
       radial-gradient(circle at 50% 17%, #fff 0 3.8vh, rgba(255,236,205,.80) 4.2vh, rgba(255,214,160,.24) 17vh, transparent 42vh),

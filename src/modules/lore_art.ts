@@ -2,7 +2,10 @@
 // no downloads. Motion is CSS only (classes la-spin, la-pulse, la-rise, la-flow),
 // which the reduced-motion preference switches off.
 
-const C = "#66d8ff", A = "#ffb054", R = "#ff5a6a", V = "#b98cff", W = "#eaf6ff";
+// Printed like the tickets: four inks on pale card. C green, A orange, R red, V blue, W black.
+const C = "#1b6152", A = "#c2511c", R = "#b3202c", V = "#2c4f9e", W = "#132621", PAPER = "#e8ede1";
+/** The drawings were made for a dark screen; their dark solids print as bare card. */
+const print = (svg: string) => svg.replace(/(fill|stroke)="#(?:0|1|2|3)[0-9a-f]{5}"/g, all => [C, V, W].some(ink => all.includes(ink)) ? all : all.replace(/#.{6}/, PAPER));
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 const f = (n: number) => +n.toFixed(1);
 
@@ -52,7 +55,7 @@ function clockFace(cx: number, cy: number, r: number, stroke = C, hour = -60, mi
 const PLATES: Record<string, () => string> = {
   draw: () => {
     const drum = range(14).map(i => line(400 + (i - 7) * 13, 46, 400 + (i - 7) * 9, 148, C, 1, 0.35)).join("");
-    const crowd = range(46).map(i => figure(12 + i * 17.4, 296 - (i % 3) * 7, 42 + (i * 7) % 16, "#2d6b8c", "#030a12", 0.9)).join("");
+    const crowd = range(46).map(i => figure(12 + i * 17.4, 296 - (i % 3) * 7, 42 + (i * 7) % 16, "#6f9489", "#030a12", 0.9)).join("");
     return path("M70 0 L400 150 L250 0 Z", "none", 0, A, 0.08) + path("M730 0 L400 150 L550 0 Z", "none", 0, A, 0.08)
       + `<g class="la-spin" style="transform-origin:400px 97px">` + circle(400, 97, 62, C, 2) + circle(400, 97, 70, C, 1, "none", 0.4, `stroke-dasharray="3 8"`) + drum + `</g>`
       + rect(386, 82, 28, 38, A, "#1a0f04", 1.5) + line(392, 92, 408, 92, A, 1.5) + line(392, 99, 404, 99, A, 1.5)
@@ -88,9 +91,9 @@ const PLATES: Record<string, () => string> = {
       + rect(372, 108, 56, 68, A, "#140c03", 1.5) + figure(390, 164, 40, A, "none") + figure(410, 164, 26, A, "none") + rect(392, 104, 16, 8, "none", A, 0, 0.7);
   },
   clocks: () => range(9).map(i => clockFace(96 + i * 76, 96 + (i % 2) * 46, 32, i === 4 ? A : C, -20, i === 4 ? 66 : 0)).join("")
-    + floorGrid(208, 800, 300, "#27506b")
-    + `<text x="400" y="272" text-anchor="middle" fill="${W}" font-family="Orbitron, monospace" font-size="44" letter-spacing="14">00:11:00</text>`
-    + `<text x="400" y="292" text-anchor="middle" fill="${A}" font-family="monospace" font-size="11" letter-spacing="6">OUTSIDE  00:01:00</text>`,
+    + floorGrid(208, 800, 300, "#7da096")
+    + `<text x="400" y="272" text-anchor="middle" fill="${W}" font-family="'UNKNW Clarendon', serif" font-size="44" letter-spacing="14">00:11:00</text>`
+    + `<text x="400" y="292" text-anchor="middle" fill="${A}" font-family="'UNKNW Grotesque', sans-serif" font-size="11" letter-spacing="6">OUTSIDE  00:01:00</text>`,
   choir: () => {
     const angel = (x: number, y: number, s: number, c: string) => halo(x, y - 74 * s, 22 * s, c)
       + path(`M${x} ${y - 50 * s} L${x + 20 * s} ${y + 16 * s} L${x} ${y + 92 * s} L${x - 20 * s} ${y + 16 * s} Z`, c, 1.8, "#0a0f18")
@@ -103,23 +106,23 @@ const PLATES: Record<string, () => string> = {
     return blue + rect(170, 52, 380, 196, W, "none", 2) + rect(186, 68, 348, 164, C, "none", 1, 0.7)
       + rect(544, 112, 14, 76, "none", "#040c16", 0) + path("M550 114 L622 84", A, 4) + path("M550 186 A76 76 0 0 0 622 84", A, 1.2, "none", 0.8, `stroke-dasharray="5 5"`)
       + line(170, 270, 550, 270) + line(170, 262, 170, 278) + line(550, 262, 550, 278)
-      + `<text x="360" y="290" text-anchor="middle" fill="${C}" font-family="monospace" font-size="12" letter-spacing="4">DRAWING 6.14 · DRY STORAGE</text>`
-      + `<text x="640" y="80" fill="${A}" font-family="monospace" font-size="12">3 t · OPENS OUT</text>`
-      + `<text x="360" y="156" text-anchor="middle" fill="${W}" opacity="0.45" font-family="monospace" font-size="13" letter-spacing="8">NO SHELVING</text>`;
+      + `<text x="360" y="290" text-anchor="middle" fill="${C}" font-family="'UNKNW Grotesque', sans-serif" font-size="12" letter-spacing="4">DRAWING 6.14 · DRY STORAGE</text>`
+      + `<text x="640" y="80" fill="${A}" font-family="'UNKNW Grotesque', sans-serif" font-size="12">3 t · OPENS OUT</text>`
+      + `<text x="360" y="156" text-anchor="middle" fill="${W}" opacity="0.45" font-family="'UNKNW Grotesque', sans-serif" font-size="13" letter-spacing="8">NO SHELVING</text>`;
   },
   echo: () => {
     const wave = (amp: number, phase: number, c: string, o: number) => path("M0 150 " + range(161).map(i => { const x = i * 5; const env = Math.exp(-(((x - 400) / 180) ** 2)); return `L${x} ${f(150 + Math.sin(i * 0.42 + phase) * amp * env)}`; }).join(" "), c, 1.5, "none", o, `class="la-flow" stroke-dasharray="14 6"`);
     return stars(30, 800, 300, V) + range(5).map(i => circle(400, 150, 50 + i * 34, V, 1, "none", 0.45 - i * 0.07, `class="la-pulse" style="animation-delay:-${i * 0.4}s"`)).join("")
       + wave(78, 0, V, 0.95) + wave(52, 2, C, 0.6) + wave(30, 4, W, 0.45)
-      + `<text x="400" y="54" text-anchor="middle" fill="${V}" font-family="Orbitron, monospace" font-size="20" letter-spacing="14">INTAKE 001</text>`;
+      + `<text x="400" y="54" text-anchor="middle" fill="${V}" font-family="'UNKNW Clarendon', serif" font-size="20" letter-spacing="14">INTAKE 001</text>`;
   },
   depths: () => [0, 1, 2, 3].map(i => { const y = 46 + i * 62, w = 300 - i * 34, c = [W, C, V, A][i];
     return path(`M400 ${y - 34} L${400 + w} ${y} L400 ${y + 34} L${400 - w} ${y} Z`, c, 1.6, "#050d18", 0.96)
       + range(5).map(k => { const t = (k + 1) / 6; return line(400 - w * (1 - t), y - 34 * t, 400 + w * t, y + 34 * (1 - t), c, 1, 0.18); }).join("")
-      + `<text x="${400 + w + 14}" y="${y + 4}" fill="${c}" font-family="monospace" font-size="12">×${[1, 11, 121, 1331][i]}</text>`; }).join("")
+      + `<text x="${400 + w + 14}" y="${y + 4}" fill="${c}" font-family="'UNKNW Grotesque', sans-serif" font-size="12">×${[1, 11, 121, 1331][i]}</text>`; }).join("")
     + line(400, 20, 400, 268, W, 1, 0.5, `stroke-dasharray="3 7" class="la-flow"`),
   door: () => path("M352 60 L448 60 L560 300 L240 300 Z", "none", 0, A, 0.13) + floorGrid(228) + rect(348, 48, 104, 182, A, "#2a1704", 2)
-    + rect(358, 58, 84, 166, "none", "#ffe2b0", 0, 0.9, `class="la-pulse"`) + path("M452 48 L516 24 L516 262 L452 230 Z", A, 2, "#0b0602")
+    + rect(358, 58, 84, 166, "none", "#f5bc1e", 0, 0.9, `class="la-pulse"`) + path("M452 48 L516 24 L516 262 L452 230 Z", A, 2, "#0b0602")
     + range(6).map(i => rect(400 - 128 - i * 48, 40 + i * 4, 256 + i * 96, 198 + i * 2, C, "none", 1, 0.32 - i * 0.045)).join("")
     + figure(400, 262, 98, W, "#030811"),
   locked: () => range(150).map(i => rect((i * 263) % 800, (i * 97) % 300, 8 + (i * 13) % 60, 2, "none", i % 9 ? C : R, 0, 0.06 + (i % 6) * 0.035)).join("")
@@ -129,7 +132,7 @@ const PLATES: Record<string, () => string> = {
 export function plate(name: string, label = "") {
   const body = (PLATES[name] || PLATES.locked)();
   return `<svg class="lore-plate" viewBox="0 0 800 300" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${label}">`
-    + `<rect width="800" height="300" fill="#030a13"/>${body}</svg>`;
+    + `<rect width="800" height="300" fill="${PAPER}"/>${print(body)}</svg>`;
 }
 
 function bust(stroke: string, extra: string, hair = "") {
@@ -141,9 +144,9 @@ function bust(stroke: string, extra: string, hair = "") {
 const eyes = (c: string) => line(82, 106, 92, 106, c, 3) + line(108, 106, 118, 106, c, 3);
 
 const PORTRAITS: Record<string, () => string> = {
-  operator: () => bust(C, eyes(W) + path("M100 122 V138", C, 1, "none", 0.6) + line(64, 196, 136, 196, A, 2) + `<text x="100" y="218" text-anchor="middle" fill="${A}" font-family="monospace" font-size="17" letter-spacing="4">032</text>`,
+  operator: () => bust(C, eyes(W) + path("M100 122 V138", C, 1, "none", 0.6) + line(64, 196, 136, 196, A, 2) + `<text x="100" y="218" text-anchor="middle" fill="${A}" font-family="'UNKNW Grotesque', sans-serif" font-size="17" letter-spacing="4">032</text>`,
     path("M64 100 C62 56 138 56 136 100 C126 80 74 80 64 100 Z", C, 2, "#0d2740")),
-  juno: () => bust(A, eyes(W) + path("M90 130 Q100 136 110 130", A, 2) + `<text x="120" y="212" fill="${C}" font-family="monospace" font-size="13">32</text>`,
+  juno: () => bust(A, eyes(W) + path("M90 130 Q100 136 110 130", A, 2) + `<text x="120" y="212" fill="${C}" font-family="'UNKNW Grotesque', sans-serif" font-size="13">32</text>`,
     path("M62 118 C52 46 148 46 138 118 L150 162 L126 140 C136 108 122 82 100 80 C78 82 64 108 74 140 L50 162 Z", A, 2, "#24170a")),
   vey: () => bust(R, eyes(W) + path("M78 128 Q100 150 122 128", R, 2.5) + path("M76 176 L100 204 L124 176", R, 2) + path("M88 186 L100 192 L112 186 V198 L100 192 L88 198 Z", R, 1.5, R),
     path("M62 96 C58 52 142 44 140 92 C118 70 88 68 62 96 Z", R, 2, "#2a0a10")),
@@ -157,5 +160,5 @@ const PORTRAITS: Record<string, () => string> = {
 
 export function portrait(name: string, label = "") {
   const body = (PORTRAITS[name] || PORTRAITS.operator)();
-  return `<svg class="lore-portrait" viewBox="0 0 200 240" role="img" aria-label="${label}"><rect width="200" height="240" fill="#030a13"/>${body}</svg>`;
+  return `<svg class="lore-portrait" viewBox="0 0 200 240" role="img" aria-label="${label}"><rect width="200" height="240" fill="${PAPER}"/>${print(body)}</svg>`;
 }

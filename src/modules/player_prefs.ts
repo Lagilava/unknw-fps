@@ -24,7 +24,7 @@ const pct = (key: string, tab: PrefTab, label: string, def: number, min: number,
 export const PREF_DEFS: PrefDef[] = [
   { key: "difficulty", tab: "Gameplay", label: "Difficulty", def: "standard", hint: "Solo only. Co-op and PvP always run at Standard.",
     options: [["story", "Story"], ["standard", "Standard"], ["veteran", "Veteran"], ["nightmare", "Nightmare"]] },
-  { key: "callsign", tab: "Gameplay", label: "Callsign", def: "ROOK", hint: "Shown on your dossier in the menu." },
+  { key: "callsign", tab: "Gameplay", label: "Callsign", def: "ROOK", hint: "Printed on your staff pass." },
   { key: "autoReload", tab: "Gameplay", label: "Auto Reload", def: true, hint: "Reload by itself when the magazine runs dry." },
   { key: "skipIntro", tab: "Gameplay", label: "Skip Intro", def: false, hint: "Go straight into wave one." },
   { key: "storyToasts", tab: "Gameplay", label: "Juno's Messages", def: true, hint: "Play the story: the opening recording and her messages between waves." },

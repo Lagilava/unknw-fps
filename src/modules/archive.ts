@@ -183,13 +183,13 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
       const other = CHAPTERS[index + by];
       return `<button type="button" ${other && isOpen(other.wave) ? `data-chapter="${other.id}"` : "disabled"}>${label}</button>`;
     };
-    pages.chronicle.innerHTML = `<article class="ar-reader"><div class="ar-bar"><button type="button" data-shelf>◀ All chapters</button>`
+    pages.chronicle.innerHTML = `<article class="ar-reader"><div class="ar-bar"><button type="button" data-shelf>All chapters</button>`
       + `<span>${escape(chapter.part)} · ${index + 1} of ${CHAPTERS.length}</span></div>`
       + `<div class="ar-plate">${plate(chapter.art, chapter.title)}</div>`
       + `<h3>${escape(chapter.title)}</h3><div class="ar-source">${escape(chapter.source)}</div>`
       + documentBody(chapter)
       + `<blockquote class="ar-quote"><p>“${escape(chapter.quote.line)}”</p><cite>${escape(chapter.quote.who)}</cite></blockquote>`
-      + `<div class="ar-pager">${step(-1, "◀ Previous")}${step(1, "Next ▶")}</div></article>`;
+      + `<div class="ar-pager">${step(-1, "Previous")}${step(1, "Next")}</div></article>`;
   };
   const goToChapter = (id: string) => { chapterId = id; hooks.onMove?.(); renderers.chronicle(); syncSide(); body.scrollTop = 0; };
   pages.chronicle.addEventListener("click", event => {

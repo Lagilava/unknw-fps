@@ -18,21 +18,20 @@ export interface FlameChoiceOptions {
 const HOLD_SECONDS = 0.9;
 
 const STYLE = `
-  #rb-flame-choice { position:fixed; left:50%; bottom:21vh; transform:translateX(-50%); z-index:55; display:none; width:min(560px,92vw); text-align:center; pointer-events:none;
-    font:600 14px/1.35 "Share Tech Mono",ui-monospace,monospace; color:#ffd9ad; text-shadow:0 1px 4px #000; }
+  #rb-flame-choice { position:fixed; left:50%; bottom:21vh; transform:translateX(-50%); z-index:55; display:none; width:min(640px,92vw); pointer-events:none; color:var(--ink); }
   #rb-flame-choice.open { display:block; }
-  #rb-flame-choice h3 { margin:0; font:inherit; font-size:18px; letter-spacing:.16em; color:#ffb266; }
-  #rb-flame-choice .lead { margin:3px 0 12px; font-size:12px; letter-spacing:.06em; opacity:.85; }
+  #rb-flame-choice h3 { margin:0; font:900 40px/1 var(--slab); letter-spacing:-.03em; color:#fff; }
+  #rb-flame-choice .lead { margin:4px 0 14px; font:600 17px/1.3 var(--grot); color:#fff; }
+  #rb-flame-choice h3, #rb-flame-choice .lead { text-shadow:0 1px 5px #000; }
   #rb-flame-choice .options { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-  #rb-flame-choice .option { position:relative; overflow:hidden; display:grid; grid-template-columns:auto 1fr; gap:2px 12px; align-items:center; padding:11px 13px; text-align:left;
-    background:rgba(14,9,5,.78); border:1px solid rgba(255,170,95,.38); touch-action:none; user-select:none; }
+  #rb-flame-choice .option { position:relative; overflow:hidden; display:grid; grid-template-columns:auto 1fr; gap:2px 14px; align-items:center; padding:14px 16px; background:var(--orange); touch-action:none; user-select:none; }
+  #rb-flame-choice .option[data-choice="leave"] { background:var(--white); }
   #rb-flame-choice .option > * { position:relative; }
-  #rb-flame-choice .fill { position:absolute; inset:0; transform:scaleX(0); transform-origin:left; background:rgba(255,120,30,.42); }
-  #rb-flame-choice .option[data-choice="leave"] .fill { background:rgba(150,180,195,.34); }
-  #rb-flame-choice kbd { grid-row:span 2; display:grid; place-items:center; min-width:34px; height:34px; font:inherit; font-size:17px; color:#180d04; background:#ffb266; text-shadow:none; }
-  #rb-flame-choice .option[data-choice="leave"] kbd { background:#b9c8ce; }
-  #rb-flame-choice b { font-weight:600; font-size:15px; color:#fff1e0; }
-  #rb-flame-choice small { font-size:11px; opacity:.85; }
+  #rb-flame-choice .fill { position:absolute; inset:0; transform:scaleX(0); transform-origin:left; background:var(--lead); }
+  #rb-flame-choice .option[data-choice="leave"] .fill { background:var(--blue); }
+  #rb-flame-choice kbd { grid-row:span 2; min-width:40px; height:40px; font-size:20px; }
+  #rb-flame-choice b { font:800 19px/1.1 var(--slab); letter-spacing:-.01em; }
+  #rb-flame-choice small { font:500 15px/1.25 var(--grot); }
   #rb-flame-choice.answered .option:not(.picked) { opacity:.3; }
   body.touch-device #rb-flame-choice { bottom:auto; top:26vh; }
   body.touch-device #rb-flame-choice .option { pointer-events:auto; }
@@ -52,7 +51,7 @@ function ensureDom() {
   root = document.createElement('div');
   root.id = 'rb-flame-choice';
   root.setAttribute('role', 'status');
-  root.innerHTML = `<h3>BLACKOUT CLEARED</h3><p class="lead"></p><div class="options">
+  root.innerHTML = `<h3>Blackout cleared</h3><p class="lead"></p><div class="options">
     <div class="option" data-choice="keep"><span class="fill"></span><kbd></kbd><b>Keep the flamethrower</b><small>One tank of fuel, refilled every wave</small></div>
     <div class="option" data-choice="leave"><span class="fill"></span><kbd></kbd><b>Leave it behind</b><small>Go back to your own weapons</small></div></div>`;
   for (const option of root.querySelectorAll<HTMLElement>('.option')) {

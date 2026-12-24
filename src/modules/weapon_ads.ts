@@ -47,7 +47,7 @@ export function createAimSight(doc = document) {
     #weapon-aim-sight[data-sight="scope"] .optic-mask { display:block; position:absolute; left:50%; top:50%; width:78vmin; height:78vmin; transform:translate(-50%,-50%); border-radius:50%; border:4px solid #152024; box-shadow:0 0 0 150vmax rgba(2,5,7,.97),inset 0 0 35px #000a; }
     #weapon-aim-sight[data-sight="scope"] svg { width:78vmin; height:78vmin; overflow:hidden; border-radius:50%; color:#101a19; }
     #weapon-aim-sight[data-sight="scope"] g { stroke-width:.4; }
-    #weapon-aim-sight[data-sight="scope"] .optic-label { display:block; position:absolute; top:calc(50% + 29vmin); left:50%; transform:translateX(-50%); color:#bed2c8; font:11px/1.4 monospace; letter-spacing:.15em; }
+    #weapon-aim-sight[data-sight="scope"] .optic-label { display:block; position:absolute; top:calc(50% + 29vmin); left:50%; transform:translateX(-50%); color:#bed2c8; font:600 15px/1.3 var(--grot); }
   `;
   doc.head.append(style); doc.getElementById('hud')?.append(el);
   const label = el.querySelector('.optic-label')!;

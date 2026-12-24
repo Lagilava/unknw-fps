@@ -1,12 +1,13 @@
-// Main menu and pause screen: a broadcast frame around the live 3D scene. The
-// profile sits top right, the highlighted entry is written large over the scene,
-// and the authored nav list becomes a deck of illustrated tiles along the bottom.
+// Main menu and pause screen. The menu hangs on the painted bow of a ferry: the job you told Juno
+// you had. The nav list is a rack of card tickets, the highlighted one is printed in full over the
+// live scene, and your profile is the staff pass that goes with the lie.
 // Built in code so both HTML entry points get it; the nav ids are untouched.
-import { plate } from "./lore_art";
+import { portrait } from "./lore_art";
 import { MEMORIES } from "./lore_data";
 import { archiveProgress } from "./archive";
 import { loadCareer } from "./career";
 import { prefs, onPrefs, DIFFICULTY } from "./player_prefs";
+import { bow, punchCard, escapeHtml as escape } from "./ferry_ui";
 
 export interface RunSnapshot {
   wave: number; score: number; kills: number; accuracy: number; seconds: number;
@@ -16,37 +17,21 @@ export interface RunSnapshot {
 
 interface ShellHooks { run: () => RunSnapshot; onMove?: () => void; }
 
-const ENTRIES: Record<string, { label: string; sub: string; art: string; kicker: string; title: string }> = {
-  startBtn: { label: "Enter The Grid", sub: "New solo run", art: "grid", kicker: "Season 32 · Live tonight", title: "Enter The Grid" },
-  resumeBtn: { label: "Resume", sub: "Back into the broadcast", art: "relay", kicker: "Run held", title: "Resume" },
-  restartBtn: { label: "Restart", sub: "Wave one, clean slate", art: "returned", kicker: "Stand down", title: "Restart Run" },
-  multiplayerBtn: { label: "Multiplayer", sub: "Co-op or PvP", art: "shadow", kicker: "Peer to peer", title: "Draw Together" },
-  intelBtn: { label: "Archive", sub: "Story and people", art: "echo", kicker: "Recovered by the relay", title: "The Archive" },
-  loadoutBtn: { label: "Armory", sub: "Weapon profiles", art: "draw", kicker: "Patron supplies", title: "Armory" },
-  briefingBtn: { label: "Briefing", sub: "How a run works", art: "architect", kicker: "Mission board", title: "Briefing" },
-  settingsBtn: { label: "Settings", sub: "Play, HUD, video", art: "depths", kicker: "Your rules", title: "Settings" },
-  quitBtn: { label: "Quit", sub: "Close the session", art: "door", kicker: "The Door", title: "Leaving?" },
-  modelEditorBtn: { label: "Model Editor", sub: "Developer tool", art: "clocks", kicker: "Developer tool", title: "Model Editor" },
+/** `stock` is the card colour; the screen a ticket opens is printed on the same card. */
+const ENTRIES: Record<string, { label: string; sub: string; stock: string; desc: string }> = {
+  startBtn: { label: "Enter the Grid", sub: "Alone", stock: "yellow", desc: "Every wave you survive, three years pass outside." },
+  resumeBtn: { label: "Resume", sub: "Back in", stock: "yellow", desc: "Go back to where you were standing." },
+  restartBtn: { label: "Restart", sub: "Wave one", stock: "white", desc: "Give up this run and start again from the first wave." },
+  multiplayerBtn: { label: "Multiplayer", sub: "With friends", stock: "orange", desc: "Fight the waves together, or each other. One of you hosts, the rest type in the code." },
+  intelBtn: { label: "Archive", sub: "Story", stock: "pink", desc: "Voice messages, letters and logs, and the people in them." },
+  loadoutBtn: { label: "Armory", sub: "Weapons", stock: "green", desc: "The pistol you start with, and the guns the mystery box can give you." },
+  briefingBtn: { label: "Briefing", sub: "How to play", stock: "white", desc: "How a run goes, what comes for you, and the keys." },
+  settingsBtn: { label: "Settings", sub: "Options", stock: "blue", desc: "Difficulty, HUD and crosshair, video, audio, controls and accessibility." },
+  quitBtn: { label: "Quit", sub: "", stock: "white", desc: "Close the game." },
+  modelEditorBtn: { label: "Model editor", sub: "", stock: "white", desc: "Developer tool for character rigs and animation clips." },
 };
-const DESCRIPTIONS: Record<string, string> = {
-  startBtn: "Every wave you survive, three years pass outside.",
-  multiplayerBtn: "Co-op waves or PvP free-for-all over a peer-to-peer link.",
-  intelBtn: "Voice messages, letters, logs and the people in them.",
-  loadoutBtn: "Your sidearm, and what the Patrons can drop into a run.",
-  settingsBtn: "Difficulty, HUD and crosshair, video, audio, controls and accessibility.",
-};
-const ORDER = ["startBtn", "resumeBtn", "restartBtn", "multiplayerBtn", "intelBtn", "loadoutBtn", "briefingBtn", "settingsBtn", "quitBtn", "modelEditorBtn"];
-
-const TRANSMISSIONS = [
-  "VEY // Good evening, Meridian.",
-  "GALLERY // Send something down. It really does help.",
-  "VISITOR DESK // Number 12 is here again.",
-  "JUNO // Ferry job. You absolute liar.",
-  "UNKNOWN // Have you eaten?",
-  "VEY // Stay in. Stay lively.",
-  "GALLERY // Flowers have been sent to number 12.",
-  "MRS. ADEYEMI // Nine months.",
-];
+const ORDER = Object.keys(ENTRIES);
+const TAGLINE = "She thinks you got a job on the ferries.";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, html = "") => {
   const node = document.createElement(tag);
@@ -54,13 +39,13 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, html = "
   node.innerHTML = html;
   return node;
 };
-const escape = (s: string) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+const facts = (rows: [string, string | number][]) => rows.map(([k, v]) => `<div><dt>${escape(k)}</dt><dd>${escape(v)}</dd></div>`).join("");
 
 export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks) {
   const left = overlay?.querySelector<HTMLElement>(".ov-left");
   const list = overlay?.querySelector<HTMLElement>(".ov-nav");
-  if (!overlay || !left || !list || overlay.querySelector(".mm-feature")) return;
+  if (!overlay || !left || !list || overlay.querySelector(".mm-ticket")) return;
 
   for (const id of ORDER) {
     const item = document.getElementById(id);
@@ -71,71 +56,61 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
       text.textContent = entry.label;
       if (!item.querySelector(".ov-nav-sub")) text.after(el("span", "ov-nav-sub", entry.sub));
     }
-    if (!item.querySelector(".mm-tile-art")) item.prepend(el("span", "mm-tile-art", plate(entry.art, "")));
+    item.dataset.stock = entry.stock;
+    item.dataset.desc = entry.desc;
     item.setAttribute("aria-label", entry.label);
     item.removeAttribute("title");
-    if (DESCRIPTIONS[id]) item.dataset.desc = DESCRIPTIONS[id];
     list.append(item);
   }
-  const eyebrow = overlay.querySelector(".ov-eyebrow");
-  if (eyebrow) eyebrow.textContent = "Breach Systems presents";
   const tagline = overlay.querySelector(".ov-tagline");
-  if (tagline) tagline.textContent = "She thinks you got a job on the ferries.";
 
-  overlay.prepend(el("div", "mm-backdrop"));
+  overlay.prepend(el("div", "mm-shade"), el("div", "mm-bow", bow()));
 
-  const head = el("div", "mm-head");
-  const dossier = el("div", "mm-dossier");
-  const logo = overlay.querySelector(".ov-logo");
-  if (logo) head.append(logo);
-  head.append(dossier);
-  const hero = el("div", "mm-hero");
-  const feature = el("section", "mm-feature", `<div class="mm-kicker"></div><h2></h2><div class="mm-desc"></div><dl class="mm-stats"></dl>`);
+  const pass = el("button", "mm-pass");
+  pass.type = "button";
+  const ticket = el("section", "mm-ticket", `<div class="mm-serial" aria-hidden="true">032</div><div class="mm-face"><h2></h2><div class="mm-desc"></div><dl class="mm-facts"></dl></div><div class="mm-over" aria-hidden="true"></div>`);
   const desc = document.getElementById("halo-desc");
-  if (desc) feature.querySelector(".mm-desc")!.append(desc);
+  if (desc) ticket.querySelector(".mm-desc")!.append(desc);
   const pause = el("section", "mm-pause");
-  hero.append(feature, pause);
-  const chyron = el("div", "mm-chyron", `<span class="mm-live">Live</span><span class="mm-channel">Gallery feed · Grid 07</span><div class="mm-ticker"><span></span></div><span class="mm-time"></span>`);
-  left.append(head, hero, list, chyron);
-  const ticker = chyron.querySelector<HTMLElement>(".mm-ticker")!;
-  const top = chyron;
+  left.append(pass, ticket, pause);
 
-  const stats = (rows: [string, string | number][]) => rows.map(([k, v]) => `<div><dt>${escape(k)}</dt><dd>${escape(String(v))}</dd></div>`).join("");
-  const syncFeature = () => {
+  const syncTicket = () => {
     const active = list.querySelector<HTMLElement>(".ov-nav-item.active-nav");
-    const entry = ENTRIES[active?.id || "startBtn"] || ENTRIES.startBtn;
-    feature.querySelector(".mm-kicker")!.textContent = entry.kicker;
-    feature.querySelector("h2")!.textContent = entry.title;
-    const career = loadCareer();
-    const progress = archiveProgress();
+    const id = active?.id || "startBtn";
+    const entry = ENTRIES[id] || ENTRIES.startBtn;
+    ticket.dataset.stock = entry.stock;
+    ticket.querySelector("h2")!.textContent = entry.label;
+    ticket.querySelector(".mm-over")!.textContent = entry.label[0];
+    if (desc) desc.textContent = entry.desc;
     let rows: [string, string | number][] = [];
-    if (active?.id === "startBtn" || !active) rows = [["Difficulty", prefs.difficulty], ["Best wave cleared", career.bestWaveCleared || "—"], ["Blackouts survived", career.blackouts]];
-    else if (active.id === "intelBtn") rows = [["Recovered", `${progress.open} of ${progress.total}`], [progress.unread ? "Unread" : "Latest", progress.latest.title], ["Next", progress.next ? `Wave ${progress.next.wave}` : "All recovered"]];
-    else if (active.id === "settingsBtn") rows = [["Difficulty", prefs.difficulty], ["Score", "×" + DIFFICULTY[prefs.difficulty].score]];
-    feature.querySelector(".mm-stats")!.innerHTML = stats(rows);
+    if (id === "startBtn") {
+      const career = loadCareer();
+      rows = [["Difficulty", prefs.difficulty], ["Best wave cleared", career.bestWaveCleared || "None yet"], ["Blackouts survived", career.blackouts]];
+    } else if (id === "intelBtn") {
+      const progress = archiveProgress();
+      rows = [["Recovered", `${progress.open} of ${progress.total}`], [progress.unread ? "Not read yet" : "Latest", progress.latest.title]];
+    } else if (id === "settingsBtn") rows = [["Difficulty", prefs.difficulty], ["Score", "×" + DIFFICULTY[prefs.difficulty].score]];
+    ticket.querySelector(".mm-facts")!.innerHTML = facts(rows);
   };
 
-  const syncDossier = () => {
+  const syncPass = () => {
     const career = loadCareer();
-    const progress = archiveProgress();
-    dossier.innerHTML = `<div class="mm-id"><span>Intake 32</span><strong>${escape(prefs.callsign)}</strong></div><dl>`
-      + stats([["Runs", career.runs], ["Kills", career.kills], ["Best wave", career.bestWaveCleared], ["Memory", `${Math.round(progress.open / progress.total * 100)}%`]])
-      + `</dl><div class="mm-meter"><i style="width:${progress.open / progress.total * 100}%"></i></div>`;
+    pass.setAttribute("aria-label", `Staff pass, ${prefs.callsign}. Open the archive`);
+    pass.innerHTML = `<span class="mm-photo">${portrait("operator", "")}</span><span class="mm-id"><small>Ferry staff pass</small><strong>${escape(prefs.callsign)}</strong><span>Deckhand, nights</span></span>`
+      + `<span class="mm-tally"><span><b>${career.runs}</b> runs</span><span><b>${career.kills}</b> kills</span></span>`;
   };
 
   // ── Pause ────────────────────────────────────────────────────────────────
   // The quick sliders drive the real settings inputs, so there is one source of truth.
-  const QUICK: [string, string][] = [["sens-slider", "Sensitivity"], ["opt-vol-master", "Master volume"], ["opt-vol-music", "Music"], ["opt-fov", "Field of view"]];
+  const QUICK: [string, string][] = [["sens-slider", "Mouse sensitivity"], ["opt-vol-master", "Volume"], ["opt-vol-music", "Music"], ["opt-fov", "Field of view"]];
   const syncPause = () => {
     const run = hooks.run();
-    const career = loadCareer();
-    const memory = [...MEMORIES].reverse().find(m => m.wave <= career.bestWaveCleared);
-    pause.innerHTML = `<div class="mm-kicker">${run.multiplayer ? "Match continues while you are here" : "Broadcast held"}</div><h2>Wave ${run.wave}</h2>`
-      + `<p class="mm-objective">${escape(run.objective)}</p>`
-      + `<div class="mm-health"><i style="width:${Math.max(0, Math.min(100, run.health / Math.max(1, run.maxHealth) * 100))}%"></i><span>${Math.ceil(run.health)} / ${run.maxHealth} HP</span></div>`
-      + `<dl class="mm-stats">${stats([["Score", run.score.toLocaleString()], ["Kills", run.kills], ["Accuracy", run.accuracy + "%"], ["Time", clock(run.seconds)], [run.weapon, run.ammo], ["Difficulty", run.multiplayer ? "standard" : prefs.difficulty]])}</dl>`
+    const memory = [...MEMORIES].reverse().find(m => m.wave <= loadCareer().bestWaveCleared);
+    pause.innerHTML = `<header><h2>Wave ${run.wave}</h2><p>${run.multiplayer ? "The match carries on while you are here." : escape(run.objective)}</p></header>`
+      + punchCard(run.wave, run.wave - 1)
+      + `<dl class="mm-facts">${facts([["Health", `${Math.ceil(run.health)} of ${run.maxHealth}`], [run.weapon, run.ammo], ["Score", run.score.toLocaleString()], ["Kills", run.kills], ["Accuracy", run.accuracy + "%"], ["Time", clock(run.seconds)]])}</dl>`
       + `<div class="mm-quick"></div>`
-      + (memory ? `<blockquote><span>Last message</span>${escape(memory.line)}</blockquote>` : "");
+      + (memory ? `<blockquote><p>${escape(memory.line)}</p><cite>${escape(memory.who)}</cite></blockquote>` : "");
     const quick = pause.querySelector(".mm-quick")!;
     for (const [id, label] of QUICK) {
       const source = document.getElementById(id) as HTMLInputElement | null;
@@ -150,38 +125,21 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
     }
   };
 
-  let line = Math.floor(Math.random() * TRANSMISSIONS.length);
-  const nextLine = () => {
-    const span = ticker.querySelector("span")!;
-    span.textContent = TRANSMISSIONS[line++ % TRANSMISSIONS.length];
-    span.style.animation = "none"; void span.offsetWidth; span.style.animation = "";
-  };
-  nextLine();
   const visible = () => !overlay.classList.contains("hidden");
-  window.setInterval(() => { if (visible()) nextLine(); }, 6500);
-  window.setInterval(() => {
-    if (!visible()) return;
-    top.querySelector(".mm-time")!.textContent = new Date().toLocaleTimeString("en-GB", { hour12: false });
-  }, 1000);
-
   const syncAll = () => {
-    syncFeature(); syncDossier();
+    syncTicket(); syncPass();
     const paused = overlay.dataset.mode === "pause";
-    if (tagline) tagline.textContent = paused ? "Paused" : "She thinks you got a job on the ferries.";
+    if (tagline) tagline.textContent = paused ? "Paused" : TAGLINE;
     const quit = document.querySelector("#quitBtn .ov-nav-text");
-    if (quit) quit.textContent = paused ? "Quit To Menu" : "Quit";
+    if (quit) quit.textContent = paused ? "Quit to menu" : "Quit";
     if (paused && visible()) syncPause();
   };
 
-  new MutationObserver(syncFeature).observe(list, { subtree: true, attributes: true, attributeFilter: ["class"] });
+  new MutationObserver(syncTicket).observe(list, { subtree: true, attributes: true, attributeFilter: ["class"] });
   // Opening or closing the menu, or switching main/pause, re-reads everything.
   new MutationObserver(syncAll).observe(overlay, { attributes: true, attributeFilter: ["class", "data-mode", "data-panel"] });
   window.addEventListener("rb:career", syncAll);
-  onPrefs(() => { syncFeature(); syncDossier(); });
+  onPrefs(() => { syncTicket(); syncPass(); });
   syncAll();
-
-  dossier.setAttribute("role", "button");
-  dossier.tabIndex = 0;
-  dossier.addEventListener("click", () => { hooks.onMove?.(); document.getElementById("intelBtn")?.click(); });
+  pass.addEventListener("click", () => { hooks.onMove?.(); document.getElementById("intelBtn")?.click(); });
 }
-

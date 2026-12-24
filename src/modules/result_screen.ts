@@ -1,7 +1,9 @@
-// The end-of-run screen: how far the broadcast got, what it was worth, and the
-// reason to go again (the next thing a cleared wave gives back).
+// The end-of-run screen. The water has closed over you (menu_halo.css draws it); the run is
+// printed on a card: how far you got, what it cost outside, and what the next wave gives back.
 import { CHAPTERS, MEMORIES } from "./lore_data";
 import { loadCareer } from "./career";
+import { junoAge } from "./juno";
+import { punchCard, escapeHtml as escape } from "./ferry_ui";
 
 export interface RunResult {
   won: boolean;
@@ -21,8 +23,6 @@ const VEY = [
   "Chin up. Somebody at home is very proud of you.",
 ];
 
-const escape = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
-
 export function renderResult(root: HTMLElement | null, run: RunResult) {
   const panel = root?.querySelector<HTMLElement>("#stats-panel");
   if (!root || !panel) return;
@@ -31,37 +31,19 @@ export function renderResult(root: HTMLElement | null, run: RunResult) {
   const best = career.bestWaveCleared;
   const newBest = run.score > 0 && run.score >= run.bestScore;
   const cleared = Math.max(0, run.wave - 1);
-  // Ten waves to a block; the tenth is the blackout.
-  const start = Math.floor((run.wave - 1) / 10) * 10 + 1;
-  const track = Array.from({ length: 10 }, (_, i) => {
-    const wave = start + i;
-    const state = wave <= cleared ? "done" : wave === run.wave ? "fell" : "";
-    return `<li class="${state}${wave % 10 === 0 ? " dark" : ""}" style="--i:${i}"><b>${wave}</b></li>`;
-  }).join("");
-
   const chapter = CHAPTERS.find(c => c.wave > best);
   const memory = [...MEMORIES].reverse().find(m => m.wave <= best);
-  const toGo = chapter ? Math.max(1, chapter.wave - cleared) : 0;
+  const outside = cleared ? `${cleared * 3} years gone outside. Juno is ${junoAge(cleared)}.` : `No time gone outside. Juno is ${junoAge(0)}.`;
 
-  const tile = (label: string, value: string, extra = "") => `<div class="rs-stat ${extra}"><span>${label}</span><b>${value}</b></div>`;
+  const facts: [string, string | number][] = [["Wave", run.wave], ["Kills", run.kills], ["Accuracy", `${run.accuracy}%`], ["Shots", run.shots], ["Time", run.time]];
   panel.innerHTML = `
-    <div class="rs-score${newBest ? " record" : ""}">
-      <span>${newBest ? "New best score" : "Score"}</span>
-      <b>${run.score.toLocaleString()}</b>
-      <small>${newBest ? "The Gallery is on its feet." : `Best ${Math.max(run.bestScore, run.score).toLocaleString()}`}</small>
-    </div>
-    <div class="rs-stats">
-      ${tile("Wave reached", String(run.wave))}
-      ${tile("Eliminated", String(run.kills))}
-      ${tile("Accuracy", `${run.accuracy}%`)}
-      ${tile("Shots", String(run.shots))}
-      ${tile("Survived", run.time)}
-    </div>
-    <ol class="rs-track" aria-label="Waves in this block">${track}</ol>
+    <div class="rs-score${newBest ? " record" : ""}"><b>${run.score.toLocaleString()}</b><span>${newBest ? "New best score" : `Best ${Math.max(run.bestScore, run.score).toLocaleString()}`}</span></div>
+    ${punchCard(run.wave, cleared, !run.won)}
+    <dl>${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${escape(value)}</dd></div>`).join("")}</dl>
+    <h3>${outside}</h3>
     <div class="rs-story">
-      ${chapter ? `<div class="rs-next"><span>Still locked</span><b>${escape(chapter.title)}</b>
-        <small>Clear wave ${chapter.wave} to recover it. ${toGo === 1 ? "One more wave than" : `${toGo} more waves than`} this run cleared.</small></div>` : ""}
-      ${memory ? `<div class="rs-memory"><span>${escape(memory.who)}</span><p>${escape(memory.line)}</p></div>` : ""}
+      ${memory ? `<p><q>${escape(memory.line)}</q> ${escape(memory.who)}</p>` : ""}
+      ${chapter ? `<p>Clear wave ${chapter.wave} to recover <b>${escape(chapter.title)}</b>.</p>` : ""}
     </div>`;
 
   const sub = root.querySelector<HTMLElement>("#state-sub");
@@ -70,15 +52,12 @@ export function renderResult(root: HTMLElement | null, run: RunResult) {
 
 /** Relabels the two buttons once, so both HTML entry points get the same screen. */
 export function installResultScreen(root: HTMLElement | null) {
-  if (!root || root.querySelector(".rs-tag")) return;
-  const tag = document.createElement("div");
-  tag.className = "rs-tag";
-  tag.innerHTML = "<i></i>Season 32 · broadcast ended";
-  root.prepend(tag);
+  if (!root || root.dataset.built) return;
+  root.dataset.built = "1";
   const label = (id: string, title: string, hint: string) => {
     const button = root.querySelector<HTMLElement>(id);
     if (button) button.innerHTML = `<b>${title}</b><small>${hint}</small>`;
   };
-  label("#stateRestartBtn", "Go again", "Space · wave one");
+  label("#stateRestartBtn", "Go again", "Space, from wave one");
   label("#stateQuitBtn", "Main menu", "Leave the grid");
 }

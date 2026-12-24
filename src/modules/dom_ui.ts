@@ -129,6 +129,7 @@ export function createLoadingController(doc = document) {
     }
     if (pct) pct.textContent = Math.round(progressValue * 100) + "%";
     if (fill) fill.style.width = (progressValue * 100).toFixed(1) + "%";
+    screen?.style.setProperty("--p", progressValue.toFixed(3)); // the waterline
     for (let i = 0; i < segs.length; i++) {
       segs[i].classList.toggle("active", progressValue >= segThresholds[i]);
     }
@@ -141,6 +142,7 @@ export function createLoadingController(doc = document) {
     if (detail) detail.textContent = phaseDetails[4];
     if (phase) phase.innerHTML = `READY <strong>5/5</strong>`;
     if (fill) fill.style.width = "100%";
+    screen?.style.setProperty("--p", "1");
     for (const s of segs) s.classList.add("active");
     screen?.classList.add("hidden");
   }
