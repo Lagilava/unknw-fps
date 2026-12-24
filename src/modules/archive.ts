@@ -2,7 +2,7 @@
 // panel, full screen, and draws each chapter as the thing it is: a voice message,
 // cue cards, a control-room chat, a night log. The original case files stay as
 // one of its sections.
-import { CHAPTERS, MEMORIES, PEOPLE, DEPTHS, TIMELINE, BEATS, type Chapter } from "./lore_data";
+import { CHAPTERS, MEMORIES, PEOPLE, TIMELINE, BEATS, type Chapter } from "./lore_data";
 import { foundBeats } from "./story_beats";
 import { plate, portrait } from "./lore_art";
 import { loadCareer } from "./career";
@@ -38,10 +38,10 @@ const lockNote = (wave: number) => wave % 10 === 0 ? `Survive the blackout on wa
 // ── The documents ───────────────────────────────────────────────────────────
 type Kind = "voice" | "cards" | "scratch" | "chat" | "log" | "diary" | "spoken";
 const DOCUMENTS: Record<string, [Kind, string]> = {
-  draw: ["voice", "Voice message"], grid: ["cards", "Cue cards"], relay: ["scratch", "Scratched note"],
-  thirtyone: ["spoken", "Marker recording"], shadow: ["chat", "Control room chat"], minutes: ["log", "Night log"],
-  choir: ["spoken", "Marker recording"], architect: ["diary", "Project diary"], first: ["spoken", "Wren, talking"],
-  depth: ["log", "Wren's test"], door: ["voice", "Voice message"],
+  draw: ["voice", "Voice message"], grid: ["cards", "Cue cards"], relay: ["log", "Rent book"],
+  older: ["chat", "Control room chat"], chair: ["spoken", "Mrs. Adeyemi, talking"], telly: ["scratch", "Exercise book"],
+  song: ["diary", "Notebook"], adeyemi: ["spoken", "Eulogy"], carpark: ["log", "Gatehouse log"],
+  door: ["diary", "Receipt"], gran: ["voice", "Voice message"],
 };
 const stamp = (label: string) => `<span class="ar-stamp">${escape(label)}</span>`;
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -78,13 +78,13 @@ function documentBody(chapter: Chapter) {
     }).join("");
   } else if (kind === "log" || kind === "diary") {
     body = lines.map(p => {
-      const [label, rest] = lead(p, /^(\d\d:\d\d(?: and [a-z]+ seconds)?|January|March|June)\.\s*/);
+      const [label, rest] = lead(p, /^(\d\d:\d\d)\.\s*/);
       return `<p>${label ? stamp(label) : ""}${rich(rest)}</p>`;
     }).join("");
   } else {
     body = lines.map(p => `<p>${rich(p)}</p>`).join("");
   }
-  return `<div class="ar-doc ${kind}${chapter.id === "first" ? " wren" : ""}">${body}</div>`;
+  return `<div class="ar-doc ${kind}">${body}</div>`;
 }
 
 interface ArchiveHooks { onMove?: () => void; }
@@ -95,7 +95,7 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
 
   const shell = document.createElement("div");
   shell.className = "ar-shell";
-  shell.innerHTML = `<aside class="ar-side"><div class="ar-brand"><h2><small>Grid 07</small>The Archive</h2>`
+  shell.innerHTML = `<aside class="ar-side"><div class="ar-brand"><h2><small>Block 9</small>The Archive</h2>`
     + `<div class="ar-meter"><i></i></div><p></p></div><nav class="ar-tabs" role="tablist"></nav></aside><div class="ar-body"></div>`;
   panel.prepend(shell);
   const side = shell.querySelector<HTMLElement>(".ar-side")!;
@@ -111,7 +111,6 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
     chronicle: () => `${CHAPTERS.filter(c => isOpen(c.wave)).length}/${CHAPTERS.length}`,
     memories: () => `${MEMORIES.filter(m => isOpen(m.wave)).length}/${MEMORIES.length}`,
     people: () => `${PEOPLE.filter(p => isOpen(p.wave)).length}/${PEOPLE.length}`,
-    depths: () => `${DEPTHS.filter(d => isOpen(d.wave)).length}/${DEPTHS.length}`,
     found: () => `${foundBeats().size}/${BEATS.length}`,
   };
   const syncSide = () => {
@@ -133,7 +132,7 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
     body.scrollTop = 0;
   };
 
-  for (const [id, label] of [["chronicle", "Story"], ["memories", "Memories"], ["people", "People"], ["depths", "Depths"], ["timeline", "Timeline"], ["found", "Found"], ["files", "Case Files"]]) {
+  for (const [id, label] of [["chronicle", "Story"], ["memories", "Messages"], ["people", "People"], ["timeline", "Timeline"], ["found", "Found"]]) {
     const button = document.createElement("button");
     button.type = "button"; button.dataset.tab = id;
     button.innerHTML = `<span>${label}</span><small></small>`;
@@ -144,7 +143,8 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
     pages[id].className = `ar-page ar-${id}-page`;
     body.append(pages[id]);
   }
-  if (files) pages.files.append(files);
+  // The old case files told a different story.
+  if (files) files.hidden = true;
 
   const spoiler = document.createElement("button");
   spoiler.type = "button";
@@ -199,9 +199,9 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
 
   // ── Memories ─────────────────────────────────────────────────────────────
   renderers.memories = () => {
-    pages.memories.innerHTML = heading("Memories", "What has got out so far. One surfaces each time you clear a wave you have not cleared before.")
+    pages.memories.innerHTML = heading("Messages", "What she left for you, three years apart.")
       + `<ol class="ar-memories">${MEMORIES.map(m => isOpen(m.wave)
-        ? `<li><p>${escape(m.line)}</p><span>Wave ${m.wave}</span></li>`
+        ? `<li><p>${escape(m.line)}</p><span>${escape(m.who)} · wave ${m.wave}</span></li>`
         : `<li class="locked"><p aria-label="Unrecovered">▓▓▓▓▓ ▓▓▓ ▓▓▓▓▓▓▓▓ ▓▓▓▓</p><span>Wave ${m.wave}</span></li>`).join("")}</ol>`;
   };
 
@@ -217,7 +217,7 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
           + `${portrait(known ? p.art : "operator", "")}<span>${known ? escape(p.name) : "Unknown"}</span></button>`;
       }).join("")}</div><figure class="ar-dossier">${portrait(open ? person.art : "operator", open ? person.name : "Unknown")}<figcaption>`
       + `<h4>${open ? escape(person.name) : "Unknown"}</h4><em>${open ? escape(person.role) : lockNote(person.wave)}</em>`
-      + (open ? `<p>${escape(person.bio)}</p><q>${escape(person.line)}</q>` : "") + `</figcaption></figure></div>`;
+      + (open ? `<p>${escape(person.bio)}</p>${person.line ? `<q>${escape(person.line)}</q>` : ""}` : "") + `</figcaption></figure></div>`;
   };
   pages.people.addEventListener("click", event => {
     const target = (event.target as HTMLElement).closest<HTMLElement>("button[data-person]");
@@ -225,39 +225,9 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
     personId = target.dataset.person!; hooks.onMove?.(); renderers.people();
   });
 
-  // ── The Depths ───────────────────────────────────────────────────────────
-  let depthId = "room";
-  let clockTimer = 0;
-  renderers.depths = () => {
-    const depth = DEPTHS.find(d => d.id === depthId) || DEPTHS[0];
-    const open = isOpen(depth.wave);
-    pages.depths.innerHTML = heading("The Depths", "Each floor down runs eleven times faster than the one above it.")
-      + `<div class="ar-floors">${DEPTHS.map(d => `<button type="button" data-depth="${d.id}" class="${d.id === depth.id ? "on" : ""}">`
-        + `<b>×${isOpen(d.wave) ? d.rate.toLocaleString() : "?"}</b><strong>${isOpen(d.wave) ? escape(d.name) : "Depth ▓"}</strong>`
-        + `<span>${isOpen(d.wave) ? escape(d.summary) : lockNote(d.wave)}</span>${d.id === depth.id && open ? `<p>${escape(d.detail)}</p>` : ""}</button>`).join("")}</div>`
-      + (open ? `<div class="ar-clocks"><div><span>One waking second here is</span><b>${depth.rate.toLocaleString()} s</b></div>`
-        + `<div><span>Time above, while you read this</span><b class="ar-above">0.0 s</b></div><div><span>Time you have lived here</span><b class="ar-here">0 s</b></div></div>` : "");
-    window.clearInterval(clockTimer);
-    if (!open) return;
-    const above = pages.depths.querySelector(".ar-above")!, here = pages.depths.querySelector(".ar-here")!;
-    const started = performance.now();
-    clockTimer = window.setInterval(() => {
-      if (current !== "depths" || !panel.classList.contains("active")) return window.clearInterval(clockTimer);
-      const seconds = (performance.now() - started) / 1000;
-      above.textContent = `${seconds.toFixed(1)} s`;
-      const lived = seconds * depth.rate;
-      here.textContent = lived < 120 ? `${Math.floor(lived)} s` : lived < 7200 ? `${Math.floor(lived / 60)} min` : `${(lived / 3600).toFixed(1)} h`;
-    }, 100);
-  };
-  pages.depths.addEventListener("click", event => {
-    const target = (event.target as HTMLElement).closest<HTMLElement>("button[data-depth]");
-    if (!target) return;
-    depthId = target.dataset.depth!; hooks.onMove?.(); renderers.depths();
-  });
-
   // ── Timeline ─────────────────────────────────────────────────────────────
   renderers.timeline = () => {
-    pages.timeline.innerHTML = heading("Timeline", "How the Room went from visiting hours to a broadcast.")
+    pages.timeline.innerHTML = heading("Timeline", "Outside, counted from the night you left.")
       + `<ol class="ar-timeline">${TIMELINE.map(t => isOpen(t.wave)
         ? `<li><time>${t.when}</time><p>${escape(t.what)}</p></li>`
         : `<li class="locked"><time>${t.when}</time><p>${lockNote(t.wave)}</p></li>`).join("")}</ol>`;

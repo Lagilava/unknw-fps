@@ -27,7 +27,7 @@ export const PREF_DEFS: PrefDef[] = [
   { key: "callsign", tab: "Gameplay", label: "Callsign", def: "ROOK", hint: "Shown on your dossier in the menu." },
   { key: "autoReload", tab: "Gameplay", label: "Auto Reload", def: true, hint: "Reload by itself when the magazine runs dry." },
   { key: "skipIntro", tab: "Gameplay", label: "Skip Intro", def: false, hint: "Go straight into wave one." },
-  { key: "storyToasts", tab: "Gameplay", label: "Memory Transmissions", def: true, hint: "Show each recovered memory when you clear a new wave." },
+  { key: "storyToasts", tab: "Gameplay", label: "Juno's Messages", def: true, hint: "Play the story: the opening recording and her messages between waves." },
 
   { key: "crosshair", tab: "HUD & Crosshair", label: "Crosshair", def: "crossdot",
     options: [["crossdot", "Cross + dot"], ["cross", "Cross"], ["dot", "Dot"], ["circle", "Circle"], ["off", "Off"]] },

@@ -15,10 +15,10 @@ export interface RunResult {
 }
 
 const VEY = [
-  "Oh, that's a shame. Don't go anywhere, Meridian, we've got more of them.",
-  "Out already? Send something down to the next one, it really does help.",
-  "A brave try from Block 9. The arrears stand, I'm afraid.",
-  "You at home will have seen that coming. Stay in. Stay lively.",
+  "Isn't that a shame. Same time next week.",
+  "Don't worry, love. The family's been paid for what you managed.",
+  "Lovely effort from Block 9. You're looking ever so well.",
+  "Chin up. Somebody at home is very proud of you.",
 ];
 
 const escape = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
@@ -61,7 +61,7 @@ export function renderResult(root: HTMLElement | null, run: RunResult) {
     <div class="rs-story">
       ${chapter ? `<div class="rs-next"><span>Still locked</span><b>${escape(chapter.title)}</b>
         <small>Clear wave ${chapter.wave} to recover it. ${toGo === 1 ? "One more wave than" : `${toGo} more waves than`} this run cleared.</small></div>` : ""}
-      ${memory ? `<div class="rs-memory"><span>You still remember</span><p>${escape(memory.line)}</p></div>` : ""}
+      ${memory ? `<div class="rs-memory"><span>${escape(memory.who)}</span><p>${escape(memory.line)}</p></div>` : ""}
     </div>`;
 
   const sub = root.querySelector<HTMLElement>("#state-sub");

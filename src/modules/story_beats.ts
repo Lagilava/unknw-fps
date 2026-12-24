@@ -11,7 +11,7 @@ export function foundBeats(): Set<string> {
 }
 
 const SIZE: Record<Beat["look"], [number, number]> = {
-  paper: [0.62, 0.8], chalk: [1.7, 0.7], screen: [1.9, 1.15], door: [1.15, 2.3], clocks: [1.8, 1.8], plate: [0.9, 0.5],
+  paper: [0.62, 0.8], chalk: [1.7, 0.7], screen: [1.9, 1.15], door: [1.15, 2.3], plate: [0.9, 0.5],
 };
 
 function paint(beat: Beat): HTMLCanvasElement {
@@ -63,19 +63,6 @@ function paint(beat: Beat): HTMLCanvasElement {
     c.fillStyle = "#c9a857"; c.beginPath(); c.arc(W - 90, H * 0.49, 18, 0, Math.PI * 2); c.fill();
     c.strokeStyle = "#6a432a"; c.lineWidth = 4;
     for (let i = 0; i < 26; i++) { const x = W - 150 + (i * 37) % 90, y = H * 0.52 + (i * 53) % 70; c.beginPath(); c.moveTo(x, y); c.lineTo(x + 16, y + 9); c.stroke(); }
-  } else if (beat.look === "clocks") {
-    c.fillStyle = "#77756d"; c.fillRect(0, 0, W, H);
-    for (let i = 0; i < 9; i++) {
-      const x = 96 + (i % 3) * 160, y = 80 + Math.floor(i / 3) * 140, r = 54 + (i % 2) * 8;
-      c.fillStyle = ["#20242a", "#7a2c26", "#b08d4a"][(i * 2) % 3]; c.beginPath(); c.arc(x, y, r + 9, 0, Math.PI * 2); c.fill();
-      c.fillStyle = "#efeadd"; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
-      c.strokeStyle = "#15151a"; c.lineCap = "round";
-      for (const [turn, len, wide] of [[(2 + 47 / 60) / 12, r * 0.55, 8], [47 / 60, r * 0.85, 5]]) {
-        c.lineWidth = wide; c.beginPath(); c.moveTo(x, y);
-        c.lineTo(x + Math.sin(turn * Math.PI * 2) * len, y - Math.cos(turn * Math.PI * 2) * len); c.stroke();
-      }
-    }
-    lines(["COUNT."], H - 42, 0, "900 54px Arial", "#14141a");
   } else {
     const g = c.createLinearGradient(0, 0, W, H); g.addColorStop(0, "#b99a5b"); g.addColorStop(0.5, "#8d7140"); g.addColorStop(1, "#a88a4f");
     c.fillStyle = g; c.fillRect(0, 0, W, H);

@@ -334,6 +334,18 @@ their older inline menu styles.
 - Note: Vite serves and builds `first_person_shooter_room_game (1).html` in place of
   `index.html` (`canonicalGamePage` in `vite.config.ts`), so markup edits belong there.
 
+### The story ("The Ferry Job")
+
+Every wave survived is three years outside; the operator's sister Juno was 17 and gets older. Nothing
+in the game or menus may tell the player they can stop. No clones backstory, stopped clocks or "depths".
+- `modules/juno_lines.json` is every spoken line (text = subtitle = script). Render with
+  `python src/scripts/audio/build-juno.py <kokoro dir>`; it writes each clip's length back into the JSON.
+- `modules/juno.ts`: the message card, the prologue (held in `startIntroCutscene` before the intro
+  score starts) and the ending. In the game: `hearJuno` (after a wave clears), `showWaveCounter` (the
+  corner reads `JUNO, <age>` from wave 3), `updateStory` / `loweredGun` (solo: hold fire and stand
+  still until you go down and the ending plays instead of the death screen; Vey pleads first).
+- Not built: the city ageing between waves.
+
 ### Story beats in the world
 
 Readable props (notes, plates, the clock board, the blue door) are `BEATS` in `modules/lore_data.ts`

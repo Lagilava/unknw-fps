@@ -29,23 +29,23 @@ const ENTRIES: Record<string, { label: string; sub: string; art: string; kicker:
   modelEditorBtn: { label: "Model Editor", sub: "Developer tool", art: "clocks", kicker: "Developer tool", title: "Model Editor" },
 };
 const DESCRIPTIONS: Record<string, string> = {
-  startBtn: "Hold Grid 07 wave after wave. Stand on the marker and something of yours gets out.",
+  startBtn: "Every wave you survive, three years pass outside.",
   multiplayerBtn: "Co-op waves or PvP free-for-all over a peer-to-peer link.",
-  intelBtn: "Voice messages, cue cards, night logs and the people in them.",
+  intelBtn: "Voice messages, letters, logs and the people in them.",
   loadoutBtn: "Your sidearm, and what the Patrons can drop into a run.",
   settingsBtn: "Difficulty, HUD and crosshair, video, audio, controls and accessibility.",
 };
 const ORDER = ["startBtn", "resumeBtn", "restartBtn", "multiplayerBtn", "intelBtn", "loadoutBtn", "briefingBtn", "settingsBtn", "quitBtn", "modelEditorBtn"];
 
 const TRANSMISSIONS = [
-  "WREN // You're late. Sorry. Not you.",
+  "VEY // Good evening, Meridian.",
   "GALLERY // Send something down. It really does help.",
-  "CRADLE HALL // Occupant 32 due turning at 04:00.",
-  "JUNO // Ferry job, yeah?",
+  "VISITOR DESK // Number 12 is here again.",
+  "JUNO // Ferry job. You absolute liar.",
   "UNKNOWN // Have you eaten?",
+  "VEY // Stay in. Stay lively.",
   "GALLERY // Flowers have been sent to number 12.",
-  "WREN // What colour is your front door? Take your time.",
-  "MAINTENANCE // Clock fault logged. Equipment fault. Again.",
+  "MRS. ADEYEMI // Nine months.",
 ];
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, html = "") => {
@@ -135,7 +135,7 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
       + `<div class="mm-health"><i style="width:${Math.max(0, Math.min(100, run.health / Math.max(1, run.maxHealth) * 100))}%"></i><span>${Math.ceil(run.health)} / ${run.maxHealth} HP</span></div>`
       + `<dl class="mm-stats">${stats([["Score", run.score.toLocaleString()], ["Kills", run.kills], ["Accuracy", run.accuracy + "%"], ["Time", clock(run.seconds)], [run.weapon, run.ammo], ["Difficulty", run.multiplayer ? "standard" : prefs.difficulty]])}</dl>`
       + `<div class="mm-quick"></div>`
-      + (memory ? `<blockquote><span>Last memory recovered</span>${escape(memory.line)}</blockquote>` : "");
+      + (memory ? `<blockquote><span>Last message</span>${escape(memory.line)}</blockquote>` : "");
     const quick = pause.querySelector(".mm-quick")!;
     for (const [id, label] of QUICK) {
       const source = document.getElementById(id) as HTMLInputElement | null;
@@ -185,19 +185,3 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
   dossier.addEventListener("click", () => { hooks.onMove?.(); document.getElementById("intelBtn")?.click(); });
 }
 
-// ── In-run memory transmission ──────────────────────────────────────────────
-let toastTimer = 0;
-export function showMemoryToast(wave: number) {
-  if (!prefs.storyToasts) return;
-  const memory = MEMORIES.find(m => m.wave === wave);
-  if (!memory) return;
-  let toast = document.getElementById("rb-memory");
-  if (!toast) {
-    toast = el("div", ""); toast.id = "rb-memory"; toast.setAttribute("role", "status");
-    document.body.append(toast);
-  }
-  toast.innerHTML = `<span>Memory recovered · Wave ${wave}</span><p>${escape(memory.line)}</p>`;
-  toast.classList.add("show");
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => toast!.classList.remove("show"), 7000);
-}
