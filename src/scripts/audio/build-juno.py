@@ -1,9 +1,9 @@
-"""Renders the story voices (Juno, you, Vey) into assets/audio/vo/<id>.ogg with Kokoro-82M.
+"""Renders the story voices (Juno, you, Vey) and the rooms they are heard in into assets/audio/vo/<id>.ogg with Kokoro-82M.
 
   python src/scripts/audio/build-juno.py <dir with kokoro-v1.0.onnx and voices-v1.0.bin>
 
-The words live in modules/juno_lines.ts, which the game shows as the text; this writes each
-clip's length back into it. Juno ages: seventeen plus three years for every wave cleared.
+The words live in modules/juno_lines.ts, phrase by phrase with the silences between; this writes
+each phrase's timing back into it, which drives the captions and the acting. Juno ages: seventeen plus three years for every wave cleared.
 """
 import json
 import sys
@@ -55,12 +55,6 @@ def stereo(y):
     return np.repeat(y[:, None], 2, 1)
 
 
-def recorded(x):
-    """A message left on a phone, played to somebody lying still."""
-    x = fx(x, pb.HighpassFilter(200), pb.PeakFilter(1900, 2.5, .8), pb.LowpassFilter(6200), pb.Compressor(-24, 3, 5, 120))
-    return mix((x, 0), (convolve(x, room("hall"), -24, None, .9), 0))
-
-
 def applause(seconds):
     n = round(seconds * SR)
     x = np.zeros((n, 2), np.float32)
@@ -94,40 +88,82 @@ def song(folder):
     return level(x, -15)
 
 
+def trim(y, floor=.012):
+    """Speech with its silent ends cut off, so the pauses are the ones in the script."""
+    loud = np.flatnonzero(np.abs(y) > floor * np.abs(y).max())
+    a, b = max(0, loud[0] - int(.03 * RATE)), min(len(y), loud[-1] + int(.09 * RATE))
+    y = y[a:b].copy()
+    k = int(.012 * RATE)
+    y[:k] *= np.linspace(0, 1, k); y[-k:] *= np.linspace(1, 0, k)
+    return y
+
+
+def room_tone(seconds, lo, hi, gain, seed):
+    r = np.random.default_rng(seed)
+    n = round(seconds * SR)
+    f = np.fft.rfftfreq(n, 1 / SR)
+    # Built in the frequency domain, so the end meets the start and it loops without a click.
+    shape = (f > lo) * np.minimum(1, (hi / np.maximum(f, 1)) ** 1.5) / np.maximum(f, 30) ** .5
+    x = np.stack([np.fft.irfft(shape * np.exp(2j * np.pi * r.random(len(f))), n) for _ in range(2)], 1)
+    return x / np.abs(x).max() * gain
+
+
+def beds():
+    """Room sounds under the scenes, and the hand on the glass."""
+    t = np.arange(8 * SR) / SR
+    hum = sum(np.sin(2 * np.pi * h * t) * g for h, g in ((100, .010), (200, .006), (300, .002)))[:, None]
+    save(OUT / "visit_room.ogg", (room_tone(8, 40, 260, .05, 1) + hum).astype(np.float32), 2, 3)
+    engine = sum(np.sin(2 * np.pi * h * t + .6 * np.sin(2 * np.pi * .25 * t)) * g for h, g in ((38, .10), (76, .06), (114, .025)))[:, None]
+    rain = room_tone(8, 1800, 6000, .035, 2)
+    save(OUT / "visit_bus.ogg", (room_tone(8, 30, 160, .16, 3) + engine + rain).astype(np.float32), 2, 3)
+    n = int(.5 * SR); u = np.arange(n) / SR
+    thud = np.sin(2 * np.pi * 120 * u * (1 - .4 * u)) * np.exp(-u * 30) * .5
+    skin = bp(rng.standard_normal((n, 2)).astype(np.float32), 500, 2600) * (np.exp(-u * 45) * .5)[:, None]
+    save(OUT / "visit_touch.ogg", level((thud[:, None] + skin).astype(np.float32), -24), 1, 4)
+
+
 if __name__ == "__main__":
     src = Path(sys.argv[1])
     tts = Kokoro(str(src / "kokoro-v1.0.onnx"), str(src / "voices-v1.0.bin"))
     juno, vey, you = {"af_sky": .5, "af_heart": .5}, {"bm_george": .6, "bm_fable": .4}, {"am_puck": .5, "am_michael": .5}
     head, body = LINES.read_text().split("export default ", 1)
     lines = json.loads(body)
+    beds()
     for name, line in lines.items():
-        text = line["text"]
-        if name.startswith("juno_"):
-            age = 17 + 3 * line["wave"]
-            speed = 1.04 - .2 * min(1.0, (age - 20) / 55)
-            x = recorded(stereo(aged(say(tts, text, juno, speed), age)))
-            if "after" in line:
-                x = np.concatenate([x, silence(.9), recorded(song(src)), silence(.8), recorded(stereo(aged(say(tts, line["after"], juno, speed), age)))])
+        age = 17 + 3 * line["wave"] if "wave" in line else 70 if name.endswith("old") else 29
+        blend, speed, lang = juno, 1.0 - .2 * min(1.0, max(0, age - 20) / 55), "en-us"
+        if name.startswith("vey"):
+            blend, speed, lang = vey, .98, "en-gb"
+        elif name in ("you_ferry", "end_ferry"):
+            blend, speed = you, .94
         elif name == "gran_22":
-            x = recorded(stereo(say(tts, text, {"af_bella": .6, "af_sky": .4}, .9)))
-        elif name.startswith("end_"):
-            age = 70 if name.endswith("old") else 29
-            voice = you if name == "end_ferry" else juno
-            y = say(tts, text, voice, .85)
-            x = stereo(y if name == "end_ferry" else aged(y, age))
-            x = mix((x, 0), (convolve(x, room("hall"), -22, None, .9), 0))
-        elif name.startswith("vey_"):
-            x = stereo(say(tts, text, vey, 1.02 if name == "vey_welcome" else .96, "en-gb"))
+            blend, speed = {"af_bella": .6, "af_sky": .4}, .92
+        parts, cues, at = [], [], .15 if name != "vey_welcome" else .9
+        parts.append(silence(at))
+        for phrase, pause in line["say"]:
+            if phrase == "♪":
+                x = song(src)
+            else:
+                y = trim(say(tts, phrase, blend, speed, lang))
+                x = level(stereo(aged(y, age) if blend is juno else y), -17)
+            cues.append([round(at, 2), round(at + len(x) / SR, 2)])
+            parts += [x, silence(pause)]
+            at += len(x) / SR + pause
+        x = np.concatenate(parts)
+        if name.startswith("vey"):
             x = fx(x, pb.HighpassFilter(90), pb.Compressor(-22, 4, 3, 90), pb.HighShelfFilter(4000, 3, .7))
             x = mix((x, 0), (convolve(x, room("hall"), -16, None, .9), 0))
             if name == "vey_welcome":
-                x = mix((applause(len(x) / SR + 1.8), 0), (np.concatenate([silence(.8), level(x, -15)]), 0))
-        else:  # the recording you left, cut off mid-sentence
-            x = recorded(stereo(say(tts, text + ",", you, 1.0)))
-            bus = bp(rng.standard_normal((len(x), 2)).astype(np.float32), 50, 260)
-            x = mix((level(x, -17), 0), (level(bus, -36), 0))
-        x = level(x, -16)
+                x = mix((applause(len(x) / SR + 1.2), 3), (x, 0))
+        elif name.startswith("end"):
+            x = mix((x, 0), (convolve(x, room("hall"), -24, None, .5), 0))
+        elif name == "you_ferry":  # close to the phone, keeping it down
+            x = fx(x, pb.HighpassFilter(130), pb.LowpassFilter(7500), pb.Compressor(-24, 3, 5, 120))
+        else:  # through a thick pane: the top is dulled, the corridor rings a little
+            x = fx(x, pb.HighpassFilter(150), pb.HighShelfFilter(3200, -5, .7), pb.Compressor(-24, 2.5, 8, 140))
+            x = mix((x, 0), (convolve(x, room("hall"), -21, None, .9), 0))
+        x = limit(x * db(2), -1.0)
         save(OUT / f"{name}.ogg", x, 1, 4)
-        line["seconds"] = round(len(x) / SR, 2)
+        line["cues"], line["seconds"] = cues, round(at, 2)
         print(name, line["seconds"], flush=True)
-    LINES.write_text(head + "export default {\n" + ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in lines.items()) + "\n}\n")
+    LINES.write_text(head + "export default {\n" + ",\n".join(f"  {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in lines.items()) + "\n}\n")

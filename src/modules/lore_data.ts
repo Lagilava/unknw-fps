@@ -3,7 +3,7 @@
 // It is told by people talking and writing, never by a narrator, and nothing here may tell
 // the player that they can stop.
 // `wave` is the wave that has to be cleared to recover an entry; 0 is open from the start.
-import { LINE, junoAge, type LineId } from "./juno";
+import { LINE, junoAge, textOf, type LineId } from "./juno";
 
 export interface Chapter {
   id: string;
@@ -138,8 +138,8 @@ export const CHAPTERS: Chapter[] = [
 export const MEMORIES: { wave: number; who: string; line: string }[] = (Object.keys(LINE) as LineId[])
   .filter(id => LINE[id].wave)
   .map(id => {
-    const { wave, who, text, after } = LINE[id];
-    return { wave: wave!, who: who === "Juno" ? `Juno, ${junoAge(wave!)}` : who, line: after ? `${text} … ${after}` : text };
+    const { wave, who } = LINE[id];
+    return { wave: wave!, who: who === "Juno" ? `Juno, ${junoAge(wave!)}` : who, line: textOf(id) };
   });
 
 export interface Person {

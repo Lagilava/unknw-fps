@@ -1734,8 +1734,8 @@ declare module "three" {
   // Story state, declared early: the HUD and the frame loop reach it during boot.
   let junoHeard = 0; // waves whose message has been played this run
   let shownWave = 0;
-  let storyPrologue: ((dt: number) => boolean) | null = null;
-  const surrender = { idle: 0, still: 0, x: 0, z: 0, pleaded: 0, shots: 0 };
+  let storyPrologue: (() => boolean) | null = null;
+  const surrender = { idle: 0, still: 0, pleaded: 0, shots: 0 };
   let hostCoopPaused = false;
   let footstepDistance = 0;
   let footstepSide = false;
@@ -1978,6 +1978,13 @@ declare module "three" {
     game.wave = Math.max(0, targetWave - 1);
     game.waveSpawning = false;
     game.transitioning = false;
+    // Count the current wave as beaten, or nextWave() refuses to move on.
+    recycleEnemiesToPool(enemies.splice(0, enemies.length).map(enemy => { unregisterEnemy(enemy); return enemy; }));
+    pendingEnemyDeaths.length = 0;
+    enemyRemovalQueue.length = 0;
+    relay = null;
+    if (relayMarker) relayMarker.visible = false;
+    game.totalEnemies = game.killed = 1;
     requestCanvasPointerLock();
     await nextWave();
   }
@@ -15829,7 +15836,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function quitToMenu() {
     juno.hush();
-    juno.closeEnding();
+    
     game.state = "menu";
     syncGameplayBodyClass();
     player.pvpDead = false;
@@ -17125,12 +17132,18 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   // ── Juno ─────────────────────────────────────────────────────────────
-  function hearJuno(cleared: number) {
-    if (cleared <= junoHeard || !prefs.storyToasts || gameMode === "pvp") return null;
-    junoHeard = cleared;
+  /** The visit after wave `cleared`, if there is one. False when the run ended meanwhile. */
+  async function seeJuno(cleared: number) {
     const id = juno.messageFor(cleared);
-    if (id) juno.speak(audio, id);
-    return id;
+    if (!id || cleared <= junoHeard || !prefs.storyToasts || gameMode === "pvp") return true;
+    junoHeard = cleared;
+    const before = game.state;
+    await new Promise(resolve => setTimeout(resolve, 1300)); // let the last kill land
+    if (game.state !== before) return false;
+    mouse.down = mouse.aiming = false;
+    keys.clear();
+    await juno.visit(audio, id, !!net?.active);
+    return isCoopGuest() || game.state === before;
   }
 
   // From wave 3 the corner stops counting waves and starts counting her.
@@ -17150,14 +17163,16 @@ async function spawnEnemies(wave, options: any = {}) {
   const loweredGun = () => surrender.idle >= 7 && surrender.still >= 4;
   function updateStory(dt: number) {
     if (game.state !== "playing" || cutscene.active) { surrender.idle = surrender.still = 0; return; }
-    if (isCoopGuest() && game.wave > 1) hearJuno(game.wave - 1);
+    // The host's last kill reaches a guest in its snapshot; the host is at its own window then.
+    if (isCoopGuest() && game.totalEnemies > 0 && game.killed >= game.totalEnemies) void seeJuno(game.wave);
     if (net?.active || darkWaveActive) return;
     const fighting = mouse.down || player.meleeTimer > 0 || player.shotsFired !== surrender.shots;
     surrender.shots = player.shotsFired;
     surrender.idle = fighting ? 0 : surrender.idle + dt;
-    if (Math.hypot(yaw.position.x - surrender.x, yaw.position.z - surrender.z) > 2) {
-      surrender.x = yaw.position.x; surrender.z = yaw.position.z; surrender.still = 0;
-    } else surrender.still += dt;
+    // Judged by the controls, not the position: being thrown by a blast is not walking.
+    const walking = keys.has("KeyW") || keys.has("KeyA") || keys.has("KeyS") || keys.has("KeyD") || keys.has("Space")
+      || touchInput.move.active;
+    surrender.still = walking ? 0 : surrender.still + dt;
     if (game.wave < 2 || surrender.pleaded === game.wave || surrender.idle < 4 || surrender.still < 3 || juno.speaking()) return;
     if (!enemies.some(e => e.alive && e.mesh && Math.hypot(e.mesh.position.x - yaw.position.x, e.mesh.position.z - yaw.position.z) < 18)) return;
     surrender.pleaded = game.wave;
@@ -17166,7 +17181,6 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function resetStory() {
     juno.hush();
-    juno.closeEnding();
     junoHeard = 0;
     surrender.idle = surrender.still = surrender.pleaded = 0;
   }
@@ -17205,23 +17219,8 @@ async function spawnEnemies(wave, options: any = {}) {
         audio.music.stinger("sting_clear");
       }
       recordWaveCleared(game.wave);
-      // She has been waiting. Before a blackout the grid holds still until she has finished:
-      // the cutscene must not talk over the song.
-      const message = hearJuno(game.wave);
-      if (message && (game.wave + 1) % 10 === 0) {
-        game.state = "playing";
-        syncGameplayBodyClass();
-        for (let left = juno.LINE[message].seconds + 1; left > 0; ) {
-          await new Promise(resolve => setTimeout(resolve, 250));
-          const state = game.state as string;
-          if (state === "playing") left -= .25;
-          else if (state !== "paused") return;
-        }
-        while ((game.state as string) === "paused") await new Promise(resolve => setTimeout(resolve, 250));
-        if ((game.state as string) !== "playing") return;
-        game.state = "transition";
-        syncGameplayBodyClass();
-      }
+      // She has been waiting. The wave does not start until you have gone back in.
+      if (!(await seeJuno(game.wave))) return;
       game.wave++;
       refuelKeptFlamethrower();
       addKillFeed(`WAVE ${game.wave} INCOMING`);
@@ -17437,7 +17436,11 @@ async function spawnEnemies(wave, options: any = {}) {
     syncGameplayBodyClass();
     game.elapsedTime = (performance.now() - game.startTime) / 1000;
     recordRunEnd({ kills: player.totalKills, seconds: game.elapsedTime, died: kind === "dead" });
-    if (stopped) juno.playEnding(audio, game.wave - 1, () => stateOverlay?.classList.add("active"));
+    if (stopped) {
+      // Let the fall finish; a restart meanwhile calls it off.
+      const run = game.startTime, over = () => game.state === kind && game.startTime === run;
+      setTimeout(() => { if (over()) void juno.playEnding(audio, game.wave - 1, () => { if (over()) stateOverlay?.classList.add("active"); }); }, 2400);
+    }
     else stateOverlay?.classList.add("active");
     document.exitPointerLock?.();
 
@@ -18124,8 +18127,10 @@ async function spawnEnemies(wave, options: any = {}) {
     betaNotice("cutscene-skip-hint", "");
     hideTransitionCover();
   }
+  // While the opening recording plays, its own screen handles Space and clicks: skipping
+  // the bus must not skip the arrival shots after it.
   window.addEventListener("keydown", e => {
-    if (!cutscene.active) return;
+    if (!cutscene.active || storyPrologue) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (!e.repeat && cutsceneSkipTimer === null) {
       cutsceneSkipTimer = setTimeout(() => { cutsceneSkipTimer = null; requestCutsceneSkip(); }, 550);
@@ -18133,10 +18138,10 @@ async function spawnEnemies(wave, options: any = {}) {
   }, true);
   window.addEventListener("keyup", e => {
     if (cutsceneSkipTimer !== null) { clearTimeout(cutsceneSkipTimer); cutsceneSkipTimer = null; }
-    if (cutscene.active) { e.preventDefault(); e.stopImmediatePropagation(); }
+    if (cutscene.active && !storyPrologue) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   window.addEventListener("mousedown", e => {
-    if (cutscene.active) { e.preventDefault(); e.stopImmediatePropagation(); requestCutsceneSkip(); }
+    if (cutscene.active && !storyPrologue) { e.preventDefault(); e.stopImmediatePropagation(); requestCutsceneSkip(); }
   }, true);
 
   // Centroid + spread of live enemies (host: enemies[]; coop guest: proxies).
@@ -18785,7 +18790,8 @@ async function spawnEnemies(wave, options: any = {}) {
     if (cutscene.subEl) { cutscene.subEl.textContent = ""; cutscene.subEl.style.top = "74%"; } // clear of the street the shot is about
     // Black screen first: your recording, then Vey. The score and the clock start after it.
     storyPrologue = force || !prefs.storyToasts ? null : juno.prologue(audio);
-    if (!storyPrologue) startCutsceneSound("cue_intro", introSpots());
+    if (storyPrologue) betaNotice("cutscene-skip-hint", "");
+    else startCutsceneSound("cue_intro", introSpots());
     return true;
   }
 
@@ -18843,8 +18849,9 @@ async function spawnEnemies(wave, options: any = {}) {
     camera.getWorldQuaternion(cutsceneLiveQuatTmp);
     const liveFov = camera.fov;
     if (storyPrologue) {
-      if (!storyPrologue(dt)) return;
+      if (!storyPrologue()) return;
       storyPrologue = null;
+      betaNotice("cutscene-skip-hint", "Hold any key or tap to skip");
       startCutsceneSound("cue_intro", introSpots());
     }
     cutscene.phaseT += dt;
@@ -24217,7 +24224,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (bloomPass) bloomPass.strength = cinematicState.enabled
         ? (flameState.lightActive && flameFrame.surface && flameFrame.reach < 5 ? Math.min(.12, cinematicCfg.bloomStrength) : cinematicCfg.bloomStrength)
         : 0;
-      renderScene();
+      if (!juno.coversGame()) renderScene();
       // CPU-side timing: total JS work (update + render-command issue) this frame.
       // If jsMs is small but the frame is long, the frame is GPU-bound; if jsMs is
       // large, it's CPU/draw-issue bound. Read via __rbTest.getFrameStats().
