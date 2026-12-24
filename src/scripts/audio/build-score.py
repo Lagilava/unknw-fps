@@ -36,10 +36,10 @@ EIGHTHS = 11  # to the bar, in everything but the cutscenes and stingers
 
 # Cut times in seconds, straight from the cutscene code.
 CUTS = {
-    "intro": {"grid": 0.3, "reveal": 1.97, "wardens": 3.4, "teleport": 5.6, "strike": 6.05, "arrive": 7.11,
-              "sun": 8.4, "overhead": 10.4, "grab": 11.56, "dive": 12.4, "settle": 12.7, "end": 13.15},
-    "blackout": {"wide": 0.35, "close": 2.95, "flicker": [3.25, 3.47, 3.67, 3.85, 4.20], "sun": 5.85,
-                 "floor": 8.5, "fade": 11.3, "out": 12.1, "end": 13.1},
+    "intro": {"grid": 0.3, "reveal": 2.67, "wardens": 4.6, "teleport": 8.0, "strike": 8.64, "arrive": 10.16,
+              "sun": 12.0, "overhead": 15.2, "grab": 16.71, "dive": 17.8, "settle": 18.3, "end": 19.5},
+    "blackout": {"wide": 0.5, "close": 4.3, "flicker": [5.00, 5.22, 5.44, 5.64, 6.15], "sun": 7.9,
+                 "floor": 11.5, "fade": 15.3, "out": 16.1, "end": 17.5},
 }
 
 NAMES = {n: i for i, n in enumerate(["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"])}
@@ -1217,37 +1217,37 @@ def cue_intro():
         s.add(tube(n(m) + 12, 1, k % 3), c["reveal"] + .19 * k, -1, .3, -4)
     # The Wardens walk: one braam per cut, a drum under every footfall (0.55 s apart).
     s.add(braam(n("D1"), 1.7), c["wardens"], -2, 0, -6)
-    for k in range(1, 4):
+    for k in range(1, int((c["teleport"] - c["wardens"]) / .55) + 1):
         s.add(drum(f"{V1}/other/ethnic/giant/mallet/EthnicLargeMallet_hit_ff_{k % 2 + 1}.wav", -5), c["wardens"] + .55 * k, 2, 0, -5)
-        s.add(bass_note(n("D1") + (1 if k == 3 else 0), .4, 900, 1, 12), c["wardens"] + .55 * k, -8, 0, -12, True)
-        s.add(play("tuba_stac", n("D2") + (1 if k == 3 else 0), .3, 1, k), c["wardens"] + .55 * k, 2, .1, -6)
-    s.add(play("violins_trem", n("Eb5"), 2.0, .6, 0, .15), c["wardens"] + .2, -9, .3, -4)
+        s.add(bass_note(n("D1") + (k % 4 == 3) + 3 * (k > 3), .4, 900, 1, 12), c["wardens"] + .55 * k, -8, 0, -12, True)
+        s.add(play("tuba_stac", n("D2") + (k % 4 == 3) + 3 * (k > 3), .3, 1, k), c["wardens"] + .55 * k, 2, .1, -6)
+    s.add(play("violins_trem", n("Eb5"), c["teleport"] - c["wardens"] - .2, .6, 0, .15), c["wardens"] + .2, -9, .3, -4)
     # The column comes down: strings climb with it, everything stops when the operator lands.
     for k, m in enumerate(("D3", "F3", "Ab3", "B3", "D4", "F4", "Ab4", "B4")):
-        s.add(play("violas_spic" if k < 4 else "violins_spic", n(m), .15, .7 + .03 * k, k), c["strike"] - .4 + k * .17, -4 + k * .5, -.4 + .1 * k, -5)
+        s.add(play("violas_spic" if k < 4 else "violins_spic", n(m), .15, .7 + .03 * k, k), c["strike"] - .4 + k * (c["arrive"] - c["strike"] + .3) / 8, -4 + k * .5, -.4 + .1 * k, -5)
     run_up(s, c["teleport"], c["arrive"], [n("D4"), n("F4"), n("Ab4"), n("B4")], -17, 5000, 32)
     swell_into(s, c["arrive"], 1.3, -4)
     hit(s, c["arrive"], 0)
     for k, m in enumerate((n("D5"), n("A5"), n("E6"))):
         s.add(play("violins", m if m < n("F6") else m - 12, 1.1, .35, k, .4), c["arrive"] + .05, -7 - k, -.4 + .4 * k, -2)
-    s.add(pad([n("D3"), n("A3"), n("E4")], 1.15, 2400, 500, .01, .2), c["arrive"], -11, 0, -4, True)
+    s.add(pad([n("D3"), n("A3"), n("E4")], c["sun"] - c["arrive"] - .14, 2400, 500, .01, .2), c["arrive"], -11, 0, -4, True)
     # The operator stands up in the quiet, and she is there for four notes.
     s.add(sung([(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3)], .19, 1.4), c["arrive"] + .12, -5, 0, -2)
     # The Wardens out of the sun: low brass answers with the theme.
-    s.add(braam(n("Bb0") + 12, 1.6, .8), c["sun"], -3, 0, -6)
-    for k, (dt, m, d) in enumerate(((0, "D3", .9), (.9, "F3", .5), (1.4, "E3", .55))):
+    s.add(braam(n("Bb0") + 12, c["overhead"] - c["sun"] - .4, .8), c["sun"], -3, 0, -6)
+    for k, (dt, m, d) in enumerate(((0, "D3", 1.1), (1.1, "F3", .55), (1.65, "A3", .55), (2.2, "Bb3", .95))):
         s.add(play("bones", n(m), d, 1, k, .15), c["sun"] + dt, 3, .2, -5)
         s.add(play("horns", n(m), d, 1, k, .15), c["sun"] + dt, 2, -.2, -5)
-    for k in range(3):
+    for k in range(int((c["overhead"] - c["sun"]) / .55) + 1):
         s.add(drum(f"{V1}/other/ethnic/giant/mallet/EthnicLargeMallet_hit_ff_{k % 2 + 1}.wav", -5), c["sun"] + .55 * k, 0, 0, -5)
     # Overhead: the race for the gun. The combat pulse starts here, already in tempo with the wave.
-    length = c["settle"] - c["overhead"]
-    step = length / 16
-    for k in range(16):
+    length, steps = c["settle"] - c["overhead"], 22
+    step = length / steps
+    for k in range(steps):
         t, m = c["overhead"] + k * step, n("D2") + OSTINATO[k % 16]
-        s.add(play("celli_spic", m, .12, .6 + .4 * k / 16, k), t, -1 + k * .2, -.3, -7)
-        s.add(play("violas_spic", m + 12, .12, .6 + .4 * k / 16, k), t, -2 + k * .2, .3, -7)
-        s.add(bass_note(m - 12, step * .85, 500 + 90 * k, 1), t, -11 + k * .25, 0, -16, True)
+        s.add(play("celli_spic", m, .12, .6 + .4 * k / steps, k), t, -1 + k * .15, -.3, -7)
+        s.add(play("violas_spic", m + 12, .12, .6 + .4 * k / steps, k), t, -2 + k * .15, .3, -7)
+        s.add(bass_note(m - 12, step * .85, 500 + 65 * k, 1), t, -11 + k * .18, 0, -16, True)
     for t, g in ((c["overhead"], -1), (c["grab"], 2)):
         hit(s, t, g, t == c["grab"])
     for k, m in enumerate(("D3", "A3", "D4")):
@@ -1256,7 +1256,7 @@ def cue_intro():
         s.add(drum(f"Percussion/Snare2-HitSN_v7_rr{k % 2 + 1}_Sum.wav"), c["dive"] - .25 + k * .092, -12 + 2 * k, 0, -8)
     swell_into(s, c["settle"], 1.1, -3)
     hit(s, c["settle"], 1)
-    tutti(s, c["settle"], "Dm", .5, 1, 0)
+    tutti(s, c["settle"], "Dm", c["end"] - c["settle"] - .1, 1, 0)
     finish("cue_intro", s, c["end"] + .3, 2.6)
 
 
@@ -1265,11 +1265,11 @@ def cue_blackout():
     s = Score(c["end"] + .2, 2.4)
     # Last light: the theme, warm and small.
     s.add(pad([n("Bb2"), n("F3"), n("A3"), n("D4")], c["close"] - c["wide"], 500, 1500, .5, .3), c["wide"], -10, 0, -4, True)
-    evening = [(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3), (6, "A4", 3), (9, "E4", 2)]
-    s.add(sung(evening, .235, 2.6, "hum"), c["wide"], -4, 0, -2)
+    evening = [(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3), (6, "A4", 3), (9, "E4", 5)]
+    s.add(sung(evening, .27, 3.8, "hum"), c["wide"], -4, 0, -2)
     for k, (at, m, d) in enumerate(evening):
-        s.add(play("celli", n(m) - 12, d * .235, .5, k, .3), c["wide"] + at * .235, -1, -.2, -3)
-    for k in range(17):
+        s.add(play("celli", n(m) - 12, d * .27, .5, k, .3), c["wide"] + at * .27, -1, -.2, -3)
+    for k in range(int((c["close"] - c["wide"]) / (BEAT / 4))):
         s.add(pluck([n("D4"), n("F4"), n("A4"), n("D5")][k % 4], .4, 1500, k), c["wide"] + k * BEAT / 4, -26, .6 * (-1) ** k, -3, True)
     # The power stutters: the arpeggio is cut to pieces by the lights themselves.
     s.add(play("celli_trem", n("Eb2"), c["sun"] - c["close"], .8, 0, .2), c["close"], -4, -.2)
@@ -1288,13 +1288,13 @@ def cue_blackout():
     # Dark. Then the sky.
     swell_into(s, c["sun"], 1.3, -3)
     hit(s, c["sun"], 1)
-    s.add(braam(n("D1"), 2.3), c["sun"], 1, 0, -5)
+    s.add(braam(n("D1"), 3.1), c["sun"], 1, 0, -5)
     for k, m in enumerate(("D4", "F4", "Ab4", "D5")):
-        s.add(play("horns", n(m) if n(m) <= n("Bb4") else n(m) - 12, 2.1, 1, k, .4), c["sun"] + .12 * k, 1, -.4 + .25 * k, -4)
-        s.add(play("violins_trem", n(m) + 12, 2.3, .8, k, .3), c["sun"], -6, .4 - .25 * k, -4)
+        s.add(play("horns", n(m) if n(m) <= n("Bb4") else n(m) - 12, c["floor"] - c["sun"] - .5, 1, k, .4), c["sun"] + .12 * k, 1, -.4 + .25 * k, -4)
+        s.add(play("violins_trem", n(m) + 12, c["floor"] - c["sun"] - .3, .8, k, .3), c["sun"], -6, .4 - .25 * k, -4)
     s.add(drum(f"{CYM}/Gong/gong_hit_ff.wav", -4, -16), c["sun"], -2, 0, -4)
     # They have been listening. The same four notes, from above, by something with many mouths.
-    s.add(sung([(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 5)], .27, 2.6, "choir"), c["sun"] + .2, -2, 0, -1)
+    s.add(sung([(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 8)], .27, 3.3, "choir"), c["sun"] + .2, -2, 0, -1)
     # The weapon on the floor: one low string note, and the machine pulse waking inside it.
     s.add(play("bass", n("D2"), c["out"] - c["floor"], .6, 0, .3), c["floor"], 0)
     s.add(play("celli", n("A2"), c["out"] - c["floor"], .5, 0, .3), c["floor"], -3, -.2, -4)

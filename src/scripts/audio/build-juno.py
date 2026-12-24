@@ -1,18 +1,20 @@
-"""Renders the story voices (Juno, you, Vey) and the rooms they are heard in into assets/audio/vo/<id>.ogg with Kokoro-82M.
+"""Cuts the chosen takes of the story voices (Juno, you, Vey) into assets/audio/vo/<id>.ogg, with the rooms they are heard in.
 
-  python src/scripts/audio/build-juno.py <dir with kokoro-v1.0.onnx and voices-v1.0.bin>
+  python src/scripts/audio/build-juno.py <scores.json> <picks.json> [dir with syllables.npz, for the bar she sings]
 
-The words live in modules/juno_lines.ts, phrase by phrase with the silences between; this writes
-each phrase's timing back into it, which drives the captions and the acting. Juno ages: seventeen plus three years for every wave cleared.
+act-juno.py records the takes, check-voices.py scores them, picks.json names the winners: {"juno_9.0": "path.wav"}.
+The words live in modules/juno_lines.ts, phrase by phrase with the silences between; this cuts each take at
+its phrases, sets those silences, and writes the timing back, which drives the captions and the acting.
 """
+import difflib
 import json
+import re
 import sys
 from pathlib import Path
 
 import numpy as np
 import pedalboard as pb
-import pyworld as pw
-from kokoro_onnx import Kokoro
+import soundfile as sf
 from scipy.signal import resample_poly
 
 import singer
@@ -31,23 +33,31 @@ RATE = 24000
 rng = np.random.default_rng(9)
 
 
-def say(tts, text, blend, speed, lang="en-us"):
-    style = sum(tts.get_voice_style(v) * w for v, w in blend.items())
-    y, sr = tts.create(text, voice=style, speed=speed, lang=lang)
-    assert sr == RATE
-    return np.asarray(y, np.float64)
+def tokens(text):
+    return re.sub(r"[^a-z0-9 ]", "", text.lower().replace("-", " ").replace("forty", "40").replace("27", "twenty seven").replace("fairy", "ferry")).split()
 
 
-def aged(y, age):
-    """The same person at another age: lower, breathier and less steady with the years."""
-    old = max(0.0, (age - 45) / 32)
-    f0, t = pw.harvest(y, RATE, f0_floor=70, f0_ceil=600, frame_period=5)
-    sp, ap = pw.cheaptrick(y, f0, t, RATE), pw.d4c(y, f0, t, RATE)
-    shift = 1.07 - .2 * min(1.0, (age - 20) / 50)
-    wobble = 1 + old * (.035 * np.sin(2 * np.pi * 5.6 * t) + rng.normal(0, .014, len(t)))
-    ap = np.clip(ap + .16 * old, 0, 1)
-    out = pw.synthesize(f0 * shift * wobble, np.ascontiguousarray(sp), np.ascontiguousarray(ap), RATE, 5)
-    return out * (1 + .09 * old * np.sin(2 * np.pi * 4.3 * np.arange(len(out)) / RATE))
+def cut(take, phrases):
+    """One take, split where its phrases meet: in the quietest moment between the two words."""
+    y, rate = sf.read(take["path"], dtype="float64")
+    assert rate == RATE
+    script = [(w, i) for i, p in enumerate(phrases) for w in tokens(p)]
+    heard = [(w, start, end) for word, start, end, _ in take["words"] for w in tokens(word)]
+    match = difflib.SequenceMatcher(None, [w for w, _ in script], [w for w, *_ in heard], autojunk=False)
+    first, last = {}, {}
+    for a, b, size in match.get_matching_blocks():
+        for k in range(size):
+            i = script[a + k][1]
+            first.setdefault(i, heard[b + k][1])
+            last[i] = heard[b + k][2]
+    hop = RATE // 100
+    loud = np.array([np.sqrt(np.mean(y[i:i + hop * 3] ** 2)) for i in range(0, len(y) - hop * 3, hop)])
+    edges = [0]
+    for i in range(1, len(phrases)):
+        a, b = int((last[i - 1] - .12) * 100), int((first[i] + .12) * 100)
+        edges.append((a + int(np.argmin(loud[a:max(b, a + 1)])) + 1) * hop)
+    edges.append(len(y))
+    return [trim(y[a:b]) for a, b in zip(edges, edges[1:])]
 
 
 def stereo(y):
@@ -88,6 +98,23 @@ def song(folder):
     return level(x, -15)
 
 
+def same_voice(x, spoken):
+    """Tilts the sung bar's average spectrum to that of her speech, so the singer and the speaker are one person."""
+    def colour(y):
+        frames = np.lib.stride_tricks.sliding_window_view(y, 2048)[::512] * np.hanning(2048)
+        power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
+        loud = power.sum(1) > np.percentile(power.sum(1), 40)
+        mean, f = power[loud].mean(0), np.fft.rfftfreq(2048, 1 / SR)
+        bands = np.geomspace(150, 9000, 14)  # wide, so it hears the voice and not the notes
+        return bands, np.array([10 * np.log10(mean[(f > b / 1.35) & (f < b * 1.35)].mean() + 1e-12) for b in bands])
+    bands, want = colour(spoken[:, 0]); _, have = colour(x[:, 0])
+    tilt = want - have
+    tilt = np.clip(tilt - np.median(tilt), -9, 9) * .8
+    n = len(x)
+    gain = 10 ** (np.interp(np.log(np.maximum(np.fft.rfftfreq(n, 1 / SR), 1)), np.log(bands), tilt) / 20)
+    return np.fft.irfft(np.fft.rfft(x, axis=0) * gain[:, None], n, axis=0).astype(np.float32)
+
+
 def trim(y, floor=.012):
     """Speech with its silent ends cut off, so the pauses are the ones in the script."""
     loud = np.flatnonzero(np.abs(y) > floor * np.abs(y).max())
@@ -123,29 +150,26 @@ def beds():
 
 
 if __name__ == "__main__":
-    src = Path(sys.argv[1])
-    tts = Kokoro(str(src / "kokoro-v1.0.onnx"), str(src / "voices-v1.0.bin"))
-    juno, vey, you = {"af_sky": .5, "af_heart": .5}, {"bm_george": .6, "bm_fable": .4}, {"am_puck": .5, "am_michael": .5}
+    scores, picks = (json.loads(Path(p).read_text()) for p in sys.argv[1:3])
     head, body = LINES.read_text().split("export default ", 1)
     lines = json.loads(body)
     beds()
     for name, line in lines.items():
-        age = 17 + 3 * line["wave"] if "wave" in line else 70 if name.endswith("old") else 29
-        blend, speed, lang = juno, 1.0 - .2 * min(1.0, max(0, age - 20) / 55), "en-us"
-        if name.startswith("vey"):
-            blend, speed, lang = vey, .98, "en-gb"
-        elif name in ("you_ferry", "end_ferry"):
-            blend, speed = you, .94
-        elif name == "gran_22":
-            blend, speed = {"af_bella": .6, "af_sky": .4}, .92
+        words = [phrase for phrase, _ in line["say"]]
+        k = words.index("♪") if "♪" in words else None
+        spoken = [words] if k is None else [words[:k], words[k + 1:]]
+        pieces = []
+        for part, phrases in enumerate(spoken):
+            got = cut(scores[picks[f"{name}.{part}"]], phrases)
+            # One gain for the whole take: a whisper stays a whisper next to a shout.
+            whole = np.concatenate(got)
+            gain = 10 ** (-20 / 20) / np.sqrt(np.mean(whole[np.abs(whole) > .02 * np.abs(whole).max()] ** 2))
+            pieces += [stereo(p * gain) for p in got]
+            if k is not None and part == 0:
+                pieces.append(level(same_voice(song(Path(sys.argv[3])), np.concatenate(pieces)), -21))
         parts, cues, at = [], [], .15 if name != "vey_welcome" else .9
         parts.append(silence(at))
-        for phrase, pause in line["say"]:
-            if phrase == "♪":
-                x = song(src)
-            else:
-                y = trim(say(tts, phrase, blend, speed, lang))
-                x = level(stereo(aged(y, age) if blend is juno else y), -17)
+        for x, (_, pause) in zip(pieces, line["say"]):
             cues.append([round(at, 2), round(at + len(x) / SR, 2)])
             parts += [x, silence(pause)]
             at += len(x) / SR + pause
@@ -160,8 +184,8 @@ if __name__ == "__main__":
         elif name == "you_ferry":  # close to the phone, keeping it down
             x = fx(x, pb.HighpassFilter(130), pb.LowpassFilter(7500), pb.Compressor(-24, 3, 5, 120))
         else:  # through a thick pane: the top is dulled, the corridor rings a little
-            x = fx(x, pb.HighpassFilter(150), pb.HighShelfFilter(3200, -5, .7), pb.Compressor(-24, 2.5, 8, 140))
-            x = mix((x, 0), (convolve(x, room("hall"), -21, None, .9), 0))
+            x = fx(x, pb.HighpassFilter(150), pb.HighShelfFilter(4500, -2.5, .7), pb.Compressor(-24, 2.5, 8, 140))
+            x = mix((x, 0), (convolve(x, room("hall"), -25, None, .9), 0))
         x = limit(x * db(2), -1.0)
         save(OUT / f"{name}.ogg", x, 1, 4)
         line["cues"], line["seconds"] = cues, round(at, 2)

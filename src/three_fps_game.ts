@@ -17736,17 +17736,17 @@ async function spawnEnemies(wave, options: any = {}) {
     return [
       [0.3, "ui_start", 0.35], [0.45, "pw_beamCharge", 0.2],
       [reveal, "cine_boom", 0.7], [reveal, "power_up", 0.35],
-      ...steps(INTRO_T_B, 4, 0.7), [INTRO_T_B + 0.7, "warden_attack", 0.35, 0.2],
+      ...steps(INTRO_T_B, Math.ceil(INTRO_DUR_B / CHOIR_STEP), 0.7), [INTRO_T_B + 0.7, "warden_attack", 0.35, 0.2],
       [arrive - 1.15, "cine_teleport", 0.9], // its impact is 1.15 s in
       [arrive + 0.2, "cloth", 0.4], [arrive + 0.55, "gear", 0.3],
-      ...steps(INTRO_T_C2, 4, 0.55), [INTRO_T_C2 + 0.35, "warden_attack", 0.4, -0.2],
+      ...steps(INTRO_T_C2, Math.ceil(INTRO_DUR_C2 / CHOIR_STEP), 0.55), [INTRO_T_C2 + 0.35, "warden_attack", 0.4, -0.2],
       ...run,
       [INTRO_T_GRAB + INTRO_DUR_GRAB * 0.58, "cine_grab", 0.9],
       [INTRO_T_ZOOM - 0.05, "cine_whoosh", 0.7],
     ];
   }
   function blackoutSpots(): CutsceneSpot[] {
-    const close = 2.95, sun = 5.85, floor = 8.5;
+    const close = BLACKOUT_CUT.black + BLACKOUT_CUT.wide, sun = close + BLACKOUT_CUT.close, floor = sun + BLACKOUT_CUT.sky;
     return [
       ...BLACKOUT_FLICKER.slice(0, 4).map(([at, dark], k) => [close + at, dark ? "breaker" : "lamp_flicker", 0.6, k % 2 ? 0.3 : -0.3] as CutsceneSpot),
       [close + BLACKOUT_FLICKER[4][0], "power_down", 0.9], [close + BLACKOUT_FLICKER[4][0], "breaker", 0.8],
@@ -17935,7 +17935,9 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   // The power stuttering out during the close-up: seconds into the shot, and whether it goes dark.
-  const BLACKOUT_FLICKER: Array<[number, boolean]> = [[0.30, true], [0.52, false], [0.72, true], [0.90, false], [1.25, true]];
+  const BLACKOUT_FLICKER: Array<[number, boolean]> = [[0.70, true], [0.92, false], [1.14, true], [1.34, false], [1.85, true]];
+  // Seconds per shot. The score's CUTS (scripts/audio/build-score.py) are these times added up.
+  const BLACKOUT_CUT = { black: 0.5, wide: 3.8, close: 3.6, sky: 3.6, floor: 4.6, wake: 1.4 };
 
   function startBlackoutCutscene(force = false) {
     if (cutscene.active) return false;
@@ -17951,9 +17953,9 @@ async function spawnEnemies(wave, options: any = {}) {
     // re-read every run so a live preset edit takes effect on the next trigger.
     // New cut: golden-hour wide -> the power dies (flicker) -> the sky ignites ->
     // the incinerator lying on the floor -> cut to black -> the wave begins. No enemies.
-    cutscene.durA = 8.5;
-    cutscene.durB = 3.6;
-    cutscene.durC = 1.0;
+    cutscene.durA = BLACKOUT_CUT.black + BLACKOUT_CUT.wide + BLACKOUT_CUT.close + BLACKOUT_CUT.sky;
+    cutscene.durB = BLACKOUT_CUT.floor;
+    cutscene.durC = BLACKOUT_CUT.wake;
     // Only choreograph the power-down when the world is still lit; a forced/test run
     // that is already dark just plays the shots.
     cutscene.relight = !darkWaveActive;
@@ -18250,7 +18252,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // low WIDE (player small, thirds-left, stillness reads confident) → HARD
       // CUT close-up push-in (now motivated: the world just changed around them,
       // ease-out only, cut before it settles) → HARD CUT sun tilt-up.
-      const T_BLACK = 0.35, T_WIDE = 2.6, T_CLOSE = 2.9;
+      const T_BLACK = BLACKOUT_CUT.black, T_WIDE = BLACKOUT_CUT.wide, T_CLOSE = BLACKOUT_CUT.close;
       const cutAt = T_BLACK + T_WIDE + T_CLOSE; // sun shot begins here
       const fx = -Math.sin(yaw.rotation.y), fz = -Math.cos(yaw.rotation.y);
       const rx = Math.cos(yaw.rotation.y), rz = -Math.sin(yaw.rotation.y);
@@ -18307,7 +18309,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (darkWaveActive && thirdPerson.weapon?.muzzle) {
           thirdPerson.weapon.muzzle.getWorldPosition(gunFlashMuzzleTmp);
           gunFlashMuzzleTmp.x += fx; gunFlashMuzzleTmp.y -= 0.12; gunFlashMuzzleTmp.z += fz;
-          placeCutsceneGlow(0xffa568, 1.6 * cutsceneEase((cutscene.phaseT - T_BLACK - T_WIDE - 1.25) / 0.35));
+          placeCutsceneGlow(0xffa568, 1.6 * cutsceneEase((cutscene.phaseT - T_BLACK - T_WIDE - BLACKOUT_FLICKER[4][0]) / 0.5));
         }
       } else {
         // SHOT 2 — the molten sun reveal (hard cut, no blend). KEY: the fire dome
@@ -18400,8 +18402,8 @@ async function spawnEnemies(wave, options: any = {}) {
   // tilts up; (D) hard cut into a settle-behind and the player takes over.
   // Piggybacks the blackout cutscene's gating (cutscene.active/phase, letterbox,
   // enemy freeze, invulnerability) via cutscene.introMode.
-  // Timeline (cumulative): A render-in 3.4 | B choir 2.2 | C teleport 2.3 |
-  // C2 sun arrival 2.0 | E overhead grab 2.0 + crash zoom 0.6 | D settle 0.45
+  // Timeline (cumulative): A render-in 4.6 | B choir 3.4 | C teleport 4.0 |
+  // C2 sun arrival 3.2 | E overhead grab 2.6 + crash zoom 0.5 | D settle 1.2
   // Durations (and the two FOV/height feel params below) are dev-tunable via the
   // "cutscenes" dev-console category — recomputeIntroTimeline() re-reads them
   // from devVal() at the start of every intro run, so a saved/live-applied
@@ -18415,19 +18417,20 @@ async function spawnEnemies(wave, options: any = {}) {
   // literal top and the column read as starting in mid-air instead of descending
   // from somewhere unseen. Raised well above anything the tilt-up frustum reaches.
   const TELEPORT_BEAM_TOP_Y = 34;
-  // C is 2.8 (was 2.0): the floor-level tilt-up / tilt-down choreography plus the
-  // materialise needs the room, or the operator resolves just as the beat cuts.
-  let INTRO_DUR_A = 3.4, INTRO_DUR_B = 2.2, INTRO_DUR_C = 2.8;
-  let INTRO_DUR_C2 = 2.0, INTRO_DUR_GRAB = 2.0, INTRO_DUR_ZOOM = 0.3, INTRO_DUR_D = 0.45;
+  // Paced to be watched, not to reach the gun quickly (13 s read as rushed): every shot holds
+  // after its event lands, and the handoff eases in. The score is cut to these times: CUTS in
+  // scripts/audio/build-score.py.
+  let INTRO_DUR_A = 4.6, INTRO_DUR_B = 3.4, INTRO_DUR_C = 4.0;
+  let INTRO_DUR_C2 = 3.2, INTRO_DUR_GRAB = 2.6, INTRO_DUR_ZOOM = 0.5, INTRO_DUR_D = 1.2;
   let INTRO_T_B = INTRO_DUR_A, INTRO_T_C = INTRO_T_B + INTRO_DUR_B, INTRO_T_C2 = INTRO_T_C + INTRO_DUR_C;
   let INTRO_T_GRAB = INTRO_T_C2 + INTRO_DUR_C2, INTRO_T_ZOOM = INTRO_T_GRAB + INTRO_DUR_GRAB, INTRO_T_D = INTRO_T_ZOOM + INTRO_DUR_ZOOM;
   function recomputeIntroTimeline() {
-    INTRO_DUR_A = devVal("cutscenes", "introDurA", 3.4);
-    INTRO_DUR_B = devVal("cutscenes", "introDurB", 2.2);
-    INTRO_DUR_C = devVal("cutscenes", "introDurC", 2.8);
-    INTRO_DUR_C2 = devVal("cutscenes", "introDurC2", 2.0);
-    INTRO_DUR_GRAB = devVal("cutscenes", "introDurGrab", 2.0);
-    INTRO_DUR_ZOOM = devVal("cutscenes", "introDurZoom", 0.3);
+    INTRO_DUR_A = devVal("cutscenes", "introDurA", 4.6);
+    INTRO_DUR_B = devVal("cutscenes", "introDurB", 3.4);
+    INTRO_DUR_C = devVal("cutscenes", "introDurC", 4.0);
+    INTRO_DUR_C2 = devVal("cutscenes", "introDurC2", 3.2);
+    INTRO_DUR_GRAB = devVal("cutscenes", "introDurGrab", 2.6);
+    INTRO_DUR_ZOOM = devVal("cutscenes", "introDurZoom", 0.5);
     INTRO_T_B = INTRO_DUR_A;
     INTRO_T_C = INTRO_T_B + INTRO_DUR_B;
     INTRO_T_C2 = INTRO_T_C + INTRO_DUR_C;
@@ -18684,7 +18687,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function buildIntroChoir() {
     if (intro.choir) return;
     try {
-      const spots = [[-15.2, 150.5, 0.96], [-11.4, 154, 0.9]]; // two, matching the two Wardens wave 1 actually spawns
+      const spots = [[-15.2, 151.6, 0.96], [-11.4, 155.1, 0.9]]; // two, matching the two Wardens wave 1 actually spawns
       intro.choir = spots.map(([x, z, s]) => {
         const w = createStormWarden(THREE, mergeGeometries, {plates:celestialPlates["Storm Warden"]});
         w.root.position.set(x, 0, z);
@@ -18882,7 +18885,7 @@ async function spawnEnemies(wave, options: any = {}) {
         intro.stepT = 0;
       }
       if (intro.choir) {
-        for (const w of intro.choir) w.root.position.z -= dt * 1.15;
+        for (const w of intro.choir) w.root.position.z -= dt;
       }
       const since = poseIntroChoir(dt, t - INTRO_T_B);
       if (since < intro.stepT) {
@@ -19038,9 +19041,9 @@ async function spawnEnemies(wave, options: any = {}) {
         if (intro.choir) intro.choir.forEach((w, i) => {
           const lat = (i - 0.5) * 2.6 + 0.6;
           w.root.position.set(
-            yaw.position.x + intro.sunH.x * (10.5 + (i === 0 ? 0 : 1.6)) + latX * lat,
+            yaw.position.x + intro.sunH.x * (12.1 + (i === 0 ? 0 : 1.6)) + latX * lat,
             0,
-            yaw.position.z + intro.sunH.z * (10.5 + (i === 0 ? 0 : 1.6)) + latZ * lat
+            yaw.position.z + intro.sunH.z * (12.1 + (i === 0 ? 0 : 1.6)) + latZ * lat
           );
           w.root.rotation.y = Math.atan2(-intro.sunH.x, -intro.sunH.z); // face the operator
           w.root.visible = true;

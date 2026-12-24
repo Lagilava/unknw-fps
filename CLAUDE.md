@@ -389,13 +389,17 @@ in the game or menus may tell the player they can stop. No clones backstory, sto
   frosted glass, older each time. E puts your hand on the glass, Space goes back in, and she leaves if
   you wait. The next wave starts only after it. In co-op the visit is timed.
 - `modules/story_stage.ts` draws the figures: its own small WebGL2 canvas, raymarched, blurred by their
-  distance from the glass. Sets: `visit`, `bus`, `bed`. Pose and look are numbers, so acting is easing.
+  distance from the glass (the user likes them blurred: keep it). Sets: `visit`, `bus`, `bed`. Pose and look are
+  numbers, so acting is easing. Its last pass, `FILM`, is a harsh worn 16 mm print: 20 pictures a second, gate,
+  weave, bleach bypass, halation, grain, scratches, dirt. Title cards and the studio lamps are photographed
+  through it (`stage.title`, `stage.lamps`). This look is for the story scenes only, never the game cutscenes.
 - `modules/juno.ts` directs it: `SCENES` (who she is at each age, and an acting cue per phrase),
   `visit`, `prologue` (the night bus, before the arrival cutscene), `playEnding`, and `speak` (Vey's plea
   over the action). While `coversGame()` is true the main scene is not rendered.
 - `modules/juno_lines.ts` is every spoken line, phrase by phrase with its pauses (text = subtitle =
-  script). Render with `python src/scripts/audio/build-juno.py <kokoro dir>`; it writes the cue times
-  back. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
+  script). The voices are Qwen3-TTS takes: `act-juno.py` records several per line from acting directions,
+  `check-voices.py` scores every take (words, naturalness, emotion, pitch, same voice), and `build-juno.py` cuts
+  the chosen ones to the script and writes the cue times back. Never ship a line that has not been checked. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
 - The corner reads `JUNO, <age>` from wave 3 (`showWaveCounter`). The ending: solo, from wave 2, hold
   fire and touch no movement key until you go down (`updateStory` / `loweredGun`); Vey pleads first.
 - `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_3')`,
@@ -755,6 +759,8 @@ Plain Web Audio, no library. Five files, each with one job:
   voices, read off enemy state so co-op guests hear them too).
 
 Rules:
+- **The intro (19.5 s) and blackout (17.5 s) cutscenes are paced slowly on request**: `INTRO_DUR_*` (also in
+  `dev_engine.ts`) and `BLACKOUT_CUT`. Their look is liked; do not change it.
 - **Cutscene cues are cut to the shots.** `cue_intro` / `cue_blackout` are composed against `CUTS` in
   `src/scripts/audio/build-score.py`. Move a cut in the game and you must move it there and rebuild.
   `introSpots()` / `blackoutSpots()` hold the sound effects, on the cutscene clock.

@@ -76,8 +76,6 @@ function style() {
   node.textContent = `
     #rb-story { position: fixed; inset: 0; z-index: 64; background: #000; overflow: hidden; color: #f3efe6; font-family: var(--slab, Georgia, serif); cursor: default; }
     #rb-story .rb-stage { position: absolute; inset: 0; width: 100%; height: 100%; }
-    #rb-story::before, #rb-story::after { content: ""; position: absolute; left: 0; right: 0; height: 8.5vh; background: #000; z-index: 1; }
-    #rb-story::before { top: 0; } #rb-story::after { bottom: 0; }
     .rb-cap { position: absolute; z-index: 2; left: 0; right: 0; bottom: 12.5vh; margin: 0 auto; width: min(34em, 88vw); text-align: center; text-wrap: balance;
       font-size: clamp(18px, 2.7vh, 30px); line-height: 1.4; font-weight: 500; text-shadow: 0 0 3px #000, 0 1px 14px #000, 0 0 30px rgba(0,0,0,.8); opacity: 0; transition: opacity .16s; }
     #rb-story .rb-cap { z-index: 3; } .rb-cap.on { opacity: 1; } .rb-cap.sung { font-style: italic; }
@@ -87,15 +85,7 @@ function style() {
     .rb-keys { position: absolute; z-index: 3; left: 0; right: 0; bottom: 2.4vh; display: flex; justify-content: center; gap: 28px; opacity: 0; transition: opacity .5s; }
     .rb-keys.on { opacity: 1; } .rb-keys button { all: unset; cursor: pointer; font-size: clamp(13px, 1.8vh, 17px); color: #d9d4c8; padding: 6px 4px; }
     .rb-keys button:focus-visible { outline: 2px solid #f3efe6; outline-offset: 2px; }
-    .rb-keys kbd { font: inherit; font-weight: 600; color: #fff; background: none; border: 2px solid #f3efe6; padding: 1px 8px; height: auto; margin-right: 8px; }
-    .rb-lamps { position: absolute; inset: 0; opacity: 0; background:
-      radial-gradient(circle at 22% 24%, #fff 0 3.2vh, rgba(255,236,205,.75) 3.6vh, rgba(255,214,160,.20) 14vh, transparent 34vh),
-      radial-gradient(circle at 50% 17%, #fff 0 3.8vh, rgba(255,236,205,.80) 4.2vh, rgba(255,214,160,.24) 17vh, transparent 42vh),
-      radial-gradient(circle at 78% 24%, #fff 0 3.2vh, rgba(255,236,205,.75) 3.6vh, rgba(255,214,160,.20) 14vh, transparent 34vh), #0a0806; }
-    .rb-lamps.on { opacity: 1; animation: rbLamps 7s ease-out both; }
-    @keyframes rbLamps { 0% { filter: brightness(6) blur(12px) } 7% { filter: brightness(1.9) blur(3px) } 100% { filter: brightness(1) blur(0); transform: scale(1.05) } }
-    .rb-live { position: absolute; z-index: 3; left: 4vw; top: 11vh; font-weight: 700; font-size: clamp(14px, 2vh, 20px); color: #fff; background: #c8102e; padding: 3px 11px; opacity: 0; } .rb-live.on { opacity: 1; }
-    @media (prefers-reduced-motion: reduce) { .rb-lamps.on { animation: none; } }`;
+    .rb-keys kbd { font: inherit; font-weight: 600; color: #fff; background: none; border: 2px solid #f3efe6; padding: 1px 8px; height: auto; margin-right: 8px; }`;
   document.head.append(node);
 }
 
@@ -154,7 +144,7 @@ function openScene(audio: StoryAudio, room: "visit_room" | "visit_bus" | null) {
         if (cue[1].hand === 1) audio.play("visit_touch", { volume: .6, delay: .75, jitter: .05 });
       }
     }
-    if (fade > .002 || fadeTo > 0) stage?.draw(dt, fade);
+    stage?.draw(dt, fade); // black film is still film: dust and scratches run over the cards
   };
   const caption = (text: string) => {
     const shown = text === SUNG ? "♪" : text;
@@ -167,8 +157,10 @@ function openScene(audio: StoryAudio, room: "visit_room" | "visit_bus" | null) {
     fade(to: number, seconds: number) { fadeTo = to; fadeRate = 1 / Math.max(.05, seconds); },
     async wait(seconds: number) { await Promise.race([wait(seconds), over]); return live; },
     async title(big: string, small: string, seconds: number) {
+      // Photographed with the scene; the copy in the page is for screen readers, and for no WebGL.
       when.innerHTML = "<b></b><span></span>"; when.children[0].textContent = big; when.children[1].textContent = small;
-      when.classList.add("on"); const go = await scene.wait(seconds); when.classList.remove("on"); return go;
+      void stage?.title(big, small); when.classList.toggle("on", !stage);
+      const go = await scene.wait(seconds); when.classList.remove("on"); void stage?.title(); return go;
     },
     /** Says a line, acting out `cues`; resolves when it has been said. */
     async say(id: LineId, cues: Cue[] = [], cut = false) {
@@ -279,8 +271,6 @@ export function prologue(audio: StoryAudio) {
   let done = false;
   void (async () => {
     const scene = openScene(audio, "visit_bus");
-    const lamps = el("rb-lamps"), liveTag = el("rb-live", "LIVE");
-    scene.root.insertBefore(lamps, scene.root.querySelector(".rb-when")); scene.root.append(liveTag);
     scene.stage?.begin("bus", { hair: 3, grey: 0, coat: [.07, .09, .12], skin: [.36, .185, .105] }, { x: -.30, near: .3, yaw: -.35, pitch: .12 });
     scene.buttons([["Space", "Space", "Skip", () => scene.end()]]);
     scene.fade(1, 1.6);
@@ -289,9 +279,9 @@ export function prologue(audio: StoryAudio) {
       [0, { pitch: .04 }], [1, { yaw: -.1 }, 1.6], [3, { roll: .06, shake: .25 }, 2], [4, { roll: 0, shake: 0, yaw: -.4 }, 2], [5, { pitch: .2, yaw: -.15 }, 1.4], [6, { near: .5 }, 1], [7, { pitch: .05, yaw: 0 }, 2]], true);
     // Cut off mid-word.
     if (scene.live) {
-      scene.fade(0, .05); lamps.classList.add("on"); liveTag.classList.add("on");
+      scene.fade(0, .05); scene.stage?.lamps(true);
       await scene.say("vey_welcome");
-      lamps.classList.remove("on"); liveTag.classList.remove("on");
+      scene.stage?.lamps(false);
       await scene.wait(.4);
     }
     scene.end();

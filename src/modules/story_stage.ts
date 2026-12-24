@@ -3,9 +3,14 @@
 // hand pressed on it is sharp and the person behind it is not; leaning in makes a face clear.
 // Three sets: the visitors' window, the night bus, and the bed under the studio.
 // It is separate from the game's renderer, so it adds no lights and compiles no game shaders.
+// The last pass, FILM, makes it a print rather than a render: the scene is "shot" on worn 16 mm at
+// FILM_FPS, so grade, halation, weave, grain, scratches and dust all belong to one strip of film.
 
 export type SetName = "visit" | "bus" | "bed";
 const SET: Record<SetName, number> = { visit: 0, bus: 1, bed: 2 };
+
+/** Twenty pictures a second: three screen refreshes each at 60 Hz, so the stutter is even. */
+const FILM_FPS = 20;
 
 /** Everything that moves. Values ease towards what a scene asks for. */
 export const REST = {
@@ -231,8 +236,9 @@ void main(){
 const GLASS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
-uniform sampler2D tex; uniform vec2 uRes; uniform float uSet, uTime, uAspect, uLids, uFocus, uFade, uPrints;
+uniform sampler2D tex; uniform float uSet, uTime, uAspect, uLids, uFocus, uFade, uPrints;
 uniform vec3 uYours; // your own hand: amount, x, y
+uniform sampler2D uText; uniform float uTitle, uLamps; // title card strength; seconds since the studio lights came on, or -1
 ${HAND}
 float hash(vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453); }
 float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
@@ -298,13 +304,107 @@ void main(){
     col = mix(col, glove, a*.96);
     col *= 1.-.35*smoothstep(.05,.0,d)*(1.-a);
   }
-  // filmic curve, grain, frame
-  col = (col*(2.51*col+.03))/(col*(2.43*col+.59)+.14);
-  col = pow(clamp(col,0.,1.), vec3(1./2.2));
-  col *= 1.-.55*dot(p*vec2(.75,1.1),p*vec2(.75,1.1));
-  col += (hash(gl_FragCoord.xy+fract(uTime*.7)*91.)-.5)*.035;
   float lid = bed ? smoothstep(uLids*.62+.02,uLids*.62-.10,abs(p.y+.02)+.10*p.x*p.x) : 1.;
-  o = vec4(max(col,0.)*lid*uFade, 1.);
+  col *= lid*uFade;
+  if (uLamps >= 0.) { // three studio lamps straight into the lens
+    col = vec3(.004,.003,.002);
+    float hot = 1.+5.*exp(-uLamps*3.);
+    for (int i=0;i<3;i++) { vec2 c = vec2((float(i)-1.)*.50, i==1 ? .20 : .14); float d = length(p-c)-.034;
+      col += hot*(vec3(3.,2.7,2.2)*smoothstep(.006,-.004,d) + vec3(1.,.66,.34)*(.34*exp(-max(d,0.)*16.)+.10*exp(-max(d,0.)*3.6)) + vec3(.5,.62,1.)*.10*exp(-abs(p.y-c.y)*130.-abs(p.x-c.x)*2.6)); }
+  }
+  // Printed into the picture, so the film ages it too.
+  vec4 ink = texture(uText, vec2(uv.x,1.-uv.y)); col = mix(col, ink.rgb*ink.rgb*1.5, ink.a*uTitle);
+  o = vec4(sqrt(clamp(col/3.,0.,1.)), 1.);
+}`;
+
+// One frame of a print that has been through a projector too many times.
+const FILM = `#version 300 es
+precision highp float;
+in vec2 uv; out vec4 o;
+uniform sampler2D pic; uniform float uAspect, uSet, uAge, uCalm, uLines; uniform int uFrame;
+float h1(float n){ return fract(sin(n*127.1+31.7)*43758.5453); }
+float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
+float wander(float t, float k){ float i=floor(t), f=t-i; f=f*f*(3.-2.*f); return mix(h1(i+k*57.),h1(i+1.+k*57.),f)-.5; }
+vec3 lin(vec2 at){ vec3 c = texture(pic, at).rgb; return c*c*3.; }
+void main(){
+  float f = float(uFrame), t = f/20.;
+  vec2 p = (uv-.5)*vec2(uAspect,1.);
+  // The gate: a worn aperture with soft, round corners and lint on its edge.
+  vec2 gate = vec2(min(uAspect*.5-.03,.75), .418);
+  vec2 g = abs(p)-gate+.045;
+  float edge = length(max(g,0.))+min(max(g.x,g.y),0.)-.045+.0035*(noise(p*46.)-.5)+.0015*(noise(p*170.)-.5);
+  // The strip never sits still in it, and now and then a perforation slips.
+  vec2 weave = vec2(wander(t*2.3,1.), wander(t*3.1,2.)*1.5)*.0055*uCalm + vec2(h1(f)-.5,h1(f+9.)-.5)*.0011*uCalm;
+  float slip = step(.988,h1(floor(f/2.)+400.))*uCalm; weave.y += slip*(.018+.02*h1(f+3.));
+  // Handheld, creeping in: the operator is breathing too.
+  vec2 hand = vec2(wander(t*.33,5.),wander(t*.41,6.))*.022 + vec2(wander(t*1.1,7.),wander(t*1.3,8.))*.005;
+  float push = 1.-.05*smoothstep(0.,45.,uAge);
+  vec2 q = p*push; float rr = dot(q,q);
+  q = q*(1.-.055+.13*rr)+weave+hand*uCalm;
+  vec2 inv = vec2(1./uAspect,1.);
+  // An old lens: colours part and the picture smears towards the corners.
+  float bend = .0016+.017*rr; vec3 c = vec3(0.);
+  for (int i=0;i<4;i++){ float k = (float(i)-1.5)*.5;
+    c.r += lin(q*(1.+bend*(1.+k*.8))*inv+.5).r; c.g += lin(q*(1.+bend*k*.8)*inv+.5).g; c.b += lin(q*(1.-bend*(1.2-k*.8))*inv+.5).b; }
+  c *= .25;
+  // Halation: light goes through the emulsion, bounces off the base and comes back red.
+  vec3 halo = vec3(0.), veil = vec3(0.);
+  float turn = h2(gl_FragCoord.xy+f)*6.283;
+  for (int i=0;i<22;i++){ float k=float(i)+.5, r=sqrt(k/22.), a=k*2.39996+turn; vec2 d=vec2(cos(a),sin(a))*r;
+    halo += max(lin((q+d*.034)*inv+.5)-.30,0.)*(1.-r*.6); veil += lin((q+d*.15)*inv+.5); }
+  halo /= 22.; veil /= 22.;
+  float glow = dot(halo,vec3(.4,.4,.2));
+  c += vec3(1.5,.36,.07)*glow*1.5 + halo*.30 + veil*vec3(.09,.07,.05);
+  // Exposure is never quite the same twice.
+  c *= 1.+uCalm*((h1(f+70.)-.5)*.10+wander(t*1.7,9.)*.16);
+  c *= uSet>1.5 ? 1.15 : uSet>.5 ? 1.15 : .92;
+  // Burnt start of the roll, and a leak in the magazine that comes and goes.
+  float burn = exp(-uAge*2.6)*.9*uCalm, side = wander(t*.21,11.);
+  float leak = smoothstep(.16,.5,abs(side))*smoothstep(.95,.05,abs(p.x-sign(side)*(gate.x+.02))*1.9+.25*noise(vec2(p.y*3.,t*1.2)));
+  c += vec3(1.,.30,.05)*(leak*.20+burn*(.35+.9*noise(vec2(p.x*2.5+t*3.,p.y*2.)))*.5);
+  // Develop it hard: a toe that swallows the shadows, a short straight line, a hot shoulder.
+  vec3 x = c*1.18;
+  x = (x*(2.51*x+.03))/(x*(2.43*x+.59)+.14);
+  x = pow(clamp(x,0.,1.),vec3(1./2.2));
+  float y = dot(x,vec3(.30,.59,.11));
+  // Bleach bypass: silver left in the print, so contrast doubles up and colour drains out.
+  vec3 silver = mix(2.*x*y, 1.-2.*(1.-x)*(1.-y), smoothstep(.35,.65,y));
+  x = mix(x, silver, .88);
+  y = dot(x,vec3(.30,.59,.11));
+  x = mix(vec3(y), x, .62);
+  x = clamp((x-.06)/.80,0.,1.); y = clamp((y-.06)/.80,0.,1.);
+  // Faded dyes: green-blue in the blacks, tobacco in the lights.
+  x *= mix(vec3(.72,1.02,1.06), vec3(1.10,1.0,.76), smoothstep(.04,.62,y));
+  x += vec3(.010,.028,.030)*(1.-smoothstep(0.,.40,y));
+  x *= 1.-1.05*(1.-.45*smoothstep(.6,1.,y))*smoothstep(.10,.95,rr*1.05+.05);
+  // Grain in clumps, thickest in the middle greys.
+  vec2 gp = gl_FragCoord.xy+vec2(h1(f+1.),h1(f+2.))*719.;
+  float gr = (noise(gp*.62)-.5)*1.15+(h2(gp)-.5)*.55;
+  vec3 dye = vec3(noise(gp*.55+31.),noise(gp*.55+77.),noise(gp*.55+131.))-.5;
+  x += (gr+dye*.45)*mix(.075,.22,smoothstep(0.,.30,y)*(1.-.65*smoothstep(.45,1.,y)));
+  // Scratches: they stay on one track for a while, and break up.
+  float sx = p.x+weave.x*.4, mark = 0.;
+  for (int i=0;i<4;i++){ float k=float(i), roll=floor(t*(.32+.13*k)+k*.37), on=step(.42,h1(roll*3.7+k*19.));
+    float at=(h1(roll*1.9+k*7.)-.5)*1.45+.003*wander(t*2.,20.+k);
+    float cut=smoothstep(.36,.62,noise(vec2(k*9.,p.y*2.6+f*1.7)));
+    mark += on*cut*smoothstep(.0016,.0003,abs(sx-at))*(h1(roll+k*3.)<.6?.30:-.45); }
+  x += mark*uLines;
+  // Dirt: specks for a single frame, now and then a hair; white on the print, dark in the gate.
+  float dirt = 0.;
+  for (int i=0;i<7;i++){ float k=float(i); if (h1(f*1.31+k*17.)<.62) continue;
+    vec2 at=vec2(h1(f+k*3.1)-.5,h1(f*1.7+k*5.3)-.5)*vec2(1.5,.84), d=p-at;
+    float r=.0012+.0052*pow(h1(f+k*8.),4.);
+    dirt += smoothstep(r,r*.45,length(d*vec2(1.,.6+.8*h1(k+f)))+.0022*(noise(d*420.+k)-.5))*(h1(f*2.+k)<.62?.75:-.8); }
+  if (h1(floor(f/2.)*2.3)>.94) { vec2 d=p-vec2(h1(f*.5+4.)-.5,h1(f*.5+6.)-.5)*vec2(1.2,.6); float a=6.283*h1(floor(f/2.)); d=mat2(cos(a),-sin(a),sin(a),cos(a))*d;
+    dirt += .6*smoothstep(.0015,.0005,abs(d.y-3.2*d.x*d.x-.01*sin(d.x*50.)))*smoothstep(.07,.05,abs(d.x)); }
+  { float stuck=floor(t/6.5); vec2 d=p-vec2((h1(stuck*3.)-.5)*1.1,-gate.y); // lint caught in the gate, shivering
+    dirt -= step(.45,h1(stuck*5.))*smoothstep(.0021,.0008,abs(d.x-.35*d.y-.020*sin(d.y*38.+.35*sin(f*1.3))))*smoothstep(.075,.055,d.y); }
+  x += dirt*uLines;
+  x += slip*.05;
+  float open = smoothstep(.0045,-.0045,edge);
+  vec3 rebate = vec3(.020,.012,.007)*(.6+.4*h1(f))+vec3(.5,.13,.02)*glow*.10*smoothstep(.05,.0,edge); // light creeping round the aperture
+  o = vec4(mix(rebate, clamp(x,0.,1.), open), 1.);
 }`;
 
 export function createStage() {
@@ -323,8 +423,8 @@ export function createStage() {
     const at = new Map<string, WebGLUniformLocation | null>();
     return { program, u: (name: string) => { if (!at.has(name)) at.set(name, gl.getUniformLocation(program, name)); return at.get(name)!; } };
   };
-  const scene = build(SCENE), glass = build(GLASS);
-  for (const { program } of [scene, glass]) {
+  const scene = build(SCENE), glass = build(GLASS), film = build(FILM);
+  for (const { program } of [scene, glass, film]) {
     if (gl.getProgramParameter(program, gl.LINK_STATUS)) continue;
     console.warn("Story stage: shader failed", gl.getProgramInfoLog(program), gl.getAttachedShaders(program)!.map(s => gl.getShaderInfoLog(s)).join("\n"));
     return null;
@@ -333,36 +433,81 @@ export function createStage() {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   const target = gl.createTexture(), frame = gl.createFramebuffer();
+  const negative = gl.createTexture(), camera = gl.createFramebuffer(), lettering = gl.createTexture();
+  const surface = (texture: WebGLTexture | null, buffer: WebGLFramebuffer | null, tw: number, th: number) => {
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, tw, th, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    if (!buffer) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+  };
   let w = 0, h = 0, sw = 0, sh = 0;
+  // The title card and the LIVE bug are drawn once into a texture and photographed with the rest.
+  let words = { big: "", small: "", live: false };
+  const letter = () => {
+    if (!w) return;
+    const page = document.createElement("canvas"); page.width = w; page.height = h;
+    const c = page.getContext("2d")!, face = getComputedStyle(document.documentElement).getPropertyValue("--slab") || "Georgia, serif";
+    c.textAlign = "center"; c.fillStyle = "#f3ead6";
+    const line = (text: string, weight: number, px: number, y: number) => {
+      c.font = `${weight} ${px}px ${face}`;
+      const wide = c.measureText(text).width, most = Math.min(w, h * 1.5) * .88;
+      if (wide > most) c.font = `${weight} ${px * most / wide}px ${face}`;
+      c.fillText(text, w / 2, y);
+    };
+    line(words.big, 600, h * .078, h * .5);
+    c.globalAlpha = .72; line(words.small, 500, h * .032, h * .57); c.globalAlpha = 1;
+    if (words.live) {
+      const x = w / 2 - Math.min(w / 2 - h * .03, h * .75) + h * .14;
+      c.fillStyle = "#a50d22"; c.fillRect(x, h * .69, h * .21, h * .09);
+      c.fillStyle = "#c9c2b4"; c.font = `700 ${h * .068}px ${face}`; c.fillText("LIVE", x + h * .105, h * .758);
+    }
+    surface(lettering, null, 1, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, page);
+  };
   const size = () => {
     // Everything here is soft, so it never needs the display's full resolution.
     const aspect = Math.max(.6, innerWidth / Math.max(1, innerHeight));
     const nh = Math.min(810, Math.round(innerHeight * Math.min(devicePixelRatio || 1, 1.25))), nw = Math.round(nh * aspect);
     if (nw === w && nh === h) return;
     w = canvas.width = nw; h = canvas.height = nh; sh = Math.min(486, h); sw = Math.round(sh * aspect);
-    gl.bindTexture(gl.TEXTURE_2D, target);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, sw, sh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
+    surface(target, frame, sw, sh); surface(negative, camera, w, h);
+    letter();
   };
 
   const pose: Pose = { ...REST }, want: Pose = { ...REST };
   let look: Look = { hair: 0, grey: 0, coat: [.1, .1, .1] }, set: SetName = "visit", time = 0, prints = 0, speed = 3;
+  let shown = -1, lamps = -1, title = 0, titleTo = 0;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 1;
 
   return {
     canvas, pose,
     begin(name: SetName, person: Look, start: Partial<Pose> = {}, smears = 0) {
-      set = name; look = person; time = 0; prints = smears; speed = 3;
+      set = name; look = person; time = 0; prints = smears; speed = 3; shown = -1;
       Object.assign(want, REST, start); Object.assign(pose, want);
     },
     /** Ask for a pose; it is eased into. `rate` is how briskly. */
     to(next: Partial<Pose>, rate = 3) { Object.assign(want, next); speed = rate; },
     snap(next: Partial<Pose>) { Object.assign(want, next); Object.assign(pose, next); },
+    /** The words on the card, or nothing to take it away. */
+    async title(big?: string, small = "") {
+      titleTo = big ? 1 : 0;
+      if (!big) return;
+      words = { big, small, live: false };
+      await document.fonts?.load(`600 40px ${getComputedStyle(document.documentElement).getPropertyValue("--slab") || "Georgia"}`).catch(() => {});
+      letter();
+    },
+    /** Studio lights in your eyes, and the channel's bug in the corner. */
+    lamps(on: boolean) { lamps = on ? 0 : -1; words = { big: "", small: "", live: on }; title = titleTo = on ? 1 : 0; letter(); },
     draw(dt: number, fade: number) {
-      time += dt;
+      time += dt; if (lamps >= 0) lamps += dt;
+      title += (titleTo - title) * (1 - Math.exp(-dt * 6));
       const k = 1 - Math.exp(-dt * speed);
       for (const key of Object.keys(pose) as Array<keyof Pose>) pose[key] += (want[key] - pose[key]) * (key === "talk" ? 1 - Math.exp(-dt * 14) : k);
+      const picture = Math.floor(time * FILM_FPS);
+      if (picture === shown) return; // the same frame is still in the gate
+      shown = picture;
       size();
       const aspect = w / h, H = look.height ?? 1.66;
       // Nobody holds still: small drifts under whatever the scene asks for.
@@ -380,14 +525,20 @@ export function createStage() {
       gl.uniform3fv(scene.u("uCoat"), look.coat); gl.uniform3fv(scene.u("uShirt"), look.shirt ?? [.55, .52, .48]); gl.uniform3fv(scene.u("uSkin"), look.skin ?? [.36, .185, .105]);
       gl.uniform1f(scene.u("uHere"), pose.here);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, camera); gl.viewport(0, 0, w, h);
       gl.useProgram(glass.program);
-      gl.bindTexture(gl.TEXTURE_2D, target);
-      gl.uniform2f(glass.u("uRes"), w, h);
-      for (const [name, value] of [["uSet", SET[set]], ["uTime", time], ["uAspect", aspect], ["uLids", pose.lids], ["uFocus", pose.focus], ["uFade", fade], ["uPrints", prints]] as const) gl.uniform1f(glass.u(name), value);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, lettering); gl.uniform1i(glass.u("uText"), 1);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, target);
+      for (const [name, value] of [["uSet", SET[set]], ["uTime", time], ["uAspect", aspect], ["uLids", pose.lids], ["uFocus", pose.focus], ["uFade", fade], ["uPrints", prints], ["uTitle", title], ["uLamps", lamps]] as const) gl.uniform1f(glass.u(name), value);
       // Her palm in the picture: the camera is 1.05 m back, so this is where yours has to go.
       const lens = 1.85 / (1.05 + .03);
       gl.uniform3f(glass.u("uYours"), pose.yours, pose.handX * lens + .004, (pose.handY - 1.52) * lens - .018);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.useProgram(film.program);
+      gl.bindTexture(gl.TEXTURE_2D, negative);
+      gl.uniform1i(film.u("uFrame"), picture);
+      for (const [name, value] of [["uAspect", aspect], ["uSet", SET[set]], ["uAge", time], ["uCalm", calm], ["uLines", .85]] as const) gl.uniform1f(film.u(name), value);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
     dispose() { gl.getExtension("WEBGL_lose_context")?.loseContext(); canvas.remove(); },

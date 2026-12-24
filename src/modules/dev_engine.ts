@@ -306,12 +306,12 @@ export const DEFAULTS = {
   cutscenes: {
     introEnabled: true,       // New-Mission intro (Tron render-in -> teleport -> grab)
     blackoutEnabled: true,    // wave%10 blackout cutscene
-    introDurA: 3.4,           // beat A: render-in (Tron grid -> reveal)
-    introDurB: 2.2,           // beat B: the Choir, all three in frame
-    introDurC: 2.8,           // beat C: Halo-style teleport
-    introDurC2: 2.0,          // beat C2: the Choir arrives out of the sun
-    introDurGrab: 2.0,        // beat E: overhead pistol grab
-    introDurZoom: 0.3,        // crash zoom into the settle-behind handoff
+    introDurA: 4.6,           // beat A: render-in (Tron grid -> reveal)
+    introDurB: 3.4,           // beat B: the Choir, all three in frame
+    introDurC: 4.0,           // beat C: Halo-style teleport
+    introDurC2: 3.2,          // beat C2: the Choir arrives out of the sun
+    introDurGrab: 2.6,        // beat E: overhead pistol grab
+    introDurZoom: 0.5,        // crash zoom into the settle-behind handoff
     introTeleportFov: 37,     // teleport-beat camera FOV
     introGrabOverheadHeight: 12, // overhead camera height during the grab
     blackoutDurA: 5.1,        // act 1: black -> wide -> push -> sun tilt-up
