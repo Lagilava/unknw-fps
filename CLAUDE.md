@@ -385,7 +385,18 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
 ### The story ("The Ferry Job")
 
 Every wave survived is three years outside; the operator's sister Juno was 17 and gets older. Nothing
-in the game or menus may tell the player they can stop. No clones backstory, stopped clocks or "depths".
+in the game or menus may tell the player they can stop, except Juno's list (chapter `gran`). No clones backstory, stopped clocks or "depths".
+- **A new player must follow it from the scenes alone, without the Archive.** Testers could not follow the first script.
+  Say who, where and why the first time a thing comes up, in whole sentences; set it up in one visit, pay it off in a later one:
+  Sunday, the weight and the unfinished song (bus → waves 1, 2 → 9, 22), the rent, eight months or nine (bus → 11 → 22), the brown door
+  (2 → 18 → 22), Wednesdays (2 → 3, 13, 20 → 22), "come home" (3 → 7 → 20), the empty chair (5 → 11), the red coat (1 → 22), the ferry lie
+  (bus → 1 → ending). Change one line and check its partners. You are never given a gender or a name: "you" or "they".
+- **The hidden layer (asked for; a first-time player should not notice it).** The show cuts the sound if a visitor says how to
+  leave, so Juno hides it: the first letters of the twelve visits, in order, spell LAY IT DOWN NOW, which is the secret ending. Never change
+  the first word of a visit without keeping its letter. Hints: "careful how I start" (wave 2), "a little bit at a time" (20), "how I have
+  to start" (22), the big first letters on the Archive's Visits page, the staff rules on the wall, and "one letter at a time" when you wake.
+  Her song is about a ferryman who cannot stop rowing; the line she could never sing is "Let go the oars, you're home" (wave 9). Keep that
+  line out of everything before it. Nothing else may say it outright.
 - She is SEEN, not read about. After a wave, `seeJuno` stops the game for a visit: Juno stands behind
   frosted glass, older each time. E puts your hand on the glass, Space goes back in, and she leaves if
   you wait. The next wave starts only after it. In co-op the visit is timed.
@@ -402,12 +413,12 @@ in the game or menus may tell the player they can stop. No clones backstory, sto
   weave, bleach bypass, halation, grain, scratches, dirt. Title cards and the studio lamps are photographed
   through it (`stage.title`, `stage.lamps`). This look is for the story scenes only, never the game cutscenes.
 - `modules/juno.ts` directs it: `SCENES` (who she is at each age, and an acting cue per phrase),
-  `visit`, `prologue` (the night bus, before the arrival cutscene), `playEnding`, and `speak` (Vey's plea
+  `visit`, `prologue` (the night bus, then Vey explaining the show, before the arrival cutscene), `playEnding`, and `speak` (Vey's plea
   over the action). While `coversGame()` is true the main scene is not rendered.
 - `modules/juno_lines.ts` is every spoken line, phrase by phrase with its pauses (text = subtitle =
-  script). The voices are Qwen3-TTS takes: `act-juno.py` records several per line from acting directions,
+  script; `quote` picks the phrases the menu and death screen show). The voices are Qwen3-TTS takes: `act-juno.py` records several per line from acting directions,
   `check-voices.py` scores every take (words, naturalness, emotion, pitch, same voice), and `build-juno.py` cuts
-  the chosen ones to the script and writes the cue times back. Never ship a line that has not been checked. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
+  the chosen ones to the script and writes the cue times back. What she sings (after waves 2 and 9) comes from `singer.py` takes. Never ship a line that has not been checked. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
 - The corner reads `JUNO, <age>` from wave 3 (`showWaveCounter`). The ending: solo, from wave 2, hold
   fire and touch no movement key until you go down (`updateStory` / `loweredGun`); Vey pleads first.
 - `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_3')`,

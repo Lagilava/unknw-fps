@@ -1,5 +1,6 @@
 // The story, staged. Between waves Juno comes to the visitors' window and you see her: three years
 // older each time you go back in. Also the night bus before wave one and the bed at the end.
+// The hidden layer is explained in CLAUDE.md, "The story".
 // Words, pauses and phrase timings are in juno_lines.ts, the picture is story_stage.ts, and SCENES
 // below is the acting: what she does on which phrase. Built in code for both entry points.
 import LINES from "./juno_lines";
@@ -7,11 +8,15 @@ import { fetchPerson } from "./story_people";
 import { createStage, type Look, type Pose, type Stage } from "./story_stage";
 
 export type LineId = keyof typeof LINES;
-interface Line { who: string; wave?: number; say: [string, number][]; cues?: [number, number][]; seconds?: number }
+interface Line { who: string; wave?: number; quote?: number[]; say: [string, number][]; cues?: [number, number][]; seconds?: number }
 export const LINE = LINES as unknown as Record<LineId, Line>;
 const SUNG = "♪";
+/** What a sung bar reads as: nobody should have to hear it to know what happened. */
+const SINGS: Partial<Record<LineId, string>> = { juno_2: "She hums the song, and stops before the last line.", juno_9: "Let go the oars, you're home." };
 /** The whole message as text, for the archive. */
-export const textOf = (id: LineId) => LINE[id].say.map(([phrase]) => phrase === SUNG ? "(She sings the last line.)" : phrase).join(" ");
+export const textOf = (id: LineId) => LINE[id].say.map(([phrase]) => phrase === SUNG ? `(${SINGS[id]})` : phrase).join(" ");
+/** One or two sentences of it, for the menu and the death screen. */
+export const quoteOf = (id: LineId) => (LINE[id].quote || [0]).map(i => LINE[id].say[i][0]).join(" ");
 
 /** Seventeen when you left; three years pass outside for every wave you survive. */
 export const junoAge = (cleared: number) => 17 + 3 * cleared;
@@ -33,38 +38,38 @@ const RED: Look["coat"] = [.20, .035, .02];
 const SCENES: Partial<Record<LineId, Scene>> = {
   // Furious. Stands well back, comes at the glass, then can't look.
   juno_1: { look: { who: "juno_20", grey: 0, coat: RED }, from: { near: -.5, yaw: .5, x: -.05, angry: .5, sad: 0 }, cues: [
-    [0, { yaw: 0, angry: .7 }, 5], [1, { near: .15, pitch: -.04 }, 5], [2, { near: .55, x: 0, angry: .9, sad: .2 }, 2.5], [3, { near: .2, yaw: .45, pitch: .12, angry: .3, sad: .7 }, 2], [4, { yaw: 0, pitch: 0, angry: .8, brows: .2 }, 6], [4, { near: -.3, yaw: .75, x: -.10, angry: .2, sad: .9, cry: .35 }, 1.6, 1.9]] },
-  // End of a night shift.
+    [0, { yaw: .1, angry: .6 }, 4], [1, { yaw: .3, near: -.3, angry: .4, sad: .3 }, 2], [2, { yaw: 0, near: 0, brows: .3, angry: .6 }, 4], [3, { near: .3, pitch: -.04, angry: .95, brows: 0 }, 6], [4, { near: .55, x: 0, angry: .8, sad: .3 }, 2.5], [5, { near: .65, angry: .1, sad: .8, cry: .2 }, 1.6], [6, { near: .2, yaw: .45, pitch: .12, angry: .2, sad: .6, cry: 0 }, 2], [7, { yaw: 0, pitch: 0, angry: .8, brows: .2 }, 6], [7, { near: -.3, yaw: .75, x: -.10, angry: .2, sad: .9, cry: .35 }, 1.6, 3.4]] },
+  // End of a night shift. Hums without noticing, notices, stops.
   juno_2: { look: { who: "juno_23", grey: 0, coat: [.10, .17, .15] }, from: { near: 0, pitch: .16, roll: .08, sad: .35 }, cues: [
-    [0, { pitch: .04 }], [1, { near: .35, pitch: 0, yaw: -.08, sad: .15 }, 1.6], [2, { yaw: .3, pitch: .14, smile: .25, angry: .3 }, 4], [3, { yaw: 0, pitch: 0, near: .5, smile: .35, angry: 0, sad: .4 }, 3], [3, { hand: 1, handX: .19, handY: 1.46, sad: .5 }, 2, 1.6]] },
-  // Tells you what nobody else will, and enjoys the last bit.
+    [0, { pitch: .04, roll: 0 }], [1, { yaw: -.15, pitch: .06, smile: .15 }, 2], [2, { yaw: 0, pitch: 0, near: .3, smile: .2, sad: .3 }, 2], [3, { yaw: .4, brows: .2, smile: 0 }, 3], [3, { yaw: 0, near: .6, brows: .35, sad: .3 }, 2.5, 2.4], [4, { near: .45, sad: .5, smile: .1, brows: 0 }, 1.6], [5, { yaw: .3, pitch: .14, smile: .45, angry: .15, sad: .1 }, 4], [5, { yaw: .1, pitch: .06, smile: .3, angry: 0 }, 2, 2.6], [6, { yaw: .55, pitch: .18, roll: .07, near: .3, smile: .15, sad: .3 }, 1.2], [7, { yaw: 0, roll: 0, pitch: .12, smile: 0, sad: .8 }, 3], [8, { pitch: 0, near: .6, smile: .3, sad: .5, hand: 1, handX: .19, handY: 1.46 }, 2]] },
+  // Tells you what nobody else will, and enjoys the last bit until she doesn't.
   juno_3: { look: { who: "juno_26", grey: 0, coat: [.02, .05, .10] }, from: { near: .1, yaw: .35 }, cues: [
-    [0, { yaw: -.35, brows: .2 }, 2], [1, { yaw: 0, pitch: .05 }, 3], [2, { pitch: .22, sad: .3 }, 3], [3, { pitch: 0, near: .75, smile: .35, sad: .1 }, 1.5], [4, { near: .85, roll: .06, smile: .7, brows: .4 }, 2], [5, { near: .4, roll: -.10, shake: .5, smile: 1, brows: .2 }, 3], [5, { shake: 0, hand: 1, handX: .20, handY: 1.50, roll: 0, smile: .45, sad: .45, brows: 0 }, 2, 1.6]] },
+    [0, { yaw: -.35, brows: .2 }, 2], [0, { yaw: 0, near: .35 }, 2, 1.6], [1, { pitch: .03, sad: .4, brows: 0 }, 2], [2, { near: .5, sad: .5 }, 1.6], [3, { pitch: .05, sad: .4 }, 2], [3, { pitch: .24 }, 3, 3], [4, { pitch: 0, near: .75, smile: .3, sad: .2 }, 1.5], [5, { near: .85, roll: .06, smile: .6, brows: .4 }, 2], [6, { near: .5, roll: -.10, shake: .5, smile: 1, brows: .2 }, 3], [6, { shake: 0, roll: 0, smile: .2, brows: 0, sad: .6 }, 2, 1.8], [7, { near: .8, hand: 1, handX: .20, handY: 1.50, smile: .15, sad: .85, cry: .15 }, 1.6]] },
   juno_5: { look: { who: "juno_32", grey: 0, coat: [.19, .16, .12], shirt: [.09, .05, .035] }, from: { near: .1, yaw: -.1, smile: .3, sad: 0 }, cues: [
-    [0, { near: .3, yaw: .1, smile: .55 }], [1, { roll: .1, pitch: .12, smile: .7, brows: .3 }, 3], [2, { roll: 0, pitch: 0, near: .6, smile: .2, sad: .5, brows: 0 }, 1.4], [3, { yaw: .3, smile: .15, angry: .2 }, 2], [4, { yaw: 0, shake: .35, smile: .9, angry: 0 }, 2], [4, { shake: 0, near: .7, hand: 1, handY: 1.52, smile: .4, sad: .5 }, 1.6, 4.2]] },
+    [0, { near: .3, yaw: .1, smile: .55 }], [1, { roll: .1, pitch: .12, smile: .8, brows: .3 }, 3], [2, { roll: 0, pitch: 0, near: .6, smile: .2, sad: .5, brows: 0 }, 1.4], [3, { yaw: .3, smile: .15, angry: .25 }, 2], [3, { yaw: 0, angry: 0, smile: .6, brows: .3 }, 3, 3], [4, { shake: .35, smile: .9, brows: .1 }, 2], [4, { shake: 0, smile: .5, sad: .3 }, 1.6, 3.4], [5, { yaw: -.25, pitch: .08, smile: .15, sad: .4 }, 1.6], [6, { yaw: 0, pitch: 0, near: .75, hand: 1, handY: 1.52, smile: .1, sad: .8, cry: .1 }, 1.5]] },
   // Brings someone. The someone hides, then does it when nobody is asking.
   juno_7: { look: { who: "juno_38", grey: .06, coat: [.05, .06, .11] }, from: { near: .1, x: .08, child: 0, childTurn: -1, smile: .3, sad: 0 }, cues: [
-    [0, { child: 1, yaw: .1, smile: .5 }, 2], [1, { yaw: .5, pitch: .2, childTurn: -1.2 }, 3], [2, { yaw: .55, brows: .3 }, 3], [3, { yaw: 0, pitch: 0, smile: .7, brows: 0 }, 2], [4, { childTurn: 0, smile: .5 }, 2], [4, { wave: 1 }, 5, 1.2], [5, { yaw: .4, pitch: .2, near: .3, smile: .75, sad: .3 }, 2]], stay: 1 },
-  // Comes right up, and finishes it.
+    [0, { child: 1, yaw: .1, smile: .5 }, 2], [1, { yaw: .35, pitch: .14, smile: .65 }, 2], [2, { yaw: .5, pitch: .2, childTurn: -1.2 }, 3], [3, { yaw: .55, brows: .3 }, 3], [3, { yaw: .1, pitch: 0, smile: .7, brows: 0 }, 2, 1.4], [4, { yaw: 0, childTurn: 0, smile: .5 }, 2], [4, { wave: 1 }, 5, 3], [5, { near: .4, smile: .4, sad: .4, wave: 0 }, 1.6], [6, { yaw: .4, pitch: .2, smile: .4, sad: .5 }, 1.6], [6, { yaw: 0, pitch: 0 }, 2, 2.2], [7, { near: .6, smile: .1, sad: .85, cry: .1 }, 1.4]], stay: 1 },
+  // Tells it from the beginning, then comes right up and finishes it.
   juno_9: { look: { who: "juno_44", grey: .28, coat: [.09, .035, .06], stoop: .1 }, from: { near: 0, pitch: .2, yaw: .2, sad: .45 }, cues: [
-    [0, { pitch: .06, yaw: 0 }], [1, { near: .3, pitch: 0 }, 1.5], [2, { yaw: .35, smile: .3 }, 2], [3, { yaw: 0, near: .45, smile: .35, sad: .3 }, 2], [4, { near: 1, pitch: .10, roll: .09, hand: 1, handX: .21, handY: 1.50, smile: .1, sad: .7 }, 1.1], [5, { pitch: 0, roll: 0, sad: .6, smile: 0 }, 1.4], [6, { yaw: .25, pitch: .15, shake: .4, smile: .7, cry: .3 }, 3], [6, { shake: 0, yaw: 0, pitch: 0, smile: .3, cry: .15, sad: .6 }, 2, 1.8]], stay: 2 },
+    [0, { pitch: .02, yaw: 0 }], [1, { near: .2, pitch: .08, yaw: .2, sad: .7 }, 1.6], [2, { near: .3, pitch: 0, yaw: 0 }, 1.5], [3, { yaw: .35, smile: .35, sad: .3 }, 2], [4, { yaw: 0, near: .55, smile: .25, sad: .5 }, 1.6], [5, { near: .75, pitch: .06, smile: .1 }, 1.4], [6, { near: 1, pitch: .10, roll: .09, hand: 1, handX: .21, handY: 1.50, smile: .1, sad: .7 }, 1.1], [7, { pitch: 0, roll: 0, sad: .6, smile: 0 }, 1.4], [8, { yaw: .25, pitch: .15, shake: .4, smile: .7, cry: .3 }, 3], [8, { shake: 0, yaw: 0, pitch: 0, smile: .3, cry: .15, sad: .6 }, 2, 1.8]], stay: 2 },
   // Straight from the service.
   juno_11: { look: { who: "juno_50", grey: .45, coat: [.012, .012, .015], shirt: [.05, .05, .05], stoop: .15 }, from: { near: .1, pitch: .25, sad: .7 }, cues: [
-    [0, { pitch: 0 }, 1.6], [1, { near: .45, yaw: -.1, sad: .5 }, 1.4], [2, { roll: .10, yaw: .12, smile: .35, brows: .3 }, 2.5], [3, { pitch: .2, roll: 0, yaw: 0, sad: .8, smile: .15, brows: 0 }, 1.6], [3, { hand: 1, handY: 1.44 }, 1.5, 1.4]] },
+    [0, { pitch: 0 }, 1.6], [1, { near: .3, yaw: -.15, smile: .2, sad: .5 }, 1.4], [2, { yaw: 0, near: .45, smile: 0, sad: .9, cry: .2 }, 1.4], [3, { near: .5, sad: .5, cry: 0 }, 1.4], [4, { roll: .10, yaw: .12, smile: .4, brows: .3 }, 2.5], [4, { roll: 0, yaw: 0, brows: 0, smile: .3, sad: .6 }, 2, 4], [5, { pitch: .15, sad: .8, smile: .1 }, 1.6], [5, { pitch: 0, hand: 1, handY: 1.44, near: .65 }, 1.5, 2]] },
   // The window is empty for a while first.
   juno_13: { look: { who: "juno_56", grey: .6, coat: [.07, .055, .045], stoop: .2 }, from: { here: 0, x: -.75, near: -.7, yaw: .6, sad: .5 }, late: 5, cues: [
-    [0, { yaw: .25, near: .1 }, 1.4], [1, { yaw: -.2, near: .3, sad: .3, angry: .15 }, 2], [2, { yaw: 0, pitch: .22, sad: .9, cry: .2, angry: 0 }, 1.6], [2, { pitch: 0, near: .6, hand: 1, handY: 1.44, sad: .7, cry: .1 }, 1.4, 3.6]] },
+    [0, { yaw: .25, near: .1 }, 1.4], [1, { yaw: 0, near: .2, sad: .3 }, 2], [2, { yaw: -.25, near: .3, sad: .2, angry: .15 }, 2], [3, { yaw: 0, pitch: .22, sad: .9, cry: .2, angry: .2 }, 1.6], [4, { pitch: 0, near: .5, sad: .9, cry: .3, angry: 0 }, 1.4], [5, { near: .7, hand: 1, handY: 1.44, sad: .6, smile: .3, cry: .1 }, 1.4]] },
   // Looks up, at somebody taller than you were.
-  juno_15: { look: { who: "juno_62", grey: .75, coat: [.06, .09, .075], stoop: .3, height: 1.61 }, from: { near: .3, pitch: 0, sad: .3 }, cues: [
-    [0, { pitch: -.24, near: .5, brows: .35 }, 1.5], [1, { pitch: -.05, smile: .3, sad: .5, brows: .1 }, 1.2], [1, { near: .75, hand: 1, handX: .20, handY: 1.55 }, 1.3, 1.6]], stay: 1 },
+  juno_15: { look: { who: "juno_62", grey: .75, coat: [.06, .09, .075], stoop: .3, height: 1.61 }, from: { near: .3, pitch: .1, sad: .4 }, cues: [
+    [0, { pitch: 0 }, 2], [1, { pitch: -.24, near: .5, brows: .35 }, 1.5], [2, { pitch: -.05, smile: .3, sad: .5, brows: .1 }, 1.2], [3, { near: .75, smile: .1, sad: .6, brows: 0 }, 1.3], [3, { hand: 1, handX: .20, handY: 1.55, sad: .95, cry: .2 }, 1.3, 2.6]], stay: 1 },
   // Not sure which window it is.
   juno_18: { look: { who: "juno_71", grey: .95, coat: [.11, .085, .12], stoop: .45, height: 1.57 }, from: { near: 0, yaw: -.6, x: -.10, sad: .2, brows: .3 }, cues: [
-    [0, { yaw: .5, smile: .3 }, 1.3], [1, { yaw: 0, x: 0, near: .3, smile: .45, brows: .1 }, 1.4], [2, { pitch: .15, sad: .5, smile: .1 }, 1.6], [3, { pitch: 0, near: .5, smile: .5, sad: .2 }, 2], [4, { roll: .08, near: .65, smile: .6 }, 1.6], [4, { hand: 1, handY: 1.40, roll: 0 }, 1.2, 1.8]], stay: 1 },
+    [0, { yaw: .5, smile: .3 }, 1.3], [0, { yaw: 0, x: 0, near: .3, smile: .45, brows: .1 }, 1.4, 1.4], [1, { pitch: .12, sad: .5, smile: .1 }, 1.6], [2, { pitch: 0, near: .4, smile: .7, sad: .1, brows: .2 }, 2], [3, { near: .5, smile: .4, sad: .3, brows: 0 }, 1.6], [4, { roll: .08, near: .65, smile: .6 }, 1.6], [4, { hand: 1, handY: 1.40, roll: 0 }, 1.2, 1.8]], stay: 1 },
   juno_20: { look: { who: "juno_77", grey: 1, coat: [.11, .085, .12], stoop: .6, height: 1.52 }, from: { near: .6, hand: 1, handX: .20, handY: 1.40, pitch: .18, sad: .5 }, cues: [
-    [0, { pitch: 0 }, 1.2], [1, { yaw: .2, roll: .06, sad: .3 }, 1.6], [2, { yaw: 0, roll: 0, near: .8, smile: .25, brows: .2 }, 1.2], [3, { near: 1, smile: .55, sad: .5 }, .9], [4, { pitch: .2, near: .7, sad: .7, smile: .1, cry: .15 }, 1.5], [5, { hand: 0, near: .2, yaw: .4, smile: .4, sad: .5, cry: 0 }, 1.2]], stay: 1 },
-  // Somebody else's red coat.
+    [0, { pitch: 0 }, 1.2], [1, { yaw: .2, roll: .06, sad: .3 }, 1.6], [2, { yaw: 0, roll: 0, near: .8, sad: .6 }, 1.2], [3, { smile: .35, sad: .3, brows: .2 }, 1.4], [4, { near: .9, smile: 0, sad: .95, cry: .3, brows: 0 }, 1], [5, { near: 1, smile: .55, sad: .4, cry: .1 }, .9], [6, { hand: 0, pitch: .2, near: .4, sad: .6, smile: .1, cry: 0 }, 1.5], [7, { pitch: 0, near: .2, yaw: .25, smile: .5, sad: .4 }, 1.4]], stay: 1 },
+  // Juno's red coat, on somebody else.
   gran_22: { look: { who: "gran_16", grey: 0, coat: RED, paper: true, height: 1.68 }, from: { near: -.2, pitch: .3, brows: .2, sad: .2 }, cues: [
-    [0, { pitch: 0, yaw: .1, smile: .35, brows: .3 }, 4], [1, { pitch: .28, yaw: 0, smile: 0, brows: .1 }, 3], [2, { pitch: .28 }], [3, { pitch: 0, brows: .3 }, 3], [4, { near: .5, yaw: -.1, sad: .5, brows: 0 }, 1.4], [4, { hand: 1, handY: 1.52, yaw: 0 }, 1.6, 2]], stay: 1 },
+    [0, { pitch: 0, yaw: .1, smile: .35, brows: .3 }, 4], [1, { yaw: 0, near: 0, smile: .1, sad: .4, brows: .1 }, 2], [2, { pitch: .3, yaw: -.1, smile: .35, sad: .2 }, 2], [2, { pitch: 0, yaw: 0 }, 2.5, 1.8], [3, { pitch: .28, smile: 0, brows: .1 }, 3], [4, { pitch: .28 }], [4, { pitch: 0, brows: .3, smile: .2 }, 3, 2.4], [5, { near: .5, yaw: -.1, sad: .5, smile: .3, brows: 0 }, 1.4], [5, { hand: 1, handY: 1.52, yaw: 0 }, 1.6, 2]], stay: 1 },
 };
 
 /** Get whoever comes after this wave ready, so nobody waits for her at the glass. */
@@ -86,8 +91,9 @@ function style() {
     #rb-story { position: fixed; inset: 0; z-index: 64; background: #000; overflow: hidden; color: #f3efe6; font-family: var(--slab, Georgia, serif); cursor: default; }
     #rb-story .rb-stage { position: absolute; inset: 0; width: 100%; height: 100%; }
     .rb-cap { position: absolute; z-index: 2; left: 0; right: 0; bottom: 12.5vh; margin: 0 auto; width: min(34em, 88vw); text-align: center; text-wrap: balance;
-      font-size: clamp(18px, 2.7vh, 30px); line-height: 1.4; font-weight: 500; text-shadow: 0 0 3px #000, 0 1px 14px #000, 0 0 30px rgba(0,0,0,.8); opacity: 0; transition: opacity .16s; }
+      font-size: clamp(18px, 2.7vh, 30px); line-height: 1.4; font-weight: 500; -webkit-text-stroke: .17em rgba(0,0,0,.72); paint-order: stroke fill; text-shadow: 0 0 3px #000, 0 1px 14px #000, 0 0 30px rgba(0,0,0,.8); opacity: 0; transition: opacity .16s; }
     #rb-story .rb-cap { z-index: 3; } .rb-cap.on { opacity: 1; } .rb-cap.sung { font-style: italic; }
+    .rb-cap[data-who]::before { content: attr(data-who); display: block; font-family: var(--grot, sans-serif); font-size: .62em; font-weight: 600; font-style: normal; color: #e8c37a; }
     body > .rb-cap { position: fixed; z-index: 64; bottom: 21vh; pointer-events: none; }
     .rb-when { position: absolute; z-index: 3; inset: 0; display: grid; place-content: center; text-align: center; gap: 1.1vh; opacity: 0; transition: opacity .7s; pointer-events: none; }
     .rb-when.on { opacity: 1; } .rb-when b { font-size: clamp(26px, 5vh, 56px); font-weight: 500; letter-spacing: -.01em; } .rb-when span { font-size: clamp(15px, 2.2vh, 24px); opacity: .62; }
@@ -144,7 +150,7 @@ function openScene(audio: StoryAudio, room: "visit_room" | "visit_bus" | null) {
       const t = (now - playing.started) / 1000, line = LINE[playing.id], cues = line.cues || [];
       const at = cues.findIndex(([a, b], i) => t >= a && t < Math.min(b + .55, cues[i + 1]?.[0] ?? 1e9));
       const speakingNow = at >= 0 && t < cues[at][1];
-      caption(at >= 0 ? line.say[at][0] : "");
+      caption(at >= 0 ? line.say[at][0] : "", playing.id);
       stage?.to(speakingNow ? { talk: .25 + .55 * Math.abs(Math.sin(t * 9.1) * Math.sin(t * 5.3)) } : { talk: 0 }, playing.rate);
       for (const cue of playing.cues) {
         if (playing.done.has(cue) || t < (cues[cue[0]]?.[0] ?? 0) + (cue[3] || 0) - (cue[3] ? 0 : .25)) continue;
@@ -155,8 +161,9 @@ function openScene(audio: StoryAudio, room: "visit_room" | "visit_bus" | null) {
     }
     stage?.draw(dt, fade); // black film is still film: dust and scratches run over the cards
   };
-  const caption = (text: string) => {
-    const shown = text === SUNG ? "♪" : text;
+  const caption = (text: string, id?: LineId) => {
+    const shown = text === SUNG ? `♪ ${SINGS[id!] || ""}` : text;
+    if (id) cap.dataset.who = LINE[id].who;
     if (shown) { if (cap.textContent !== shown) cap.textContent = shown; cap.classList.toggle("sung", text === SUNG); }
     cap.classList.toggle("on", !!shown);
   };
@@ -234,8 +241,8 @@ export async function visit(audio: StoryAudio, id: LineId, timed = false) {
   // Time first, so it is never in doubt: how long it has been, and who got older.
   await scene.wait(.5);
   const years = NUMBERS[wave] || String(wave * 3);
-  const who = id === "gran_22" ? "You, 21" : `Juno, ${junoAge(wave)}. You, 21.`;
-  await Promise.race([scene.title(`${years} years outside`, who, 2.9), leaving]);
+  const who = id === "gran_22" ? "Visiting day. You are still 21." : `Visiting day. Juno is ${junoAge(wave)}. You are still 21.`;
+  await Promise.race([scene.title(`${years} years have passed outside`, who, 3.6), leaving]);
   if (scene.live && !left) {
     scene.fade(1, 1.6);
     scene.buttons([["Space", "Space", "Leave", goBack], ...(id === "gran_22" ? [] : [["KeyE", "E", "Put your hand on the glass", touch] as [string, string, string, () => void]])]);
@@ -270,7 +277,7 @@ export function speak(audio: StoryAudio, id: LineId) {
   voiceOver = audio.play(id, { jitter: 0, priority: 1 });
   audio.duck(["music", "world", "voices"], .5, line.seconds, .8);
   const mine = busyUntil = performance.now() + line.seconds! * 1000;
-  line.say.forEach(([phrase], i) => setTimeout(() => { if (busyUntil === mine) { cap!.textContent = phrase; cap!.classList.add("on"); } }, line.cues![i][0] * 1000));
+  line.say.forEach(([phrase], i) => setTimeout(() => { if (busyUntil === mine) { cap!.dataset.who = line.who; cap!.textContent = phrase; cap!.classList.add("on"); } }, line.cues![i][0] * 1000));
   setTimeout(() => { if (busyUntil === mine) cap!.classList.remove("on"); }, line.seconds! * 1000 + 300);
 }
 
@@ -282,11 +289,14 @@ export function prologue(audio: StoryAudio) {
     const scene = openScene(audio, "visit_bus");
     scene.stage?.begin("bus", { who: "you_21", grey: 0, coat: [.07, .09, .12], skin: [.36, .185, .105] }, { x: -.30, near: .3, yaw: -.35, pitch: .12 });
     scene.buttons([["Space", "Space", "Skip", () => scene.end()]]);
+    await scene.wait(.5);
+    if (scene.live) await scene.title("The last bus, tonight", `You are 21. Your sister Juno is ${junoAge(0)}. It is just the two of you.`, 4.6);
     scene.fade(1, 1.6);
     await scene.wait(1.5);
-    await scene.say("you_ferry", [
-      [0, { pitch: .04, smile: .35 }], [1, { yaw: -.1, smile: .5 }, 1.6], [3, { roll: .06, shake: .25, smile: .8 }, 2], [4, { roll: 0, shake: 0, yaw: -.4, smile: .1 }, 2], [5, { pitch: .2, yaw: -.15, smile: 0, sad: .7 }, 1.4], [6, { near: .5 }, 1], [7, { pitch: .05, yaw: 0 }, 2]], true);
-    // Cut off mid-word.
+    if (scene.live) await scene.say("you_ferry", [
+      [0, { pitch: .04, smile: .35 }], [1, { yaw: -.1, smile: .5 }, 1.6], [2, { yaw: -.3, smile: .25 }, 1.6], [3, { yaw: -.1, roll: .06, shake: .25, smile: .8 }, 2], [4, { roll: 0, shake: 0, yaw: -.4, smile: .1, sad: .4 }, 2], [5, { yaw: -.2, smile: .3 }, 2], [6, { pitch: .2, yaw: -.15, smile: 0, sad: .7 }, 1.4], [7, { near: .4, pitch: .26, sad: .9 }, 1], [8, { near: .5, pitch: .08, yaw: 0, cry: .15 }, 1.4], [9, { pitch: .05 }, 2]], true);
+    // The bus tells the truth for you, and you hang up.
+    if (scene.live) await scene.say("bus_stop", [[0, { yaw: -.55, pitch: -.12, brows: .5, sad: .5, cry: 0 }, 6], [1, { yaw: -.2, pitch: .3, brows: 0, sad: .9 }, 1.6]]);
     if (scene.live) {
       scene.fade(0, .05); scene.stage?.lamps(true);
       await scene.say("vey_welcome");
@@ -309,7 +319,9 @@ export async function playEnding(audio: StoryAudio, cleared: number, done: () =>
   const coat: Look["coat"] = cleared >= 9 ? [.07, .055, .045] : base.look.coat;
   stage?.begin("bed", { ...base.look, coat, height: Math.min(base.look.height ?? 1.64, 1.56) - .04 }, { x: .06, pitch: .55, roll: .28, lids: 0, focus: 0, near: -.1 });
   scene.handlers.Escape = () => scene.end();
-  await scene.wait(1.2);
+  await scene.wait(1);
+  if (scene.live) await scene.title("You wake up under the studio", `${cleared * 3} years have passed. Juno is ${age}. You are still 21.`, 4.6);
+  await scene.wait(.6);
   scene.fade(1, .1);
   // Eyes that have not been used for a long time.
   for (const [lids, hold] of [[.35, .8], [0, .9], [.55, 1], [.1, .5], [1, 2.6]] as const) { if (!scene.live) break; stage?.to({ lids, focus: lids * .55 }, 3); await scene.wait(hold); }
@@ -317,8 +329,11 @@ export async function playEnding(audio: StoryAudio, cleared: number, done: () =>
   await scene.wait(2.2);
   stage?.to({ pitch: .1, roll: .05 }, 5); await scene.wait(.9);         // something wakes her
   stage?.to({ pitch: -.02, roll: 0, near: .35, brows: .7, sad: .3 }, 1.2); await scene.wait(4.5); // she looks for a long time
-  if (age < 35 && scene.live) await scene.say("end_shout", [[0, { near: .5, angry: .9, brows: 0 }, 5], [1, { yaw: .4, pitch: .15, angry: .3, sad: .8 }, 2]]);
-  if (scene.live) { stage?.to({ yaw: 0, pitch: 0, near: .7, angry: 0, brows: 0, sad: .6 }, 1.1); await scene.wait(age < 35 ? 2.2 : .4); }
+  // What the bed is, and the lie you left on, so the last line lands.
+  if (scene.live) await (age < 35
+    ? scene.say("end_shout", [[0, { near: .5, sad: .7, cry: .3 }, 3], [1, { angry: .9, brows: 0, cry: 0 }, 5], [2, { near: .6, angry: .7 }, 3], [3, { yaw: .4, pitch: .15, angry: .3, sad: .8 }, 2]])
+    : scene.say(old ? "end_wake_old" : "end_wake_young", [[0, { near: .5, sad: .7, cry: .3 }, 2], [1, { yaw: .3, pitch: -.12, smile: .3, brows: .3, cry: .1 }, 1.8], [1, { yaw: 0, pitch: 0, smile: .5 }, 2, 3], [2, { near: .6, smile: .2, sad: .8, brows: 0, cry: .2 }, 1.4], [3, { near: .65, pitch: .05, smile: .35, sad: .6 }, 1.6]]));
+  if (scene.live) { stage?.to({ yaw: 0, pitch: 0, near: .7, angry: 0, brows: 0, sad: .6 }, 1.1); await scene.wait(1.9); }
   if (scene.live) await scene.say(old ? "end_little_old" : "end_little_young", [[0, { near: .85, roll: .08, smile: .4, cry: .2 }, 1]]);
   await scene.wait(1.9);
   if (scene.live) await scene.say("end_ferry");
@@ -328,7 +343,7 @@ export async function playEnding(audio: StoryAudio, cleared: number, done: () =>
   stage?.to({ shake: .55, pitch: .45, roll: .12, near: 1, smile: 0, cry: 1, sad: .6 }, .9); await scene.wait(4.2);
   stage?.to({ shake: .2, lids: .5 }, .8); await scene.wait(1.4);
   stage?.to({ lids: 0 }, 2); scene.fade(0, 1.4); await scene.wait(2.2);
-  if (scene.live) { await scene.title("The Ferry Job", `${cleared * 3} years. ${cleared} ${cleared === 1 ? "wave" : "waves"}.`, 4.5); await scene.wait(.8); }
+  if (scene.live) { await scene.title("The Ferry Job", `You were gone ${cleared * 3} years. Juno is ${age}. You are still 21.`, 4.5); await scene.wait(.8); }
   scene.end();
   done();
 }
