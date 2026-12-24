@@ -1,3 +1,4 @@
+import { prepareStride } from "./modules/stride_filter";
 import { createDamageIndicators } from "./modules/damage_indicators";
 import { createWeaponMaterials } from "./modules/weapon_materials";
 import { readPlayerAnimationBank } from "./modules/player_animation_bank";
@@ -6243,6 +6244,21 @@ function createLightningEffect() {
     thirdPerson.actionNames = new Map(Object.entries(thirdPerson.actions).map(([n, a]) => [a, n]));
   }
 
+  // The receiver is rigid. Transform from the vest's bind coordinates to the
+  // upper spine once so the aerial follows turns without bending with the cloth.
+  function fitReceiverPack(model, kit) {
+    const pack = kit?.getObjectByName("ReceiverPack");
+    const vest = model.getObjectByName("Ch17_Vest");
+    if (!pack || !vest?.isSkinnedMesh) return;
+    const skeleton = vest.skeleton;
+    const index = skeleton.bones.findIndex(bone => /Spine2$/i.test(bone.name));
+    if (index < 0) return;
+    const radio = pack.clone();
+    radio.applyMatrix4(skeleton.boneInverses[index].clone().multiply(vest.bindMatrix));
+    radio.traverse(node => { if (node.isMesh) node.receiveShadow = true; });
+    skeleton.bones[index].add(radio);
+  }
+
   function createThirdPersonCharacter() {
     if (thirdPerson.root) {
       clearThirdPersonAimOffsets();
@@ -6288,6 +6304,7 @@ function createLightningEffect() {
     thirdPerson.leftHand  = findLeftHandBone(model);
     thirdPerson.aimBones  = findArmBones(model);
     thirdPerson.vestMotion = createVestMotion(model, thirdPerson.aimBones);
+    fitReceiverPack(model, yardKit);
     thirdPerson.headBone  = findHeadBone(model);
     thirdPerson.headBaseScale = thirdPerson.headBone ? thirdPerson.headBone.scale.clone() : null;
     thirdPerson.aimBlend  = 0;
@@ -8292,7 +8309,7 @@ function createLightningEffect() {
       for (const key of Object.keys(PLAYER_ANIMATION_PATHS)) {
         if (!bank[key]) throw new Error(`Animation bank missing ${key}`);
       }
-      Object.assign(PLAYER_CHARACTER_ANIMS, bank);
+      for (const [key, clip] of Object.entries(bank)) PLAYER_CHARACTER_ANIMS[key] = prepareStride(key, clip);
       setLoadingProgress("Player animations ready", 0.38);
       return;
     } catch (err) {
@@ -8313,7 +8330,7 @@ function createLightningEffect() {
           const animFbx = await withFilteredFbxWarnings(async () => (await getFbxLoader()).loadAsync(new URL(path, window.location.href).href));
           clip = animFbx.animations?.[0] ?? null;
         }
-        if (clip) PLAYER_CHARACTER_ANIMS[key] = clip;
+        if (clip) PLAYER_CHARACTER_ANIMS[key] = prepareStride(key, clip);
       } catch (err) {
         console.warn(`${path} could not be loaded; skipping player animation.`, err);
       } finally {
@@ -14076,6 +14093,8 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   // ── Mystery box (exterior weapon source) ────────────────────────────────────
+  let yardKit: import("three").Group | null = null;
+
   function createMysteryBox() {
     if (mysteryBoxState.station) return;
     const root = new THREE.Group();
@@ -14092,61 +14111,75 @@ async function spawnEnemies(wave, options: any = {}) {
 
     const mesh = (w, h, d, mat) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
 
-    // ── Chest body: a slightly tapered plank crate (narrower at the base reads more
-    // "treasure chest" than a plain cube) with recessed plank grooves. ──
-    const base = mesh(1.78, 0.78, 1.02, woodMat);
-    base.position.y = 0.4;
-    root.add(base);
-    // Vertical plank grooves on the long faces (thin dark insets — cheap detail).
-    for (const gx of [-0.58, -0.19, 0.19, 0.58]) {
-      for (const gz of [0.515, -0.515]) {
-        const groove = mesh(0.05, 0.66, 0.03, plankMat);
-        groove.position.set(gx, 0.4, gz);
-        root.add(groove);
-      }
-    }
-    // Ornate gold CORNER BRACKETS (L-shaped) at all four vertical edges — the framed,
-    // banded look of a real mystery chest instead of three flat bands.
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      const cx = sx * 0.86, cz = sz * 0.48;
-      for (const cy of [0.09, 0.71]) { // bottom + top corner caps
-        const capA = mesh(0.12, 0.1, 0.2, trimMat); capA.position.set(cx, cy, cz - sz * 0.06); root.add(capA);
-        const capB = mesh(0.2, 0.1, 0.12, trimMat); capB.position.set(cx - sx * 0.06, cy, cz); root.add(capB);
-      }
-      const post = mesh(0.08, 0.66, 0.08, trimMat); post.position.set(cx - sx * 0.02, 0.4, cz - sz * 0.02); root.add(post);
-    }
     // Glowing arcane seam around the lid line.
     const seam = mesh(1.8, 0.05, 1.04, glowMat);
     seam.position.y = 0.79;
     root.add(seam);
-    // Rivet studs along the top band (small gold dots).
-    for (const rx of [-0.62, -0.21, 0.21, 0.62]) {
-      const rivet = mesh(0.07, 0.07, 0.07, trimMat);
-      rivet.position.set(rx, 0.72, 0.5);
-      root.add(rivet);
-    }
-
-    // ── Iconic glowing "?" on the front face (built from boxes). ──
     const qMark = new THREE.Group();
     qMark.position.set(0, 0.42, 0.52);
-    const qseg = (x, y, w, h) => { const m = mesh(w, h, 0.05, glowMat); m.position.set(x, y, 0); qMark.add(m); };
-    qseg(-0.02, 0.20, 0.24, 0.055);  // top curve bar
-    qseg(0.11, 0.12, 0.055, 0.14);   // upper-right down-stroke
-    qseg(0.03, 0.03, 0.12, 0.055);   // inward hook
-    qseg(0.0, -0.08, 0.055, 0.16);   // stem
-    qseg(0.0, -0.21, 0.075, 0.075);  // dot
     root.add(qMark);
     mysteryBoxState.qMark = qMark;
 
     // Lid — hinged along the back edge (rotates about X), with a domed gold ridge.
     const lid = new THREE.Group();
     lid.position.set(0, 0.79, -0.51);
-    const lidMesh = mesh(1.78, 0.16, 1.02, woodMat); lidMesh.position.set(0, 0.08, 0.51); lid.add(lidMesh);
-    const lidRidge = mesh(0.34, 0.12, 1.04, woodMat); lidRidge.position.set(0, 0.18, 0.51); lid.add(lidRidge);
-    const lidTrim = mesh(1.8, 0.05, 1.06, trimMat); lidTrim.position.set(0, 0.17, 0.51); lid.add(lidTrim);
-    const lidGlow = mesh(0.34, 0.04, 1.06, glowMat); lidGlow.position.set(0, 0.25, 0.51); lid.add(lidGlow);
     root.add(lid);
     mysteryBoxState.lid = lid;
+
+    // The Blender hatch shares the rear hinge with the fallback chest.
+    const bodyArt = yardKit?.getObjectByName("Salvage");
+    const lidArt = yardKit?.getObjectByName("Hatch");
+    const badgeArt = yardKit?.getObjectByName("Medallion");
+    if (bodyArt && lidArt && badgeArt) {
+      root.add(bodyArt);
+      lid.add(lidArt);
+      qMark.add(badgeArt);
+      qMark.position.z = .619;
+      badgeArt.traverse((node: any) => { if (node.isMesh) node.material = glowMat; });
+      root.traverse((node: any) => { if (node.isMesh) node.receiveShadow = true; });
+    } else {
+      // ── Chest body: a slightly tapered plank crate (narrower at the base reads more
+      // "treasure chest" than a plain cube) with recessed plank grooves. ──
+      const base = mesh(1.78, 0.78, 1.02, woodMat);
+      base.position.y = 0.4;
+      root.add(base);
+      // Vertical plank grooves on the long faces (thin dark insets — cheap detail).
+      for (const gx of [-0.58, -0.19, 0.19, 0.58]) {
+        for (const gz of [0.515, -0.515]) {
+          const groove = mesh(0.05, 0.66, 0.03, plankMat);
+          groove.position.set(gx, 0.4, gz);
+          root.add(groove);
+        }
+      }
+      // Ornate gold CORNER BRACKETS (L-shaped) at all four vertical edges — the framed,
+      // banded look of a real mystery chest instead of three flat bands.
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const cx = sx * 0.86, cz = sz * 0.48;
+        for (const cy of [0.09, 0.71]) { // bottom + top corner caps
+          const capA = mesh(0.12, 0.1, 0.2, trimMat); capA.position.set(cx, cy, cz - sz * 0.06); root.add(capA);
+          const capB = mesh(0.2, 0.1, 0.12, trimMat); capB.position.set(cx - sx * 0.06, cy, cz); root.add(capB);
+        }
+        const post = mesh(0.08, 0.66, 0.08, trimMat); post.position.set(cx - sx * 0.02, 0.4, cz - sz * 0.02); root.add(post);
+      }
+      // Rivet studs along the top band (small gold dots).
+      for (const rx of [-0.62, -0.21, 0.21, 0.62]) {
+        const rivet = mesh(0.07, 0.07, 0.07, trimMat);
+        rivet.position.set(rx, 0.72, 0.5);
+        root.add(rivet);
+      }
+
+      // ── Iconic glowing "?" on the front face (built from boxes). ──
+      const qseg = (x, y, w, h) => { const m = mesh(w, h, 0.05, glowMat); m.position.set(x, y, 0); qMark.add(m); };
+      qseg(-0.02, 0.20, 0.24, 0.055);  // top curve bar
+      qseg(0.11, 0.12, 0.055, 0.14);   // upper-right down-stroke
+      qseg(0.03, 0.03, 0.12, 0.055);   // inward hook
+      qseg(0.0, -0.08, 0.055, 0.16);   // stem
+      qseg(0.0, -0.21, 0.075, 0.075);  // dot
+      const lidMesh = mesh(1.78, 0.16, 1.02, woodMat); lidMesh.position.set(0, 0.08, 0.51); lid.add(lidMesh);
+      const lidRidge = mesh(0.34, 0.12, 1.04, woodMat); lidRidge.position.set(0, 0.18, 0.51); lid.add(lidRidge);
+      const lidTrim = mesh(1.8, 0.05, 1.06, trimMat); lidTrim.position.set(0, 0.17, 0.51); lid.add(lidTrim);
+      const lidGlow = mesh(0.34, 0.04, 1.06, glowMat); lidGlow.position.set(0, 0.25, 0.51); lid.add(lidGlow);
+    }
 
     // ── Light beam: a wide additive cone that erupts from the open chest during a
     // roll (MeshBasicMaterial additive — a glowing mesh, NOT a real light). ──
@@ -14964,6 +14997,8 @@ async function spawnEnemies(wave, options: any = {}) {
       const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.18, 1),
         new THREE.MeshBasicMaterial({ color: 0xd8fbff, transparent: true, opacity: 0.95 }));
       core.position.set(0, 0.65, 0);
+      const antenna = yardKit?.getObjectByName("Antenna");
+      if (antenna) relayMarker.add(antenna.clone());
       relayMarker.add(floorRing, outerGate, innerGate, portalVoid, core);
       relayMarker.userData = { floorRing, outerGate, innerGate, portalVoid, core };
       scene.add(relayMarker);
@@ -25984,18 +26019,18 @@ async function spawnEnemies(wave, options: any = {}) {
         // The plaza statue IS the perk machine: anchor the interaction to it and
         // collect its materials for the purchasable emissive pulse (uniform-only —
         // no new lights, no shader relink; see updatePerkMachine).
-        if (def.url.includes("landmark-statue")) {
+        if (def.url.includes("quay-guardian")) {
           const mats = [];
           obj.traverse(o => {
             if (o.isMesh && o.material && !Array.isArray(o.material) && o.material.emissive) {
-              if (!mats.includes(o.material)) {
+              if (o.material.name.startsWith("Pilot") && !mats.includes(o.material)) {
                 o.material.emissive.setHex(0x22d3ee); // signature cyan
                 o.material.emissiveIntensity = 0;
                 mats.push(o.material);
               }
             }
           });
-          for (const m of mats) m.color?.setHex(0x8f897d); // weathered stone, not blank white
+
           perkMachineState.station = obj;
           perkMachineState.pulseMats = mats;
           // Soft additive "this is interactive" beacon: reuses the muzzle-flash
@@ -26003,7 +26038,7 @@ async function spawnEnemies(wave, options: any = {}) {
           // no new GL program). Opacity is distance-faded in updatePerkMachine
           // so it reads from range without a real-time light.
           const glowSprite = createMuzzleFlash(0x22d3ee, 3.2);
-          glowSprite.position.set(0, 2.4, 0);
+          glowSprite.position.set(0, .638, .207);
           glowSprite.visible = true;
           glowSprite.material.opacity = 0;
           obj.add(glowSprite);
@@ -26028,10 +26063,14 @@ async function spawnEnemies(wave, options: any = {}) {
 
   async function bootGame() {
     try {
+      const kitAsset = createGLTFLoader().loadAsync("../assets/world/yard-kit.glb")
+        .then(asset => asset.scene)
+        .catch(error => { console.warn("Using fallback yard props", error); return null; });
       if (animationLabMode) {
         setLoadingProgress("Loading animation laboratory", .04);
         await initPhysics();
         await loadPlayerCharacterAssets();
+        yardKit = await kitAsset;
         if (!PLAYER_CHARACTER_FBX) throw new Error("Animation lab requires the real player rig.");
         createThirdPersonCharacter();
         thirdPerson.enabled=true;game.state="playing";game.transitioning=false;
@@ -26151,6 +26190,7 @@ async function spawnEnemies(wave, options: any = {}) {
       void audio.music.preload();
       createPackStation(await pressAsset);
       buildCutscenePropShadow();
+      yardKit = await kitAsset;
       createMysteryBox();
       warmObjectTextures(scene);
       await waitFrame();

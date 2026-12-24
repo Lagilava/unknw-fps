@@ -1646,9 +1646,10 @@
       for (const side of [-1, 1]) {
         part(new THREE.BoxGeometry(1.75, 0.05, 0.05), darkMat, 0, 0.27, side * 0.9);
         part(new THREE.BoxGeometry(0.16, 0.11, 0.20), bodyMat, 0.78, 0.99, side * 0.97);
-        const lamp = part(new THREE.BoxGeometry(0.10, 0.09, 0.42), lightMat, 2.13, 0.61, side * 0.58);
+        part(new THREE.BoxGeometry(0.08, 0.068, 0.22), darkMat, 0.78, 0.956, side * 0.845);
+        const lamp = part(new THREE.BoxGeometry(0.10, 0.09, 0.42), lightMat, 2.19, 0.61, side * 0.58);
         lamp.rotation.y = side * 0.22;
-        part(new THREE.BoxGeometry(0.06, 0.05, 1.42 / 2), bLightMat, -2.19, 0.72, side * 0.355);
+        part(new THREE.BoxGeometry(0.06, 0.05, 1.42 / 2), bLightMat, -2.218, 0.72, side * 0.355);
         for (const hx of [0.12, -0.78]) part(new THREE.BoxGeometry(0.15, 0.025, 0.03), chromeMat, hx, 0.80, side * 0.925);
         for (const wx of [1.32, -1.32]) {
           part(new THREE.CylinderGeometry(0.34, 0.34, 0.22, 28), tireMat, wx, 0.34, side * 0.80, Math.PI / 2);
@@ -1701,13 +1702,37 @@
       });
     }
 
-    function placeParkedCars() {
+    // Keep the alarm lenses and damage surfaces on the original car. The trim
+    // is instanced per material so all seven vehicles share the fittings.
+    function fitFleet(template, spots) {
+      template.updateMatrixWorld(true);
+      const matrix = new THREE.Matrix4();
+      for (const name of ["SaloonTrim", "CrewRack"]) {
+        const locations = name === "CrewRack" ? spots.filter(s => s.rack) : spots;
+        if (!locations.length) continue;
+        template.getObjectByName(name)?.traverse(part => {
+          if (!part.isMesh) return;
+          const batch = new THREE.InstancedMesh(part.geometry, part.material, locations.length);
+          batch.name = "Exterior / " + name;
+          batch.receiveShadow = true;
+          batch.userData.noInstancing = true;
+          locations.forEach(({ cx, cz, ry }, index) => {
+            matrix.makeRotationY(ry).setPosition(cx, 0, cz).multiply(part.matrixWorld);
+            batch.setMatrixAt(index, matrix);
+          });
+          batch.computeBoundingSphere();
+          scene.add(batch);
+        });
+      }
+    }
+
+    async function placeParkedCars() {
       const CAR_SPOTS = [
         { cx:-28, cz:138, ry:0,         color:0x6e2420 },
         { cx:-28, cz:154, ry:0,         color:0x2a3b55 },
-        { cx: 28, cz:142, ry:Math.PI,   color:0xb9bcbe },
+        { cx: 28, cz:142, ry:Math.PI,   color:0xb9bcbe, rack:true },
         { cx: 28, cz:160, ry:Math.PI,   color:0x23262a },
-        { cx:-28, cz:170, ry:0,         color:0xd8d6cf },
+        { cx:-28, cz:170, ry:0,         color:0xd8d6cf, rack:true },
         { cx: 28, cz:178, ry:Math.PI,   color:0x4d5a52 },
         { cx:-28, cz:196, ry:0,         color:0x565b61 },
       ];
@@ -1723,6 +1748,15 @@
       scene.add(sharedRoot);
       extWallMeshes.push(sharedRoot);
       mergeMeshesByMaterial(sharedParts, sharedRoot, "Exterior / parked cars shared parts / merged");
+      if (!window.__mobileMode && profile.tier !== "low") {
+        try {
+          const loader = await createExteriorGLTFLoader();
+          const fleet = await loader.loadAsync("../assets/world/fleet.glb");
+          fitFleet(fleet.scene, CAR_SPOTS);
+        } catch (err) {
+          console.warn("[Exterior] Using standard parked cars", err);
+        }
+      }
     }
 
     // ── Procedural trees ─────────────────────────────────────────────────
@@ -2037,7 +2071,7 @@
         scene.add(proxy);
       } catch (err) {
         console.warn("[Exterior] ferrari.glb could not be loaded; using procedural parked cars.", err);
-        placeParkedCars();
+        await placeParkedCars();
       }
     }
 
@@ -2222,11 +2256,10 @@
     flushBuckets(false);
     // Preserve the cars used by the HTTP game on every platform. The unused Ferrari
     // file requires Draco and previously fell back silently. Only trees need streaming.
+    await placeParkedCars();
     if (window.__mobileMode) {
-      placeParkedCars();
       buildTrees(TREE_SPOTS);
     } else {
-      placeParkedCars();
       if (!leafTrees) await loadAndPlaceTrees();
     }
     window.RoomBreachEnvironment.lightStreet(THREE, scene);

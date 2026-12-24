@@ -519,6 +519,22 @@
             // Shutter ply is pale birch: keep the scan's grain, drop its dark stain.
             rbC = mix(rbC, vec3(.50, .35, .19) * rbTone * (.55 + 3.2 * dot(rbC, vec3(.33))), .72);
           #endif
+          #if RB_KIND == 0
+            // Rust below the shutter ties: pick a different leak length per
+            // fixing, then let the existing mottling break up its edges.
+            vec2 rbTieGrid = vec2(rbU * 2., vRbWorld.y - .625);
+            vec2 rbTieID = vec2(floor(rbTieGrid.x), ceil(rbTieGrid.y));
+            float rbLeak = rbHash12(rbTieID + rbFace + 14.);
+            float rbDrop = rbTieID.y - rbTieGrid.y;
+            float rbSpan = abs(fract(rbTieGrid.x) - .5 + (rbFine - .5) * rbDrop * .13);
+            float rbTrail = (1. - smoothstep(.016, .097, rbSpan + rbDrop * .07))
+                          * (1. - smoothstep(.01, .09 + .78 * rbLeak, rbDrop));
+            float rbOxide = rbSide * smoothstep(.49, .89, rbLeak) * rbTrail;
+            rbC = mix(rbC, rbC * vec3(.73,.35,.15), rbOxide * .86);
+            // Uneven curing bands within each two-metre concrete lift.
+            float rbPour = fract((vRbWorld.y + .044 * rbFine + .023 * rbMott) * .5);
+            rbC *= 1. - rbSide * (.09 + .12 * rbMott) * (1. - smoothstep(.002,.044,rbPour));
+          #endif
           // Weather: running water darkens the face, most of all where it already streaks.
           float rbWetWall = rbState.x * rbSide * (.35 + .65 * max(rbStreakN, rbFoot));
           rbC *= 1. - .34 * rbWetWall;
