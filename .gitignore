@@ -60,3 +60,6 @@ android/.gradle/
 android/build/
 android/app/build/
 __pycache__/
+
+# Editable story characters: 50 MB, rebuilt by build-story-people.py --blend
+art/story-people.blend

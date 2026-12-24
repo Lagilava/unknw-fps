@@ -394,7 +394,7 @@ in the game or menus may tell the player they can stop. No clones backstory, sto
   numbers, so acting is easing.
 - The people are Blender models, one GLB per age in `assets/models/story`, all built by
   `src/scripts/build-story-people.py` (`--only juno_44` for one; then `pack-weapons.mjs`; `--blend` saves
-  `art/story-people.blend`). Never hand-edit the GLBs. Only head, neck and hands are skin; there is no body under the clothes.
+  `art/story-people.blend`, not committed: 50 MB). Never hand-edit the GLBs. Only head, neck and hands are skin; there is no body under the clothes.
   Colours and grey are runtime numbers in `SCENES`. `modules/story_people.ts` poses them (bones bound
   world-aligned, two-bone reach for the hand on the glass, eyes, blinks, face shapes `smile sad cry angry brows`)
   and draws them with their own lights. `juno.expect(wave)` fetches the next one during the wave.
