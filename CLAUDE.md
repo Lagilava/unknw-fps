@@ -405,7 +405,7 @@ in the game or menus may tell the player they can stop. No clones backstory, sto
   and draws them with their own lights. `juno.expect(wave)` fetches the next one during the wave.
   `storyLab`'s `pose(..., true)` shows them bare, without glass or film. Its last pass, `FILM`, is a harsh worn 16 mm print: 20 pictures a second, gate,
   weave, bleach bypass, halation, grain, scratches, dirt. Title cards and the studio lamps are photographed
-  through it (`stage.title`, `stage.lamps`). This look is for the story scenes only, never the game cutscenes.
+  through it (`stage.title`, `stage.lamps`). This look is for the story scenes and the loading screen only, never the game cutscenes.
 - `modules/juno.ts` directs it: `SCENES` (who she is at each age, and an acting cue per phrase),
   `visit`, `prologue` (the night bus, before the arrival cutscene), `playEnding`, and `speak` (Vey's plea
   over the action). While `coversGame()` is true the main scene is not rendered.

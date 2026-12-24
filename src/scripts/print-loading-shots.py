@@ -9,7 +9,7 @@ from PIL import Image
 from scipy.ndimage import gaussian_filter, map_coordinates
 
 WORK, OUT = Path(sys.argv[1]), Path(__file__).resolve().parents[2] / "assets/textures/loading"
-EXPOSURE = dict(shaft=.80, kitchen=1.7, lamps=.62, grid=.62)
+EXPOSURE = dict(shaft=.80, kitchen=1.7, lamps=.42, grid=.21)
 SIZE = (1600, 900)
 
 
