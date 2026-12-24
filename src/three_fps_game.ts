@@ -5,6 +5,8 @@ import { acceptPosition } from "./modules/network_position";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
 import { loadStreetLight } from "./modules/street_light";
+import { graphicsChip, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
+import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { createArenaWeather, installArenaFog, type ArenaWeather } from "./modules/arena_weather";
@@ -492,10 +494,15 @@ declare module "three" {
     const q = devVal("quality", "renderer", "auto");
     return ["auto", "webgl", "webgpu"].includes(q) ? q : "auto";
   })();
-  // auto → only mobile prefers WebGPU; desktop takes the fast WebGL path.
-  const wantWebGPU = rendererPref === "webgpu" ? true
-    : rendererPref === "webgl" ? false
-    : mobileMode;
+  // auto → only mobile prefers WebGPU; desktop takes the fast WebGL path. A desktop never uses
+  // WebGPU, even if it was picked before: it has none of the weather, runs at a fraction of the
+  // speed and three r166 can crash on skinned shadows there. `?renderer=webgpu` still forces it.
+  const forceWebGPU = /[?&]renderer=webgpu\b/.test(window.location.search);
+  if (!mobileMode && !forceWebGPU && rendererPref === "webgpu") {
+    console.info("WebGPU is not used on desktop; switching to WebGL.");
+    try { if (localStorage.getItem("rb_renderer") === "webgpu") localStorage.setItem("rb_renderer", "auto"); } catch (_) {}
+  }
+  const wantWebGPU = forceWebGPU || (mobileMode && rendererPref !== "webgl");
   if (wantWebGPU && typeof navigator !== "undefined" && 'gpu' in navigator) {
     try {
       const adapter = await withStartupTimeout(
@@ -525,11 +532,15 @@ declare module "three" {
   }
 
   if (!renderer) {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: deviceProfile.antialias, powerPreference: deviceProfile.tier === "low" ? "low-power" : "high-performance" });
+    // No canvas MSAA: the scene is drawn into the composer's own targets, so it would only ever
+    // multisample the last full-screen triangle. FXAA smooths the picture.
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: deviceProfile.tier === "low" ? "low-power" : "high-performance" });
     console.info('Using WebGL renderer');
   }
   const rendererBackend = renderer.isWebGPURenderer || /WebGPU/i.test(renderer.constructor?.name || "") ? "webgpu" : "webgl";
   canvas.dataset.rendererBackend = rendererBackend;
+  const chip = rendererBackend === "webgl" ? graphicsChip(renderer) : { name: "WebGPU", weak: "" as const };
+  console.info("Graphics chip:", chip.name);
 
   // Reflect the real backend on the loading screen (was hard-coded "WebGL 2.0").
   {
@@ -550,7 +561,7 @@ declare module "three" {
     if ('toneMapping' in renderer) {
       // WebGL: the game's own look (modules/color_grade.ts). WebGPU can't take a custom tone map.
       const ownLook = rendererBackend === "webgl" && installStandardToneMapping(THREE);
-      if (rendererBackend === "webgl") installArenaFog(THREE); // before any material compiles
+      if (rendererBackend === "webgl") { installArenaFog(THREE); skipIdleLights(THREE); } // before any material compiles
       renderer.toneMapping = ownLook ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
     }
     if ('toneMappingExposure' in renderer) renderer.toneMappingExposure = baseToneMappingExposure;
@@ -567,6 +578,8 @@ declare module "three" {
       // caster pass is cheap now that the static world is merged/instanced, and the
       // performance prompt can offer to disable shadows if the frame rate tanks.
       renderer.shadowMap.autoUpdate = !lowEndMode;
+      // Things that stand still keep their shadows; only bodies are redrawn (modules/render_savings.ts).
+      if (rendererBackend === "webgl") window.__rbShadows = keepStillShadows(THREE, renderer);
     }
   } catch (e) {
     console.warn('Failed to apply some renderer settings (non-fatal):', e);
@@ -2168,6 +2181,7 @@ declare module "three" {
       cinematicPass = new ShaderPass(createGradeShader(THREE));
       fxaaPass = new ShaderPass(FXAAShader);
       composer.addPass(renderPass);
+      if (window.__rbShadows) window.__rbDepthFirst = skipHiddenSurfaces(THREE, renderPass, window.__rbShadows.still);
       if (!lowEndMode) {
         // Contact shading, wet-ground reflections and light shafts (arena_post.ts).
         prepareDepth(THREE, composer);
@@ -2451,6 +2465,8 @@ declare module "three" {
       // is the dead band that keeps this from oscillating.
       if (quality.lastFps > 57 && !lowEndMode) nextScale += 0.03;
       else if (quality.lastFps > 57 && lowEndMode) nextScale += 0.012;
+      // Anything past full resolution is a bonus for fast machines: give it back when frames slip.
+      else if (quality.lastFps < 50 && nextScale > 1) nextScale = 1;
     }
 
     nextScale = Math.max(quality.minScale, Math.min(quality.maxScale, nextScale));
@@ -2620,6 +2636,7 @@ declare module "three" {
       text.textContent =
         `${fps.toFixed(0)} fps   ${avgMs.toFixed(1)} ms\n` +
         `backend  ${rendererBackend}\n` +
+        `chip     ${chip.name}\n` +
         `scale    ${(quality.scale * 100).toFixed(0)}%   hitch ${quality.hitchCount}\n` +
         `draws    ${info.calls ?? "?"}   tris ${info.triangles ? (info.triangles / 1000).toFixed(0) + "k" : "?"}\n` +
         `geo ${mem.geometries ?? "?"}  tex ${mem.textures ?? "?"}\n` +
@@ -15461,6 +15478,7 @@ async function spawnEnemies(wave, options: any = {}) {
         syncSettingsControls();
       }));
 
+    if (!mobileMode) document.querySelector<HTMLElement>('#opt-renderer [data-value="webgpu"]')?.remove();
     syncs.push(bindSettingChoice("opt-renderer", currentRendererPref, value => {
       try { localStorage.setItem("rb_renderer", value); localStorage.removeItem("rb_force_webgl"); } catch (_) {}
       const note = document.getElementById("settings-note");
@@ -26203,9 +26221,22 @@ async function spawnEnemies(wave, options: any = {}) {
       bootComplete = true;
       document.body.dataset.rbReady = "1";
       setTimeout(hideLoadingScreen, 180);
+      if (chip.weak && !mobileMode && !window.location.search.includes("test=1")) showGraphicsChipNotice(chip.weak, chip.name);
       requestAnimationFrame(animate);
     } catch (err) {
       console.error("UNKNW startup failed:", err);
+      // A WebGPU crash is not the player's problem: remember WebGL and start again, once.
+      if (rendererBackend === "webgpu" && !forceWebGPU) {
+        try {
+          if (!sessionStorage.getItem("rb_startup_fb")) {
+            sessionStorage.setItem("rb_startup_fb", "1");
+            localStorage.setItem("rb_renderer", "webgl");
+            if (loadingStatus) loadingStatus.textContent = "Switching renderer and trying again";
+            location.reload();
+            return;
+          }
+        } catch (_) {}
+      }
       if (loadingStatus) loadingStatus.textContent = "Startup failed - check console";
     }
   }
