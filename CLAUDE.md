@@ -769,6 +769,8 @@ Plain Web Audio, no library. Five files, each with one job:
 Rules:
 - **The intro (19.5 s) and blackout (17.5 s) cutscenes are paced slowly on request**: `INTRO_DUR_*` (also in
   `dev_engine.ts`) and `BLACKOUT_CUT`. Their look is liked; do not change it.
+- **The angels have no legs.** Wardens float and glide: no footfalls, no ground shake, no drum on a walking beat, in
+  the intro or anywhere else (`poseIntroChoir`, `cine_hover`, the glide in `cue_intro`).
 - **Cutscene cues are cut to the shots.** `cue_intro` / `cue_blackout` are composed against `CUTS` in
   `src/scripts/audio/build-score.py`. Move a cut in the game and you must move it there and rebuild.
   `introSpots()` / `blackoutSpots()` hold the sound effects, on the cutscene clock.

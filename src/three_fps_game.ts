@@ -17769,17 +17769,15 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function introSpots(): CutsceneSpot[] {
-    const steps = (from: number, count: number, volume: number): CutsceneSpot[] =>
-      Array.from({ length: count }, (_, k) => [from + k * CHOIR_STEP, "warden_step", volume, k % 2 ? 0.25 : -0.25]);
     const run = [0.12, 0.34, 0.55, 0.76].map((dt, k) => [INTRO_T_GRAB + dt, "step_concrete_run", 0.35, -0.1 + k * 0.06] as CutsceneSpot);
     const reveal = INTRO_DUR_A * 0.58, arrive = INTRO_T_C + INTRO_DUR_C * 0.54;
     return [
       [0.3, "ui_start", 0.35], [0.45, "pw_beamCharge", 0.2],
       [reveal, "cine_boom", 0.7], [reveal, "power_up", 0.35],
-      ...steps(INTRO_T_B, Math.ceil(INTRO_DUR_B / CHOIR_STEP), 0.7), [INTRO_T_B + 0.7, "warden_attack", 0.35, 0.2],
+      [INTRO_T_B, "cine_hover", 0.8], [INTRO_T_B + 0.7, "warden_attack", 0.35, 0.2],
       [arrive - 1.15, "cine_teleport", 0.9], // its impact is 1.15 s in
       [arrive + 0.2, "cloth", 0.4], [arrive + 0.55, "gear", 0.3],
-      ...steps(INTRO_T_C2, Math.ceil(INTRO_DUR_C2 / CHOIR_STEP), 0.55), [INTRO_T_C2 + 0.35, "warden_attack", 0.4, -0.2],
+      [INTRO_T_C2, "cine_hover", 0.7, 0.1], [INTRO_T_C2 + 0.35, "warden_attack", 0.4, -0.2],
       ...run,
       [INTRO_T_GRAB + INTRO_DUR_GRAB * 0.58, "cine_grab", 0.9],
       [INTRO_T_ZOOM - 0.05, "cine_whoosh", 0.7],
@@ -18740,16 +18738,17 @@ async function spawnEnemies(wave, options: any = {}) {
     } catch (e) { console.warn("intro choir:", e); intro.choir = []; }
   }
 
-  // Pose the two Wardens for this frame. They hover, so each step (every 0.55 s, on the
-  // score's drum) is a dip of the whole body. Returns the seconds since the last step.
-  const CHOIR_STEP = 0.55;
+  // Pose the two Wardens for this frame. They have no legs: they hang in the air and glide,
+  // each on its own slow drift, leaning into the way they face. Nothing here may land.
   function poseIntroChoir(dt, sinceCut) {
-    const since = sinceCut % CHOIR_STEP;
-    for (const w of intro.choir || []) {
+    (intro.choir || []).forEach((w, i) => {
       try { w.update?.(dt, { alive: true, aggroed: true }); } catch (err) { /* pose-only actors */ }
-      w.root.position.y -= 0.5 + 0.12 * Math.exp(-since * 7);
-    }
-    return since;
+      const drift = sinceCut * 1.5 + i * 2.1;
+      w.root.position.y += 0.08 * Math.sin(drift) - 0.15;
+      w.root.rotation.order = "YXZ";
+      w.root.rotation.x = 0.07 + 0.02 * Math.sin(drift + 0.8);
+      w.root.rotation.z = 0.035 * Math.sin(drift * 0.7);
+    });
   }
 
   function startIntroCutscene(force = false) {
@@ -18922,26 +18921,23 @@ async function spawnEnemies(wave, options: any = {}) {
         intro.frontierSoft.visible = false; intro.frontierCore.visible = false;
         if (intro.choir) for (const w of intro.choir) w.root.visible = true;
         if (cutscene.subEl) { cutscene.subEl.style.opacity = "0"; cutscene.subEl.style.top = ""; } // no text past beat A
-        intro.stepT = 0;
+        intro.washT = 0;
       }
       if (intro.choir) {
         for (const w of intro.choir) w.root.position.z -= dt;
       }
-      const since = poseIntroChoir(dt, t - INTRO_T_B);
-      if (since < intro.stepT) {
+      poseIntroChoir(dt, t - INTRO_T_B);
+      intro.washT -= dt;
+      if (intro.washT <= 0) { // dust pushed off the road by whatever holds them up: a steady wash, never a puff per step
+        intro.washT = 0.12;
         for (const w of intro.choir || []) {
-          introFxTmp.set(w.root.position.x, 0.05, w.root.position.z);
-          particleFX?.emit("dust", introFxTmp, introFxUp, { scale: 1.6 });
+          introFxTmp.set(w.root.position.x + (Math.random() - 0.5) * 1.4, 0.05, w.root.position.z + (Math.random() - 0.5) * 1.4);
+          particleFX?.emit("dust", introFxTmp, introFxUp, { scale: 0.7 });
         }
       }
-      intro.stepT = since;
       // Low and close enough that the pair fills the frame (it was ~20 m away, two small shapes), pushing in slowly so the shot is not a still.
       cutsceneEyeTmp.set(-14.7 + breatheHelperX(now) * 0.2, 0.95, 139.4 + b * 1.4);
-      cutsceneTargetTmp.set(-13.3, 2.5 + b * 0.15, 150.2);
-      if (!CUTSCENE_NO_SWAY) { // the ground jumps under each step
-        const kick = Math.exp(-since * 9) * Math.sin(since * 38);
-        cutsceneEyeTmp.y += 0.03 * kick; cutsceneTargetTmp.y -= 0.06 * kick;
-      }
+      cutsceneTargetTmp.set(-13.3, 2.65 + b * 0.15, 150.2);
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
       applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 38 - b * 3);
     } else if (t < INTRO_T_C2) {
@@ -19065,7 +19061,7 @@ async function spawnEnemies(wave, options: any = {}) {
       applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, teleFov + tiltUpAmt * 8);
     } else if (t < INTRO_T_GRAB) {
       // BEAT C2 — THE CHOIR ARRIVES, sun at their backs: three silhouettes
-      // striding toward the operator out of the light.
+      // floating toward the operator out of the light.
       const c2 = (t - INTRO_T_C2) / INTRO_DUR_C2;
       if (intro.beatLatch < 3) {
         intro.beatLatch = 3;
@@ -19089,9 +19085,8 @@ async function spawnEnemies(wave, options: any = {}) {
           w.root.visible = true;
         });
       }
-      // Striding out of the sun: the drift surges on each step instead of gliding.
-      const surge = dt * 1.35 * (1 + 0.6 * Math.cos((t - INTRO_T_C2) * Math.PI * 2 / CHOIR_STEP));
-      for (const w of intro.choir || []) w.root.position.addScaledVector(intro.sunH, -surge);
+      // Gliding out of the sun, one even speed.
+      for (const w of intro.choir || []) w.root.position.addScaledVector(intro.sunH, -dt * 1.35);
       poseIntroChoir(dt, t - INTRO_T_C2);
       // Low camera near the operator, looking INTO the sun — silhouette grammar.
       const push2 = 2.2 - c2 * 0.9; // dolly into the light
@@ -19102,7 +19097,7 @@ async function spawnEnemies(wave, options: any = {}) {
       );
       cutsceneTargetTmp.set(
         yaw.position.x + intro.sunH.x * 9,
-        1.9 + c2 * 0.3, // rises with them, so the halo stays in frame
+        2.05 + c2 * 0.3, // rises with them, so the halo stays in frame
         yaw.position.z + intro.sunH.z * 9
       );
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);

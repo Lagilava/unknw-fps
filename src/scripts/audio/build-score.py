@@ -21,10 +21,10 @@ import numpy as np
 import pedalboard as pb
 
 from audiolib import *
-from singer import sing
+from singer import AGES, sing
 
 SRC = Path(sys.argv[1])
-KOKORO = str(SRC / "kokoro")
+SUNG = str(SRC / "sung")
 VSCO = SRC / "vsco"
 BANK = Path(__file__).resolve().parents[3] / "assets/audio/bank"
 OUT = Path(__file__).resolve().parents[3] / "assets/audio/music"
@@ -478,18 +478,18 @@ def sung(notes, eighth, seconds, manner="juno"):
         part.append((at * eighth, m, length * eighth * (.97 if length < 6 else .92), word))
     if manner == "choir":  # the ones in the dark: many, low, and not together
         x = np.zeros((round(seconds * SR), 2), np.float32)
-        for k, (shift, late, size) in enumerate(((-12, 0, .92), (-12, .06, .86), (-24, .03, .8), (0, .09, 1.0), (-5, .05, .9))):
-            take = sing(KOKORO, [(a + late, m + shift, d, w) for a, m, d, w in part], seconds, "choir", .5, .3, .12, size, k)
+        for k, (shift, late) in enumerate(((-12, 0), (-12, .06), (-24, .03), (0, .09), (-5, .05))):
+            take = sing(SUNG, [(a + late, m + shift, d, w) for a, m, d, w in part], seconds, AGES[k % 4], k)
             x += take * np.array([1 - .16 * k, .36 + .16 * k], np.float32) * db([0, -1, -2, -7, -8][k])
         return level(x, -11)
-    x = sing(KOKORO, part, seconds, "juno", .3 if manner == "hum" else .18, .2, .05, 1.07, 3)
+    x = sing(SUNG, part, seconds)
     return level(fx(x, pb.HighpassFilter(170), pb.Compressor(-26, 3, 8, 120), pb.HighShelfFilter(5000, 3, .7)), -10)
 
 
 @lru_cache(maxsize=200)
 def chop(midi, seconds, word):
     """One syllable of hers, caught by the grid and played like a key."""
-    x = sing(KOKORO, [(0, midi, seconds, word)], seconds + .05, "juno", .1, 0, .01, 1.12, midi)
+    x = sing(SUNG, [(0, midi, seconds, word)], seconds + .05)
     return fade(fx(x, pb.HighpassFilter(300), pb.Bitcrush(10), pb.Distortion(8), pb.HighShelfFilter(4000, 4, .7)) * .28, .001, .04)
 
 
@@ -818,7 +818,7 @@ def bed(c, name):
         elif layer == "choir":
             for i, at, length, root, chord in held_chords(c):
                 for j, m in enumerate(voiced(chord, n("D3"))[:3]):
-                    x = sing(KOKORO, [(0, m, length + .6, "oo")], length + 1, "choir", .6, .25, .1, .9, 10 * i + j)
+                    x = sing(SUNG, [(0, m, length + .6, "oo")], length + 1, AGES[j], i)
                     s.add(fade(x, 1.0, 1.2), at, -17, -.6 + .6 * j, -2)
         elif layer == "chops":
             for bar, at, root, chord in harmony(c):
@@ -1018,7 +1018,7 @@ def peak(c, name):
         if "choirwall" in parts:
             for j, m in enumerate(close):
                 s.add(play("violins_trem", m + 12, bar_length, .8, bar, .5), at, -5, -.4 + .4 * j, -6)
-                x = sing(KOKORO, [(0, m, bar_length, "la")], bar_length + .3, "choir", .35, .3, .05, .95, bar * 3 + j)
+                x = sing(SUNG, [(0, m, bar_length, "la")], bar_length + .3, AGES[j], bar)
                 s.add(x, at, -13, .5 - .5 * j, -3)
         if "braam" in parts and bar % 2 == 0:
             s.add(braam(near(root, n("D1")), 1.6 * bar_length), at, -3, 0, -6)
@@ -1215,12 +1215,15 @@ def cue_intro():
     for k, m in enumerate(("D4", "F4", "A4", "B4")):
         s.add(play("horns", n(m), (.17, .17, .17, .8)[k], 1, k, .15 if k < 3 else .3), c["reveal"] + .19 * k, 5, -.2, -4)
         s.add(tube(n(m) + 12, 1, k % 3), c["reveal"] + .19 * k, -1, .3, -4)
-    # The Wardens walk: one braam per cut, a drum under every footfall (0.55 s apart).
+    # The Wardens float in: they have no legs, so nothing in the music may sound like a footfall. One braam,
+    # then a low machine pulse too fast to be a step, over basses that climb and never land.
     s.add(braam(n("D1"), 1.7), c["wardens"], -2, 0, -6)
-    for k in range(1, int((c["teleport"] - c["wardens"]) / .55) + 1):
-        s.add(drum(f"{V1}/other/ethnic/giant/mallet/EthnicLargeMallet_hit_ff_{k % 2 + 1}.wav", -5), c["wardens"] + .55 * k, 2, 0, -5)
-        s.add(bass_note(n("D1") + (k % 4 == 3) + 3 * (k > 3), .4, 900, 1, 12), c["wardens"] + .55 * k, -8, 0, -12, True)
-        s.add(play("tuba_stac", n("D2") + (k % 4 == 3) + 3 * (k > 3), .3, 1, k), c["wardens"] + .55 * k, 2, .1, -6)
+    glide, pulse = c["teleport"] - c["wardens"], .1
+    for k in range(int(glide / pulse)):
+        near, accent = k * pulse / glide, k % 11 in (0, 3, 6, 9)
+        s.add(bass_note(n("D1") + (near > .66), pulse * .9, 260 + 700 * near, .6 + .4 * accent, 6), c["wardens"] + k * pulse, -15 + 5 * near + 2 * accent, 0, -14, True)
+    s.add(pad([n("D2"), n("Ab2"), n("Eb3")], glide - .3, 200, 1500, 1.2, .25, 5), c["wardens"], -8, 0, -5, True)
+    s.add(play("celli_trem", n("D2"), glide - .2, .8, 1, .15), c["wardens"] + .2, -2, -.3, -5)
     s.add(play("violins_trem", n("Eb5"), c["teleport"] - c["wardens"] - .2, .6, 0, .15), c["wardens"] + .2, -9, .3, -4)
     # The column comes down: strings climb with it, everything stops when the operator lands.
     for k, m in enumerate(("D3", "F3", "Ab3", "B3", "D4", "F4", "Ab4", "B4")):
@@ -1238,8 +1241,7 @@ def cue_intro():
     for k, (dt, m, d) in enumerate(((0, "D3", 1.1), (1.1, "F3", .55), (1.65, "A3", .55), (2.2, "Bb3", .95))):
         s.add(play("bones", n(m), d, 1, k, .15), c["sun"] + dt, 3, .2, -5)
         s.add(play("horns", n(m), d, 1, k, .15), c["sun"] + dt, 2, -.2, -5)
-    for k in range(int((c["overhead"] - c["sun"]) / .55) + 1):
-        s.add(drum(f"{V1}/other/ethnic/giant/mallet/EthnicLargeMallet_hit_ff_{k % 2 + 1}.wav", -5), c["sun"] + .55 * k, 0, 0, -5)
+    s.add(pad([n("Bb1"), n("F2"), n("D3")], c["overhead"] - c["sun"] - .3, 250, 1800, .8, .25, 7), c["sun"], -8, 0, -4, True)
     # Overhead: the race for the gun. The combat pulse starts here, already in tempo with the wave.
     length, steps = c["settle"] - c["overhead"], 22
     step = length / steps
