@@ -183,30 +183,30 @@ export const MEMORIES: { wave: number; who: string; line: string; short: string;
   });
 
 export interface Person {
-  id: string; wave: number; name: string; role: string; art: string; bio: string; line: string;
+  id: string; wave: number; name: string; role: string; bio: string; line: string;
 }
 
 export const PEOPLE: Person[] = [
-  { id: "operator", wave: 0, name: "You", role: "The player from Block 9", art: "operator",
+  { id: "operator", wave: 0, name: "You", role: "The player from Block 9",
     bio: "You are 21 and you brought your sister up by yourself. You joined the show to pay eight months of rent, and told her you had a job on a ferry. However long you are in the Grid, you stay 21.",
     line: "I got that job on the ferries." },
-  { id: "juno", wave: 0, name: "Juno", role: "Your little sister", art: "juno",
+  { id: "juno", wave: 0, name: "Juno", role: "Your little sister",
     bio: "She was 17 when you left. She is funny, stubborn and always singing. For every wave you survive she gets three years older, so before long she is older than you. She visits every Wednesday.",
     line: "A job on the ferries. You absolute liar." },
-  { id: "vey", wave: 0, name: "Lucan Vey", role: "Host of the show", art: "vey",
+  { id: "vey", wave: 0, name: "Lucan Vey", role: "Host of the show",
     bio: "He smiles, he calls everybody 'love', and he makes money for as long as you keep fighting. Your family gets paid too, and he makes sure everybody remembers it.",
     line: "Stay in, stay lively!" },
-  { id: "adeyemi", wave: 1, name: "Mrs. Adeyemi", role: "Your landlady", art: "noor",
+  { id: "adeyemi", wave: 1, name: "Mrs. Adeyemi", role: "Your landlady",
     bio: "You owed her rent. You said eight months and she said nine. When you left, she started checking on Juno, and she never stopped. She more or less brought her up.",
     line: "It was nine." },
-  { id: "daughter", wave: 7, name: "Juno's daughter", role: "Your niece", art: "juno",
+  { id: "daughter", wave: 7, name: "Juno's daughter", role: "Your niece",
     bio: "She has only ever seen you on TV, so when she was little she thought you lived inside it. She was too shy to say hello, but she waved.",
     line: "The person in my family lives in the telly." },
-  { id: "warden", wave: 10, name: "Warden", role: "One of the show's star machines", art: "warden",
+  { id: "warden", wave: 10, name: "Warden", role: "One of the show's star machines",
     bio: "It marks the ground you are standing on, then burns it. Move as soon as you see the mark.", line: "" },
-  { id: "seraph", wave: 10, name: "Seraph", role: "One of the show's star machines", art: "seraph",
+  { id: "seraph", wave: 10, name: "Seraph", role: "One of the show's star machines",
     bio: "It vanishes, then attacks from beside you.", line: "" },
-  { id: "cherub", wave: 10, name: "Cherub", role: "One of the show's star machines", art: "cherub",
+  { id: "cherub", wave: 10, name: "Cherub", role: "One of the show's star machines",
     bio: "It shrinks the safe ground around you, and it can stop you sprinting and reloading.", line: "" },
 ];
 

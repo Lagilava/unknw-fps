@@ -2,7 +2,7 @@
 // you had. The nav list is a rack of card tickets, the highlighted one is printed in full over the
 // live scene, and your profile is the staff pass that goes with the lie.
 // Built in code so both HTML entry points get it; the nav ids are untouched.
-import { portrait } from "./lore_art";
+import { photo, visitPhoto } from "./menu_photos";
 import { MEMORIES } from "./lore_data";
 import { archiveProgress } from "./archive";
 import { loadCareer } from "./career";
@@ -18,17 +18,16 @@ export interface RunSnapshot {
 interface ShellHooks { run: () => RunSnapshot; onMove?: () => void; }
 
 /** `stock` is the card colour; the screen a ticket opens is printed on the same card. */
-const ENTRIES: Record<string, { label: string; sub: string; stock: string; desc: string }> = {
-  startBtn: { label: "Enter the Grid", sub: "Alone", stock: "yellow", desc: "Every wave you survive, three years pass outside." },
+const ENTRIES: Record<string, { label: string; sub: string; stock: string; desc: string; photo?: string }> = {
+  startBtn: { label: "Enter the Grid", sub: "Alone", stock: "yellow", photo: "juno_1", desc: "Every wave you survive, three years pass outside." },
   resumeBtn: { label: "Resume", sub: "Back in", stock: "yellow", desc: "Go back to where you were standing." },
   restartBtn: { label: "Restart", sub: "Wave one", stock: "white", desc: "Give up this run and start again from the first wave." },
-  multiplayerBtn: { label: "Multiplayer", sub: "With friends", stock: "orange", desc: "Fight the waves together, or each other. One of you hosts, the rest type in the code." },
-  intelBtn: { label: "Archive", sub: "Story", stock: "pink", desc: "Voice messages, letters and logs, and the people in them." },
-  loadoutBtn: { label: "Armory", sub: "Weapons", stock: "green", desc: "The pistol you start with, and the guns the mystery box can give you." },
-  briefingBtn: { label: "Briefing", sub: "How to play", stock: "white", desc: "How a run goes, what comes for you, and the keys." },
+  multiplayerBtn: { label: "Multiplayer", sub: "With friends", stock: "orange", photo: "clone", desc: "Fight the waves together, or each other. One of you hosts, the rest type in the code." },
+  intelBtn: { label: "Archive", sub: "Story", stock: "pink", photo: "vey", desc: "Voice messages, letters and logs, and the people in them." },
+  loadoutBtn: { label: "Armory", sub: "Weapons", stock: "green", photo: "rifle", desc: "The pistol you start with, and the guns the mystery box can give you." },
+  briefingBtn: { label: "Briefing", sub: "How to play", stock: "white", photo: "warden", desc: "How a run goes, what comes for you, and the keys." },
   settingsBtn: { label: "Settings", sub: "Options", stock: "blue", desc: "Difficulty, HUD and crosshair, video, audio, controls and accessibility." },
   quitBtn: { label: "Quit", sub: "", stock: "white", desc: "Close the game." },
-  modelEditorBtn: { label: "Model editor", sub: "", stock: "white", desc: "Developer tool for character rigs and animation clips." },
 };
 const ORDER = Object.keys(ENTRIES);
 const TAGLINE = "She thinks you got a job on the ferries.";
@@ -80,12 +79,13 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
     const entry = ENTRIES[id] || ENTRIES.startBtn;
     ticket.dataset.stock = entry.stock;
     ticket.querySelector("h2")!.textContent = entry.label;
-    ticket.querySelector(".mm-over")!.textContent = entry.label[0];
+    const over = ticket.querySelector<HTMLElement>(".mm-over")!;
+    if (over.dataset.of !== id) { over.dataset.of = id; over.innerHTML = entry.photo ? photo(entry.photo) : entry.label[0]; }
     if (desc) desc.textContent = entry.desc;
     let rows: [string, string | number][] = [];
     if (id === "startBtn") {
       const career = loadCareer();
-      rows = [["Difficulty", prefs.difficulty], ["Best wave cleared", career.bestWaveCleared || "None yet"], ["Blackouts survived", career.blackouts]];
+      rows = [["Difficulty", prefs.difficulty], ["Best wave cleared", career.bestWaveCleared || "None yet"]];
     } else if (id === "intelBtn") {
       const progress = archiveProgress();
       rows = [["Recovered", `${progress.open} of ${progress.total}`], [progress.unread ? "Not read yet" : "Latest", progress.latest.title]];
@@ -96,7 +96,7 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
   const syncPass = () => {
     const career = loadCareer();
     pass.setAttribute("aria-label", `Staff pass, ${prefs.callsign}. Open the archive`);
-    pass.innerHTML = `<span class="mm-photo">${portrait("operator", "")}</span><span class="mm-id"><small>Ferry staff pass</small><strong>${escape(prefs.callsign)}</strong><span>Deckhand, nights</span></span>`
+    pass.innerHTML = `<span class="mm-photo">${photo("you")}</span><span class="mm-id"><small>Ferry staff pass</small><strong>${escape(prefs.callsign)}</strong><span>Deckhand, nights</span></span>`
       + `<span class="mm-tally"><span><b>${career.runs}</b> runs</span><span><b>${career.kills}</b> kills</span></span>`;
   };
 
@@ -125,9 +125,18 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
     }
   };
 
+  // The quit sheet carries Juno as you last saw her.
+  const quitPanel = document.getElementById("quitPanel");
+  const quitPhoto = el("div", "quit-photo");
+  quitPanel?.append(quitPhoto);
+  const syncQuit = () => {
+    const seen = MEMORIES.filter(m => m.wave <= loadCareer().bestWaveCleared).pop();
+    quitPhoto.innerHTML = photo(visitPhoto(seen?.wave ?? 1), "Juno");
+  };
+
   const visible = () => !overlay.classList.contains("hidden");
   const syncAll = () => {
-    syncTicket(); syncPass();
+    syncTicket(); syncPass(); syncQuit();
     const paused = overlay.dataset.mode === "pause";
     if (tagline) tagline.textContent = paused ? "Paused" : TAGLINE;
     const quit = document.querySelector("#quitBtn .ov-nav-text");

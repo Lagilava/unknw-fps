@@ -31,7 +31,7 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
   },
   voices: {
     zombie_idle: 6, zombie_attack: 4, zombie_hurt: 4, zombie_death: 3,
-    warden_attack: 3, warden_hurt: 3, warden_death: 2, warden_step: 4, warden_loop: 0,
+    warden_attack: 3, warden_hurt: 3, warden_death: 2, warden_loop: 0,
     warden_idle: 3, warden_move: 3, warden_charge: 0, warden_fire: 2,
     seraph_idle: 3, seraph_attack: 3, seraph_hurt: 3, seraph_death: 1, seraph_loop: 0,
     seraph_move: 3, seraph_charge: 0, seraph_fire: 2,
@@ -57,7 +57,7 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
     city_train: 0, city_dog: 2, city_siren: 0, city_chime: 0, dark_mop: 0, dark_call: 3, door_song: 0, thunder_near: 3,
   },
   cinema: {
-    cine_riser: 0, cine_whoosh: 0, cine_boom: 0, cine_teleport: 0, cine_grab: 0, cine_servo: 0, cine_tinnitus: 0,
+    cine_riser: 0, cine_whoosh: 0, cine_boom: 0, cine_teleport: 0, cine_grab: 0, cine_servo: 0, cine_hover: 0, cine_rez: 0, cine_tinnitus: 0,
   },
   ui: { ui_hover: 0, ui_select: 0, ui_back: 0, ui_open: 0, ui_start: 0, kill_tick: 0, hit_tick: 0, radio: 3, type: 5 },
 };

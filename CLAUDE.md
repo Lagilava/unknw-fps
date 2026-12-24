@@ -35,7 +35,6 @@ Room breach fps11/
 │   ├── server.js                              ← LAN/internet multiplayer server (launched via the root .bat/.ps1 scripts)
 │   ├── menu_halo.css                          ← The whole UI's look ("The ferry company")
 │   ├── dev.html                                ← Standalone Developer Console (preset UI, dev-only)
-│   ├── model_preview.html                     ← Standalone character/animation inspector
 │   ├── modules/
 │   │   ├── gun_config.ts                      ← GUN_SPECS (damage, ammo, spread, recoil, ADS FOV)
 │   │   ├── dom_ui.ts                           ← getHudElements(), getMenuElements(), loading controller
@@ -53,10 +52,12 @@ Room breach fps11/
 │   │   ├── landmarks.ts                        ← GLB landmark manifest (the statue)
 │   │   ├── skyline.ts                          ← Distant city: one mesh, facades drawn in the shader
 │   │   ├── street_light.ts                     ← Loads the street's baked light volumes
+│   │   ├── upscale.ts                         ← Smart upscaling: FSR 1 passes, GPU timer, resolution picker
 │   │   ├── render_savings.ts                   ← Kept sun shadows, depth-first pass, idle-light skip, graphics chip check
 │   │   ├── chip_notice.ts                      ← Tells the player when the browser uses the weak chip
 │   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
+│   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
 │   │   ├── burn_marks.ts                      ← Burning fuel, soot and glow drawn on surfaces
@@ -66,7 +67,8 @@ Room breach fps11/
 │   │   ├── arena_post.ts                       ← Contact shade, wet reflections, light shafts (one pass)
 │   │   ├── color_grade.ts                      ← Tone map + colour: standard look and Cinematic Mode
 │   │   ├── interior_set.ts                     ← Loads the building-site set (GLB) into the interior
-│   │   ├── model_editor_state.ts               ← Model-editor persistence
+│   │   ├── model_fit.ts                        ← Standard size, height and turn of the imported character models
+│   │   ├── menu_photos.ts                      ← The one-ink printed photographs in the menus
 │   │   ├── sjm.js                              ← F8 diagnostics overlay (clone movement)
 │   │   └── three_loaders.ts                    ← GLTFLoader / FBXLoader helpers
 │   ├── scripts/                                ← optimize-textures.mjs, convert-zombie.mjs
@@ -336,14 +338,23 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
   halyard (a new perk needs a `PERK_FLAGS` entry), and every carried gun on a rack up the right edge, the one in
   hand painted yellow. The guns are drawn from the weapon models: rerun `src/scripts/render-weapon-icons.cjs`, then
   `ink-weapon-icons.py`, when a gun changes. While a relay uploads, `#hud[data-uploading]` glitches the lettering.
-- Water belongs to the loading and death screens only. A waterline over the game for health was tried and removed
+- **Printed photographs** (`modules/menu_photos.ts`, `assets/textures/menu/`) are the menus' only pictures of guns,
+  machines and people: the game's own models as one-ink halftone masks, so they print in the card's text colour.
+  Rerun `photograph-menu.cjs`, then `print-menu-photos.py` (both in `src/scripts/`) when a model changes. Vey and
+  Mrs. Adeyemi are models only for this; build them first (see the script's header) and do not commit their GLBs.
+- Menu words are plain sentences a first-time teen player understands: no "render scale", "PvP FFA", "operator".
+- Water belongs to the death screen only. A waterline over the game for health was tried and removed
   on request. The ten-wave punch card (`punchCard`) is the run, on pause and death.
 - It must stay cheap: static SVG and CSS, and only `transform` animates.
 - The stylesheet is linked **last** in both HTML entry points and overrides their older inline styles, which
   is what the `!important`s are for. The file name is historical.
 
-- **Loading screen**: UNKNW painted on the plating, and the waterline (`--p`, set by `dom_ui.ts`) climbs with
-  the percentage. The legacy chrome is hidden.
+- **Loading screen**: the night you go on air, in four shots on the story scenes' film look: the hoist, Juno at the
+  window, the studio lamps, the gate opening on the Wardens. A count runs from 60 to 0 with the loading
+  (`LOADING_SHOTS`, `createLoadingController` in `dom_ui.ts`; the look is in `menu_halo.css`). The game drops frames while it loads,
+  so only transforms and opacity may move there, never a canvas. The pictures are Blender renders of the game's
+  own models: `src/scripts/build-loading-shots.py` (~12 min), then `print-loading-shots.py`; keep the subject in the
+  middle (phones crop the sides) and the space above the head clear. Markup is in both HTML files.
 - **Main menu**: `#overlay` is transparent and the **live game scene renders behind
   it** — `menuCam` (a second camera, so the player rig is never touched) drifts slowly over
   the yard north of the spawn, crane behind (`updateMenuBackdropCamera`).
@@ -355,7 +366,7 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
 - **Panel state lives on `overlay.dataset.panel`.** `"root"` = the Halo landing state
   (list only, no sub-screen); CSS keys off `#overlay[data-panel="root"]`. Nav order:
   New Mission / Multiplayer / Loadout / Briefing / Settings / Intel Records /
-  Model Editor / Quit. ↑/↓/Enter drive the list, Esc backs out of a sub-screen —
+  Quit. ↑/↓/Enter drive the list, Esc backs out of a sub-screen —
   that listener is **capture-phase and calls `stopPropagation()`**, or the same Esc
   press would also hit the game's pause/resume handler.
 - The HUD is hidden whenever `<body>` lacks `gameplay-view` (it used to be covered by
@@ -373,7 +384,7 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
   `modules/lore_data.ts`, art is SVG in `modules/lore_art.ts`. Entries unlock by best wave
   cleared (`modules/career.ts`).
 - `modules/result_screen.ts` draws the death screen into `#state-overlay` (score, the
-  punch card, years gone and Juno's age, next locked chapter). `modules/screens.ts` rebuilds Armory and Briefing from the
+  punch card, years gone and Juno's age, next locked chapter). `modules/screens.ts` rebuilds Armory and Briefing (its numbered plan is `renderOverlayScan`) from the
   shared markup and draws the first-run coach card (`#mission-help`). Their CSS is at the end of
   `menu_halo.css`, along with Settings, Multiplayer, Quit and notice styling.
 - `modules/player_prefs.ts` holds the newer preferences (`rb-prefs-v1`); add one to
@@ -411,14 +422,14 @@ in the game or menus may tell the player they can stop, except Juno's list (chap
   and draws them with their own lights. `juno.expect(wave)` fetches the next one during the wave.
   `storyLab`'s `pose(..., true)` shows them bare, without glass or film. Its last pass, `FILM`, is a harsh worn 16 mm print: 20 pictures a second, gate,
   weave, bleach bypass, halation, grain, scratches, dirt. Title cards and the studio lamps are photographed
-  through it (`stage.title`, `stage.lamps`). This look is for the story scenes only, never the game cutscenes.
+  through it (`stage.title`, `stage.lamps`). This look is for the story scenes and the loading screen only, never the game cutscenes.
 - `modules/juno.ts` directs it: `SCENES` (who she is at each age, and an acting cue per phrase),
   `visit`, `prologue` (the night bus, then Vey explaining the show, before the arrival cutscene), `playEnding`, and `speak` (Vey's plea
   over the action). While `coversGame()` is true the main scene is not rendered.
 - `modules/juno_lines.ts` is every spoken line, phrase by phrase with its pauses (text = subtitle =
   script; `quote` picks the phrases the menu and death screen show). The voices are Qwen3-TTS takes: `act-juno.py` records several per line from acting directions,
   `check-voices.py` scores every take (words, naturalness, emotion, pitch, same voice), and `build-juno.py` cuts
-  the chosen ones to the script and writes the cue times back. What she sings (after waves 2 and 9) comes from `singer.py` takes. Never ship a line that has not been checked. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
+  the chosen ones to the script and writes the cue times back. What she sings (after waves 2 and 9) comes from `sing-story.py`. Never ship a line that has not been checked. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
 - The corner reads `JUNO, <age>` from wave 3 (`showWaveCounter`). The ending: solo, from wave 2, hold
   fire and touch no movement key until you go down (`updateStory` / `loweredGun`); Vey pleads first.
 - `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_3')`,
@@ -592,8 +603,8 @@ no legs — box-derived capsules sat under the body (phantom hits in the air bel
 head shots sailing over). Each capsule is `{ bone, a, b, boneRadius, perpW }` in
 bone space; `getEnemyShotDistance` resolves it through `bone.matrixWorld` and scales
 the radius by the bone's LIVE smallest perpendicular stretch (`boneWorldScale`) —
-never bake a scale at build time: the model editor rescales the root there and the
-gameplay pulse overwrites `mesh.scale` later. `getEnemyHitCenter` uses the chest
+never bake a scale at build time: the gameplay
+pulse overwrites `mesh.scale` later. `getEnemyHitCenter` uses the chest
 bone (`hitCenterBone`). Verify with `__rbTest.probeAngelHitboxes()` /
 `src/tests/ai/angel-hitboxes.spec.cjs` (body coverage, no hits under the body,
 visible head → "head").
@@ -778,13 +789,22 @@ Plain Web Audio, no library. Five files, each with one job:
   voices, read off enemy state so co-op guests hear them too).
 
 Rules:
-- **The intro (19.5 s) and blackout (17.5 s) cutscenes are paced slowly on request**: `INTRO_DUR_*` (also in
+- **The intro (27.1 s) and blackout (17.5 s) cutscenes are paced slowly on request**: `INTRO_DUR_*` (also in
   `dev_engine.ts`) and `BLACKOUT_CUT`. Their look is liked; do not change it.
+- **Intro shot L** (after the grid map, `INTRO_DUR_L`): one documentary-style take over the building site, panning to the
+  street, where `modules/tron_spawn.ts` puts the two Wardens on the crossing (`INTRO_REZ`). Its strike and flash times are
+  shared by three files: `tron_spawn.ts`, `cine_rez` in `build-sfx.py` and `CUTS["intro"]` in `build-score.py`.
+- **The intro ends on the real wave.** Shot C2 stops the two actors on the live wave-one enemies' spots behind the
+  Pack-a-Punch, and the real ones are swapped in off camera at `INTRO_T_ZOOM`. Never stage them anywhere else after that.
+- **The angels have no legs.** Wardens float and glide: no footfalls, no ground shake, no drum on a walking beat, in
+  the intro or anywhere else (`poseIntroChoir`, `cine_hover`, the glide in `cue_intro`).
 - **Cutscene cues are cut to the shots.** `cue_intro` / `cue_blackout` are composed against `CUTS` in
   `src/scripts/audio/build-score.py`. Move a cut in the game and you must move it there and rebuild.
   `introSpots()` / `blackoutSpots()` hold the sound effects, on the cutscene clock.
 - **The score has two signatures; keep both in anything new.** The song: Juno's wordless tune (`JUNO` in
-  `build-score.py`, first notes D F A B), sung by `singer.py` (Kokoro syllables through the WORLD vocoder). It
+  `build-score.py`, first notes D F A B), sung by a singing model in her own story voice (see `singer.py` for
+  the three commands; `sing-takes.py` records). Never stretch spoken syllables onto notes again. Her tune has words in
+  the story, but the soundtrack stays wordless and never uses its last line. It
   breaks off before its last bar everywhere except wave 9 and `sting_grid`. The number: eleven eighths to the
   bar, 3+3+3+2, everywhere but cutscenes and stingers. Around them: struck and bowed scaffolding, site
   percussion, Tron synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
@@ -840,6 +860,13 @@ Rules:
   `skipHiddenSurfaces` draws the depth of still casters before the scene, so covered walls are never shaded
   (street scene pass: 821 -> 452 ms in the software renderer, picture identical). A material whose shader
   MOVES vertices must stay out of `solid()` there, or it gets holes. Compare with `__rbDepthFirst.stats.enabled = false`.
+  `hardwareShadows` patches three's shadow chunk to four `sampler2DShadow` reads that give the exact result of its 16
+  (`light.shadow.map` is then a stand-in whose `.texture` is the depth; the real target is `.real`).
+- **Smart upscaling** (`modules/upscale.ts`, desktop WebGL): `quality.scale` below 1 shrinks only the composer; FSR 1 (EASU +
+  RCAS) rebuilds canvas size as the last pass, grain goes on after it, and `rbMip` keeps full-size texture detail.
+  `createSmartResolution` moves between `SMART_STEPS` once a second, only when frames are late AND the chip (timer query)
+  is why. At 100% the pass is off and nothing changes. Never go below 0.67 by itself, and never use past frames:
+  ghosting was removed on request. Off switch: Settings → Video → Smart upscaling. Test: `src/tests/smart-resolution.test.cjs`.
 
 ## The visible-light count is a shader-cache invariant (read before touching lights)
 
@@ -972,12 +999,12 @@ Backend is chosen in the renderer-selection block (~line 280) and is **device-aw
 - The WebGL canvas is created with `antialias: false` **on purpose**: post FX render
   the scene into the composer's offscreen targets, so canvas MSAA only ever saw the
   final full-screen triangle (cost, no smoothing).
-- FXAA smooths the final image and must stay the **last** pass: it needs the tone-mapped sRGB
+- FXAA smooths the final image and must stay the **last** pass (only the upscaler may follow): it needs the tone-mapped sRGB
   luma the grade pass writes. On linear HDR it missed dark edges and smeared bright ones.
-- Pass order: Render → ArenaPost → Bloom → Grade (tone map + colour, display-referred out) → FXAA.
+- Pass order: Render → ArenaPost → Bloom → Grade (tone map + colour, display-referred out) → FXAA → (upscaler).
 - `ArenaPost` (`modules/arena_post.ts`) reads the scene depth: half-res contact shade and wet-ground
   reflections, quarter-res light shafts. Off on low-end devices or with Settings → Video →
-  Reflections & Shading (`advancedLight`). Keep its NaN guard: bloom spreads one bad pixel to the frame.
+  Reflections and shading (`advancedLight`). Keep its NaN guard: bloom spreads one bad pixel to the frame.
 - Film grain is keyed to `gl_FragCoord` (real target pixels), not `uv * resolution`
   (CSS pixels, which stair-stepped at non-1 pixel ratios).
 - No motion blur: it was removed on request. three's AfterimagePass is a max() feedback of old

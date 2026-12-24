@@ -4,7 +4,7 @@
 
 <sources> is a folder holding checkouts of the libraries listed in
 assets/audio/CREDITS.md (ff, meta, kenney, oga-N). With prefixes, only matching groups
-are rebuilt. `kokoro/` is prepared once with singer.py. One-shots are levelled to one loudness, so the numbers in
+are rebuilt. The singing is recorded by sing-takes.py. One-shots are levelled to one loudness, so the numbers in
 src/modules/sound_bank.ts ARE the mix. Needs numpy scipy pedalboard pyroomacoustics ffmpeg.
 """
 import sys
@@ -17,10 +17,10 @@ import numpy as np
 import pedalboard as pb
 
 from audiolib import *
-from singer import sing
+from singer import AGES, sing
 
 SRC = Path(sys.argv[1])
-KOKORO = str(SRC / "kokoro")
+SUNG = str(SRC / "sung")
 OUT = Path(__file__).resolve().parents[3] / "assets/audio/bank"
 ONE_SHOT, GUN = -15.0, -9.0
 
@@ -430,10 +430,6 @@ def angels():
         crash = level(meta("METLImpt_MetalObjDrop_OS_04"), -13)
         x = mix((level(giant(f"CREAHmn_{n}", -3), -12), 0), (crash, -4, .5), (metal[i], -3, .9), (metal[i + 2], -6, 1.25), (level(load(ELECTRIC / "powerdown.wav"), -13), -8, .2))
         out(f"warden_death_{i + 1}", fade(convolve(x, room("hall"), -12, 0)[:int(3.8 * SR)], 0, 1.4), -11)
-    for i in range(4):
-        x = mix((metal[i], 0), (level(pitch(metal[(i + 2) % 5], -7), -14), 0), (sweep(75, 34, .5, .13), 1), (level(servo[i % 2][:int(.5 * SR)], -14), -11, .06),
-                (level(trim(load(FALLING / f"bfh1_rock_falling_0{i + 1}.ogg")), -14), -14, .05))
-        out(f"warden_step_{i + 1}", fade(convolve(x, room("hall"), -16, 0)[:int(1.2 * SR)], 0, .6), -11, squash=9)
 
     creepy = [meta(f"CREAMnstr_CreatureCreepy_OS_0{i}") for i in (1, 2, 3)]
     whisper = meta("VOXWhsp_WhispersCreepy_OS_01")
@@ -719,6 +715,27 @@ def world():
     tone = np.repeat(np.sin(2 * np.pi * np.cumsum(55 * 2 ** (np.arange(3 * SR) / SR / 1.5)) / SR)[:, None], 2, 1).astype(np.float32) * env(3.0, (0, 0), (3, .6))
     out("cine_riser", mix((level(hp(riser, 250), -14), 0), (level(tone, -14), -5), (level(reverse(bell(4, -12)), -14), -3, 1.2)), -13, 2, window=.3)
     out("cine_whoosh", fade(mix((level(pitch(meta("SWSH_Swoosh_OS_04"), -9), -13), 0), (level(load(glob(str(SRC / "oga-12/**/qubodup-megaswosh1.wav"), recursive=True)[0]), -13), 0, .1)), .02, .3), -14, 2)
+    # A Warden arriving on nothing: engines, the air it pushes down and a slow turn of hydraulics. No impact anywhere in it.
+    length = 3.4
+    t = np.arange(int(length * SR)) / SR
+    near = env(length, (0, .3), (2.5, 1), (length, 0))
+    hum = pitch(meta("MACHMisc_MachineHum_LOOP_01", 0, 8), -7)[:len(t)]
+    engine = np.sin(2 * np.pi * np.cumsum(52 + 5 * t) / SR) + .5 * np.sin(2 * np.pi * np.cumsum(78.4 + 7.5 * t) / SR + .6 * np.sin(2 * np.pi * 5.5 * t))
+    wash = bp(noise(length, 33, .5), 180, 2600) * (.75 + .25 * np.sin(2 * np.pi * .8 * t))[:, None].astype(np.float32)
+    x = mix((level(hum, -16), 0), (level(np.repeat(engine[:, None], 2, 1).astype(np.float32), -16), -3), (level(wash, -16), -4),
+            (level(lp(meta("MACHInd_Hydraulic_OS_01", .3, 2.8), 1200), -16), -9, .5))
+    out("cine_hover", fade(convolve(x[:len(near)] * near[:len(x)], room("street"), -14, 0)[:int(4 * SR)], .15, .9), -15, 2)
+    # The grid putting a body on the street, cut to tron_spawn.ts: struck at 0.18 s, drawn upwards until the flash at 1.5 s.
+    t = np.arange(int(1.5 * SR)) / SR
+    drop = np.sign(np.sin(2 * np.pi * np.cumsum(2600 * np.exp(-np.arange(int(.2 * SR)) / SR / .06) + 90) / SR))
+    steps = np.floor(t / .0625)  # the scan line, in sixteenths of a second: a rising row of glassy tones
+    tones = 293.66 * 2 ** (np.array([0, 3, 7, 9, 12, 15, 19, 21])[(steps % 8).astype(int)] / 12 + np.floor(steps / 8) * .5)
+    scan = np.sin(2 * np.pi * np.cumsum(tones) / SR + 1.6 * np.sin(4 * np.pi * np.cumsum(tones) / SR)) * np.exp(-(t % .0625) / .04) * (.3 + .7 * t / 1.5)
+    wide = lambda x: np.repeat(x[:, None], 2, 1).astype(np.float32)
+    x = mix((level(lp(wide(drop * np.linspace(1, .2, len(drop))), 5200), -14), -3), (sweep(120, 40, .7, .2), 0, .17), (level(load(ELECTRIC / "snaploop.wav", 0, .4), -14), -6, .16),
+            (level(wide(scan), -16), -2, .15), (level(hp(noise(1.35, 8, .3), 1200) * env(1.35, (0, .05), (1.35, 1)), -16), -10, .15),
+            (level(load(ELECTRIC / "teleport_1.wav"), -13), -1, 1.42), (sweep(95, 30, 1.6, .45), 2, 1.5))
+    out("cine_rez", fade(convolve(x, room("street"), -8, 0)[:int(4 * SR)], 0, 1.8), -12, 2)
     out("cine_boom", fade(convolve(mix((sweep(88, 24, 2.6, .8), 0), (level(load(ELECTRIC / "deathboom.wav", .2), -12), -3), (level(meta("DSGNImpt_ImpactCreepyReverb_OS_02"), -12), -2)), room("hall"), -10, 0)[:int(4 * SR)], 0, 2.2), -10, 2, window=.2)
     x = mix((reverse(level(load(MAGIC / "Lightning Spell Impact 1_s06.wav", .4, 1.6), -12)), -2), (level(load(ELECTRIC / "teleport_1.wav"), -12), 0, 1.15), (level(load(MAGIC / "Lightning Spell Impact 5_s06.wav"), -12), -1, 1.2), (sweep(100, 27, 1.5, .4), 1, 1.2))
     out("cine_teleport", fade(convolve(x, room("street"), -11, 0)[:int(4 * SR)], 0, 1.8), -10, 2)
@@ -861,8 +878,8 @@ def place():
         for m, d in line:
             notes.append((at, m - 12, d * .97, "oo"))
             at += d
-        call = mix(*[(sing(KOKORO, [(a + .05 * v, m + up, d, w) for a, m, d, w in notes], at + 1, "choir", .8, .35, .14, size, v), g)
-                     for v, (up, size, g) in enumerate(((0, .9, 0), (-12, .82, -1), (0, .97, -4)))])
+        call = mix(*[(sing(SUNG, [(a + .05 * v, m + up, d, w) for a, m, d, w in notes], at + 1, AGES[v], v), g)
+                     for v, (up, g) in enumerate(((0, 0), (-12, -1), (0, -4)))])
         put(f"dark_call_{i + 1}", hall(lp(call, 2000), 4), -20)
     # Behind the blue door: the song, as far as she ever gets.
     e = .3
@@ -872,7 +889,7 @@ def place():
         if m != "0":
             notes.append((at * e, int(m), int(d) * e * .93, "mm" if int(d) > 2 else "la"))
         at += int(d)
-    hummed = sing(KOKORO, notes, at * e, "juno", .3, .2, .06, 1.07)
+    hummed = sing(SUNG, notes, at * e)
     behind = lp(convolve(hummed, room("hall"), -2, 0)[:len(hummed)], 1100)
     out_loop("door_song", behind, -20, 1, 4)
 

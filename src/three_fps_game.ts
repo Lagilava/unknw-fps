@@ -6,7 +6,8 @@ import { acceptPosition } from "./modules/network_position";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
 import { loadStreetLight } from "./modules/street_light";
-import { graphicsChip, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
+import { createGpuClock, createSmartResolution, createUpscalePass, installTextureDetail, setTextureDetail } from "./modules/upscale";
+import { graphicsChip, hardwareShadows, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
@@ -58,6 +59,7 @@ import { celestialPlates } from "./modules/celestial_plates.js";
 import { celestialKind, createCelestialFX } from "./modules/celestial_fx.js";
 import { createVestMotion } from "./modules/vest_motion.js";
 import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
+import { createTronSpawn } from "./modules/tron_spawn.js";
 import { createZombieCharacter } from "./modules/zombie_character.js";
 import { createBlendLayer, measureGait } from "./modules/anim_blend";
 import { groundClip, measureFootRest } from "./modules/anim_grounding";
@@ -79,11 +81,8 @@ import { GUN_VOICES, VOICE_LINES, type StepSurface, type VoiceLine } from "./mod
 import { loadSettings, saveSettings } from "./modules/settings.js";
 import { createGLTFLoader as createConfiguredGLTFLoader } from "./modules/three_loaders.js";
 import {
-  applyModelEditorTransform,
-  captureModelEditorBase,
-  loadModelEditorState,
-  MODEL_EDITOR_STORAGE_KEY,
-} from "./modules/model_editor_state.js";
+  fitModel,
+} from "./modules/model_fit.js";
 import {
   loadActive as loadDevActive,
   ACTIVE_KEY as DEV_ACTIVE_KEY,
@@ -441,7 +440,6 @@ declare module "three" {
     settingsBtn,
     intelBtn,
     multiplayerBtn,
-    modelEditorBtn,
     quitBtn,
     menuPanels,
     loadoutCards,
@@ -544,12 +542,6 @@ declare module "three" {
   const chip = rendererBackend === "webgl" ? graphicsChip(renderer) : { name: "WebGPU", weak: "" as const };
   console.info("Graphics chip:", chip.name);
 
-  // Reflect the real backend on the loading screen (was hard-coded "WebGL 2.0").
-  {
-    const platformEl = document.querySelector(".ls-bottom .ls-sys");
-    if (platformEl) platformEl.textContent = `Platform: ${rendererBackend === "webgpu" ? "WebGPU" : "WebGL 2.0"} · Three.js r166`;
-  }
-
   // Ensure a minimal capabilities shim so other modules can query anisotropy.
   if (!renderer.capabilities) {
     renderer.capabilities = { getMaxAnisotropy: () => 1 };
@@ -563,7 +555,7 @@ declare module "three" {
     if ('toneMapping' in renderer) {
       // WebGL: the game's own look (modules/color_grade.ts). WebGPU can't take a custom tone map.
       const ownLook = rendererBackend === "webgl" && installStandardToneMapping(THREE);
-      if (rendererBackend === "webgl") { installArenaFog(THREE); skipIdleLights(THREE); } // before any material compiles
+      if (rendererBackend === "webgl") { installArenaFog(THREE); skipIdleLights(THREE); hardwareShadows(THREE); installTextureDetail(THREE); } // before any material compiles
       renderer.toneMapping = ownLook ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
     }
     if ('toneMappingExposure' in renderer) renderer.toneMappingExposure = baseToneMappingExposure;
@@ -1237,30 +1229,6 @@ declare module "three" {
   // Tuned to match the faster Siege Drone pace while keeping the humanoid gait readable
   const SIEGE_DRONE_WALK_TIME_SCALE = 1.7;
   const SIEGE_DRONE_TARGET_HEIGHT = PLAYER_H * 2.95; // taller, looming — more intimidating
-
-  let modelEditorState = loadModelEditorState();
-  const modelEditorRoots = new Set();
-
-  function registerModelEditorRoot(root, modelKey) {
-    if (!root || !modelKey) return root;
-    root.userData.modelEditorKey = modelKey;
-    captureModelEditorBase(root);
-    applyModelEditorTransform(root, modelKey, modelEditorState);
-    modelEditorRoots.add(root);
-    return root;
-  }
-
-  function refreshModelEditorRoots(nextState = modelEditorState) {
-    modelEditorState = nextState || loadModelEditorState();
-    for (const root of modelEditorRoots) {
-      applyModelEditorTransform(root, (root as any).userData.modelEditorKey, modelEditorState);
-    }
-  }
-
-  window.addEventListener("storage", (event) => {
-    if (event.key !== MODEL_EDITOR_STORAGE_KEY) return;
-    refreshModelEditorRoots(loadModelEditorState());
-  });
 
   // far=480 covers the full interior+exterior AND keeps the 9500-radius sky dome
   // visible (a shorter far plane would clip the dome and blacken the sky).
@@ -2119,6 +2087,9 @@ declare module "three" {
   let arenaPass = null;
   let bloomPass = null;
   let fxaaPass = null;
+  let upscalePass = null; // rebuilds full size from a smaller 3D picture (modules/upscale.ts)
+  const gpuClock = rendererBackend === "webgl" ? createGpuClock(renderer.getContext()) : null;
+  const smartRes = createSmartResolution();
   let darkWaveActive = false;
   // Bloom is inherently a blurred, additive glow composited over the sharp base
   // image — running its internal downsample/blur chain at a lower resolution
@@ -2199,10 +2170,18 @@ declare module "three" {
       composer.addPass(bloomPass);
       composer.addPass(cinematicPass);
       composer.addPass(fxaaPass);
-      composer.setPixelRatio(basePixelRatio * quality.scale);
-      composer.setSize(window.innerWidth, window.innerHeight);
-      applyBloomResolution();
-      applyFxaaResolution();
+      if (!mobileMode) {
+        upscalePass = createUpscalePass(THREE);
+        upscalePass.enabled = false;
+        upscalePass.warm(renderer);
+        composer.addPass(upscalePass);
+        // While it runs, the passes before it end in a buffer instead of the canvas: link that variant now too.
+        for (const pass of [cinematicPass, fxaaPass]) {
+          pass.renderToScreen = false;
+          pass.render(renderer, composer.writeBuffer, composer.readBuffer);
+        }
+      }
+      applyRenderScale();
       applyDevCinematic(); // seed grade/bloom/chroma uniforms from the dev-console category
       applyAntialiasSettings();
     } catch (e) {
@@ -2212,6 +2191,7 @@ declare module "three" {
       arenaPass = null;
       bloomPass = null;
       fxaaPass = null;
+      upscalePass = null;
       cinematicState.enabled = false;
       antialiasState.enabled = false;
     }
@@ -2222,6 +2202,7 @@ declare module "three" {
     if (cinematicState.enabled) ensureCinematicComposer();
     // Uniform values only: no recompile when the mode is toggled or a blackout starts.
     if (cinematicPass) applyLook(cinematicPass.uniforms, activeLook());
+    applyGrain();
     if (bloomPass) {
       bloomPass.enabled = cinematicState.enabled;
       bloomPass.strength = cinematicState.enabled ? cinematicCfg.bloomStrength : 0.0;
@@ -2242,6 +2223,14 @@ declare module "three" {
     cinematicOverlay.style.opacity = cinematicState.enabled && rendererBackend === "webgpu" ? "1" : "0";
     for (const toggle of cinematicControls.toggles) toggle.checked = cinematicState.enabled;
     for (const value of cinematicControls.values) value.textContent = cinematicState.enabled ? "ON" : "OFF";
+  }
+
+  // Grain goes on last, so it keeps its size: on the enlarged picture when there is one.
+  function applyGrain() {
+    if (!cinematicPass) return;
+    const grain = activeLook().grain, late = !!upscalePass?.enabled;
+    cinematicPass.uniforms.uGrain.value = late ? 0 : grain;
+    if (upscalePass) upscalePass.uniforms.uGrain.value = late ? grain : 0;
   }
 
   // The look the grade pass should show right now.
@@ -2328,6 +2317,10 @@ declare module "three" {
     if (cinematicPass) {
       cinematicPass.uniforms.uExposure.value = renderer.toneMappingExposure;
       cinematicPass.uniforms.time.value = performance.now() * 0.001;
+      if (upscalePass) {
+        upscalePass.uniforms.uTime.value = cinematicPass.uniforms.time.value;
+        if (upscalePass.enabled !== wantsUpscale()) applyRenderScale(); // post effects were just switched on or off
+      }
     }
     if (debugOrbit.active) {
       // Position the debug cam on a sphere around the player torso and look at it.
@@ -2369,9 +2362,18 @@ declare module "three" {
     else renderer.render(scene, camera);
   }
 
+  /** Is the 3D drawn smaller than the canvas and enlarged by the upscaler? Needs the composer. */
+  function wantsUpscale() {
+    return !!upscalePass && quality.scale < 0.995 && (cinematicState.enabled || antialiasState.enabled);
+  }
+
   function applyRenderScale() {
     const renderPixelRatio = basePixelRatio * quality.scale;
-    renderer.setPixelRatio(renderPixelRatio);
+    const upscale = wantsUpscale();
+    if (upscalePass) upscalePass.enabled = upscale;
+    setTextureDetail(upscale ? quality.scale : 1);
+    applyGrain();
+    renderer.setPixelRatio(upscale ? basePixelRatio : renderPixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     if (composer) {
       // Cinematic used to force an extra -12% cut here on low-end tier — beta
@@ -2451,7 +2453,21 @@ declare module "three" {
     maybeAutoFallbackRenderer();
     maybePerfGovernor();
 
-    // Beta feedback: players don't want render resolution silently cut for
+    // With the upscaler the 3D can be drawn smaller without the picture going soft, so it follows
+    // the graphics chip (modules/upscale.ts). Settings > Video > Smart upscaling turns that off.
+    if (upscalePass && prefs.smartRes !== false && (cinematicState.enabled || antialiasState.enabled)) {
+      if (game.state !== "playing" || !bootComplete || !overlay?.classList.contains("hidden")) return;
+      const scale = smartRes.next(quality.scale, quality.maxScale, {
+        seconds: sampleWindow, fps: quality.lastFps, targetFps: 60, gpuMs: gpuClock.ms, cpuMs: quality.jsFrameMs });
+      if (Math.abs(scale - quality.scale) > 0.005) {
+        quality.scale = scale;
+        gpuClock.forget();
+        applyRenderScale();
+      }
+      return;
+    }
+
+    // Without it, beta feedback: players don't want render resolution silently cut for
     // performance — a scale drop should only ever come from an explicit choice
     // in Settings (setUserRenderScaleCap). This governor is therefore recovery-only:
     // it can raise scale back toward the user's cap as fps improves, but it must
@@ -2639,7 +2655,8 @@ declare module "three" {
         `${fps.toFixed(0)} fps   ${avgMs.toFixed(1)} ms\n` +
         `backend  ${rendererBackend}\n` +
         `chip     ${chip.name}\n` +
-        `scale    ${(quality.scale * 100).toFixed(0)}%   hitch ${quality.hitchCount}\n` +
+        `gpu      ${gpuClock?.ms ? gpuClock.ms.toFixed(1) + " ms" : "?"}\n` +
+        `scale    ${(quality.scale * 100).toFixed(0)}%${upscalePass?.enabled ? " upscaled" : ""}   hitch ${quality.hitchCount}\n` +
         `draws    ${info.calls ?? "?"}   tris ${info.triangles ? (info.triangles / 1000).toFixed(0) + "k" : "?"}\n` +
         `geo ${mem.geometries ?? "?"}  tex ${mem.textures ?? "?"}\n` +
         `enemies ${enemies.length}  ptcl ${particleFX?.count() ?? 0}  lit ${lightningEffects.length}` +
@@ -4326,7 +4343,7 @@ function createLightningEffect() {
       lowEnd: lowEndMode,
       viewerPosition: () => yaw.position,
       eyePosition: () => camera.getWorldPosition(particleEyeTmp),
-      viewportHeight: () => renderer.getDrawingBufferSize(particleViewportTmp).y || 1080,
+      viewportHeight: () => renderer.getDrawingBufferSize(particleViewportTmp).y * (upscalePass?.enabled ? quality.scale : 1) || 1080,
     });
     defineBlastDebris(particleFX);
     defineSurfaceHits(particleFX);
@@ -8293,8 +8310,8 @@ function createLightningEffect() {
         if (Array.isArray(obj.material)) obj.material.forEach(m => m?.dispose?.());
         else obj.material?.dispose?.();
       }
-      PLAYER_CHARACTER_FBX.userData.modelEditorHeight = new THREE.Box3().setFromObject(PLAYER_CHARACTER_FBX).getSize(new THREE.Vector3()).y;
-      registerModelEditorRoot(PLAYER_CHARACTER_FBX, "player");
+      PLAYER_CHARACTER_FBX.userData.builtHeight = new THREE.Box3().setFromObject(PLAYER_CHARACTER_FBX).getSize(new THREE.Vector3()).y;
+      fitModel(PLAYER_CHARACTER_FBX, "player");
     } catch (err) {
       console.warn("Pete.fbx could not be loaded; using fallback third-person body.", err);
       PLAYER_CHARACTER_FBX = null;
@@ -9949,7 +9966,7 @@ function createLightningEffect() {
     root.userData.clonedGhost = ghostRuntime;
 
     const h = PLAYER_H * 0.98;
-    root.userData.modelEditorHeight = h;
+    root.userData.builtHeight = h;
     root.userData.hitOffset = new THREE.Vector3(0, h * 0.54, 0);
     root.userData.hitRadius = 0.42;
     root.userData.hitVolumes = [
@@ -9966,7 +9983,7 @@ function createLightningEffect() {
     root.userData.collisionMinY = PLAYER_FOOT_CLEARANCE;
     root.userData.collisionMaxY = h;
     root.userData.lightningNode = weaponRig.muzzle || root;
-    registerModelEditorRoot(root, "clone");
+    fitModel(root, "clone");
     setHumanoidEnemyAction({ mesh: root }, "idle", 0);
     return root;
   }
@@ -10004,7 +10021,7 @@ function createLightningEffect() {
       const visualSize = visualBox.getSize(new THREE.Vector3());
       const visualCenter = visualBox.getCenter(new THREE.Vector3());
       const bodyRadius = Math.max(visualSize.x, visualSize.z);
-      root.userData.modelEditorHeight = visualSize.y;
+      root.userData.builtHeight = visualSize.y;
 
       const hitVolumes = [
         { name: "head",     a: new THREE.Vector3(visualCenter.x, visualBox.min.y + visualSize.y * 0.86, visualCenter.z), b: new THREE.Vector3(visualCenter.x, visualBox.min.y + visualSize.y * 0.96, visualCenter.z), radius: Math.max(0.12, bodyRadius * 0.20) },
@@ -10081,9 +10098,9 @@ function createLightningEffect() {
       const visualSize = visualBox.getSize(new THREE.Vector3());
       const visualCenter = visualBox.getCenter(new THREE.Vector3());
       const bodyRadius = Math.max(visualSize.x, visualSize.z);
-      root.userData.modelEditorHeight = visualSize.y;
+      root.userData.builtHeight = visualSize.y;
       applyAngelDroneVariant(root, type, rig, visualBox, visualSize, visualCenter, bodyRadius);
-      registerModelEditorRoot(root, "angel");
+      fitModel(root, "angel");
 
       // Real-time PointLight removed for perf — angel/Warden types rely on their
       // emissive materials only now (see enemy light-budget removal).
@@ -10098,7 +10115,7 @@ function createLightningEffect() {
       // geometry) and resolved through bone.matrixWorld per shot, so what is on
       // screen is what gets hit.
       // Radii stay in bone units too (boneRadius) and are scaled by the bone's
-      // LIVE world scale per shot: the model editor rescales the root here at
+      // LIVE world scale per shot: fitModel rescales the root here at
       // build time and the gameplay pulse overwrites mesh.scale later, so any
       // scale baked now would be wrong in play.
       const wardenRig = warden.rig;
@@ -11380,6 +11397,11 @@ async function spawnEnemies(wave, options: any = {}) {
   function applyDevicePrefs() {
     audio.setMono(!!prefs.mono);
     if (arenaPass) arenaPass.enabled = prefs.advancedLight !== false;
+    if (upscalePass && prefs.smartRes === false && quality.scale < Math.min(1, quality.maxScale)) {
+      quality.scale = Math.min(1, quality.maxScale); // off means full size, always
+      smartRes.reset();
+      applyRenderScale();
+    }
   }
 
   // ── Where sounds are ───────────────────────────────────────────────────────
@@ -15288,7 +15310,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const known = ["root", "briefing", "settings", "loadout", "intel", "quit"];
     const nextPanel = known.includes(panelName) ? panelName : "root";
     const navItems = [startBtn, resumeBtn, restartBtn, loadoutBtn, briefingBtn, settingsBtn,
-                      intelBtn, multiplayerBtn, modelEditorBtn, quitBtn].filter(Boolean);
+                      intelBtn, multiplayerBtn, quitBtn].filter(Boolean);
 
     if (panelName === "multiplayer") {
       if (overlay) overlay.dataset.panel = "multiplayer";
@@ -15714,7 +15736,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (resumeBtn) resumeBtn.classList.add("hidden-menu");
       if (restartBtn) restartBtn.classList.add("hidden-menu");
       if (quitBtn) quitBtn.classList.remove("hidden-menu");
-      if (quitConfirmBtn) quitConfirmBtn.textContent = "Close Window";
+      if (quitConfirmBtn) quitConfirmBtn.textContent = "Close the game";
       setMenuPanel("root");
       return;
     }
@@ -15858,12 +15880,6 @@ async function spawnEnemies(wave, options: any = {}) {
     overlay?.classList.remove("hidden");
     document.exitPointerLock?.();
     renderOverlayScan();
-  }
-
-  function openModelEditor() {
-    const editorUrl = new URL("./model_preview.html", window.location.href).href;
-    const editorWindow = window.open(editorUrl, "_blank", "noopener,noreferrer");
-    if (!editorWindow) window.location.href = editorUrl;
   }
 
   let pendingWeaponSwitch: { gun: GunType; flame?: boolean; elapsed: number; duration: number } | null = null;
@@ -17769,17 +17785,16 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function introSpots(): CutsceneSpot[] {
-    const steps = (from: number, count: number, volume: number): CutsceneSpot[] =>
-      Array.from({ length: count }, (_, k) => [from + k * CHOIR_STEP, "warden_step", volume, k % 2 ? 0.25 : -0.25]);
     const run = [0.12, 0.34, 0.55, 0.76].map((dt, k) => [INTRO_T_GRAB + dt, "step_concrete_run", 0.35, -0.1 + k * 0.06] as CutsceneSpot);
     const reveal = INTRO_DUR_A * 0.58, arrive = INTRO_T_C + INTRO_DUR_C * 0.54;
     return [
       [0.3, "ui_start", 0.35], [0.45, "pw_beamCharge", 0.2],
       [reveal, "cine_boom", 0.7], [reveal, "power_up", 0.35],
-      ...steps(INTRO_T_B, Math.ceil(INTRO_DUR_B / CHOIR_STEP), 0.7), [INTRO_T_B + 0.7, "warden_attack", 0.35, 0.2],
+      ...INTRO_REZ.map((at, i) => [INTRO_DUR_A + at * INTRO_DUR_L, "cine_rez", 0.75, i ? -0.12 : 0.1] as CutsceneSpot),
+      [INTRO_T_B, "cine_hover", 0.8], [INTRO_T_B + 0.7, "warden_attack", 0.35, 0.2],
       [arrive - 1.15, "cine_teleport", 0.9], // its impact is 1.15 s in
       [arrive + 0.2, "cloth", 0.4], [arrive + 0.55, "gear", 0.3],
-      ...steps(INTRO_T_C2, Math.ceil(INTRO_DUR_C2 / CHOIR_STEP), 0.55), [INTRO_T_C2 + 0.35, "warden_attack", 0.4, -0.2],
+      [INTRO_T_C2, "cine_hover", 0.7, 0.1], [INTRO_T_C2 + 0.35, "warden_attack", 0.4, -0.2],
       ...run,
       [INTRO_T_GRAB + INTRO_DUR_GRAB * 0.58, "cine_grab", 0.9],
       [INTRO_T_ZOOM - 0.05, "cine_whoosh", 0.7],
@@ -18442,7 +18457,7 @@ async function spawnEnemies(wave, options: any = {}) {
   // tilts up; (D) hard cut into a settle-behind and the player takes over.
   // Piggybacks the blackout cutscene's gating (cutscene.active/phase, letterbox,
   // enemy freeze, invulnerability) via cutscene.introMode.
-  // Timeline (cumulative): A render-in 4.6 | B choir 3.4 | C teleport 4.0 |
+  // Timeline (cumulative): A render-in 4.6 | L landscape and spawn 7.6 | B choir 3.4 | C teleport 4.0 |
   // C2 sun arrival 3.2 | E overhead grab 2.6 + crash zoom 0.5 | D settle 1.2
   // Durations (and the two FOV/height feel params below) are dev-tunable via the
   // "cutscenes" dev-console category — recomputeIntroTimeline() re-reads them
@@ -18460,18 +18475,19 @@ async function spawnEnemies(wave, options: any = {}) {
   // Paced to be watched, not to reach the gun quickly (13 s read as rushed): every shot holds
   // after its event lands, and the handoff eases in. The score is cut to these times: CUTS in
   // scripts/audio/build-score.py.
-  let INTRO_DUR_A = 4.6, INTRO_DUR_B = 3.4, INTRO_DUR_C = 4.0;
+  let INTRO_DUR_A = 4.6, INTRO_DUR_L = 7.6, INTRO_DUR_B = 3.4, INTRO_DUR_C = 4.0;
   let INTRO_DUR_C2 = 3.2, INTRO_DUR_GRAB = 2.6, INTRO_DUR_ZOOM = 0.5, INTRO_DUR_D = 1.2;
-  let INTRO_T_B = INTRO_DUR_A, INTRO_T_C = INTRO_T_B + INTRO_DUR_B, INTRO_T_C2 = INTRO_T_C + INTRO_DUR_C;
+  let INTRO_T_B = INTRO_DUR_A + INTRO_DUR_L, INTRO_T_C = INTRO_T_B + INTRO_DUR_B, INTRO_T_C2 = INTRO_T_C + INTRO_DUR_C;
   let INTRO_T_GRAB = INTRO_T_C2 + INTRO_DUR_C2, INTRO_T_ZOOM = INTRO_T_GRAB + INTRO_DUR_GRAB, INTRO_T_D = INTRO_T_ZOOM + INTRO_DUR_ZOOM;
   function recomputeIntroTimeline() {
     INTRO_DUR_A = devVal("cutscenes", "introDurA", 4.6);
+    INTRO_DUR_L = devVal("cutscenes", "introDurL", 7.6);
     INTRO_DUR_B = devVal("cutscenes", "introDurB", 3.4);
     INTRO_DUR_C = devVal("cutscenes", "introDurC", 4.0);
     INTRO_DUR_C2 = devVal("cutscenes", "introDurC2", 3.2);
     INTRO_DUR_GRAB = devVal("cutscenes", "introDurGrab", 2.6);
     INTRO_DUR_ZOOM = devVal("cutscenes", "introDurZoom", 0.5);
-    INTRO_T_B = INTRO_DUR_A;
+    INTRO_T_B = INTRO_DUR_A + INTRO_DUR_L;
     INTRO_T_C = INTRO_T_B + INTRO_DUR_B;
     INTRO_T_C2 = INTRO_T_C + INTRO_DUR_C;
     INTRO_T_GRAB = INTRO_T_C2 + INTRO_DUR_C2;
@@ -18490,7 +18506,7 @@ async function spawnEnemies(wave, options: any = {}) {
     grabFrom: new THREE.Vector3(), grabTo: new THREE.Vector3(), yawFlipped: false,
     revealFlash: -1,
     faceDir: new THREE.Vector3(0, 0, -1),
-    beatLatch: 0, sunH: new THREE.Vector3(1, 0, 0), zoomFrom: new THREE.Vector3(), zoomFromQuat: new THREE.Quaternion(), zoomFov: 50,
+    beatLatch: 0, zoomFrom: new THREE.Vector3(), zoomFromQuat: new THREE.Quaternion(), zoomFov: 50,
   };
 
   function buildIntroFx() {
@@ -18724,32 +18740,38 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  // Two, matching the two Wardens wave 1 actually spawns: x, z, size.
+  const CHOIR_SPOTS = [[-15.2, 151.6, 0.96], [-11.4, 155.1, 0.9]];
+  // When each is struck into the street, as a part of the landscape shot.
+  const INTRO_REZ = [4.3 / 7.6, 4.9 / 7.6];
   function buildIntroChoir() {
     if (intro.choir) return;
     try {
-      const spots = [[-15.2, 151.6, 0.96], [-11.4, 155.1, 0.9]]; // two, matching the two Wardens wave 1 actually spawns
-      intro.choir = spots.map(([x, z, s]) => {
-        const w = createStormWarden(THREE, mergeGeometries, {plates:celestialPlates["Storm Warden"]});
+      intro.choir = CHOIR_SPOTS.map(([x, z, s]) => {
+        const w: any = createStormWarden(THREE, mergeGeometries, {plates:celestialPlates["Storm Warden"]});
         w.root.position.set(x, 0, z);
         w.root.rotation.y = Math.PI; // face -z (toward the interior/player)
         w.root.scale.setScalar(s);
         w.root.visible = false;
         scene.add(w.root);
+        w.rez = createTronSpawn(THREE, w.root, 3.7);
+        scene.add(w.rez.group);
         return w;
       });
     } catch (e) { console.warn("intro choir:", e); intro.choir = []; }
   }
 
-  // Pose the two Wardens for this frame. They hover, so each step (every 0.55 s, on the
-  // score's drum) is a dip of the whole body. Returns the seconds since the last step.
-  const CHOIR_STEP = 0.55;
+  // Pose the two Wardens for this frame. They have no legs: they hang in the air and glide,
+  // each on its own slow drift, leaning into the way they face. Nothing here may land.
   function poseIntroChoir(dt, sinceCut) {
-    const since = sinceCut % CHOIR_STEP;
-    for (const w of intro.choir || []) {
+    (intro.choir || []).forEach((w, i) => {
       try { w.update?.(dt, { alive: true, aggroed: true }); } catch (err) { /* pose-only actors */ }
-      w.root.position.y -= 0.5 + 0.12 * Math.exp(-since * 7);
-    }
-    return since;
+      const drift = sinceCut * 1.5 + i * 2.1;
+      w.root.position.y += 0.08 * Math.sin(drift) - 0.15;
+      w.root.rotation.order = "YXZ";
+      w.root.rotation.x = 0.07 + 0.02 * Math.sin(drift + 0.8);
+      w.root.rotation.z = 0.035 * Math.sin(drift * 0.7);
+    });
   }
 
   function startIntroCutscene(force = false) {
@@ -18774,6 +18796,9 @@ async function spawnEnemies(wave, options: any = {}) {
     clearOperatorMaterialize();        // start from a clean, fully-solid body
     intro.sweepDone = false;
     intro.beatLatch = 0;
+    intro.landLatch = false;
+    // Drawn unseen under the black cover, so the spawn costs no hitch when it comes.
+    for (const w of intro.choir || []) { w.root.visible = true; w.rez.warm(); }
     intro.gunFloorActive = false;
     intro.yawFlipped = false;
     intro.revealFlash = -1;
@@ -18804,7 +18829,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (intro.wireGroup) intro.wireGroup.visible = false;
     if (intro.frontierSoft) { intro.frontierSoft.visible = false; intro.frontierCore.visible = false; }
     for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool, intro.revealRing, ...(intro.riseRings || [])]) if (m) m.visible = false;
-    if (intro.choir) for (const w of intro.choir) w.root.visible = false;
+    if (intro.choir) for (const w of intro.choir) { w.root.visible = false; w.rez.hide(); }
     if (intro.blackQuad) intro.blackQuad.visible = false;
     intro.gunFloorActive = false;
     // Always hand back a fully solid, unit-scaled operator (a cutscene cut short
@@ -18911,37 +18936,65 @@ async function spawnEnemies(wave, options: any = {}) {
         cutscene.subEl.textContent = a < 0.58 ? "GRID 07 — RENDER IN PROGRESS" : "GRID 07 — RENDER COMPLETE";
         cutscene.subEl.style.opacity = String(Math.max(0, Math.min(1, (t - 0.5) / 0.3)) * (a < 0.93 ? 1 : (1 - (a - 0.93) / 0.07)));
       }
+    } else if (t < INTRO_T_B) {
+      // BEAT L — the place itself, filmed like a landscape documentary: one unbroken take that opens
+      // across the building site, pans to the street as it rises over the south wall, and finds the
+      // crossing on a longer lens just as the grid puts the two Wardens there.
+      const at = t - INTRO_DUR_A, u = at / INTRO_DUR_L;
+      if (!intro.landLatch) {
+        intro.landLatch = true;
+        if (intro.blackQuad) intro.blackQuad.visible = false;
+        intro.wireGroup.visible = false;
+        intro.frontierSoft.visible = false; intro.frontierCore.visible = false;
+        if (cutscene.subEl) cutscene.subEl.style.opacity = "0";
+        (intro.choir || []).forEach((w, i) => {
+          w.root.position.set(CHOIR_SPOTS[i][0], 0, CHOIR_SPOTS[i][1]);
+          w.root.scale.setScalar(CHOIR_SPOTS[i][2]);
+          w.root.rotation.y = Math.PI;
+          w.root.visible = true;
+        });
+      }
+      poseIntroChoir(dt, at - INTRO_DUR_L);
+      (intro.choir || []).forEach((w, i) => {
+        w.rez.set(at - INTRO_REZ[i] * INTRO_DUR_L);
+      });
+      // Every move eases but never stops dead: a crane always has a little left in it.
+      const glide = 0.86 * THREE.MathUtils.smootherstep(u, 0, 0.68) + 0.14 * u;
+      const pan = 0.95 * THREE.MathUtils.smootherstep(u, 0, 0.6) + 0.05 * u;
+      const heading = THREE.MathUtils.degToRad(-78 + 73 * pan), tilt = THREE.MathUtils.degToRad(2 - 7.6 * glide);
+      cutsceneEyeTmp.set(24 - 34 * glide, 4.2 + 3.8 * glide, 74 + 38 * glide);
+      cutsceneTargetTmp.set(Math.sin(heading) * Math.cos(tilt), Math.sin(tilt), Math.cos(heading) * Math.cos(tilt))
+        .multiplyScalar(20).add(cutsceneEyeTmp);
+      cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
+      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 46 - 22 * THREE.MathUtils.smootherstep(u, 0.105, 0.92));
     } else if (t < INTRO_T_C) {
-      // BEAT B — the Choir, all THREE in frame (they are the three that stand
-      // behind you when wave one begins). Low long-lens frame, camera retreating.
+      // BEAT B — the pair that was just put there, close: the two Wardens you will
+      // meet when wave one begins. Low long-lens frame.
       const b = (t - INTRO_T_B) / INTRO_DUR_B;
       if (intro.beatLatch < 1) {
         intro.beatLatch = 1;
         if (intro.blackQuad) intro.blackQuad.visible = false;
         intro.wireGroup.visible = false;
         intro.frontierSoft.visible = false; intro.frontierCore.visible = false;
-        if (intro.choir) for (const w of intro.choir) w.root.visible = true;
+        for (const w of intro.choir || []) { w.root.visible = true; w.rez.hide(); }
         if (cutscene.subEl) { cutscene.subEl.style.opacity = "0"; cutscene.subEl.style.top = ""; } // no text past beat A
-        intro.stepT = 0;
+        intro.washT = 0;
       }
       if (intro.choir) {
         for (const w of intro.choir) w.root.position.z -= dt;
       }
-      const since = poseIntroChoir(dt, t - INTRO_T_B);
-      if (since < intro.stepT) {
+      poseIntroChoir(dt, t - INTRO_T_B);
+      intro.washT -= dt;
+      if (intro.washT <= 0) { // dust pushed off the road by whatever holds them up: a steady wash, never a puff per step
+        intro.washT = 0.12;
         for (const w of intro.choir || []) {
-          introFxTmp.set(w.root.position.x, 0.05, w.root.position.z);
-          particleFX?.emit("dust", introFxTmp, introFxUp, { scale: 1.6 });
+          introFxTmp.set(w.root.position.x + (Math.random() - 0.5) * 1.4, 0.05, w.root.position.z + (Math.random() - 0.5) * 1.4);
+          particleFX?.emit("dust", introFxTmp, introFxUp, { scale: 0.7 });
         }
       }
-      intro.stepT = since;
       // Low and close enough that the pair fills the frame (it was ~20 m away, two small shapes), pushing in slowly so the shot is not a still.
       cutsceneEyeTmp.set(-14.7 + breatheHelperX(now) * 0.2, 0.95, 139.4 + b * 1.4);
-      cutsceneTargetTmp.set(-13.3, 2.5 + b * 0.15, 150.2);
-      if (!CUTSCENE_NO_SWAY) { // the ground jumps under each step
-        const kick = Math.exp(-since * 9) * Math.sin(since * 38);
-        cutsceneEyeTmp.y += 0.03 * kick; cutsceneTargetTmp.y -= 0.06 * kick;
-      }
+      cutsceneTargetTmp.set(-13.3, 2.65 + b * 0.15, 150.2);
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
       applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 38 - b * 3);
     } else if (t < INTRO_T_C2) {
@@ -19064,59 +19117,48 @@ async function spawnEnemies(wave, options: any = {}) {
       const tiltUpAmt = Math.max(0, Math.min(1, (tgtY - FLOOR_LOOK_Y) / (COLUMN_TOP_Y - FLOOR_LOOK_Y)));
       applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, teleFov + tiltUpAmt * 8);
     } else if (t < INTRO_T_GRAB) {
-      // BEAT C2 — THE CHOIR ARRIVES, sun at their backs: three silhouettes
-      // striding toward the operator out of the light.
+      // BEAT C2 — THE CHOIR ARRIVES behind the Pack-a-Punch, gliding in from the far side and
+      // stopping on the exact spots where wave one is waiting, hidden, for the handoff.
       const c2 = (t - INTRO_T_C2) / INTRO_DUR_C2;
       if (intro.beatLatch < 3) {
         intro.beatLatch = 3;
-            for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool, ...(intro.riseRings || [])]) if (m) m.visible = false;
-        const sun = (window as any).__extSun;
-        const aim = sun?.target?.position; // the light's direction, not its position
-        intro.sunH.set((sun?.position?.x ?? 1) - (aim?.x ?? 0), 0, (sun?.position?.z ?? 0.4) - (aim?.z ?? 0));
-        if (intro.sunH.lengthSq() < 0.01) intro.sunH.set(1, 0, 0.4);
-        intro.sunH.normalize();
+        for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool, ...(intro.riseRings || [])]) if (m) m.visible = false;
         thirdPerson.cutsceneAction = null; // on their feet again, off camera, before the overhead
-        // Stage the pair off-sun from the player, lateral spread, and show them.
-        const latX = intro.sunH.z, latZ = -intro.sunH.x;
-        if (intro.choir) intro.choir.forEach((w, i) => {
-          const lat = (i - 0.5) * 2.6 + 0.6;
-          w.root.position.set(
-            yaw.position.x + intro.sunH.x * (12.1 + (i === 0 ? 0 : 1.6)) + latX * lat,
-            0,
-            yaw.position.z + intro.sunH.z * (12.1 + (i === 0 ? 0 : 1.6)) + latZ * lat
-          );
-          w.root.rotation.y = Math.atan2(-intro.sunH.x, -intro.sunH.z); // face the operator
+        const real = [...liveEnemies].filter(e => e.mesh);
+        const ahead = { x: -Math.sin(yaw.rotation.y), z: -Math.cos(yaw.rotation.y) };
+        intro.arrival = (intro.choir || []).map((w, i) => {
+          const lat = (i - 0.5) * 4.6, at = real[i]?.mesh.position;
+          const x = at?.x ?? yaw.position.x + ahead.x * 18 - ahead.z * lat, z = at?.z ?? yaw.position.z + ahead.z * 18 + ahead.x * lat;
+          const facing = Math.atan2(yaw.position.x - x, yaw.position.z - z); // the operator
+          w.root.scale.setScalar(1);
+          w.root.rotation.y = facing;
           w.root.visible = true;
+          return { x, z, facing };
         });
       }
-      // Striding out of the sun: the drift surges on each step instead of gliding.
-      const surge = dt * 1.35 * (1 + 0.6 * Math.cos((t - INTRO_T_C2) * Math.PI * 2 / CHOIR_STEP));
-      for (const w of intro.choir || []) w.root.position.addScaledVector(intro.sunH, -surge);
+      // One even glide that slows into place.
+      const short = 4.3 * Math.pow(1 - Math.min(1, c2 / 0.94), 1.4);
+      (intro.choir || []).forEach((w, i) => {
+        const { x, z, facing } = intro.arrival[i];
+        w.root.position.set(x - Math.sin(facing) * short, 0, z - Math.cos(facing) * short);
+      });
       poseIntroChoir(dt, t - INTRO_T_C2);
-      // Low camera near the operator, looking INTO the sun — silhouette grammar.
-      const push2 = 2.2 - c2 * 0.9; // dolly into the light
-      cutsceneEyeTmp.set(
-        yaw.position.x + intro.sunH.x * push2 + breatheHelperX(now) * 0.25,
-        0.55,
-        yaw.position.z + intro.sunH.z * push2
-      );
-      cutsceneTargetTmp.set(
-        yaw.position.x + intro.sunH.x * 9,
-        1.9 + c2 * 0.3, // rises with them, so the halo stays in frame
-        yaw.position.z + intro.sunH.z * 9
-      );
+      // Low, past the edge of the machine: it stands between them and the operator, in the shot as in the game.
+      let midX = 0, midZ = 0;
+      for (const at of intro.arrival) { midX += at.x / intro.arrival.length; midZ += at.z / intro.arrival.length; }
+      cutsceneEyeTmp.set(-1.75 - c2 * 0.25 + breatheHelperX(now) * 0.25, 0.6, 28.1 - c2 * 0.8);
+      cutsceneTargetTmp.set(midX + 1, 2.5 + c2 * 0.1, midZ);
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
-      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 40);
+      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 36 - c2 * 3);
     } else if (t < INTRO_T_D) {
-      // BEAT E — OVERHEAD: the operator and the three arrived Choir, top-down;
+      // BEAT E — OVERHEAD: the operator alone, top-down (the Wardens hold their places behind the machine);
       // the operator takes the pistol from the floor (Grabbing Pistol clip);
       // then a CRASH ZOOM dives from overhead toward the shoulder camera.
       const e = (t - INTRO_T_GRAB) / (INTRO_DUR_GRAB + INTRO_DUR_ZOOM);
       const grabFrac = Math.min(1, (t - INTRO_T_GRAB) / INTRO_DUR_GRAB);
       if (intro.beatLatch < 4) {
         intro.beatLatch = 4;
-    // Choir takes station where the REAL wave stands (enemy centroid — hidden
-        // until the handoff), so facing them at the end faces the actual fight.
+        // Facing the real wave at the end means facing the Wardens where they just stopped.
         const fx = -Math.sin(yaw.rotation.y), fz = -Math.cos(yaw.rotation.y);
         let ecx = 0, ecz = 0, en = 0;
         for (const e of liveEnemies) { if (e.mesh) { ecx += e.mesh.position.x; ecz += e.mesh.position.z; en++; } }
@@ -19124,18 +19166,6 @@ async function spawnEnemies(wave, options: any = {}) {
         else intro.faceDir.set(-fx, 0, -fz);
         if (intro.faceDir.lengthSq() < 0.01) intro.faceDir.set(-fx, 0, -fz);
         intro.faceDir.normalize();
-        const cx2 = intro.faceDir.x, cz2 = intro.faceDir.z;
-        const px2 = cz2, pz2 = -cx2; // perpendicular
-        if (intro.choir) intro.choir.forEach((w, i) => {
-          const lat = (i - 0.5) * 2.3;
-          w.root.position.set(
-            yaw.position.x + cx2 * (3.3 + (i === 0 ? 0.7 : 0)) + px2 * lat,
-            0,
-            yaw.position.z + cz2 * (3.3 + (i === 0 ? 0.7 : 0)) + pz2 * lat
-          );
-          w.root.rotation.y = Math.atan2(-cx2, -cz2); // face the operator
-          w.root.visible = true;
-        });
         // Pistol on the floor a short RUN ahead (wall-clamped) — the operator
         // crosses to it during the grab instead of scooping at their feet.
         cutsceneTargetTmp.set(yaw.position.x, 1.0, yaw.position.z);
@@ -19177,6 +19207,11 @@ async function spawnEnemies(wave, options: any = {}) {
         intro.yawFlipped = true;
         // Face the wave — but never a wall: scan azimuths and score each by
         // clearance + alignment with the enemy centroid; take the best.
+        // From here on it is the real wave standing there, so the handoff changes nothing on screen.
+        for (const w of intro.choir || []) w.root.visible = false;
+        let seenX = 0, seenZ = 0, seen = 0;
+        for (const e of liveEnemies) if (e.mesh) { e.mesh.visible = true; seenX += e.mesh.position.x; seenZ += e.mesh.position.z; seen++; }
+        if (seen) intro.faceDir.set(seenX / seen - yaw.position.x, 0, seenZ / seen - yaw.position.z).normalize();
         cutsceneTargetTmp.set(yaw.position.x, 1.4, yaw.position.z);
         let bestScore = -Infinity, bestAz2 = Math.atan2(-intro.faceDir.x, -intro.faceDir.z);
         for (let i = 0; i < 16; i++) {
@@ -19190,7 +19225,8 @@ async function spawnEnemies(wave, options: any = {}) {
           const score = Math.min(clear, 10) * 1.4 + align * 2.5;
           if (score > bestScore) { bestScore = score; bestAz2 = Math.atan2(-cutsceneSunDirTmp.x, -cutsceneSunDirTmp.z); }
         }
-        yaw.rotation.y = bestAz2;
+        const straight = firstWallHitDistance(cutsceneTargetTmp, intro.faceDir, 10);
+        yaw.rotation.y = !Number.isFinite(straight) || straight > 8 ? Math.atan2(-intro.faceDir.x, -intro.faceDir.z) : bestAz2;
       }
       const zoomK = t < INTRO_T_ZOOM ? 0 : cutsceneEase((t - INTRO_T_ZOOM) / INTRO_DUR_ZOOM);
       // Framed on where the run ends, so the operator crosses the frame instead of the ground sliding under them.
@@ -19214,12 +19250,7 @@ async function spawnEnemies(wave, options: any = {}) {
         cutscene.phase = 2;
         thirdPerson.cutsceneAction = null;
         intro.gunFloorActive = false;
-        // The two actors break up into the grid as the real wave takes their place.
-        for (const w of intro.choir || []) {
-          introFxTmp.copy(w.root.position); introFxTmp.y = 1.5;
-          particleFX?.emit("energy", introFxTmp, introFxUp, { color: INTRO_FX_CYAN, intensity: 3, scale: 1.2 });
-          w.root.visible = false;
-        }
+        for (const w of intro.choir || []) w.root.visible = false;
         ensureAllLiveEnemiesVisible();
         if (intro.revealRing) intro.revealRing.visible = false;
         for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool]) if (m) m.visible = false;
@@ -21438,88 +21469,66 @@ async function spawnEnemies(wave, options: any = {}) {
     ctx.textBaseline = "alphabetic";
   }
 
+  /** The plan on the Briefing screen. Its numbers match PLACES in modules/screens.ts. */
   function renderOverlayScan() {
     if (!ovScanCanvas || !ovScanCtx) return;
-
-    // Match canvas resolution to its CSS display size
-    const rect = ovScanCanvas.getBoundingClientRect();
-    const w = Math.max(1, Math.round(rect.width  || ovScanCanvas.offsetWidth  || 320));
-    const h = Math.max(1, Math.round(rect.height || ovScanCanvas.offsetHeight || 160));
-    if (ovScanCanvas.width !== w)  ovScanCanvas.width  = w;
+    const width = ovScanCanvas.clientWidth;
+    if (!width) return; // the Briefing is closed
+    const ctx = ovScanCtx, dpr = window.devicePixelRatio || 1, ink = "#132621", paper = "#e8ede1", red = "#b3202c";
+    const w = Math.round(width * dpr), s = w / MAP_W, h = Math.round(s * MAP_H);
+    if (ovScanCanvas.width !== w) ovScanCanvas.width = w;
     if (ovScanCanvas.height !== h) ovScanCanvas.height = h;
+    ctx.fillStyle = paper;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = ink;
+    for (let my = 0; my < MAP_H; my++) for (let mx = 0; mx < MAP_W; mx++) {
+      if (MAP[my][mx] === "#") ctx.fillRect(Math.floor(mx * s), Math.floor(my * s), Math.ceil(s), Math.ceil(s));
+    }
+    const first = mapToWorld(0, 0); // the middle of the top left cell
+    const at = (x: number, z: number): [number, number] => [((x - first.x) / CELL + .5) * s, ((z - first.z) / CELL + .5) * s];
+    const badge = (x: number, y: number, n: number) => {
+      ctx.fillStyle = red;
+      ctx.beginPath();
+      ctx.arc(x, y, 13 * dpr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.font = `800 ${17 * dpr}px "UNKNW Grotesque", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(n), x, y + dpr);
+    };
 
-    const pad = 6;
-    const s = Math.min((w - pad * 2) / MAP_W, (h - pad * 2) / MAP_H);
-
-    // Background
-    ovScanCtx.clearRect(0, 0, w, h);
-    ovScanCtx.fillStyle = "#bcdce0";
-    ovScanCtx.fillRect(0, 0, w, h);
-
-    // Map grid — walls and open cells
-    for (let my = 0; my < MAP_H; my++) {
-      for (let mx = 0; mx < MAP_W; mx++) {
-        const ch = MAP[my][mx];
-        ovScanCtx.fillStyle =
-          ch === "#" ? "#8f7f4c" :
-          ch === "+" ? "#edf1e8" :
-                       "#bcdce0";
-        ovScanCtx.fillRect(pad + mx * s, pad + my * s, Math.ceil(s), Math.ceil(s));
+    if (game.state === "playing" || game.state === "paused") {
+      ctx.fillStyle = red;
+      for (const enemy of isCoopGuest() && coopMinimapEnemies.length ? coopMinimapEnemies : enemies) {
+        if (!enemy.alive) continue;
+        ctx.beginPath();
+        ctx.arc(...at(enemy.mesh?.position?.x ?? enemy.x, enemy.mesh?.position?.z ?? enemy.z), 4 * dpr, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
-    // Pack station
+    const [px, py] = at(yaw.position.x, yaw.position.z);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(-yaw.rotation.y);
+    ctx.fillStyle = red;
+    ctx.beginPath();
+    ctx.moveTo(0, -13 * dpr);
+    ctx.lineTo(9 * dpr, 10 * dpr);
+    ctx.lineTo(0, 5 * dpr);
+    ctx.lineTo(-9 * dpr, 10 * dpr);
+    ctx.fill();
+    ctx.restore();
+    badge(...at(MYSTERY_BOX_POS.x, MYSTERY_BOX_POS.z), 1);
     if (packState.station) {
-      const pc = worldToMap(packState.station.position.x, packState.station.position.z);
-      const sx = pad + (pc.mx + 0.5) * s;
-      const sy = pad + (pc.my + 0.5) * s;
-      ovScanCtx.save();
-      ovScanCtx.translate(sx, sy);
-      ovScanCtx.rotate(Math.PI * 0.25);
-      ovScanCtx.fillStyle = "#c43f22";
-      const hs = Math.max(2, s * 0.55);
-      ovScanCtx.fillRect(-hs * 0.5, -hs * 0.5, hs, hs);
-      ovScanCtx.restore();
+      // It stands right by the spawn, so its number goes beside it.
+      const [x, y] = at(packState.station.position.x, packState.station.position.z);
+      ctx.fillStyle = red;
+      ctx.fillRect(x - 26 * dpr, y - 3 * dpr, 30 * dpr, 6 * dpr);
+      badge(x - 28 * dpr, y, 2);
     }
-
-    // Live enemies
-    const scanEnemies = isCoopGuest() && coopMinimapEnemies.length ? coopMinimapEnemies : enemies;
-    for (const enemy of scanEnemies) {
-      if (!enemy.alive) continue;
-      const ex = enemy.mesh?.position?.x ?? enemy.x;
-      const ez = enemy.mesh?.position?.z ?? enemy.z;
-      const ec = worldToMap(ex, ez);
-      const epx = pad + (ec.mx + 0.5) * s;
-      const epy = pad + (ec.my + 0.5) * s;
-      const r = Math.max(1.8, s * 0.42);
-      if (enemy.aggroed) {
-        ovScanCtx.strokeStyle = "#b01e72";
-        ovScanCtx.lineWidth = 0.9;
-        ovScanCtx.beginPath();
-        ovScanCtx.arc(epx, epy, r + 2.2, 0, Math.PI * 2);
-        ovScanCtx.stroke();
-      }
-      ovScanCtx.fillStyle = "#b01e72";
-      ovScanCtx.beginPath();
-      ovScanCtx.arc(epx, epy, r, 0, Math.PI * 2);
-      ovScanCtx.fill();
-    }
-
-    // Player — dot + forward direction tick
-    const pc = worldToMap(yaw.position.x, yaw.position.z);
-    const ppx = pad + (pc.mx + 0.5) * s;
-    const ppy = pad + (pc.my + 0.5) * s;
-    const tickLen = Math.max(5, s * 1.8);
-    ovScanCtx.strokeStyle = "#132621";
-    ovScanCtx.lineWidth = 1.2;
-    ovScanCtx.beginPath();
-    ovScanCtx.moveTo(ppx, ppy);
-    ovScanCtx.lineTo(ppx - Math.sin(yaw.rotation.y) * tickLen, ppy - Math.cos(yaw.rotation.y) * tickLen);
-    ovScanCtx.stroke();
-    ovScanCtx.fillStyle = "#132621";
-    ovScanCtx.beginPath();
-    ovScanCtx.arc(ppx, ppy, Math.max(2, s * 0.55), 0, Math.PI * 2);
-    ovScanCtx.fill();
+    for (const exit of MAP[MAP_H - 1].matchAll(/\++/g)) badge((exit.index + exit[0].length / 2) * s, h - 15 * dpr, 3);
   }
 
   // Three tiers so a glance at the crosshair says what happened: plain hit, headshot
@@ -21993,8 +22002,8 @@ async function spawnEnemies(wave, options: any = {}) {
   function syncMultiplayerModeLabels() {
     const modeBtn = document.getElementById("mp-mode-btn");
     const startBtnMp = document.getElementById("mp-start-btn");
-    if (modeBtn) modeBtn.textContent = "Mode: " + (gameMode === "pvp" ? "PvP FFA" : "Co-op");
-    if (startBtnMp) startBtnMp.textContent = gameMode === "pvp" ? "Launch PvP FFA" : "Launch Co-op";
+    if (modeBtn) modeBtn.dataset.mode = gameMode;
+    if (startBtnMp) startBtnMp.textContent = "Start the game";
   }
 
   function enterHostLaunchedGame(msg: any = {}) {
@@ -22494,7 +22503,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const applyNameInput = () => {
       const nextName = sanitizeName(nameInput?.value || myName);
       if (!nextName) {
-        setStatus("Enter a display name first.");
+        setStatus("Type your name first.");
         return false;
       }
       myName = nextName;
@@ -22510,7 +22519,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     if (codeWrap) codeWrap.onclick = () => {
       const code = codeDisplay?.textContent.trim();
-      if (code) navigator.clipboard?.writeText(code).then(() => setStatus("Code " + code + " copied to clipboard!")).catch(() => {});
+      if (code) navigator.clipboard?.writeText(code).then(() => setStatus("Code " + code + " copied.")).catch(() => {});
     };
     function refreshModeLabels() {
       syncMultiplayerModeLabels();
@@ -22532,11 +22541,11 @@ async function spawnEnemies(wave, options: any = {}) {
       if (rosterEl) {
         if (net?.active) {
           const rows = [
-            `<div class="mp-roster-row"><span><span class="mp-dot">●</span> ${escapeHtml(myName)}</span><span class="mp-roster-role">${net.isHost ? "HOST" : "YOU"}</span></div>`,
+            `<div class="mp-roster-row"><span><span class="mp-dot">●</span> ${escapeHtml(myName)}</span><span class="mp-roster-role">${net.isHost ? "You, hosting" : "You"}</span></div>`,
           ];
           for (const [id, name] of pvpNames) {
             if (id === myNetId) continue;
-            rows.push(`<div class="mp-roster-row"><span>${escapeHtml(name)}</span><span class="mp-roster-role">${id === net.hostId ? "HOST" : "PEER"}</span></div>`);
+            rows.push(`<div class="mp-roster-row"><span>${escapeHtml(name)}</span><span class="mp-roster-role">${id === net.hostId ? "Host" : ""}</span></div>`);
           }
           rosterEl.innerHTML = rows.join("");
         } else {
@@ -22549,7 +22558,7 @@ async function spawnEnemies(wave, options: any = {}) {
         const hasPeer = remotePlayers.size > 0;
         startBtnMp.classList.toggle("hidden", !canShow);
         startBtnMp.disabled = canShow && !hasPeer;
-        startBtnMp.title = !canShow ? "" : hasPeer ? "Launch game" : "At least one peer must connect first";
+        startBtnMp.title = !canShow ? "" : hasPeer ? "Start the game" : "Wait for a friend to join first";
       }
       if (leaveBtn) leaveBtn.classList.toggle("hidden", !net?.active);
       refreshRoomBadge();
@@ -22567,8 +22576,9 @@ async function spawnEnemies(wave, options: any = {}) {
       const activePanel = document.querySelector("[data-menu-panel].active")?.dataset.menuPanel || "root";
       setMenuPanel(activePanel);
     };
-    if (modeBtn) modeBtn.onclick = () => {
-      gameMode = gameMode === "pvp" ? "coop" : "pvp";
+    if (modeBtn) modeBtn.onclick = event => {
+      const picked = (event.target as HTMLElement).closest<HTMLElement>("[data-pick]")?.dataset.pick;
+      gameMode = picked || (gameMode === "pvp" ? "coop" : "pvp");
       refreshModeLabels();
       syncCinematicControlLock();
       if (net?.active && net.isHost) net.send({ t: "config", id: myNetId, seq: nextNetSeq(), sentAt: Math.round(performance.now()), mode: gameMode });
@@ -22586,7 +22596,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (isHost) {
           if (codeWrap) codeWrap.style.display = "flex";
           if (codeDisplay) codeDisplay.textContent = code;
-          setStatus("Share the code above — friends click Join and enter it.");
+          setStatus("Give your friends this code. They choose Join a game and type it in.");
         } else {
           setStatus("Connecting to " + code + "…");
         }
@@ -22595,21 +22605,21 @@ async function spawnEnemies(wave, options: any = {}) {
       net.on("peerjoin", () => {
         const sentAt = Math.round(performance.now());
         net.send({ t: "hello", id: myNetId, seq: nextNetSeq(), sentAt, name: myName, gun: currentGun });
-        setStatus("Operator connected.");
+        setStatus("A friend joined.");
         refreshMultiplayerUi();
       });
-      net.on("peerleave", id => { removeRemotePlayer(id); setStatus("An operator disconnected."); refreshMultiplayerUi(); });
+      net.on("peerleave", id => { removeRemotePlayer(id); setStatus("Somebody left."); refreshMultiplayerUi(); });
       net.on("data", (msg, fromId) => handleNetData(msg, fromId));
       net.on("error", err => setStatus("Network: " + (err?.message || err?.type || err)));
       net.on("reconnecting", ({ attempt, delayMs }) => {
-        setStatus(`Signal server disconnected — reconnecting (attempt ${attempt}, ${Math.round(delayMs / 1000)}s)…`);
+        setStatus(`Lost the connection. Trying again in ${Math.round(delayMs / 1000)} s (try ${attempt})…`);
       });
       net.on("reconnected", () => {
-        setStatus("Reconnected to signal server.");
+        setStatus("Connected again.");
       });
       // ── Host migration (fully P2P) ──────────────────────────────────────────
       net.on("migrating", () => {
-        setStatus("Host left — migrating session to a new host…");
+        setStatus("The host left. Moving the game to another player…");
         // Freeze the host-down watchdog while migration is in progress.
         lastEnemySnapshotTime = 0;
         addKillFeed?.("HOST LOST — MIGRATING…");
@@ -22623,7 +22633,7 @@ async function spawnEnemies(wave, options: any = {}) {
         lastEnemySnapshotTime = 0; // we are the source now; no inbound snapshots expected
         refreshRoomBadge?.();
         refreshMultiplayerUi();
-        setStatus("You are now the host. Session continues.");
+        setStatus("You are the host now. The game carries on.");
         addKillFeed?.("YOU ARE NOW THE HOST");
       });
       net.on("hostmigrated", () => {
@@ -22631,13 +22641,13 @@ async function spawnEnemies(wave, options: any = {}) {
         myNetId = net.selfId;
         lastEnemySnapshotTime = performance.now(); // restart watchdog fresh
         lastEnemySnapshotSeq = 0; // accept the new host's snapshot stream from scratch
-        setStatus("Reconnected — new host active.");
+        setStatus("Connected again. The game has a new host.");
         refreshMultiplayerUi();
       });
       net.on("icefailed", info => {
         // P2P (ICE) could not form even though signalling worked. Surface the
         // real cause (NAT/TURN) so it isn't mistaken for a dead server.
-        setStatus("Network: " + (info?.message || "Direct connection blocked by NAT — a TURN relay is needed."));
+        setStatus("Network: " + (info?.message || "Your network would not let the two computers connect."));
       });
       net.on("fatal", err => {
         // The peer is already destroyed inside netcode — reset local state so
@@ -22668,12 +22678,12 @@ async function spawnEnemies(wave, options: any = {}) {
       clearAllEnemiesForCoop();
       peerMessageSeq.clear();
       lastEnemySnapshotSeq = 0; lastEnemySnapshotTime = 0;
-      setStatus("Starting host…");
+      setStatus("Getting a code…");
       try {
         const lib = await wireNet();
         net.host(lib.makeRoomCode());
       } catch (err) {
-        setStatus("Failed to load networking: " + err.message);
+        setStatus("Multiplayer could not load: " + err.message);
       }
     };
     if (joinToggle) joinToggle.onclick = () => {
@@ -22694,7 +22704,7 @@ async function spawnEnemies(wave, options: any = {}) {
         await wireNet();
         net.join(code);
       } catch (err) {
-        setStatus("Failed to load networking: " + err.message);
+        setStatus("Multiplayer could not load: " + err.message);
       }
     };
     if (leaveBtn) leaveBtn.onclick = () => {
@@ -22718,7 +22728,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (startBtnMp) startBtnMp.onclick = () => {
       if (!net?.active || !net.isHost) return;
       if (remotePlayers.size < 1) {
-        setStatus("At least one peer must connect before launch.");
+        setStatus("Wait for a friend to join before you start.");
         refreshMultiplayerUi();
         return;
       }
@@ -24077,7 +24087,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (bloomPass) bloomPass.strength = cinematicState.enabled
         ? (flameState.lightActive && flameFrame.surface && flameFrame.reach < 5 ? Math.min(.12, cinematicCfg.bloomStrength) : cinematicCfg.bloomStrength)
         : 0;
-      if (!juno.coversGame()) renderScene();
+      if (!juno.coversGame()) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
       // CPU-side timing: total JS work (update + render-command issue) this frame.
       // If jsMs is small but the frame is long, the frame is GPU-bound; if jsMs is
       // large, it's CPU/draw-issue bound. Read via __rbTest.getFrameStats().
@@ -24512,6 +24522,7 @@ async function spawnEnemies(wave, options: any = {}) {
         tpLocalPos: resolveThirdPersonCameraPosition(0, 0, 0).toArray(),
         // Dev-console "cutscenes" tuning as currently resolved (diagnostic).
         introDurA: INTRO_DUR_A,
+        introDurL: INTRO_DUR_L,
         introTeleportFov: intro.teleportFov,
         blackoutDurA: cutscene.durA,
         blackoutSunTiltFov: cutscene.sunTiltFov,
@@ -25407,7 +25418,6 @@ async function spawnEnemies(wave, options: any = {}) {
   if (briefingBtn) briefingBtn.onclick = () => setMenuPanel("briefing");
   if (settingsBtn) settingsBtn.onclick = () => setMenuPanel("settings");
   if (intelBtn) intelBtn.onclick = () => setMenuPanel("intel");
-  if (modelEditorBtn) modelEditorBtn.onclick = () => openModelEditor();
   if (launchLoadoutBtn) launchLoadoutBtn.onclick = () => {
     if (game.state === "paused") {
       setMenuPanel("root");
@@ -25535,7 +25545,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
 
     window.close();
-    if (quitStatus) quitStatus.textContent = "Browser blocked close - use the tab controls";
+    if (quitStatus) quitStatus.textContent = "Your browser will not let the game close itself. Close the tab instead.";
   };
 
   for (const item of document.querySelectorAll(".ov-nav-item[role='button']")) {
@@ -25546,14 +25556,6 @@ async function spawnEnemies(wave, options: any = {}) {
       item.click();
     });
   }
-
-  window.addEventListener("keydown", (event) => {
-    if (event.defaultPrevented) return;
-    if (event.key === "F8") {
-      event.preventDefault();
-      openModelEditor();
-    }
-  });
 
   applySelectedLoadoutUI();
   setupLoadoutPreviews();

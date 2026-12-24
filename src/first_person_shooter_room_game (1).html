@@ -603,281 +603,6 @@
     pointer-events: none;
   }
 
-  .ls-grid {
-    position: absolute; inset: 0;
-    background-image:
-      linear-gradient(var(--line) 1px, transparent 1px),
-      linear-gradient(90deg, var(--line) 1px, transparent 1px);
-    background-size: 56px 56px;
-    opacity: 0.24;
-    -webkit-mask-image: radial-gradient(ellipse 75% 75% at 50% 50%, black, transparent);
-    mask-image: radial-gradient(ellipse 75% 75% at 50% 50%, black, transparent);
-    pointer-events: none;
-  }
-
-  .ls-glow {
-    position: absolute; inset: 0; pointer-events: none;
-    background:
-      radial-gradient(ellipse 52% 42% at 50% 46%, rgba(34,211,238,0.10) 0%, transparent 65%),
-      radial-gradient(ellipse 24% 28% at 18% 78%, rgba(14,116,144,0.06) 0%, transparent 55%);
-  }
-
-  .ls-rings-wrap {
-    position: absolute;
-    top: 50%; left: 50%;
-    pointer-events: none;
-  }
-  .ls-ring {
-    position: absolute;
-    border-radius: 50%;
-    border: 1px solid var(--line);
-    transform: translate(-50%, -50%);
-    animation: lsRingPulse 4s ease-out infinite;
-  }
-  .ls-ring:nth-child(1) { width: 180px; height: 180px; animation-delay: 0s; }
-  .ls-ring:nth-child(2) { width: 380px; height: 380px; animation-delay: 1.4s; }
-  .ls-ring:nth-child(3) { width: 620px; height: 620px; animation-delay: 2.8s; }
-  @keyframes lsRingPulse {
-    0%   { opacity: 0.7; transform: translate(-50%,-50%) scale(0.2); }
-    80%  { opacity: 0; }
-    100% { opacity: 0; transform: translate(-50%,-50%) scale(1); }
-  }
-
-  .ls-scan {
-    position: absolute;
-    left: 0; right: 0; height: 2px;
-    background: linear-gradient(90deg, transparent 0%, var(--accent-dim) 40%, var(--accent) 50%, var(--accent-dim) 60%, transparent 100%);
-    animation: lsScan 3.5s linear infinite;
-    pointer-events: none;
-    z-index: 1;
-  }
-  @keyframes lsScan {
-    0%   { top: -4px; opacity: 0; }
-    4%   { opacity: 1; }
-    96%  { opacity: 0.6; }
-    100% { top: 100%; opacity: 0; }
-  }
-
-  .ls-bracket {
-    position: absolute;
-    width: 56px; height: 56px;
-    opacity: 0.42;
-  }
-  .ls-bracket::before, .ls-bracket::after {
-    content: ''; position: absolute;
-    background: linear-gradient(180deg, var(--accent), rgba(34,211,238,0.5));
-  }
-  .ls-bracket::before { width: 2px; height: 100%; }
-  .ls-bracket::after  { width: 100%; height: 2px; }
-  .ls-bracket.tl { top: 36px; left: 36px; }
-  .ls-bracket.tl::before { top:0; left:0; }
-  .ls-bracket.tl::after  { top:0; left:0; }
-  .ls-bracket.tr { top: 36px; right: 36px; transform: scaleX(-1); }
-  .ls-bracket.tr::before { top:0; left:0; }
-  .ls-bracket.tr::after  { top:0; left:0; }
-  .ls-bracket.bl { bottom: 36px; left: 36px; transform: scaleY(-1); }
-  .ls-bracket.bl::before { top:0; left:0; }
-  .ls-bracket.bl::after  { top:0; left:0; }
-  .ls-bracket.br { bottom: 36px; right: 36px; transform: scale(-1); }
-  .ls-bracket.br::before { top:0; left:0; }
-  .ls-bracket.br::after  { top:0; left:0; }
-
-  .ls-content {
-    position: relative;
-    z-index: 2;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 0;
-    padding: 34px 34px 28px;
-    border: 1px solid rgba(148,163,184,0.12);
-    border-radius: 24px;
-    background: linear-gradient(180deg, rgba(7,11,16,0.76) 0%, rgba(7,11,16,0.42) 100%);
-    box-shadow: 0 24px 80px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.04);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-  }
-
-  .ls-eyebrow {
-    font-size: 10px;
-    letter-spacing: 0.5em;
-    color: var(--accent-dim);
-    text-transform: uppercase;
-    margin-bottom: 16px;
-    animation: lsFadeIn 0.8s ease both;
-  }
-
-  .ls-title {
-    font-family: var(--font-display);
-    font-weight: 900;
-    font-size: clamp(52px, 10vw, 92px);
-    text-transform: uppercase;
-    line-height: 0.86;
-    animation: lsFadeIn 0.8s ease 0.15s both;
-    text-shadow: 0 3px 16px rgba(0,0,0,0.45);
-  }
-  .ls-title-room {
-    display: block;
-    color: var(--text-hi);
-    letter-spacing: 0.06em;
-  }
-  .ls-title-breach {
-    display: block;
-    color: transparent;
-    -webkit-text-stroke: 2px var(--accent);
-    letter-spacing: 0.14em;
-    margin-top: 4px;
-    text-shadow: 0 0 30px rgba(34,211,238,0.25);
-  }
-
-  .ls-divider {
-    width: min(340px, 72vw);
-    height: 1px;
-    margin: 26px auto 22px;
-    background: linear-gradient(90deg, transparent, var(--line-strong), transparent);
-    position: relative;
-    animation: lsFadeIn 0.6s ease 0.3s both;
-  }
-  .ls-divider::after {
-    content: '◆';
-    position: absolute;
-    left: 50%; top: 50%;
-    transform: translate(-50%, -50%);
-    color: var(--accent-dim);
-    font-size: 8px;
-    background: #070b10;
-    padding: 0 10px;
-  }
-
-  .ls-progress-wrap {
-    width: min(390px, 88vw);
-    animation: lsFadeIn 0.6s ease 0.45s both;
-  }
-
-  .ls-detail {
-    min-height: 2.1em;
-    margin-top: 8px;
-    font-size: 11px;
-    line-height: 1.45;
-    color: rgba(216,233,245,0.72);
-    letter-spacing: 0.04em;
-    animation: lsFadeIn 0.55s ease 0.22s both;
-  }
-
-  .ls-phase {
-    margin-top: 14px;
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 12px;
-    border: 1px solid rgba(148,163,184,0.12);
-    border-radius: 999px;
-    background: rgba(255,255,255,0.03);
-    font-size: 9px;
-    letter-spacing: 0.24em;
-    text-transform: uppercase;
-    color: var(--accent-dim);
-  }
-
-  .ls-phase strong {
-    color: var(--accent);
-    letter-spacing: 0.12em;
-    font-size: 10px;
-  }
-
-  .ls-progress-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 10px;
-  }
-
-  .ls-status-text {
-    font-size: 10px;
-    letter-spacing: 0.22em;
-    color: var(--accent-dim);
-    text-transform: uppercase;
-  }
-
-  .ls-pct {
-    font-family: var(--font-display);
-    font-size: 12px;
-    font-weight: 800;
-    color: var(--accent);
-    letter-spacing: 0.05em;
-  }
-
-  .ls-track {
-    width: 100%;
-    height: 6px;
-    background: rgba(255,255,255,0.06);
-    border-radius: 999px;
-    overflow: visible;
-    position: relative;
-    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.03);
-  }
-
-  #loading-fill {
-    height: 100%;
-    width: 8%;
-    background: linear-gradient(90deg, #155e75 0%, var(--accent) 52%, rgba(167,243,208,0.92) 100%);
-    border-radius: 999px;
-    position: relative;
-    transition: width 0.18s ease;
-    box-shadow: 0 0 18px rgba(34,211,238,0.24);
-  }
-
-  #loading-fill::after {
-    content: '';
-    position: absolute;
-    right: -1px; top: -4px;
-    width: 2px; height: 14px;
-    background: var(--text-hi);
-    box-shadow: 0 0 10px rgba(215,226,234,0.9);
-    border-radius: 1px;
-  }
-
-  .ls-seg-row {
-    display: flex;
-    justify-content: space-between;
-    margin-top: 12px;
-  }
-
-  .ls-seg {
-    font-size: 9px;
-    letter-spacing: 0.14em;
-    color: rgba(200,220,232,0.42);
-    text-transform: uppercase;
-    transition: color 0.3s ease, text-shadow 0.3s ease;
-  }
-  .ls-seg.active {
-    color: var(--accent-hot);
-    text-shadow: 0 0 10px rgba(34,211,238,0.62);
-  }
-
-  .ls-bottom {
-    position: absolute;
-    bottom: 24px; left: 0; right: 0;
-    display: flex;
-    justify-content: space-between;
-    padding: 0 40px;
-    pointer-events: none;
-  }
-
-  .ls-sys {
-    font-size: 9px;
-    letter-spacing: 0.18em;
-    color: rgba(200,220,232,0.55);
-    text-transform: uppercase;
-  }
-  .ls-sys-build { color: var(--accent-dim); }
-
-  @keyframes lsFadeIn {
-    from { opacity: 0; transform: translateY(10px); }
-    to   { opacity: 1; transform: translateY(0); }
-  }
-
   /* ═══════════════════════════════════════════════════
      WIN / DEATH OVERLAY
   ═══════════════════════════════════════════════════ */
@@ -2530,19 +2255,7 @@
 </style>
 
   <style id="rb-restraint">
-  /* ══ RESTRAINT PASS — AAA polish: one accent, clean panels, calm motion. ══
-     Overrides the earlier decorative styling (grids/rings/scanlines/brackets/
-     notches/glows) without touching markup or IDs. Keep this block LAST. */
-
-  /* Loading screen: dark field, wordmark, one thin bar. Nothing else moves. */
-  .ls-grid, .ls-rings-wrap, .ls-scan, .ls-bracket, .ls-glow { display: none !important; }
   #loading-screen { background: linear-gradient(180deg, #0a0e14 0%, #07090c 100%) !important; }
-  .ls-title-breach { color: var(--accent) !important; -webkit-text-stroke: 0 !important; }
-  .ls-eyebrow { letter-spacing: 0.34em !important; }
-  .ls-divider { width: 210px !important; }
-  .ls-divider::after { content: '' !important; padding: 0 !important; }
-  .ls-seg-row { display: none !important; }
-  #loading-fill::after { display: none !important; }
 
   /* Main menu: flat dark field, hairline column edge, no grid/glow wallpaper. */
   .ov-bg-grid { display: none !important; }
@@ -2601,6 +2314,7 @@
   </style>
 <!-- Halo-CE style menu + loading shell. Loaded LAST so it overrides the blocks
      above; shared verbatim with index.html. -->
+<link rel="preload" as="image" href="../assets/textures/loading/shaft.webp">
 <link rel="stylesheet" href="/src/menu_halo.css">
 </head>
 <body>
@@ -2699,50 +2413,13 @@
 
 <!-- ════════════════ LOADING SCREEN ════════════════ -->
 <div id="loading-screen">
-  <div class="ls-grid"></div>
-  <div class="ls-glow"></div>
-  <div class="ls-scan"></div>
-
-  <div class="ls-rings-wrap">
-    <div class="ls-ring"></div>
-    <div class="ls-ring"></div>
-    <div class="ls-ring"></div>
+  <div class="load-film" aria-hidden="true">
+    <i class="load-shot" data-shot="shaft"></i><i class="load-shot" data-shot="kitchen"></i><i class="load-shot" data-shot="lamps"></i><i class="load-shot" data-shot="grid"></i>
+    <i class="load-scratch"></i><i class="load-grain"></i>
   </div>
-
-  <div class="ls-bracket tl"></div>
-  <div class="ls-bracket tr"></div>
-  <div class="ls-bracket bl"></div>
-  <div class="ls-bracket br"></div>
-
-  <div class="ls-content">
-    <div class="ls-eyebrow">Unknown Containment Protocol</div>
-    <div class="ls-title"><span class="ls-title-room">UN</span><span class="ls-title-breach">KNW</span></div>
-    <div class="ls-divider"></div>
-    <div class="ls-progress-wrap">
-      <div class="ls-progress-header">
-        <div class="ls-status-text" id="loading-status">Initializing renderer</div>
-        <div class="ls-pct" id="loading-pct">0%</div>
-      </div>
-      <div class="ls-detail">First visit downloads about 40 MB of mission assets with compression. Mobile data charges may apply; subsequent visits reuse cached files.</div>
-      <div class="ls-detail" id="loading-detail">Choosing a renderer and preparing the first frame.</div>
-      <div class="ls-track">
-        <div id="loading-fill"></div>
-      </div>
-      <div class="ls-seg-row">
-        <span class="ls-seg">SYS</span>
-        <span class="ls-seg">ENV</span>
-        <span class="ls-seg">AI</span>
-        <span class="ls-seg">AUDIO</span>
-        <span class="ls-seg">READY</span>
-      </div>
-      <div class="ls-phase" id="loading-phase">BOOT <strong>0/5</strong></div>
-    </div>
-  </div>
-
-  <div class="ls-bottom">
-    <div class="ls-sys">Platform: WebGL 2.0 · Three.js r166</div>
-    <div class="ls-sys ls-sys-build">V3.0.1 · Build 2047</div>
-  </div>
+  <div class="load-count" aria-hidden="true"><span>On air in</span><b id="loading-count">60</b></div>
+  <p class="load-line" id="loading-line">You are 21, and eight months behind with the rent.</p>
+  <div class="load-foot"><strong>UNKNW</strong><span><span id="loading-status" role="status">Loading</span> <span id="loading-pct">0%</span></span></div>
 </div>
 
 <!-- ════════════════ WIN/DEATH OVERLAY ════════════════ -->
@@ -2816,11 +2493,6 @@
         <span class="ov-nav-text">Intel Records</span>
         <span class="ov-nav-arrow">▶</span>
       </li>
-      <li class="ov-nav-item" id="modelEditorBtn" role="button" tabindex="0" aria-label="Open model editor" title="Open model editor" data-desc="Developer tool — inspect character rigs and animation clips.">
-        <span class="ov-nav-num">08</span>
-        <span class="ov-nav-text">Model Editor</span>
-        <span class="ov-nav-arrow">▶</span>
-      </li>
       <li class="ov-nav-item" id="quitBtn" role="button" tabindex="0" aria-label="Open quit confirmation" title="Open quit confirmation" data-desc="Stand down and close the session.">
         <span class="ov-nav-num">09</span>
         <span class="ov-nav-text">Quit</span>
@@ -2852,9 +2524,8 @@
       <div class="ov-panel-title">Breach Plan</div>
       <div class="ov-panel-copy">Hold the room, manage ammunition, use the Pack station when the wave pressure breaks, and keep moving when the cloned ghosts start cutting angles.</div>
 
-      <div class="ov-room-scan" aria-label="Live room scan">
+      <div class="ov-room-scan" aria-label="Plan of the building">
         <canvas id="ov-scan-canvas" aria-hidden="true"></canvas>
-        <div class="ov-scan-label">The building as it stands</div>
       </div>
 
       <div class="flow-grid">
@@ -2900,8 +2571,8 @@
           <div class="set-group-title">Video</div>
 
           <div class="set-row">
-            <span class="set-label">Performance Mode
-              <span class="set-hint">One-click low-end preset: caps resolution, disables Cinematic Mode and anti-aliasing.</span>
+            <span class="set-label">Fast mode
+              <span class="set-hint">For slower computers. Lowers the picture quality so the game runs smoothly.</span>
             </span>
             <span class="set-choice" id="opt-perfmode">
               <button type="button" data-value="off">Off</button>
@@ -2911,8 +2582,8 @@
           </div>
 
           <div class="set-row">
-            <span class="set-label">Renderer
-              <span class="set-hint">Auto is right for almost everyone. Reloads the page.</span>
+            <span class="set-label">Graphics system
+              <span class="set-hint">Leave it on Auto unless the picture is broken. Changing it reloads the page.</span>
             </span>
             <span class="set-choice" id="opt-renderer">
               <button type="button" data-value="auto">Auto</button>
@@ -2924,7 +2595,7 @@
 
           <div class="set-row">
             <span class="set-label">Resolution
-              <span class="set-hint">Upper limit for the adaptive render scale.</span>
+              <span class="set-hint">Lower is less sharp, but faster.</span>
             </span>
             <input type="range" id="opt-resscale" min="50" max="100" step="5" value="100" aria-label="Resolution scale">
             <span class="set-val" id="opt-resscale-val">100%</span>
@@ -2949,16 +2620,16 @@
           </div>
 
           <div class="set-row">
-            <span class="set-label">Field Of View
-              <span class="set-hint">Offset applied on top of the per-stance FOV.</span>
+            <span class="set-label">Field of view
+              <span class="set-hint">Higher shows more of what is around you.</span>
             </span>
             <input type="range" id="opt-fov" min="-10" max="20" step="1" value="0" aria-label="Field of view offset">
             <span class="set-val" id="opt-fov-val">+0°</span>
           </div>
 
           <div class="set-row">
-            <span class="set-label">Anti-Aliasing
-              <span class="set-hint">MSAA edge smoothing on the 3D scene (FXAA on low-end devices).</span>
+            <span class="set-label">Smooth edges
+              <span class="set-hint">Takes the jagged steps off edges (anti-aliasing).</span>
             </span>
             <span class="set-choice" id="opt-aa">
               <button type="button" data-value="off">Off</button>
@@ -2968,8 +2639,8 @@
           </div>
 
           <div class="set-row">
-            <span class="set-label">Cinematic Mode
-              <span class="set-hint">Film colour grade: teal shadows, amber light, glow and grain. Costs GPU fill.</span>
+            <span class="set-label">Cinematic mode
+              <span class="set-hint">Film colours, glow and grain. Turn it off if the game is slow.</span>
             </span>
             <span class="set-choice" id="opt-cinematic">
               <button type="button" data-value="off">Off</button>
@@ -2979,8 +2650,8 @@
           </div>
 
           <div class="set-row">
-            <span class="set-label">Performance Overlay
-              <span class="set-hint">FPS, frame time and draw calls. Also toggled with F3.</span>
+            <span class="set-label">Show performance
+              <span class="set-hint">Frames per second and other numbers on screen. F3 does the same.</span>
             </span>
             <span class="set-choice" id="opt-perf">
               <button type="button" data-value="off">Off</button>
@@ -2990,20 +2661,20 @@
           </div>
         </div>
 
-        <div class="set-group"><div class="set-group-title">Accessibility &amp; Controls</div><div class="set-row"><span class="set-label">Shadows<span class="set-hint">Disable to reduce rendering work.</span></span><span class="set-choice" id="opt-shadows"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-shadows-val"></span></div><div class="set-row"><span class="set-label">Subtitles<span class="set-hint">Announcer captions.</span></span><span class="set-choice" id="opt-subtitles"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-subtitles-val"></span></div><div class="set-row"><span class="set-label">Invert Y<span class="set-hint">Invert vertical mouse look.</span></span><span class="set-choice" id="opt-inverty"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-inverty-val"></span></div><div class="set-row"><span class="set-label">Toggle Aim<span class="set-hint">Press RMB once to aim; again to release.</span></span><span class="set-choice" id="opt-toggleads"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-toggleads-val"></span></div><div class="set-row"><span class="set-label">Camera Motion<span class="set-hint">Scale camera shake and head bob.</span></span><input type="range" id="opt-motion" min="0" max="100" step="10" value="100" aria-label="Camera motion"><span class="set-val" id="opt-motion-val">100%</span></div><div id="keybinding-list"></div></div>
+        <div class="set-group"><div class="set-group-title">Accessibility &amp; Controls</div><div class="set-row"><span class="set-label">Shadows<span class="set-hint">Turn off if the game is slow.</span></span><span class="set-choice" id="opt-shadows"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-shadows-val"></span></div><div class="set-row"><span class="set-label">Subtitles<span class="set-hint">Show what people say as text.</span></span><span class="set-choice" id="opt-subtitles"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-subtitles-val"></span></div><div class="set-row"><span class="set-label">Invert up and down<span class="set-hint">Moving the mouse up looks down.</span></span><span class="set-choice" id="opt-inverty"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-inverty-val"></span></div><div class="set-row"><span class="set-label">Click to aim<span class="set-hint">Right-click once to aim and again to stop, instead of holding it.</span></span><span class="set-choice" id="opt-toggleads"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-toggleads-val"></span></div><div class="set-row"><span class="set-label">Camera movement<span class="set-hint">How much the camera shakes and bobs.</span></span><input type="range" id="opt-motion" min="0" max="100" step="10" value="100" aria-label="Camera motion"><span class="set-val" id="opt-motion-val">100%</span></div><div id="keybinding-list"></div></div>
         <!-- ── AUDIO ─────────────────────────────────────────────────── -->
         <div class="set-group">
           <div class="set-group-title">Audio</div><div class="set-row"><span class="set-label">Music</span><input type="range" id="opt-vol-music" min="0" max="100" step="1" value="65" aria-label="Music volume"><span class="set-val" id="opt-vol-music-val">65%</span></div>
 
           <div class="set-row">
-            <span class="set-label">Master</span>
+            <span class="set-label">Everything</span>
             <input type="range" id="opt-vol-master" min="0" max="100" step="1" value="100" aria-label="Master volume">
             <span class="set-val" id="opt-vol-master-val">100%</span>
           </div>
 
           <div class="set-row">
             <span class="set-label">Gunfire
-              <span class="set-hint">Your weapon and enemy fire.</span>
+              <span class="set-hint">Your guns and theirs.</span>
             </span>
             <input type="range" id="opt-vol-weapons" min="0" max="100" step="1" value="100" aria-label="Gunfire volume">
             <span class="set-val" id="opt-vol-weapons-val">100%</span>
@@ -3011,7 +2682,7 @@
 
           <div class="set-row">
             <span class="set-label">Voices
-              <span class="set-hint">Enemy vocals and the Choir.</span>
+              <span class="set-hint">Juno, the show's host and the enemies.</span>
             </span>
             <input type="range" id="opt-vol-voices" min="0" max="100" step="1" value="100" aria-label="Voice volume">
             <span class="set-val" id="opt-vol-voices-val">100%</span>
@@ -3019,15 +2690,15 @@
 
           <div class="set-row">
             <span class="set-label">World
-              <span class="set-hint">Impacts, interface, ambience and abilities.</span>
+              <span class="set-hint">Footsteps, weather, explosions and menu clicks.</span>
             </span>
             <input type="range" id="opt-vol-world" min="0" max="100" step="1" value="100" aria-label="World volume">
             <span class="set-val" id="opt-vol-world-val">100%</span>
           </div>
 
           <div class="set-row">
-            <span class="set-label">Mute When Unfocused
-              <span class="set-hint">Silence the game when you switch tab or window.</span>
+            <span class="set-label">Mute in the background
+              <span class="set-hint">No sound while you are in another tab or window.</span>
             </span>
             <span class="set-choice" id="opt-mute-blur">
               <button type="button" data-value="off">Off</button>
@@ -3042,7 +2713,7 @@
           <div class="set-group-title">Controls</div>
 
           <div class="set-row">
-            <span class="set-label">Mouse Sensitivity</span>
+            <span class="set-label">Mouse sensitivity</span>
             <input type="range" id="sens-slider" min="0.3" max="3.0" step="0.1" value="1.0"
               aria-label="Mouse sensitivity" title="Mouse sensitivity">
             <span class="set-val" id="sens-val">1.0x</span>
@@ -3071,7 +2742,7 @@
 
       <div class="set-foot">
         <button class="ov-action-btn" id="settingsResetBtn" type="button">Reset to defaults</button>
-        <span class="set-note" id="settings-note">Settings are stored in this browser only.</span>
+        <span class="set-note" id="settings-note">Saved in this browser.</span>
       </div>
 
       <!-- Legacy control the engine already binds to; the buttons above drive it. -->
@@ -3183,7 +2854,7 @@
       </div>
 
       <div class="ov-action-row">
-        <button class="ov-action-btn danger" id="launchLoadoutBtn" type="button">Go in with this gun</button>
+        <button class="ov-action-btn danger" id="launchLoadoutBtn" type="button">Start with the pistol</button>
         <span class="ov-selected-note">Selected: <span id="selected-loadout-val">Service Pistol</span></span>
       </div>
     </div>
@@ -3406,25 +3077,16 @@
     </div>
 
     <div class="ov-panel" id="quitPanel" data-menu-panel="quit">
-      <div class="ov-brief-header">
-        <div class="ov-tag cyan">Session Control</div>
-        <div class="ov-tag red">Confirm Quit</div>
-        <div class="ov-brief-line"></div>
-      </div>
-
-      <div class="ov-panel-title">Quit</div>
-      <div class="ov-panel-copy">Stand down from the current session. If the browser blocks closing this tab, the interface will return you safely to mission control.</div>
-
-      <div class="quit-box">
-        <strong>Before You Leave</strong>
-        <span>Sensitivity, cinematic grading, best score, and selected loadout are preserved locally. Active combat progress is intentionally not saved as campaign state.</span>
-      </div>
-
+      <div class="ov-panel-title">Leaving?</div>
+      <dl class="quit-box">
+        <div><dt>Saved</dt><dd>Your best wave, the story you have unlocked, everything you found, and your settings.</dd></div>
+        <div><dt>Not saved</dt><dd>The run you are in. Next time you start again from wave one.</dd></div>
+      </dl>
       <div class="ov-action-row">
-        <button class="ov-action-btn danger" id="quitConfirmBtn" type="button">Close Window</button>
-        <button class="ov-action-btn" id="quitCancelBtn" type="button">Cancel</button>
-        <span class="ov-selected-note" id="quit-status">Awaiting confirmation</span>
+        <button class="ov-action-btn danger" id="quitConfirmBtn" type="button">Close the game</button>
+        <button class="ov-action-btn" id="quitCancelBtn" type="button">Go back</button>
       </div>
+      <p class="ov-selected-note" id="quit-status" role="status"></p>
     </div>
   </div>
 </div>
@@ -3558,37 +3220,41 @@
 <div id="mp-panel">
   <div class="mp-card">
     <h2>Multiplayer</h2>
-    <div class="mp-sub">// Co-op Waves &amp; PvP FFA · Peer-to-Peer //</div>
+    <button type="button" class="mp-btn" id="mp-close-btn">Back</button>
 
-    <div class="mp-row">
-      <input id="mp-name-input" maxlength="5" placeholder="NAME" autocomplete="off" spellcheck="false" />
-      <button type="button" class="mp-btn primary" id="mp-mode-btn">Mode: Co-op</button>
-    </div>
+    <label class="mp-name">Your name, up to 5 letters
+      <input id="mp-name-input" maxlength="5" placeholder="Name" autocomplete="off" spellcheck="false" />
+    </label>
 
+    <h3>What do you want to play?</h3>
+    <button type="button" id="mp-mode-btn" data-mode="coop">
+      <span data-pick="coop"><b>Together</b>Fight the waves side by side.</span>
+      <span data-pick="pvp"><b>Against each other</b>Everybody for themselves. Most kills wins.</span>
+    </button>
+
+    <h3>Who has the code?</h3>
     <div class="mp-row">
-      <button type="button" class="mp-btn primary" id="mp-host-btn">Host a game</button>
+      <button type="button" class="mp-btn" id="mp-host-btn">Host a game</button>
       <button type="button" class="mp-btn" id="mp-join-toggle">Join a game</button>
     </div>
 
     <div class="mp-row hidden" id="mp-join-row">
-      <input id="mp-code-input" maxlength="6" placeholder="CODE" autocomplete="off" spellcheck="false" />
-      <button type="button" class="mp-btn primary" id="mp-join-btn">Connect</button>
+      <input id="mp-code-input" maxlength="6" placeholder="Code" aria-label="Your friend's code" autocomplete="off" spellcheck="false" />
+      <button type="button" class="mp-btn primary" id="mp-join-btn">Join</button>
     </div>
 
     <div id="mp-code-wrap">
       <div id="mp-code-display" title="Click to copy"></div>
-      <div id="mp-code-hint">Click to copy</div>
+      <div id="mp-code-hint">Click the code to copy it</div>
     </div>
 
-    <div id="mp-status">Not connected.</div>
+    <div id="mp-status">Not connected yet.</div>
     <div class="mp-roster" id="mp-roster"></div>
 
     <div class="mp-foot">
-      <button type="button" class="mp-btn hidden" id="mp-start-btn">Launch Co-op</button>
-      <button type="button" class="mp-btn danger hidden" id="mp-leave-btn">Disconnect</button>
-      <button type="button" class="mp-btn" id="mp-close-btn">Close</button>
+      <button type="button" class="mp-btn primary hidden" id="mp-start-btn">Start the game</button>
+      <button type="button" class="mp-btn hidden" id="mp-leave-btn">Disconnect</button>
     </div>
-    <div class="mp-hint">Co-op shares the wave room. PvP FFA is every operator for themselves.</div>
   </div>
 </div>
 

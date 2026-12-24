@@ -1,7 +1,7 @@
 // Screen-space light for the WebGL composer: contact shading, reflections on wet ground and
 // shafts of light from the sun. Runs right after the scene, in linear HDR.
 //
-//   half size:    occlusion + reflection (two targets, one draw)
+//   half size:    occlusion + reflection (two targets, one draw), then smoothed
 //   quarter size: light shafts
 //   full size:    join them onto the frame
 //
@@ -127,14 +127,15 @@ const SHAFTS = /* glsl */`
     gl_FragColor = vec4(vec3(sum / 26. * uSun.z), 1.);
   }`;
 
-const JOIN = /* glsl */`
-  varying vec2 vUv;
-  uniform sampler2D tColor, tRefl, tOcc, tShaft;
+// Evens out the grain of the shading and the reflections, never across a depth edge. Half size too:
+// it is a blur, and at full size it was the dearest part of the whole effect.
+const SMOOTH = /* glsl */`
+  layout(location = 0) out vec4 oRefl;
+  layout(location = 1) out vec4 oOcc;
+  in vec2 vUv;
+  uniform sampler2D tRefl, tOcc;
   uniform vec2 uHalf;
-  uniform vec3 uGlow;
   void main() {
-    vec4 c = texture2D(tColor, vUv);
-    if (any(isnan(c)) || any(isinf(c))) c = vec4(0., 0., 0., 1.); // bloom would spread one bad pixel over the frame
     vec2 o0 = textureLod(tOcc, vUv, 0.).rg;
     float occ = o0.r, w = 1.;
     vec4 re = textureLod(tRefl, vUv, 0.);
@@ -145,7 +146,18 @@ const JOIN = /* glsl */`
       occ += s.r * k; w += k;
       re += textureLod(tRefl, q, 0.);
     }
-    occ /= w; re /= 9.;
+    oRefl = re / 9.; oOcc = vec4(occ / w, o0.g, 0., 1.);
+  }`;
+
+const JOIN = /* glsl */`
+  varying vec2 vUv;
+  uniform sampler2D tColor, tRefl, tOcc, tShaft;
+  uniform vec3 uGlow;
+  void main() {
+    vec4 c = texture2D(tColor, vUv);
+    if (any(isnan(c)) || any(isinf(c))) c = vec4(0., 0., 0., 1.); // bloom would spread one bad pixel over the frame
+    float occ = textureLod(tOcc, vUv, 0.).r;
+    vec4 re = textureLod(tRefl, vUv, 0.);
     // Light sources are not darkened by what stands near them.
     float l = dot(c.rgb, vec3(.2126, .7152, .0722));
     c.rgb *= mix(mix(vec3(occ), vec3(pow(occ, .8), occ, pow(occ, .92)), .3), vec3(1.), smoothstep(1.2, 2.6, l));
@@ -163,19 +175,22 @@ export interface ArenaPostSource {
 
 export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: ArenaPostSource, high: boolean) {
   const half = new THREE.WebGLRenderTarget(4, 4, { count: 2, type: THREE.HalfFloatType, depthBuffer: false } as any);
+  const smooth = half.clone();
   const quarter = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
   const mat4 = () => ({ value: new THREE.Matrix4() }), tex = () => ({ value: null as any });
   const base = { vertexShader: VERTEX, depthTest: false, depthWrite: false, toneMapped: false };
   const size = new THREE.Vector2(4, 4);
-  const gather = new THREE.ShaderMaterial({ ...base, glslVersion: THREE.GLSL3,
-    vertexShader: "out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }", fragmentShader: GATHER,
+  const twoOut = { ...base, glslVersion: THREE.GLSL3, vertexShader: "out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }" };
+  const gather = new THREE.ShaderMaterial({ ...twoOut, fragmentShader: GATHER,
     defines: { AO_TAPS: high ? 14 : 9, SSR_TAPS: high ? 26 : 18, SSR_GROWTH: high ? ".24" : ".36" },
     uniforms: { tColor: tex(), tDepth: tex(), tSite: atmo.siteMap, tSky: atmo.siteSky, uProj: mat4(), uInvProj: mat4(), uCam: mat4(), uView: mat4(),
       uSize: { value: size }, uState: atmo.state, uBox: atmo.siteBox } });
   const shafts = new THREE.ShaderMaterial({ ...base, fragmentShader: SHAFTS,
     uniforms: { tColor: tex(), tDepth: tex(), uSun: { value: new THREE.Vector3() }, uAspect: { value: 1 } } });
+  const blur = new THREE.ShaderMaterial({ ...twoOut, fragmentShader: SMOOTH,
+    uniforms: { tRefl: { value: half.textures[0] }, tOcc: { value: half.textures[1] }, uHalf: { value: new THREE.Vector2(4, 4) } } });
   const join = new THREE.ShaderMaterial({ ...base, fragmentShader: JOIN,
-    uniforms: { tColor: tex(), tRefl: tex(), tOcc: tex(), tShaft: tex(), uHalf: { value: new THREE.Vector2(4, 4) }, uGlow: { value: new THREE.Color() } } });
+    uniforms: { tColor: tex(), tRefl: { value: smooth.textures[0] }, tOcc: { value: smooth.textures[1] }, tShaft: tex(), uGlow: { value: new THREE.Color() } } });
   const sun = new THREE.Vector3(), forward = new THREE.Vector3();
 
   class ArenaPost extends Pass {
@@ -183,7 +198,7 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
     setSize(w: number, h: number) {
       size.set(w, h);
       const hw = Math.max(1, Math.round(w / 2)), hh = Math.max(1, Math.round(h / 2));
-      half.setSize(hw, hh); join.uniforms.uHalf.value.set(hw, hh);
+      half.setSize(hw, hh); smooth.setSize(hw, hh); blur.uniforms.uHalf.value.set(hw, hh);
       quarter.setSize(Math.max(1, Math.round(w / 4)), Math.max(1, Math.round(h / 4)));
     }
     render(renderer: any, writeBuffer: any, readBuffer: any) {
@@ -195,6 +210,7 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
       g.uProj.value.copy(cam.projectionMatrix); g.uInvProj.value.copy(cam.projectionMatrixInverse);
       g.uCam.value.copy(cam.matrixWorld); g.uView.value.copy(cam.matrixWorldInverse);
       draw(gather, half);
+      draw(blur, smooth);
 
       const dir = source.sunDir(), s = shafts.uniforms;
       let strength = 0;
@@ -208,7 +224,7 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
       if (strength > 0) draw(shafts, quarter);
 
       const j = join.uniforms;
-      j.tColor.value = readBuffer.texture; j.tRefl.value = (half as any).textures[0]; j.tOcc.value = (half as any).textures[1];
+      j.tColor.value = readBuffer.texture;
       j.tShaft.value = quarter.texture;
       j.uGlow.value.setRGB(0, 0, 0);
       if (strength > 0 && source.glow()) j.uGlow.value.copy(source.glow()!);

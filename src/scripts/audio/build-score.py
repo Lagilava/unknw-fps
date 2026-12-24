@@ -8,7 +8,7 @@ saws through a ladder filter, gated and pumped by the kick). Centred on D, eleve
 The fight is scored by ten chapters, one per wave (see CHAPTERS); each is a set of loops that start
 together, so the game can mix them by intensity. The two cutscene cues are written against the cut
 list in CUTS below: if a cutscene is retimed in three_fps_game.ts, change it here and render again.
-<sources> also needs `kokoro/`, prepared once with `python singer.py <sources>/kokoro`.
+The singing is recorded by sing-takes.py into <sources>/sung; singer.py explains how.
 """
 import re
 import sys
@@ -21,10 +21,10 @@ import numpy as np
 import pedalboard as pb
 
 from audiolib import *
-from singer import sing
+from singer import AGES, sing
 
 SRC = Path(sys.argv[1])
-KOKORO = str(SRC / "kokoro")
+SUNG = str(SRC / "sung")
 VSCO = SRC / "vsco"
 BANK = Path(__file__).resolve().parents[3] / "assets/audio/bank"
 OUT = Path(__file__).resolve().parents[3] / "assets/audio/music"
@@ -36,8 +36,9 @@ EIGHTHS = 11  # to the bar, in everything but the cutscenes and stingers
 
 # Cut times in seconds, straight from the cutscene code.
 CUTS = {
-    "intro": {"grid": 0.3, "reveal": 2.67, "wardens": 4.6, "teleport": 8.0, "strike": 8.64, "arrive": 10.16,
-              "sun": 12.0, "overhead": 15.2, "grab": 16.71, "dive": 17.8, "settle": 18.3, "end": 19.5},
+    "intro": {"grid": 0.3, "reveal": 2.67, "land": 4.6, "rez": [8.9, 9.5], "solid": [10.4, 11.0], "wardens": 12.2,
+              "teleport": 15.6, "strike": 16.24, "arrive": 17.76, "sun": 19.6, "overhead": 22.8, "grab": 24.31,
+              "dive": 25.4, "settle": 25.9, "end": 27.1},
     "blackout": {"wide": 0.5, "close": 4.3, "flicker": [5.00, 5.22, 5.44, 5.64, 6.15], "sun": 7.9,
                  "floor": 11.5, "fade": 15.3, "out": 16.1, "end": 17.5},
 }
@@ -478,18 +479,18 @@ def sung(notes, eighth, seconds, manner="juno"):
         part.append((at * eighth, m, length * eighth * (.97 if length < 6 else .92), word))
     if manner == "choir":  # the ones in the dark: many, low, and not together
         x = np.zeros((round(seconds * SR), 2), np.float32)
-        for k, (shift, late, size) in enumerate(((-12, 0, .92), (-12, .06, .86), (-24, .03, .8), (0, .09, 1.0), (-5, .05, .9))):
-            take = sing(KOKORO, [(a + late, m + shift, d, w) for a, m, d, w in part], seconds, "choir", .5, .3, .12, size, k)
+        for k, (shift, late) in enumerate(((-12, 0), (-12, .06), (-24, .03), (0, .09), (-5, .05))):
+            take = sing(SUNG, [(a + late, m + shift, d, w) for a, m, d, w in part], seconds, AGES[k % 4], k)
             x += take * np.array([1 - .16 * k, .36 + .16 * k], np.float32) * db([0, -1, -2, -7, -8][k])
         return level(x, -11)
-    x = sing(KOKORO, part, seconds, "juno", .3 if manner == "hum" else .18, .2, .05, 1.07, 3)
+    x = sing(SUNG, part, seconds)
     return level(fx(x, pb.HighpassFilter(170), pb.Compressor(-26, 3, 8, 120), pb.HighShelfFilter(5000, 3, .7)), -10)
 
 
 @lru_cache(maxsize=200)
 def chop(midi, seconds, word):
     """One syllable of hers, caught by the grid and played like a key."""
-    x = sing(KOKORO, [(0, midi, seconds, word)], seconds + .05, "juno", .1, 0, .01, 1.12, midi)
+    x = sing(SUNG, [(0, midi, seconds, word)], seconds + .05)
     return fade(fx(x, pb.HighpassFilter(300), pb.Bitcrush(10), pb.Distortion(8), pb.HighShelfFilter(4000, 4, .7)) * .28, .001, .04)
 
 
@@ -818,7 +819,7 @@ def bed(c, name):
         elif layer == "choir":
             for i, at, length, root, chord in held_chords(c):
                 for j, m in enumerate(voiced(chord, n("D3"))[:3]):
-                    x = sing(KOKORO, [(0, m, length + .6, "oo")], length + 1, "choir", .6, .25, .1, .9, 10 * i + j)
+                    x = sing(SUNG, [(0, m, length + .6, "oo")], length + 1, AGES[j], i)
                     s.add(fade(x, 1.0, 1.2), at, -17, -.6 + .6 * j, -2)
         elif layer == "chops":
             for bar, at, root, chord in harmony(c):
@@ -1018,7 +1019,7 @@ def peak(c, name):
         if "choirwall" in parts:
             for j, m in enumerate(close):
                 s.add(play("violins_trem", m + 12, bar_length, .8, bar, .5), at, -5, -.4 + .4 * j, -6)
-                x = sing(KOKORO, [(0, m, bar_length, "la")], bar_length + .3, "choir", .35, .3, .05, .95, bar * 3 + j)
+                x = sing(SUNG, [(0, m, bar_length, "la")], bar_length + .3, AGES[j], bar)
                 s.add(x, at, -13, .5 - .5 * j, -3)
         if "braam" in parts and bar % 2 == 0:
             s.add(braam(near(root, n("D1")), 1.6 * bar_length), at, -3, 0, -6)
@@ -1210,17 +1211,44 @@ def cue_intro():
     swell_into(s, c["reveal"], 1.4, -5)
     # The city resolves: the first real chord of the score.
     hit(s, c["reveal"])
-    tutti(s, c["reveal"], "Dm", c["wardens"] - c["reveal"] - .1, 1, 0)
+    tutti(s, c["reveal"], "Dm", c["land"] - c["reveal"] - .1, 1, 0)
     # The first four notes of the song (see JUNO), as a statement. The last is a wrong note until you know it.
     for k, m in enumerate(("D4", "F4", "A4", "B4")):
         s.add(play("horns", n(m), (.17, .17, .17, .8)[k], 1, k, .15 if k < 3 else .3), c["reveal"] + .19 * k, 5, -.2, -4)
         s.add(tube(n(m) + 12, 1, k % 3), c["reveal"] + .19 * k, -1, .3, -4)
-    # The Wardens walk: one braam per cut, a drum under every footfall (0.55 s apart).
+    # The landscape: one long take over the city, so one long line over it, and room around it. Horns and high
+    # strings have the song, broad and unhurried; harp and a soft synth turn underneath like slow wheels.
+    e, start = .33, c["land"] + .1
+    s.add(pad([n("D2"), n("A2"), n("D3"), n("E3")], c["rez"][0] - c["land"] - .2, 600, 2600, .5, .4, 9), c["land"], -9, 0, -3, True)
+    for at, name, d in ((0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3), (6, "A4", 3), (9, "E4", 3.6)):
+        s.add(bow("horns", n(name), d * e, .55 + .05 * min(at, 6), at, .4), start + at * e, 3, -.2, -2)
+        s.add(bow("violins", n(name) + 12, d * e, .5, at, .4), start + at * e, -2, .3, -1)
+        s.add(bow("celli", n(name) - 12, d * e, .5, at, .4), start + at * e, -1, -.3, -3)
+    for bar, chord in enumerate((("D3", "A3", "D4", "F4", "A4", "D5"), ("G3", "B3", "D4", "G4", "B4", "D5"), ("A3", "C4", "E4", "A4", "C5", "E5"))):
+        for k, m in enumerate(chord):
+            at = start + (3 * bar + (k + 1) * .5) * e + (.15 if bar else 0)
+            s.add(play("harp", n(m), 1.4, .45, k % 2, .6), at, -2, .35, -3)
+            s.add(pluck(n(m) + 12, .5, 2200, k), at + .5 * e, -21, -.5, -3, True)
+    # Then the grid interrupts. Each Warden is struck, drawn, and made solid; the song does not get its last note.
+    swell_into(s, c["rez"][0], .9, -9)
+    for k, (struck, solid) in enumerate(zip(c["rez"], c["solid"])):
+        s.add(synth_kick(1.2), struck + .1, -3, 0, None)
+        s.add(play("violins_trem", n(("Ab5", "D5")[k]), solid - struck, .6, k, .05), struck, -8, .3 - .6 * k, -4)
+        run_up(s, struck + .15, solid, [n(x) + 12 * k for x in ("D3", "Ab3", "D4", "F4", "Ab4", "B4")], -13, 5000, 32)
+        hit(s, solid, -4 + 4 * k, k == 1)
+        for j, m in enumerate((("D3", "Ab3", "D4"), ("D3", "Ab3", "F4"))[k]):
+            s.add(play("bones_stac" if j < 2 else "horns_stac", n(m), .4, 1, j + k), solid, 2 + k, -.2 + .2 * j, -4)
+    s.add(play("celli_trem", n("D2"), c["wardens"] - c["rez"][0] - .1, .7, 0, .1), c["rez"][0], -3, -.2, -5)
+    swell_into(s, c["wardens"], 1.1, -4)
+    # The Wardens float in: they have no legs, so nothing in the music may sound like a footfall. One braam,
+    # then a low machine pulse too fast to be a step, over basses that climb and never land.
     s.add(braam(n("D1"), 1.7), c["wardens"], -2, 0, -6)
-    for k in range(1, int((c["teleport"] - c["wardens"]) / .55) + 1):
-        s.add(drum(f"{V1}/other/ethnic/giant/mallet/EthnicLargeMallet_hit_ff_{k % 2 + 1}.wav", -5), c["wardens"] + .55 * k, 2, 0, -5)
-        s.add(bass_note(n("D1") + (k % 4 == 3) + 3 * (k > 3), .4, 900, 1, 12), c["wardens"] + .55 * k, -8, 0, -12, True)
-        s.add(play("tuba_stac", n("D2") + (k % 4 == 3) + 3 * (k > 3), .3, 1, k), c["wardens"] + .55 * k, 2, .1, -6)
+    glide, pulse = c["teleport"] - c["wardens"], .1
+    for k in range(int(glide / pulse)):
+        near, accent = k * pulse / glide, k % 11 in (0, 3, 6, 9)
+        s.add(bass_note(n("D1") + (near > .66), pulse * .9, 260 + 700 * near, .6 + .4 * accent, 6), c["wardens"] + k * pulse, -15 + 5 * near + 2 * accent, 0, -14, True)
+    s.add(pad([n("D2"), n("Ab2"), n("Eb3")], glide - .3, 200, 1500, 1.2, .25, 5), c["wardens"], -8, 0, -5, True)
+    s.add(play("celli_trem", n("D2"), glide - .2, .8, 1, .15), c["wardens"] + .2, -2, -.3, -5)
     s.add(play("violins_trem", n("Eb5"), c["teleport"] - c["wardens"] - .2, .6, 0, .15), c["wardens"] + .2, -9, .3, -4)
     # The column comes down: strings climb with it, everything stops when the operator lands.
     for k, m in enumerate(("D3", "F3", "Ab3", "B3", "D4", "F4", "Ab4", "B4")):
@@ -1238,8 +1266,7 @@ def cue_intro():
     for k, (dt, m, d) in enumerate(((0, "D3", 1.1), (1.1, "F3", .55), (1.65, "A3", .55), (2.2, "Bb3", .95))):
         s.add(play("bones", n(m), d, 1, k, .15), c["sun"] + dt, 3, .2, -5)
         s.add(play("horns", n(m), d, 1, k, .15), c["sun"] + dt, 2, -.2, -5)
-    for k in range(int((c["overhead"] - c["sun"]) / .55) + 1):
-        s.add(drum(f"{V1}/other/ethnic/giant/mallet/EthnicLargeMallet_hit_ff_{k % 2 + 1}.wav", -5), c["sun"] + .55 * k, 0, 0, -5)
+    s.add(pad([n("Bb1"), n("F2"), n("D3")], c["overhead"] - c["sun"] - .3, 250, 1800, .8, .25, 7), c["sun"], -8, 0, -4, True)
     # Overhead: the race for the gun. The combat pulse starts here, already in tempo with the wave.
     length, steps = c["settle"] - c["overhead"], 22
     step = length / steps

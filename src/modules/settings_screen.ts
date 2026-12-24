@@ -124,9 +124,9 @@ export function installSettingsTabs(panel: HTMLElement | null) {
   const bindings = panel.querySelector("#keybinding-list");
   if (bindings) {
     const heading = document.createElement("div");
-    heading.className = "set-group-title"; heading.textContent = "Key Bindings";
+    heading.className = "set-group-title"; heading.textContent = "Keys";
     const hint = document.createElement("p");
-    hint.className = "set-diff-note"; hint.textContent = "Click a key to rebind it. Mouse: look, LMB fire, RMB aim. Esc pauses, F3 shows performance.";
+    hint.className = "set-diff-note"; hint.textContent = "Click a key to change it. The mouse looks around, left click fires and right click aims. Esc pauses.";
     pages.Controls.append(heading, hint, bindings);
   }
 

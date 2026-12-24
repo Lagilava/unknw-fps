@@ -31,8 +31,8 @@ compressed-gas-leak-sfx, 100-cc0-sfx (water), 100-cc0-metal-and-wood-sfx (splint
 ## Made for this game
 
 - **Score** (`music/`): composed in `build-score.py`; orchestra and piano samples from VSCO 2 CE, site percussion from the
-  libraries above, synths generated. The singing voice is Kokoro-82M (Apache-2.0) speaking single syllables,
-  held and tuned with the [WORLD](https://github.com/mmorise/World) vocoder in `singer.py`.
+  libraries above, synths generated. Juno's singing is [SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer)
+  (Apache-2.0) in `sing-takes.py`, given her invented story voice (below); no real singer is imitated.
 - **Announcer** (`vo/`): spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), then processed in `build-voice.py`.
 - **Story voices** (`vo/juno_*`, `you_*`, `vey_*`, `gran_*`, `end_*`): performed by [Qwen3-TTS VoiceDesign](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign) (Apache-2.0) from written acting directions in `act-juno.py`.
 - **Room reverbs** (`bank/ir_*.ogg`): simulated with pyroomacoustics.

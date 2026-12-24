@@ -1,28 +1,5 @@
 const MODEL_ASSET_ROOT = "../assets/models";
 const PLAYER_MODEL_ASSET_ROOT = `${MODEL_ASSET_ROOT}/player`;
-// DEAD for the game: assets/drones/angel/ is not in the repo and nothing in
-// three_fps_game.ts loads it any more (drones are the procedural Storm Warden).
-// These constants remain only because the standalone model_preview.html imports them.
-const ANGEL_DRONE_ASSET_ROOT = "../assets/drones/angel";
-
-export const SIEGE_DRONE_MODEL_PATH = `${ANGEL_DRONE_ASSET_ROOT}/source/skeleton.fbx`;
-// Optimized, decimated glb (produced by scripts/optimize-drone.mjs): ~53k tris vs
-// the FBX's ~1M, with skin + animations preserved. Loaded in preference to the FBX.
-export const SIEGE_DRONE_MODEL_GLB_PATH = `${ANGEL_DRONE_ASSET_ROOT}/source/skeleton.glb`;
-export const SIEGE_DRONE_WALK_ANIMATION_PATH = `${ANGEL_DRONE_ASSET_ROOT}/source/skeleton.fbx`;
-export const ANGEL_DRONE_TEXTURE_PATHS = {
-  skeletonBaseColor: `${ANGEL_DRONE_ASSET_ROOT}/textures/skeleton_mat_Base_color_sRGB.png`,
-  skeletonNormal: `${ANGEL_DRONE_ASSET_ROOT}/textures/skeleton_mat_Normal_DirectX_Raw.png`,
-  skeletonRoughness: `${ANGEL_DRONE_ASSET_ROOT}/textures/skeleton_mat_Roughness_Raw.png`,
-  skeletonMetallic: `${ANGEL_DRONE_ASSET_ROOT}/textures/skeleton_mat_Metallic_Raw.png`,
-  skeletonAo: `${ANGEL_DRONE_ASSET_ROOT}/textures/low_s_skeleton_mat_Mixed_AO_Raw.png`,
-  armBaseColor: `${ANGEL_DRONE_ASSET_ROOT}/textures/arm_mat_Base_color_sRGB_noGreen.png`,
-  armNormal: `${ANGEL_DRONE_ASSET_ROOT}/textures/arm_mat_Normal.png`,
-  armRoughness: `${ANGEL_DRONE_ASSET_ROOT}/textures/arm_mat_Roughness.png`,
-  armMetallic: `${ANGEL_DRONE_ASSET_ROOT}/textures/arm_mat_Metallic.png`,
-  armAo: `${ANGEL_DRONE_ASSET_ROOT}/textures/arm_mat_Ambient_occlusion_Raw.png`,
-  glowAlpha: `${ANGEL_DRONE_ASSET_ROOT}/textures/glow_alpha.png`,
-};
 export const EXTERIOR_CITY_MODEL_PATH = `${MODEL_ASSET_ROOT}/petstock_and_radio_rentals_building_low_poly.glb`;
 
 export const PLAYER_ANIMATION_BANK_PATH = `${PLAYER_MODEL_ASSET_ROOT}/animation-bank.json.gz`;
