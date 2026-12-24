@@ -7,13 +7,14 @@
 </head><body><nav id="views"></nav><div id="status">Building map and loading photographic textures…</div>
 <script type="module">
 import * as THREE from 'three';
-import { installStandardToneMapping } from './modules/color_grade.ts';
+import { installStandardToneMapping, createGradeShader, applyLook, CINEMATIC_LOOK } from './modules/color_grade.ts';
+import { installArenaFog } from './modules/arena_weather.ts';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 window.GLTFLoader = GLTFLoader;
-const renderer = new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+const renderer = new THREE.WebGLRenderer({preserveDrawingBuffer:true});
 renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
-installStandardToneMapping(THREE);renderer.toneMapping=THREE.CustomToneMapping;renderer.toneMappingExposure=1.12;
+installStandardToneMapping(THREE);installArenaFog(THREE);renderer.toneMapping=THREE.CustomToneMapping;renderer.toneMappingExposure=1.12;
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 document.body.append(renderer.domElement);
 const scene=new THREE.Scene();const camera=new THREE.PerspectiveCamera(58,innerWidth/innerHeight,.1,700);
@@ -22,14 +23,27 @@ env.buildLevel(THREE,scene,renderer,[]);
 const { loadInteriorSet } = await import('./modules/interior_set.ts');
 await loadInteriorSet(THREE,scene,renderer,[],GLTFLoader);
 await window.buildExteriorPlayArea(THREE,scene,renderer);
-const pmrem=new THREE.PMREMGenerator(renderer);
-try {
- const hdr=await new RGBELoader().loadAsync('../assets/hdri/kloppenheim_06_puresky_2k.hdr');
- hdr.mapping=THREE.EquirectangularReflectionMapping;scene.background=hdr;
- scene.environment=pmrem.fromEquirectangular(hdr).texture;
- scene.environmentIntensity=.58; // Match the game's HDR illumination strength.
-} catch(e) {console.error(e);scene.background=new THREE.Color(0xc4ced4);}
-pmrem.dispose();
+const hdr=await new RGBELoader().loadAsync('../assets/hdri/kloppenheim_06_puresky_2k.hdr');
+hdr.mapping=THREE.UVMapping;hdr.generateMipmaps=false;hdr.minFilter=hdr.magFilter=THREE.LinearFilter;hdr.wrapS=THREE.RepeatWrapping;
+const { createArenaWeather } = await import('./modules/arena_weather.ts');
+const weather=createArenaWeather(THREE,scene,renderer,hdr,{lowEnd:false});
+// The game's own passes in Cinematic Mode, so what you judge here is what ships.
+const { EffectComposer } = await import('three/examples/jsm/postprocessing/EffectComposer.js');
+const { RenderPass } = await import('three/examples/jsm/postprocessing/RenderPass.js');
+const { ShaderPass } = await import('three/examples/jsm/postprocessing/ShaderPass.js');
+const { UnrealBloomPass } = await import('three/examples/jsm/postprocessing/UnrealBloomPass.js');
+const { FXAAShader } = await import('three/examples/jsm/shaders/FXAAShader.js');
+const { createArenaPost, prepareDepth } = await import('./modules/arena_post.ts');
+const composer=new EffectComposer(renderer);prepareDepth(THREE,composer);
+const arena=createArenaPost(THREE,env.atmo,{camera:()=>camera,sunDir:()=>weather.sunDir,shaft:()=>weather.shaft(),glow:()=>weather.glow()},true);
+const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth/2,innerHeight/2),.16,.8,.9);
+const grade=new ShaderPass(createGradeShader(THREE)),fxaa=new ShaderPass(FXAAShader);
+applyLook(grade.uniforms,CINEMATIC_LOOK);grade.uniforms.uExposure.value=1.12*CINEMATIC_LOOK.exposure;
+fxaa.material.uniforms.resolution.value.set(1/innerWidth,1/innerHeight);
+for(const pass of [new RenderPass(scene,camera),arena,bloom,grade,fxaa])composer.addPass(pass);
+// ?wave=0..9 picks the weather (0 = menu).
+function wave(n,seconds=20){weather.setWave(n,true);for(let i=0;i<4;i++)weather.update(seconds/4,camera.position);draw();}
+function draw(){weather.update(0,camera.position);composer.render();}
 // Same map builders and materials, photographed without combat or post effects.
 const views={
  'Street':[[20,2.1,149],[-48,5,165]],
@@ -39,15 +53,18 @@ const views={
  'NorthHall':[[-30,2.4,-16],[-58,2.2,-34]],
  'Yard':[[3,2.4,32],[-14,5,-4]],
  'Blockwork':[[24,3,90],[10,2,66]],
+ 'Cars':[[21,1.7,147],[29,.6,160]],
+ 'Tree':[[-31,2,176],[-39,4,166]],
  'District':[[32,10,210],[-15,5,170]],
 };
-function view(name){const v=views[name]||views.Street;camera.position.fromArray(v[0]);camera.lookAt(...v[1]);renderer.render(scene,camera);document.title='UNKNW — '+name;}
+function view(name){const v=views[name]||views.Street;camera.position.fromArray(v[0]);camera.lookAt(...v[1]);camera.updateMatrixWorld();draw();document.title='UNKNW — '+name;}
 for(const name of Object.keys(views)){const b=document.createElement('button');b.textContent=name;b.onclick=()=>view(name);document.getElementById('views').append(b);}
 document.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='h')document.body.classList.toggle('clean');});
 addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();});
-window.mapPhoto={scene,camera,renderer,view,views};
+window.mapPhoto={scene,camera,renderer,view,views,wave,weather,composer,arena,draw};
+wave(Number(new URLSearchParams(location.search).get('wave')??1));
 view(new URLSearchParams(location.search).get('view')||'Street');
-renderer.setAnimationLoop(()=>renderer.render(scene,camera));
+if(!new URLSearchParams(location.search).has('still'))renderer.setAnimationLoop(()=>{weather.update(1/60,camera.position);composer.render();});
 document.getElementById('status').textContent='Photographic PBR maps · 1K colour / 512px data · H hides controls';
 document.body.dataset.ready='1';
 </script></body></html>

@@ -249,6 +249,44 @@
       return s / .875;
     }
   `;
+  // Weather and arena light, written by modules/arena_weather.ts and shared by every patched
+  // material (plain {value} objects, so one write reaches all of them).
+  const atmo = {
+    state: { value: { x: 0, y: 0, z: 0, w: 0 } },  // wetness, rain, seconds, night
+    lines: { value: { x: .34, y: .86, z: 1, w: 0 } }, // light-line colour, strength
+    pulse: { value: { x: 0, y: 0, z: 0, w: 0 } },  // ring through the lines when the wave turns: x, z, radius, strength
+    siteMap: { value: null }, siteSky: { value: null }, siteBox: { value: { x: 0, y: 0, z: 1, w: 1 } },
+  };
+  function useAtmo(shader) {
+    shader.uniforms.rbState = atmo.state; shader.uniforms.rbLines = atmo.lines; shader.uniforms.rbPulse = atmo.pulse;
+  }
+  const RB_ATMO_GLSL = `
+    uniform vec4 rbState, rbLines, rbPulse;
+    // Thin light set into a surface. x = the line itself, y = its spill on the surface around it.
+    vec2 rbLine(float d, float w) {
+      float aa = fwidth(d) + 1e-4;
+      return vec2((1. - smoothstep(w, w + aa * 1.5, abs(d))) * min(1., w * 2.5 / aa), exp(-abs(d) * 3.2) * .5 + exp(-abs(d) * 16.));
+    }
+    // Packets of light running along a line.
+    float rbRun(float along, float id) {
+      float p = fract(along / 44. - rbState.z * (.10 + .09 * fract(id * 7.7)) + id);
+      return pow(p, 22.) + .5 * pow(fract(p + .37), 40.);
+    }
+    float rbRing(vec2 xz) { float d = length(xz - rbPulse.xy) - rbPulse.z; return exp(-d * d * .02) * rbPulse.w; }
+  `;
+  const RB_RAIN_GLSL = `
+    vec2 rbRipples(vec2 p) {
+      vec2 g = vec2(0.);
+      for (int i = 0; i < 2; i++) {
+        vec2 q = p * (i == 0 ? 2.6 : 3.7) + float(i) * 13.7, c = floor(q), f = fract(q) - .5;
+        float h = rbHash12(c), t = rbState.z * (1.1 + h * .5) + h * 9., k = fract(t);
+        f -= (vec2(rbHash12(c + floor(t)), rbHash12(c.yx + floor(t) + 3.)) - .5) * .5;
+        float d = length(f), r = d - k * .42;
+        g += f / max(d, .01) * sin(r * 62.) * smoothstep(.07, 0., abs(r)) * (1. - k) * step(d, .5);
+      }
+      return g;
+    }
+  `;
   const RB_WORLD_VERTEX = `
     #include <worldpos_vertex>
     vec4 rbWp = vec4(transformed, 1.0);
@@ -273,6 +311,8 @@
     if (siteSky.value) return;
     siteSky.value = new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
     siteSky.value.needsUpdate = true;
+    atmo.siteSky = siteSky;
+    atmo.siteBox.value = { x: -MAP_W * CELL / 2, y: MAP_WORLD_CENTER_Z - MAP_H * CELL / 2, z: MAP_W * CELL, w: MAP_H * CELL };
     siteSkyOrigin.value = new THREE.Vector2(-MAP_W * CELL / 2, MAP_WORLD_CENTER_Z - MAP_H * CELL / 2);
     siteSkySize.value = new THREE.Vector2(MAP_W * CELL, MAP_H * CELL);
   }
@@ -357,7 +397,8 @@
     material.customProgramCacheKey = () => `rb-construction-${kindId}`;
     material.onBeforeCompile = (shader) => {
       patchWorldVertex(shader);
-      shader.fragmentShader = `#define RB_KIND ${kindId}\n#define RB_WALL_H ${WALL_H.toFixed(2)}\n${RB_NOISE_GLSL}\n` +
+      useAtmo(shader);
+      shader.fragmentShader = `#define RB_KIND ${kindId}\n#define RB_WALL_H ${WALL_H.toFixed(2)}\n${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n` +
         shader.fragmentShader.replace("#include <map_fragment>", `
           #include <map_fragment>
           vec3 rbN = normalize(vRbNormal);
@@ -405,10 +446,29 @@
             // Shutter ply is pale birch: keep the scan's grain, drop its dark stain.
             rbC = mix(rbC, vec3(.50, .35, .19) * rbTone * (.55 + 3.2 * dot(rbC, vec3(.33))), .72);
           #endif
+          // Weather: running water darkens the face, most of all where it already streaks.
+          float rbWetWall = rbState.x * rbSide * (.35 + .65 * max(rbStreakN, rbFoot));
+          rbC *= 1. - .34 * rbWetWall;
           diffuseColor.rgb = rbC;
         `).replace("#include <roughnessmap_fragment>", `
           #include <roughnessmap_fragment>
           roughnessFactor = clamp(roughnessFactor - rbFoot * .18 - rbStreak * .08 + (rbTone - 1.) * .6, .45, 1.);
+          roughnessFactor = mix(roughnessFactor, .3, rbWetWall * .75);
+        `).replace("#include <emissivemap_fragment>", `
+          #include <emissivemap_fragment>
+          #if RB_KIND != 2
+          {
+            // The arena under the building site: a conduit along the wall head, and a riser here
+            // and there. Whole four-metre runs are dead, so it reads as wiring and not as trim.
+            float rbBay = floor(rbU / 4.), rbId = rbHash12(vec2(rbBay, 5.) + rbFace);
+            vec2 rbH = rbLine(vRbWorld.y - (RB_WALL_H - .42), .016) * step(.3, rbHash12(vec2(floor(rbU / 12.), 2.) + rbFace));
+            vec2 rbV = rbLine(rbU - (rbBay + .5) * 4., .014) * step(.8, rbId) * step(vRbWorld.y, RB_WALL_H - .41);
+            float rbHi = max(rbRun(rbU, rbHash12(rbFace + 1.7)) * step(rbV.x, .01), rbRun(vRbWorld.y * 3., rbId) * rbV.x);
+            vec2 rbG = max(rbH, rbV) * rbSide * step(vRbWorld.y, RB_WALL_H + .1);
+            float rbR = rbRing(vRbWorld.xz);
+            totalEmissiveRadiance += rbLines.rgb * rbLines.w * (rbG.x * (.9 + 5. * rbHi + 7. * rbR) + rbG.y * (.012 + .10 * rbR) * diffuseColor.rgb * 9.);
+          }
+          #endif
         `);
       patchSky(shader, 1.7);
     };
@@ -424,7 +484,8 @@
       shader.uniforms.rbSiteOrigin = { value: origin };
       shader.uniforms.rbSiteSize = { value: size };
       patchWorldVertex(shader);
-      shader.fragmentShader = `${RB_NOISE_GLSL}\nuniform sampler2D rbSiteMap;\nuniform vec2 rbSiteOrigin;\nuniform vec2 rbSiteSize;\n` +
+      useAtmo(shader);
+      shader.fragmentShader = `${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${RB_RAIN_GLSL}\nuniform sampler2D rbSiteMap;\nuniform vec2 rbSiteOrigin;\nuniform vec2 rbSiteSize;\n` +
         shader.fragmentShader.replace("#include <map_fragment>", `
           #ifdef USE_MAP
             // Second read of the same slab texture, rotated ~38 deg and rescaled,
@@ -437,13 +498,38 @@
           vec4 rbSite = texture2D(rbSiteMap, (vRbWorld.xz - rbSiteOrigin) / rbSiteSize);
           float rbWet = rbSite.a;
           diffuseColor.rgb *= rbSite.rgb * 2.;
+          // Weather: damp everywhere the sky reaches, standing water in the hollows. The same
+          // sums are in arena_post.ts, which draws the reflections.
+          float rbOpen = smoothstep(.12, .45, texture2D(rbSky, (vRbWorld.xz - rbSkyOrigin) / rbSkySize).r);
+          float rbPool = smoothstep(.5, .66, rbFbm(vRbWorld.xz * .13 + 3.)) * smoothstep(.1, .6, rbState.x);
+          float rbDamp = rbState.x * rbOpen;
+          diffuseColor.rgb *= 1. - .42 * rbDamp;
+          rbWet = max(rbWet, rbPool * rbDamp);
           diffuseColor.rgb *= (.84 + .32 * rbFbm(vRbWorld.xz * .11 + 5.)) * (.95 + .1 * rbNoise(vRbWorld.xz * 2.7));
         `).replace("#include <roughnessmap_fragment>", `
           #include <roughnessmap_fragment>
-          roughnessFactor = mix(roughnessFactor, .07, rbWet);
+          roughnessFactor = mix(mix(roughnessFactor, .42, rbDamp * .8), .07, rbWet);
         `).replace("#include <normal_fragment_maps>", `
           #include <normal_fragment_maps>
           normal = normalize(mix(normal, nonPerturbedNormal, rbWet));
+          if (rbState.y > .01) {
+            vec2 rbRip = rbRipples(vRbWorld.xz) * rbState.y * rbOpen * (.05 + .22 * rbWet) * smoothstep(26., 8., length(vViewPosition));
+            normal = normalize(normal + mat3(viewMatrix) * vec3(rbRip.x, 0., rbRip.y));
+          }
+        `).replace("#include <emissivemap_fragment>", `
+          #include <emissivemap_fragment>
+          {
+            // Light lines run in the slab's saw cuts (every 8 m). Some runs are dead.
+            vec2 rbQ = vRbWorld.xz - rbSkyOrigin, rbN8 = floor(rbQ / 8. + .5);
+            vec2 rbOff = rbQ - rbN8 * 8.;
+            float rbIx = rbHash12(vec2(rbN8.x, 1.3)), rbIz = rbHash12(vec2(rbN8.y, 8.1));
+            vec2 rbA = rbLine(rbOff.x, .008) * step(.62, rbHash12(vec2(rbN8.x, floor(rbQ.y / 16.))));
+            vec2 rbB = rbLine(rbOff.y, .008) * step(.66, rbHash12(vec2(floor(rbQ.x / 16.), rbN8.y + 40.)));
+            float rbR = rbRing(vRbWorld.xz), rbDust = .55 + .45 * rbNoise(vRbWorld.xz * 3.1);
+            float rbE = rbA.x * (.8 + 6. * rbRun(rbQ.y, rbIx) + 9. * rbR) + rbB.x * (.8 + 6. * rbRun(rbQ.x, rbIz) + 9. * rbR);
+            float rbS = rbA.y * (.12 + rbRun(rbQ.y, rbIx) + rbR) + rbB.y * (.12 + rbRun(rbQ.x, rbIz) + rbR);
+            totalEmissiveRadiance += rbLines.rgb * rbLines.w * (rbE * rbDust + rbS * diffuseColor.rgb * .75);
+          }
         `);
       patchSky(shader, 1);
     };
@@ -1755,6 +1841,7 @@
       envMapIntensity: 0.36,
     });
     applyPhotographicMaterial(THREE, renderer, floorMat, 'slab', MAP_W * CELL / 6, MAP_H * CELL / 6);
+    atmo.siteMap.value = siteMap.tex;
     patchSiteFloor(floorMat, siteMap.tex, siteMap.origin, siteMap.size);
 
     const floorGeo = new THREE.PlaneGeometry(MAP_W * CELL, MAP_H * CELL, 1, 1);
@@ -2450,6 +2537,8 @@
     roofedAt,
     shadeActor,
     wetnessAt,
+    atmo,
+    atmoGLSL: { lines: RB_ATMO_GLSL, use: useAtmo },
     setInteriorLamps,
     applyDevOverrides,
     applyPhotographicMaterial,

@@ -47,6 +47,7 @@ export const PREF_DEFS: PrefDef[] = [
 
   { key: "fpsCap", tab: "Video", label: "Frame Rate Cap", def: "0", hint: "Lower caps save battery and heat.",
     options: [["0", "Display"], ["120", "120"], ["90", "90"], ["60", "60"], ["30", "30"]] },
+  { key: "advancedLight", tab: "Video", label: "Reflections & Shading", def: true, hint: "Wet-ground reflections, contact shadows and light shafts. Turn off for more frames." },
   pct("camDistance", "Video", "Camera Distance", 100, 85, 140, "How far the camera sits behind you."),
   pct("camShoulder", "Video", "Shoulder Offset", 100, 60, 150, "How far the camera sits to the side."),
 

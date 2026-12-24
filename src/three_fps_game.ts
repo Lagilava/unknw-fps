@@ -6,6 +6,8 @@ import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
 import { createStoryBeats } from "./modules/story_beats";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
+import { createArenaWeather, installArenaFog, type ArenaWeather } from "./modules/arena_weather";
+import { createArenaPost, prepareDepth } from "./modules/arena_post";
 import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, STANDARD_LOOK } from "./modules/color_grade";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
 import { blastDebris, createMuzzleFlashFX, defineBlastDebris, type MuzzleFlashFX } from "./modules/muzzle_flash";
@@ -545,6 +547,7 @@ declare module "three" {
     if ('toneMapping' in renderer) {
       // WebGL: the game's own look (modules/color_grade.ts). WebGPU can't take a custom tone map.
       const ownLook = rendererBackend === "webgl" && installStandardToneMapping(THREE);
+      if (rendererBackend === "webgl") installArenaFog(THREE); // before any material compiles
       renderer.toneMapping = ownLook ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
     }
     if ('toneMappingExposure' in renderer) renderer.toneMappingExposure = baseToneMappingExposure;
@@ -597,6 +600,8 @@ declare module "three" {
   scene.background = new THREE.Color(SKY_HAZE); // see applyWaveLighting
   scene.fog = null; // new THREE.FogExp2(0x080b14, 0.03);
   let exteriorCityRoot = null;
+  // Sky, weather and time of day (WebGL). Null until the sky is built, and on WebGPU.
+  let arenaWeather: ArenaWeather | null = null;
 
   // ── Sky + Image-Based Lighting (IBL) ────────────────────────────────────────
   // Asset-pipeline foundation. A procedurally generated equirectangular daytime sky
@@ -666,6 +671,17 @@ declare module "three" {
   // no separate procedural gradient/sun-sprite layer on top of it. Works identically on
   // WebGL and WebGPU (a textured mesh, unlike scene.background, renders on both).
   function buildSkyDome(equirect) {
+    if (rendererBackend !== "webgpu") {
+      if (arenaWeather) return;
+      const map = equirect.clone();
+      map.mapping = THREE.UVMapping; map.wrapS = THREE.RepeatWrapping; map.generateMipmaps = false;
+      map.minFilter = map.magFilter = THREE.LinearFilter; map.needsUpdate = true;
+      arenaWeather = createArenaWeather(THREE, scene, renderer, map, {
+        lowEnd: lowEndMode,
+        onLight: ([r, g, b], day) => { particleFX?.setAmbient(r, g, b); strikeFX?.setDaylight(day); },
+      });
+      return;
+    }
     let dome = scene.getObjectByName("DaySkyDome");
     const map = equirect.clone();
     map.mapping = THREE.UVMapping; // SphereGeometry UVs already match equirect layout
@@ -1060,6 +1076,29 @@ declare module "three" {
       if (Math.abs(geo.attributes.normal.getY(i)) > 0.5) geo.attributes.uv.setXY(i, 0.002, 0.002);
     }
     const mat = new THREE.MeshStandardMaterial({ color: 0xd7dfe1, map: facadeMap, roughness: 0.82, metalness: 0.08 });
+    // At night the towers are lit: offices at random, and the arena's light up their corners.
+    const arena = window.RoomBreachEnvironment.atmoGLSL;
+    if (arena) {
+      mat.customProgramCacheKey = () => "skyline-lit";
+      mat.onBeforeCompile = (shader) => {
+        arena.use(shader);
+        shader.vertexShader = "varying vec3 vTower;\n" + shader.vertexShader.replace("#include <begin_vertex>",
+          "#include <begin_vertex>\n vTower = vec3(uv, instanceMatrix[3].x * .37 + instanceMatrix[3].z * .11);");
+        shader.fragmentShader = `varying vec3 vTower;\n${arena.lines}
+          float towerHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n` +
+          shader.fragmentShader.replace("#include <emissivemap_fragment>", `
+          #include <emissivemap_fragment>
+          if (vTower.x > .004) {
+            vec2 g = vec2(vTower.x * 8., (1. - vTower.y) * 20.48), id = floor(g), f = fract(g);
+            float h = towerHash(id + floor(vTower.z)), floorOn = step(.82, towerHash(vec2(id.y, floor(vTower.z) + 3.)));
+            float pane = step(.2, f.x) * step(f.x, .8) * step(.26, f.y) * step(f.y, .86);
+            vec3 lamp = mix(vec3(1., .67, .34), vec3(.5, .85, 1.), step(.72, h * 7. - floor(h * 7.)));
+            totalEmissiveRadiance += lamp * pane * max(step(.76, h), floorOn * step(.3, h)) * rbState.w * rbState.w * (.25 + 1.2 * h);
+            float edge = max(step(vTower.x, .012), step(.988, vTower.x)) * step(.45, towerHash(vec2(floor(vTower.z), 9.)));
+            totalEmissiveRadiance += rbLines.rgb * rbLines.w * edge * rbState.w * (1.1 + 5. * pow(fract(vTower.y - rbState.z * .13 + vTower.z), 18.));
+          }`);
+      };
+    }
     const inst = new THREE.InstancedMesh(geo, mat, count);
     inst.name = "DistantSkyline"; inst.frustumCulled = false; inst.castShadow = false; inst.receiveShadow = false;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
@@ -1138,6 +1177,7 @@ declare module "three" {
         return;
       }
 
+      if (arenaWeather) { skyEnvActive = true; return; } // it bakes its own light
       let env = equirect;
       try {
         const pmrem = new THREE.PMREMGenerator(renderer);
@@ -2139,6 +2179,7 @@ declare module "three" {
   let composer = null;
   let cinematicRenderPass = null;
   let cinematicPass = null;
+  let arenaPass = null;
   let bloomPass = null;
   let fxaaPass = null;
   let darkWaveActive = false;
@@ -2205,6 +2246,18 @@ declare module "three" {
       cinematicPass = new ShaderPass(createGradeShader(THREE));
       fxaaPass = new ShaderPass(FXAAShader);
       composer.addPass(renderPass);
+      if (!lowEndMode) {
+        // Contact shading, wet-ground reflections and light shafts (arena_post.ts).
+        prepareDepth(THREE, composer);
+        arenaPass = createArenaPost(THREE, window.RoomBreachEnvironment.atmo, {
+          camera: () => cinematicRenderPass.camera,
+          sunDir: () => arenaWeather?.sunDir ?? null,
+          shaft: () => arenaWeather?.shaft() ?? 0,
+          glow: () => arenaWeather?.glow() ?? null,
+        }, deviceProfile.tier === "high");
+        arenaPass.enabled = prefs.advancedLight !== false;
+        composer.addPass(arenaPass);
+      }
       composer.addPass(bloomPass);
       composer.addPass(cinematicPass);
       composer.addPass(fxaaPass);
@@ -2218,6 +2271,7 @@ declare module "three" {
       console.warn('Failed to initialize cinematic postprocessing composer:', e);
       composer = null;
       cinematicPass = null;
+      arenaPass = null;
       bloomPass = null;
       fxaaPass = null;
       cinematicState.enabled = false;
@@ -4404,9 +4458,30 @@ function createLightningEffect() {
     return added;
   }
 
+  let skyWave = 0; // the wave last written across the sky
+  function updateArenaWeather(dt) {
+    if (!arenaWeather) return;
+    if (menuBackdropActive()) { if (!darkWaveActive) arenaWeather.setWave(0, true); skyWave = 0; }
+    else if (game.state === "playing" && !cutscene.active && !darkWaveActive && skyWave !== game.wave) {
+      skyWave = game.wave;
+      arenaWeather.announce(game.wave, Math.atan2(-Math.cos(yaw.rotation.y), -Math.sin(yaw.rotation.y)));
+    }
+    const view = menuBackdropActive() ? menuCam : camera;
+    arenaWeather.update(game.state === "paused" ? 0 : dt, arenaEye.setFromMatrixPosition(view.matrixWorld));
+  }
+  const arenaEye = new THREE.Vector3();
+  // Look at any wave's weather in the running game: __rbArena(7), or __rbArena() for the live state.
+  (window as any).__rbArena = (wave?: number) => { if (wave !== undefined) arenaWeather?.setWave(wave, true); return arenaWeather && { name: arenaWeather.name, ...(window as any).__rbWeather }; };
+
   function applyWaveLighting(wave, announce = false) {
     const addedLights = refreshEnvironmentLightRegistry();
     const shouldDarken = wave > 0 && wave % 10 === 0;
+    // Each wave has its own weather. The first wave starts in it; later ones sweep over.
+    if (arenaWeather && !shouldDarken) {
+      if (darkWaveActive) arenaWeather.setDark(false);
+      const run = game?.state === "playing" || game?.state === "transition";
+      arenaWeather.setWave(wave, !run || wave <= 1);
+    }
     if (darkWaveActive === shouldDarken && addedLights === 0) return;
     darkWaveActive = shouldDarken;
     window.RoomBreachEnvironment.setInteriorLamps?.(scene, !shouldDarken);
@@ -4503,6 +4578,7 @@ function createLightningEffect() {
         extHemi.groundColor.setHex(extHemi.userData.baseGroundHex);
       }
     }
+    if (arenaWeather) arenaWeather.setDark(shouldDarken); // last: daylight values above are only WebGPU's
     if (announce) addKillFeed(shouldDarken ? "BLACKOUT WAVE - CEILING LIGHTS OFF" : "ENVIRONMENT LIGHTS RESTORED");
   }
   refreshEnvironmentLightRegistry();
@@ -11348,7 +11424,10 @@ async function spawnEnemies(wave, options: any = {}) {
   window.addEventListener("focus", () => { windowFocused = true; applyMasterVolume(); });
   window.__rbAudio = () => audio.stats(); // dev diagnostic
   /** Preferences that act on the audio graph. */
-  function applyDevicePrefs() { audio.setMono(!!prefs.mono); }
+  function applyDevicePrefs() {
+    audio.setMono(!!prefs.mono);
+    if (arenaPass) arenaPass.enabled = prefs.advancedLight !== false;
+  }
 
   // ── Where sounds are ───────────────────────────────────────────────────────
   // Reused for every positional call: the engine copies the numbers out at once.
@@ -23983,6 +24062,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const { dt, steps } = simulationFrame(rawDt);
       lastSimSteps = steps;
       game.lastTime = now;
+      updateArenaWeather(Math.min(rawDt, 0.1));
       updateSoundscape(Math.min(rawDt, 0.1));
       recoverFromFrameHitch(rawDt);
       // Process slightly more pending deaths during wave-clear frames to avoid long tail cleanup

@@ -55,6 +55,8 @@ Room breach fps11/
 │   │   ├── burn_marks.ts                      ← Burning fuel, soot and glow drawn on surfaces
 │   │   ├── zombie_character.ts                 ← Skinned Mixamo zombie controller (clip layering)
 │   │   ├── zombie_assets.ts                    ← Zombie model/animation asset list
+│   │   ├── arena_weather.ts                    ← Weather per wave: sky dome, fog, rain, env light, lightning
+│   │   ├── arena_post.ts                       ← Contact shade, wet reflections, light shafts (one pass)
 │   │   ├── color_grade.ts                      ← Tone map + colour: standard look and Cinematic Mode
 │   │   ├── interior_set.ts                     ← Loads the building-site set (GLB) into the interior
 │   │   ├── model_editor_state.ts               ← Model-editor persistence
@@ -83,7 +85,18 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
 
 ## Systems added after this doc's original sections (quick map)
 
-- **Sky**: ONE HDR skybox (`assets/hdri/kloppenheim_06_puresky_2k.hdr`, golden hour) on a
+- **Weather per wave** (`modules/arena_weather.ts`, WebGL): `WEATHER[1..9]` is a sky, light, fog, rain
+  and line colour per wave (0 = menu), then it repeats; wave 10 is the blackout. `applyWaveLighting`
+  sets it; the change sweeps over 6 s, by uniforms only, so nothing recompiles and no light is added.
+  - `installArenaFog` patches three's fog chunks (height fog + sun glow) and must run before any
+    material compiles. `RoomBreachEnvironment.atmo` holds the uniforms every surface shares (wetness,
+    rain, night, light lines); `atmoGLSL` / `useAtmo` add them to a material.
+  - Rain, splashes and dust are instanced and skip roofed ground. `window.__rbWeather` publishes
+    wind/rain/dust/night/storm and a `lightning` counter for the ambience.
+  - Street lamps, lit windows and the light lines are worked out in the surface shaders
+    (`weatherSurface`, `roomSurface` in `exterior_map.js`), never real lights.
+  - `window.__rbArena(wave)` jumps to a weather in-game; `map_photo.html` has `mapPhoto.wave(n)`.
+- **Old sky** (WebGPU, and the cloud shapes above): ONE HDR skybox (`assets/hdri/kloppenheim_06_puresky_2k.hdr`, golden hour) on a
   camera-locked dome (`buildSkyDome`, works on WebGL+WebGPU). `SKY_DOME_DAMP = 0.35`
   prevents the tone mapper bleaching the clouds; sun/fog/horizon colours are matched to the HDR.
   `?sky=<basename>` URL param previews any hdr in assets/hdri.
@@ -799,6 +812,8 @@ and the stand-in if the HDR fails), and `setupEnvironmentLighting` returns early
 in `OUTDOOR_MODE`. In three r166 a material's `envMapIntensity` is IGNORED when it
 lights from `scene.environment`; `scene.environmentIntensity` is the one knob.
 Keep albedos physically plausible (asphalt ~0.08) or sky-lit shade goes black.
+On WebGL the numbers below are only the starting point: `arena_weather.ts` sets sun, haze and sky light
+per wave and bakes the environment from its own sky.
 The daylight palette is a lightly warm sun (`0xffddb0`, 4.4) against blue sky fill and blue
 haze (`SKY_HAZE`, also the clear colour and the fog in `environment.js`), with `SKY_LIGHT` 0.5
 of HDR sky light and the grey HDR given its blue back in `SKY_GRADE`. Do not tint sun, sky and
@@ -849,7 +864,10 @@ Backend is chosen in the renderer-selection block (~line 280) and is **device-aw
   final full-screen triangle (cost, no smoothing).
 - FXAA smooths the final image and must stay the **last** pass: it needs the tone-mapped sRGB
   luma the grade pass writes. On linear HDR it missed dark edges and smeared bright ones.
-- Pass order: Render → Bloom → Grade (tone map + colour, display-referred out) → FXAA.
+- Pass order: Render → ArenaPost → Bloom → Grade (tone map + colour, display-referred out) → FXAA.
+- `ArenaPost` (`modules/arena_post.ts`) reads the scene depth: half-res contact shade and wet-ground
+  reflections, quarter-res light shafts. Off on low-end devices or with Settings → Video →
+  Reflections & Shading (`advancedLight`). Keep its NaN guard: bloom spreads one bad pixel to the frame.
 - Film grain is keyed to `gl_FragCoord` (real target pixels), not `uv * resolution`
   (CSS pixels, which stair-stepped at non-1 pixel ratios).
 - No motion blur: it was removed on request. three's AfterimagePass is a max() feedback of old

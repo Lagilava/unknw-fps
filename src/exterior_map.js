@@ -547,6 +547,7 @@
       tireTrack: std({ color:0x0a0a0a, roughness:0.95, metalness:0, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-1 }),
     };
 
+    const ARENA = window.RoomBreachEnvironment.atmoGLSL; // weather and light lines
     const photo = window.RoomBreachEnvironment.applyPhotographicMaterial;
     const photoSets = {
       ground:'asphalt', asphalt:'asphalt', wetRoad:'asphalt', sidewalk:'paving',
@@ -590,8 +591,9 @@
     // Broad stains in world space break visible tile repetition without decals,
     // lights, extra meshes, or per-frame CPU work. WebGPU keeps the scanned maps.
     function weatherSurface(material, road) {
-      material.customProgramCacheKey = () => `photo-weather-v1-${road ? 1 : 0}`;
+      material.customProgramCacheKey = () => `photo-weather-v2-${road ? 1 : 0}`;
       material.onBeforeCompile = shader => {
+        ARENA.use(shader);
         shader.vertexShader = 'varying vec3 vPhotoWorld;\n' + shader.vertexShader;
         shader.vertexShader = shader.vertexShader.replace('#include <worldpos_vertex>', `
           #include <worldpos_vertex>
@@ -602,6 +604,7 @@
           vPhotoWorld = (modelMatrix * photoPosition).xyz;
         `);
         shader.fragmentShader = `varying vec3 vPhotoWorld;
+          ${ARENA.lines}
           float photoHash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
           float photoNoise(vec2 p) {
             vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
@@ -614,12 +617,86 @@
           float photoDamp = ${road ? 'smoothstep(.48,.84,photoMottle)*.4' : '(1.-smoothstep(.1,1.25,vPhotoWorld.y))*smoothstep(.2,.8,photoMottle)*.5'};
           diffuseColor.rgb *= mix(vec3(.91,.89,.85),vec3(1.04,1.03,1.01),photoMottle);
           diffuseColor.rgb *= 1.-photoDamp*.28;
+          float photoWet = rbState.x * ${road ? '1.' : '(.45+.55*photoDamp)'};
+          diffuseColor.rgb *= 1.-photoWet*.38;
         `).replace('#include <roughnessmap_fragment>', `
           #include <roughnessmap_fragment>
           roughnessFactor = clamp(roughnessFactor - photoDamp*.22, .32, 1.);
+          roughnessFactor = mix(roughnessFactor, ${road ? 'mix(.38,.12,smoothstep(.45,.7,photoMottle))' : '.4'}, photoWet*.85);
+        `).replace('#include <emissivemap_fragment>', `
+          #include <emissivemap_fragment>
+          if (rbState.w > .3 && vPhotoWorld.z > 118. && vPhotoWorld.z < 232.) {
+            // Street lamps, worked out on the surface instead of adding twelve real lights
+            // (the scene's light count must not change). Positions: buildLampposts.
+            vec3 lampAt = vec3(sign(vPhotoWorld.x) * 35.7, 6.8, clamp(floor((vPhotoWorld.z - 130.) / 18. + .5), 0., 5.) * 18. + 130.);
+            vec3 toLamp = lampAt - vPhotoWorld, faceN = normalize(cross(dFdx(vPhotoWorld), dFdy(vPhotoWorld)));
+            float ld = length(toLamp);
+            totalEmissiveRadiance += diffuseColor.rgb * vec3(1., .69, .38) * (rbState.w - .3) * 130. * max(dot(faceN, toLamp / ld), 0.)
+              * smoothstep(-.1, .75, toLamp.y / ld) / (4. + ld * ld);
+          }
+        ` + (!road ? '' : `
+          {
+            // The district's own lines: along both kerbs, and across the avenue every 24 m.
+            float side = abs(vPhotoWorld.x), id = sign(vPhotoWorld.x) * .21 + .4;
+            vec2 k = max(rbLine(side - 31.2, .022), rbLine(side - 19.1, .014));
+            float cz = floor(vPhotoWorld.z / 24. + .5);
+            vec2 x = rbLine(vPhotoWorld.z - cz * 24., .016) * step(side, 19.1) * step(.35, photoHash(vec2(cz, 3.)));
+            float on = step(122., vPhotoWorld.z), r = rbRing(vPhotoWorld.xz);
+            totalEmissiveRadiance += rbLines.rgb * rbLines.w * on * (k.x * (.8 + 6. * rbRun(vPhotoWorld.z, id) + 9. * r)
+              + x.x * (.7 + 6. * rbRun(vPhotoWorld.x, cz * .13) + 9. * r)
+              + (k.y * (.14 + rbRun(vPhotoWorld.z, id) + r) + x.y * (.12 + r)) * diffuseColor.rgb * .8);
+          }
+        `));
+      };
+    }
+    // Rooms behind the glass. Each pane casts the view ray into a box of its own: walls, floor,
+    // ceiling, a lamp, sometimes a blind. No geometry, and it moves correctly as you walk past.
+    const windowRng = seededRandom('district-windows');
+    function roomSurface(material) {
+      material.userData.rooms = true;
+      material.customProgramCacheKey = () => 'district-rooms';
+      material.onBeforeCompile = shader => {
+        ARENA.use(shader);
+        shader.vertexShader = 'varying vec3 vRoomWorld, vRoomNormal;\nvarying vec2 vRoomUv;\n' + shader.vertexShader.replace('#include <worldpos_vertex>', `
+          #include <worldpos_vertex>
+          vRoomWorld = (modelMatrix * vec4(transformed, 1.)).xyz;
+          vRoomNormal = mat3(modelMatrix) * objectNormal;
+          vRoomUv = uv;`);
+        shader.fragmentShader = `varying vec3 vRoomWorld, vRoomNormal;\nvarying vec2 vRoomUv;\nuniform vec4 rbState;
+          float roomHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }\n` +
+          shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+          #include <emissivemap_fragment>
+          vec3 rN = normalize(vRoomNormal);
+          if (abs(rN.y) < .5) {
+            vec2 id = floor(vRoomUv), f = clamp(fract(vRoomUv), .001, .999);
+            float h = roomHash(id), h2 = roomHash(id.yx + 7.), h3 = roomHash(id + 31.);
+            vec3 V = normalize(vRoomWorld - cameraPosition), T = cross(vec3(0., 1., 0.), rN);
+            vec3 d = vec3(dot(V, T) / 2.2, V.y / 1.9, max(-dot(V, rN), .02) / (2.4 + 2. * h3));
+            vec2 room = vec2(.2 + .6 * f.x, .12 + .76 * f.y);
+            vec2 t2 = (step(0., d.xy) - room) / (d.xy + sign(d.xy + 1e-7) * 1e-4);
+            float t = min(min(t2.x, t2.y), 1. / d.z);
+            vec3 q = vec3(room, 0.) + d * t;
+            vec3 wall = mix(vec3(.62, .55, .45), vec3(.42, .5, .55), step(.55, h2));
+            vec3 c = wall * (.35 + .65 * q.y) * (1. - .45 * q.z);
+            if (t == t2.y) c = d.y > 0. ? vec3(.75) + 2.5 * smoothstep(.2, .05, length(q.xz - vec2(.5, .45))) : vec3(.22, .17, .13);
+            // Something stands in some of the rooms.
+            if (q.z > .55 && q.y < .3 + .4 * h3 && abs(q.x - h) < .16 + .1 * h2) c *= .3;
+            vec3 lampC = mix(vec3(1., .66, .34), vec3(.55, .85, 1.), step(.78, h2));
+            float lit = step(1. - (.18 + .34 * rbState.w), h) * step(.02, rbState.w);
+            float blind = step(1. - .45 * step(.5, h3), f.y) * (.75 + .25 * step(.5, fract(f.y * 26.)));
+            vec3 inside = c * (lit * lampC * (.25 + 2.1 * rbState.w) + vec3(.035, .04, .05) * (1. - rbState.w * .8));
+            inside = mix(inside, vec3(.5, .47, .42) * (lit * lampC * (.12 + .9 * rbState.w) + .03), blind);
+            float bar = max(step(abs(f.x - .5), .018), step(abs(f.y - .62), .014));
+            totalEmissiveRadiance = inside * (1. - bar);
+            diffuseColor.rgb *= .25;
+          }
+        `).replace('#include <roughnessmap_fragment>', `
+          #include <roughnessmap_fragment>
+          roughnessFactor = .08;
         `);
       };
     }
+    for (const name of ['winDim','winOff','winBlue','winLit','winLitCool']) roomSurface(M[name]);
     for (const name of ['ground','asphalt','wetRoad','sidewalk','concrete','brick','brickDark','stone','wood'])
       weatherSurface(M[name], ['ground','asphalt','wetRoad'].includes(name));
 
@@ -691,6 +768,11 @@
     function queueBox(w, h, d, cx, cy, cz, mat, ry) {
       const geo = new THREE.BoxGeometry(w, h, d);
       mapSurfaceUV(geo, mat);
+      if (mat.userData.rooms) {
+        // Whole numbers name the window, the fraction is the place on the pane.
+        const uv = geo.attributes.uv, a = 1 + Math.floor(windowRng() * 200), b = 1 + Math.floor(windowRng() * 200);
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, a + .002 + uv.getX(i) * .996, b + .002 + uv.getY(i) * .996);
+      }
       copyUvToUv2(geo);
       _q.setFromEuler(new THREE.Euler(0, ry || 0, 0));
       _m4.compose(new THREE.Vector3(cx, cy, cz), _q, new THREE.Vector3(1,1,1));
@@ -1088,6 +1170,7 @@
       const lens = std({ color: 0xffedcc, roughness: 0.38, metalness: 0,
         emissive: 0xffcf88, emissiveIntensity: 0.25 });
       lens.userData.impactSurface = "glass";
+      scene.userData.streetLampLens = lens; // brightened after dark by arena_weather.ts
       const posts = [
         [-37,130],[37,130],[-37,148],[37,148],
         [-37,166],[37,166],[-37,184],[37,184],
@@ -1181,14 +1264,66 @@
       return out;
     }
 
+    // One smooth saloon body, lofted from cross-sections along its length: each station has a
+    // sill, a shoulder and a roof line, and the sill lifts over the wheels to cut the arches.
+    let _carShell = null;
+    function carShell() {
+      if (_carShell) return _carShell;
+      const N = 88, ROWS = 13, L = 2.2, smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+      const lerp = (a, b, t) => a + (b - a) * t, pos = [], cab = [];
+      for (let i = 0; i <= N; i++) {
+        const x = -L + 2 * L * i / N, end = Math.abs(x) / L;
+        const nose = Math.sqrt(Math.max(0, 1 - Math.pow(smooth(.8, 1.015, end), 2)));       // rounded ends
+        const w = lerp(.72, .925, nose) * lerp(1, .965, smooth(.3, .9, end));
+        const belt = x > 0 ? lerp(.90, .70, smooth(.7, 2.25, x)) - .07 * (1 - nose) : lerp(.90, .88, smooth(.6, 2, -x)) - .08 * (1 - nose);
+        const up = smooth(1.12, .22, x) * smooth(-1.92, -.95, x);                          // 0 = bonnet or boot, 1 = roof
+        const roof = belt + .52 * up * (1 - .05 * x * x);
+        let sill = .25 + .12 * (1 - nose);
+        for (const wx of [1.32, -1.32]) { const d = Math.abs(x - wx); if (d < .415) sill = Math.max(sill, .34 + Math.sqrt(.415 * .415 - d * d)); }
+        cab.push(up);
+        const section = [
+          [w * .955, sill], [w * .99, lerp(sill, belt, .3)], [w, lerp(sill, belt, .6)], [w * .985, belt - .055], [w * .95, belt - .008],
+          [lerp(w * .92, w * .905, up), belt + .012],                                       // window sill
+          [lerp(w * .86, .80, up), lerp(belt + .02, roof - .36, up)], [lerp(w * .78, .72, up), lerp(belt + .026, roof - .20, up)],
+          [lerp(w * .68, .65, up), lerp(belt + .032, roof - .06, up)],                      // top of the side glass
+          [lerp(w * .60, .59, up), lerp(belt + .036, roof - .012, up)], [lerp(w * .42, .42, up), lerp(belt + .042, roof + .012, up)],
+          [w * .2, lerp(belt + .046, roof + .022, up)], [0, lerp(belt + .048, roof + .025, up)],
+        ];
+        for (const s of [1, -1]) for (const [z, y] of section) pos.push(x, y, z * s);
+      }
+      const at = (i, side, r) => (i * 2 + side) * ROWS + r, body = [], glass = [];
+      for (let i = 0; i < N; i++) {
+        const u = (cab[i] + cab[i + 1]) / 2, x = -L + 2 * L * (i + .5) / N;
+        for (let r = 0; r < ROWS - 1; r++) for (const side of [0, 1]) {
+          const pillar = Math.abs(x + .28) < .045;
+          const sideGlass = r >= 5 && r < 8 && u > .62 && !pillar, screen = r >= 9 && u > .10 && u < .93;
+          const q = [at(i, side, r), at(i + 1, side, r), at(i + 1, side, r + 1), at(i, side, r + 1)];
+          (sideGlass || screen ? glass : body).push(...(side ? [q[0], q[2], q[1], q[0], q[3], q[2]] : [q[0], q[1], q[2], q[0], q[2], q[3]]));
+        }
+      }
+      for (const [i, flip] of [[0, true], [N, false]]) for (let r = 0; r < ROWS - 1; r++) {   // bumpers
+        const q = [at(i, 0, r), at(i, 1, r), at(i, 1, r + 1), at(i, 0, r + 1)];
+        body.push(...(flip ? [q[0], q[2], q[1], q[0], q[3], q[2]] : [q[0], q[1], q[2], q[0], q[2], q[3]]));
+      }
+      const whole = new THREE.BufferGeometry();
+      whole.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      whole.setIndex([...body, ...glass]); whole.computeVertexNormals();
+      // The two halves meet on the roof centre line: point both copies straight up the middle.
+      const n = whole.attributes.normal;
+      for (let i = 0; i <= N; i++) for (const side of [0, 1]) { const k = at(i, side, ROWS - 1), l = Math.hypot(n.getX(k), n.getY(k)) || 1; n.setXYZ(k, n.getX(k) / l, n.getY(k) / l, 0); }
+      const uv = new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2);
+      const cut = (index) => { const g = new THREE.BufferGeometry(); g.setAttribute("position", whole.attributes.position); g.setAttribute("normal", n); g.setAttribute("uv", uv); g.setIndex(index); return g; };
+      return (_carShell = { body: cut(body), glass: cut(glass) });
+    }
+
     function buildCar(cx, cz, ry, bodyColor) {
-      const bodyMat = std({ color:bodyColor, roughness:0.29, metalness:0.28, envMapIntensity:0.85 });
+      const bodyMat = std({ color:bodyColor, roughness:0.24, metalness:0.35 });
       bodyMat.color.lerp(new THREE.Color(0x707579), .18);
-      const glassMat = std({ color:0x1a2030, roughness:0.04, metalness:0.1, transparent:true, opacity:0.48, emissive:new THREE.Color(0x0a1020), emissiveIntensity:0.12 });
+      const glassMat = std({ color:0x0a0e12, roughness:0.05, metalness:0.2, emissive:new THREE.Color(0x0a1020), emissiveIntensity:0.12 });
       const { chromeMat, darkMat, tireMat, rimMat } = getSharedCarMats();
       glassMat.userData.impactSurface = "glass";
-      const lightMat  = std({ color:0x200800, roughness:0.05, metalness:0, emissive:new THREE.Color(0xff6010), emissiveIntensity:0.55 });
-      const bLightMat = std({ color:0x080008, roughness:0.05, metalness:0, emissive:new THREE.Color(0xcc0010), emissiveIntensity:0.5 });
+      const lightMat  = std({ color:0xcfd6da, roughness:0.05, metalness:0, emissive:new THREE.Color(0xffd9a8), emissiveIntensity:0.7 });
+      const bLightMat = std({ color:0x080008, roughness:0.05, metalness:0, emissive:new THREE.Color(0xff1420), emissiveIntensity:1.1 });
       lightMat.userData.impactSurface = bLightMat.userData.impactSurface = "glass";
 
       const g = new THREE.Group();
@@ -1208,41 +1343,29 @@
         g.add(m); return m;
       }
 
-      part(new THREE.BoxGeometry(4.20, 0.80, 1.92), bodyMat, 0, 0.58, 0);
-      part(new THREE.BoxGeometry(2.40, 0.72, 1.82), bodyMat, 0, 1.22, 0.04);
-      const hoodGeo = new THREE.BoxGeometry(1.30, 0.32, 1.88);
-      const hs = part(hoodGeo, bodyMat, 1.42, 0.90, 0);
-      hs.rotation.z = -0.22;
-      const trunkGeo = new THREE.BoxGeometry(1.10, 0.28, 1.88);
-      const tr = part(trunkGeo, bodyMat, -1.42, 0.88, 0);
-      tr.rotation.z = 0.18;
-      part(new THREE.BoxGeometry(0.06, 0.52, 1.76), glassMat, 1.06, 1.12, 0);
-      const ws = part(new THREE.BoxGeometry(0.06, 0.48, 1.78), glassMat, -1.20, 1.10, 0);
-      ws.rotation.z = 0.38;
-      part(new THREE.BoxGeometry(2.20, 0.46, 0.06), glassMat, -0.06, 1.22, -0.91);
-      part(new THREE.BoxGeometry(2.20, 0.46, 0.06), glassMat, -0.06, 1.22,  0.91);
-      part(new THREE.BoxGeometry(4.20, 0.06, 0.05), chromeMat, 0, 0.20, -0.97);
-      part(new THREE.BoxGeometry(4.20, 0.06, 0.05), chromeMat, 0, 0.20,  0.97);
-      part(new THREE.BoxGeometry(0.22, 0.10, 0.30), darkMat, 0.82, 1.08, -0.99);
-      part(new THREE.BoxGeometry(0.22, 0.10, 0.30), darkMat, 0.82, 1.08,  0.99);
-      part(new THREE.BoxGeometry(0.14, 0.22, 0.60), lightMat,  2.10, 0.64, -0.62);
-      part(new THREE.BoxGeometry(0.14, 0.22, 0.60), lightMat,  2.10, 0.64,  0.62);
-      part(new THREE.BoxGeometry(0.12, 0.18, 0.50), bLightMat,-2.10, 0.64, -0.62);
-      part(new THREE.BoxGeometry(0.12, 0.18, 0.50), bLightMat,-2.10, 0.64,  0.62);
-
-      for (const [wx, wz] of [[1.28,-0.97],[1.28,0.97],[-1.28,-0.97],[-1.28,0.97]]) {
-        const tGeo = new THREE.CylinderGeometry(0.33, 0.33, 0.26, 14);
-        const tw = new THREE.Mesh(tGeo, tireMat);
-        tw.rotation.z = Math.PI/2;
-        tw.position.set(wx, 0.33, wz);
-        tw.receiveShadow = true;
-        tw.castShadow = true;
-        g.add(tw);
-        const rGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.28, 8);
-        const rw = new THREE.Mesh(rGeo, rimMat);
-        rw.rotation.z = Math.PI/2;
-        rw.position.set(wx, 0.33, wz);
-        g.add(rw);
+      const shell = carShell();
+      part(shell.body.clone(), bodyMat);
+      part(shell.glass.clone(), glassMat);
+      part(new THREE.BoxGeometry(3.5, 0.34, 1.3), darkMat, 0, 0.42, 0); // underbody, seen through the arches
+      part(new THREE.BoxGeometry(0.05, 0.15, 1.0), darkMat, 2.2, 0.42, 0);
+      part(new THREE.BoxGeometry(0.05, 0.10, 0.9), darkMat, -2.2, 0.36, 0);
+      part(new THREE.BoxGeometry(0.03, 0.02, 1.1), chromeMat, 2.2, 0.55, 0);
+      for (const side of [-1, 1]) {
+        part(new THREE.BoxGeometry(1.75, 0.05, 0.05), darkMat, 0, 0.27, side * 0.9);
+        part(new THREE.BoxGeometry(0.16, 0.11, 0.20), bodyMat, 0.78, 0.99, side * 0.97);
+        const lamp = part(new THREE.BoxGeometry(0.10, 0.09, 0.42), lightMat, 2.13, 0.61, side * 0.58);
+        lamp.rotation.y = side * 0.22;
+        part(new THREE.BoxGeometry(0.06, 0.05, 1.42 / 2), bLightMat, -2.19, 0.72, side * 0.355);
+        for (const hx of [0.12, -0.78]) part(new THREE.BoxGeometry(0.15, 0.025, 0.03), chromeMat, hx, 0.80, side * 0.925);
+        for (const wx of [1.32, -1.32]) {
+          part(new THREE.CylinderGeometry(0.34, 0.34, 0.22, 28), tireMat, wx, 0.34, side * 0.80, Math.PI / 2);
+          part(new THREE.CylinderGeometry(0.235, 0.235, 0.012, 24), darkMat, wx, 0.34, side * 0.912, Math.PI / 2);
+          part(new THREE.TorusGeometry(0.232, 0.014, 6, 28), rimMat, wx, 0.34, side * 0.915);
+          for (let k = 0; k < 5; k++) {
+            const spoke = part(new THREE.BoxGeometry(0.045, 0.225, 0.018), rimMat, wx + Math.sin(k * 1.2566) * 0.115, 0.34 + Math.cos(k * 1.2566) * 0.115, side * 0.918);
+            spoke.rotation.z = -k * 1.2566;
+          }
+        }
       }
 
       // Car head/tail lights: DISABLED. This is a bright daytime scene, so 7 cars ×
@@ -1465,6 +1588,67 @@
       m.map = map;
     }
 
+    // Street trees: a forked trunk and a crown of leaf sprays, all six in one draw. The sprays
+    // are lit as one round crown (normals point out from its middle) and move with the wind.
+    function buildLeafTrees() {
+      const cv = document.createElement("canvas"); cv.width = cv.height = 256;
+      const c = cv.getContext("2d"), rnd = seededRandom("leaf-spray");
+      c.translate(128, 128);
+      for (let i = 0; i < 150; i++) {
+        const a = rnd() * 6.283, r = Math.pow(rnd(), .6) * 104, s = 9 + rnd() * 9;
+        c.save(); c.rotate(a); c.translate(r, 0); c.rotate(rnd() * 2.4 - 1.2);
+        const v = 105 + rnd() * 110; c.fillStyle = `rgb(${v * .93 | 0},${v | 0},${v * .62 | 0})`;
+        c.beginPath(); c.moveTo(-s, 0); c.quadraticCurveTo(0, -s * .62, s, 0); c.quadraticCurveTo(0, s * .62, -s, 0); c.fill(); c.restore();
+      }
+      const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+      const PER = 230, leaf = std({ color: 0x8fa55c, map, alphaTest: .45, side: THREE.DoubleSide, roughness: .85, metalness: 0 });
+      leaf.name = "Exterior / leaves"; leaf.userData.impactSurface = "wood";
+      leaf.customProgramCacheKey = () => "street-leaves";
+      leaf.onBeforeCompile = shader => {
+        ARENA.use(shader);
+        shader.vertexShader = "uniform vec4 rbState;\n" + shader.vertexShader
+          .replace("#include <beginnormal_vertex>", "vec3 objectNormal = normalize(transpose(mat3(instanceMatrix)) * instanceColor);")
+          .replace("#include <color_vertex>", "vColor = vec3(.8 + .4 * fract(instanceMatrix[3].x * 7.3 + instanceMatrix[3].y * 3.1));")
+          .replace("#include <begin_vertex>", `#include <begin_vertex>
+            transformed.xy += .05 * sin(rbState.z * vec2(1.7, 2.3) + instanceMatrix[3].xz * 1.9 + uv * 3.);`);
+        // Leaves are thin: light from behind comes through, and both faces shade alike.
+        shader.fragmentShader = shader.fragmentShader.replace("float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;", "float faceDirection = 1.0;")
+          .replace("#include <normal_fragment_begin>", "vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;");
+      };
+      const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), leaf, PER * TREE_SPOTS.length);
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), n = new THREE.Vector3();
+      const normals = new Float32Array(PER * TREE_SPOTS.length * 3); let k = 0;
+      const up = new THREE.Vector3(0, 1, 0);
+      const limb = (from, to, r0, r1) => {
+        const d = to.clone().sub(from), geo = new THREE.CylinderGeometry(r1, r0, d.length(), 9, 1);
+        copyUvToUv2(geo);
+        geo.applyMatrix4(_m4.compose(from.clone().add(to).multiplyScalar(.5), _q.setFromUnitVectors(up, d.normalize()), new THREE.Vector3(1, 1, 1)));
+        bucket(M.wood).push(geo);
+      };
+      for (const { cx, cz, h, cr } of TREE_SPOTS) {
+        const fork = new THREE.Vector3(cx + (rnd() - .5) * .3, h * .36, cz + (rnd() - .5) * .3), blobs = [];
+        limb(new THREE.Vector3(cx, 0, cz), fork, .2, .13);
+        for (let i = 0; i < 6; i++) {
+          const a = i * 1.047 + rnd() * .7, reach = i ? cr * (.45 + .3 * rnd()) : .2, y = h * (i ? .58 + .22 * rnd() : .84);
+          const tip = new THREE.Vector3(cx + Math.cos(a) * reach, y, cz + Math.sin(a) * reach);
+          limb(fork, tip, .085, .025); blobs.push([tip, cr * (.42 + .16 * rnd())]);
+        }
+        const mid = new THREE.Vector3(cx, h * .62, cz);
+        for (let i = 0; i < PER; i++, k++) {
+          const [tip, r] = blobs[i % blobs.length], z = rnd() * 2 - 1, a = rnd() * 6.283, rr = r * Math.cbrt(.25 + .75 * rnd()), f = Math.sqrt(1 - z * z);
+          p.set(tip.x + Math.cos(a) * f * rr, tip.y + z * rr * .8, tip.z + Math.sin(a) * f * rr);
+          m.compose(p, q.setFromEuler(e.set(rnd() * 6.283, rnd() * 6.283, rnd() * 6.283)), sc.setScalar(.75 + rnd() * .5));
+          mesh.setMatrixAt(k, m);
+          n.copy(p).sub(mid).normalize().toArray(normals, k * 3);
+        }
+        addCollider(cx, cz, Math.max(2, cr), Math.max(2, cr));
+      }
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(normals, 3); // carries the crown normal, see the shader
+      mesh.name = "Exterior / street tree leaves"; mesh.userData.noInstancing = true;
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.computeBoundingSphere(); scene.add(mesh);
+    }
+
     async function loadAndPlaceTrees() {
       try {
         const loader = await createExteriorGLTFLoader();
@@ -1547,6 +1731,8 @@
     buildNeons();
     buildHydrantsAndProps();
     buildPlantedAreas();
+    const leafTrees = !window.__mobileMode && !renderer.isWebGPURenderer;
+    if (leafTrees) buildLeafTrees();
     flushBuckets();
     // Preserve the cars used by the HTTP game on every platform. The unused Ferrari
     // file requires Draco and previously fell back silently. Only trees need streaming.
@@ -1555,7 +1741,7 @@
       buildTrees(TREE_SPOTS);
     } else {
       placeParkedCars();
-      await loadAndPlaceTrees();
+      if (!leafTrees) await loadAndPlaceTrees();
     }
     console.info("[Exterior] Built — tier=%s, %d colliders, %d wall meshes",
       profile.tier, colliders.length, extWallMeshes.length);
