@@ -311,7 +311,7 @@ export function createAudioEngine() {
         panner.positionX.setTargetAtTime(at.x, t, .03);
         panner.positionY.setTargetAtTime(at.y, t, .03);
         panner.positionZ.setTargetAtTime(at.z, t, .03);
-        air.frequency.setTargetAtTime(brightness(at, options.carry).cutoff, t, .12);
+        air.frequency.setTargetAtTime(brightness(at, options.carry, options.inSight).cutoff, t, .12);
       },
     };
     source.onended = () => {

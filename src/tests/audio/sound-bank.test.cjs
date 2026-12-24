@@ -24,6 +24,8 @@ test("every sound the game plays by name exists", async () => {
   for (const [, name] of game.matchAll(/\bcry\("(\w+)"/g)) wanted.add(name);
   for (const kind of ["warden", "seraph", "cherub"]) for (const part of ["loop", "move", "charge", "fire"]) wanted.add(`${kind}_${part}`);
   for (const kind of ["warden", "seraph", "cherub", "zombie", "ghost"]) for (const part of ["idle", "hurt", "death"]) wanted.add(`${kind}_${part}`);
+  const ambience = fs.readFileSync("src/modules/ambience.ts", "utf8");
+  for (const [, name] of ambience.matchAll(/"((?:amb|site|city|dark|door|thunder)_\w+)"/g)) wanted.add(name);
   for (const [, kind] of game.matchAll(/playSpell\("(\w+)"/g)) wanted.add(`pw_${kind}`);
   for (const [gun, voice] of Object.entries(GUN_VOICES)) {
     wanted.add(`gun_${gun}`).add(`far_${voice.weight}`).add(`tail_${voice.weight}_in`).add(`tail_${voice.weight}_out`);

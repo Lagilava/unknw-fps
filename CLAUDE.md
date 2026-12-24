@@ -44,6 +44,7 @@ Room breach fps11/
 │   │   ├── sound_bank.ts                       ← What sounds exist: takes, buses, announcer lines, per-gun voices
 │   │   ├── audio_engine.ts                     ← `audio`: Web Audio graph, 3D voices, rooms, ducking
 │   │   ├── music_director.ts                   ← Reactive score: layers, stingers, cutscene cues
+│   │   ├── ambience.ts                         ← Weather, wind and things that happen by themselves
 │   │   ├── settings.ts                         ← Persistent localStorage settings
 │   │   ├── dev_engine.ts                       ← Developer preset engine (schema, presets, resolve/apply)
 │   │   ├── dev_presets.ts                      ← Built-in preset library for the dev console
@@ -650,7 +651,7 @@ capped the whole game at 36 particles (36 draws).
 
 ## Sound
 
-Plain Web Audio, no library. Four files, each with one job:
+Plain Web Audio, no library. Five files, each with one job:
 - **`modules/sound_bank.ts`** — the manifest. Every sound is `assets/audio/bank/<name>[_take].ogg`;
   `GUN_VOICES` gives each gun its echo class, brass, hand action and reload foley. The files are
   levelled at build time, so **the volumes in the code are the mix**.
@@ -659,10 +660,15 @@ Plain Web Audio, no library. Four files, each with one job:
   (near death, concussion) → glue compressor → limiter. `at` makes it 3D (HRTF, air absorption, wall
   occlusion). One reverb send crossfades hall ↔ street with `indoors`. A missing file is silence.
 - **`modules/music_director.ts`** (`audio.music`) — combat score in synced layers mixed by
-  `fightIntensity()`, separate blackout and menu music, stingers, and cutscene cues.
-  **One melody lasts ten waves**: each wave is a chapter (`CHAPTERS` in `build-score.py`) with files
+  `fightIntensity()`, separate blackout and menu music, stingers, and cutscene cues. Each wave is a
+  chapter (`CHAPTERS` in `build-score.py`: its own tempo, harmony, machine) with files
   `w<n>_bed|song|drive|peak`; wave 10 is `w10_song` over the `dark_*` stems, then it starts again.
   `setScene(scene, wave)` swaps chapters on a four-bar line, loads them on demand and drops old ones.
+  With nobody near, only a low bed plays, so the ambience is heard.
+- **`modules/ambience.ts`** — the place by itself: loops mixed by zone, wind gusts, weather and night
+  (`window.__rbWeather`, or a sky per wave without it), and `HAPPENINGS`, single sounds in real
+  places (crane, scaffold, hoist, trains, dogs; a mop bucket and far voices in the dark). Juno hums behind the blue
+  door on Union Street. Diagnose with `window.__rbAmbience()`.
 - **`three_fps_game.ts` "Sound" section** — what each event plays. `updateSoundscape` (every frame:
   listener, ambience, heartbeat, score) and `updateEnemySounds` (10 Hz: hover loops, footfalls,
   voices, read off enemy state so co-op guests hear them too).
@@ -671,9 +677,11 @@ Rules:
 - **Cutscene cues are cut to the shots.** `cue_intro` / `cue_blackout` are composed against `CUTS` in
   `src/scripts/audio/build-score.py`. Move a cut in the game and you must move it there and rebuild.
   `introSpots()` / `blackoutSpots()` hold the sound effects, on the cutscene clock.
-- The score is orchestral with Tron-style synths up front, plus an arena colour (solo fiddle, whistled
-  call, war drums) and a deep one (braams, a clock, climbing strings). All original tunes. D minor,
-  100 BPM; new pieces keep that key and tempo.
+- **The score has two signatures; keep both in anything new.** The song: Juno's wordless tune (`JUNO` in
+  `build-score.py`, first notes D F A B), sung by `singer.py` (Kokoro syllables through the WORLD vocoder). It
+  breaks off before its last bar everywhere except wave 9 and `sting_grid`. The number: eleven eighths to the
+  bar, 3+3+3+2, everywhere but cutscenes and stingers. Around them: struck and bowed scaffolding, site
+  percussion, Tron synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
 - **Enemies must be heard from across the building**: pass `carry: true` for anything an enemy does.
   `updateEnemySounds` / `updateDroneSounds` read the enemy's own state (wind-up, phase-out, channel,
   barrage, lift), so add new ability sounds there, not at the host-only attack code. Strikes on the

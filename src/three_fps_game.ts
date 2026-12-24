@@ -65,6 +65,7 @@ import { limitWeaponElevation } from "./modules/weapon_pose_limits";
 import { composeArmedLocomotion } from "./modules/weapon_locomotion";
 import { createWeaponHandFitter, WEAPON_HAND_FITS, supportContact, RELOAD_PITCH_RELIEF } from "./modules/weapon_hand_fit";
 import { audio, type Voice, type VolumeCategory } from "./modules/audio_engine";
+import { createAmbience } from "./modules/ambience";
 import { GUN_VOICES, VOICE_LINES, type StepSurface, type VoiceLine } from "./modules/sound_bank";
 import { loadSettings, saveSettings } from "./modules/settings.js";
 import { createGLTFLoader as createConfiguredGLTFLoader } from "./modules/three_loaders.js";
@@ -11455,6 +11456,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   // ── Moving about ───────────────────────────────────────────────────────────
+  const sheltered = (x, z): boolean => !!window.RoomBreachEnvironment.roofedAt?.(scene, x, z);
   const inPuddle = (x, z) => window.RoomBreachEnvironment.wetnessAt(x, z) > .4;
   /** Props are timber and steel; the bare slab carries grit and puddles, the street does not. */
   function stepSurface(): StepSurface {
@@ -11467,7 +11469,9 @@ async function spawnEnemies(wave, options: any = {}) {
     const pan = left ? -.12 : .12;
     const volume = (sprinting ? .5 : .34) * (surface === "water" ? 1.3 : 1);
     audio.play(`step_${surface}_${gait}`, { volume, pan, jitter: .05, room: indoors * .18 });
-    if (surface === "concrete" && indoors > .5) audio.play(`step_dirt_${gait}`, { volume: sprinting ? .16 : .11, pan, jitter: .08 });
+    // Rain leaves a film on everything that is not under a deck.
+    if (surface === "concrete" && ambience.rain > .4 && !sheltered(yaw.position.x, yaw.position.z)) audio.play(`step_water_${gait}`, { volume: volume * .45 * ambience.rain, pan, jitter: .08 });
+    else if (surface === "concrete" && indoors > .5) audio.play(`step_dirt_${gait}`, { volume: sprinting ? .16 : .11, pan, jitter: .08 });
     if (Math.random() < (sprinting ? .5 : .2)) audio.play("gear", { volume: sprinting ? .22 : .12, priority: .2 });
   }
   function sfxJump(landed = false) {
@@ -11729,9 +11733,9 @@ async function spawnEnemies(wave, options: any = {}) {
   function sfxFlameRelease() { audio.play("flame_release", { volume: .7, priority: .95 }); }
 
   // ── The space, the body and the score (every frame) ────────────────────────
-  const AMBIENCE = { amb_interior: 0, amb_exterior: 0, amb_blackout: 0 };
-  const ambienceVoices: Record<string, Voice | null> = {};
-  let heartbeatAt = 0, farThunderAt = 0;
+  const ambience = createAmbience(audio.play);
+  window.__rbAmbience = () => ambience.stats(); // dev diagnostic
+  let heartbeatAt = 0, farThunderAt = 0, fightLevel = 0;
   let breath: Voice | null = null, nullHum: Voice | null = null, nullLocked = false;
   function updateSoundscape(dt) {
     const outside = yaw.position.z > 122;
@@ -11747,16 +11751,6 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!audio.running) return;
 
     const live = game.state === "playing" || game.state === "transition";
-    const shot = cutscene.active ? .5 : 1; // cutscenes keep the place alive under the score
-    AMBIENCE.amb_blackout = live && darkWaveActive ? .8 * shot : 0;
-    AMBIENCE.amb_interior = live && !darkWaveActive ? .7 * indoors * shot : 0;
-    AMBIENCE.amb_exterior = inMenu ? .35 : live && !darkWaveActive ? (.15 + .6 * (1 - indoors)) * shot : 0;
-    for (const name in AMBIENCE) {
-      const volume = AMBIENCE[name];
-      if (volume > .01 && (!ambienceVoices[name] || ambienceVoices[name].ended)) ambienceVoices[name] = audio.play(name, { loop: true, volume: .001, priority: .9 });
-      ambienceVoices[name]?.setVolume(volume, .6);
-    }
-
     const now = performance.now() / 1000;
     const fighting = game.state === "playing" && !cutscene.active && !hostCoopPaused;
     if (fighting && darkWaveActive && now > farThunderAt) {
@@ -11764,6 +11758,14 @@ async function spawnEnemies(wave, options: any = {}) {
       if (farThunderAt) audio.play("thunder_far", { at: pointAt(yaw.position.x + Math.cos(a) * 45, 15, yaw.position.z + Math.sin(a) * 45), volume: .6, near: 25, priority: .3 });
       farThunderAt = now + 13 + Math.random() * 12;
     }
+
+    ambience.update({
+      now, indoors, wave: game.wave, listener: yaw.position,
+      mode: inMenu ? "menu" : !live ? "off" : darkWaveActive ? "blackout" : "day",
+      roofed: indoors > .5 && sheltered(yaw.position.x, yaw.position.z),
+      level: cutscene.active ? .5 : 1, // cutscenes keep the place alive under the score
+      intensity: fightLevel,
+    });
 
     // Badly hurt: your own heart and breath come up as the world goes dull.
     const danger = fighting && player.hp > 0 && !player.unlimitedHealth ? clamp01(1 - player.hp / 32) : 0;
@@ -11787,7 +11789,8 @@ async function spawnEnemies(wave, options: any = {}) {
     // Versus has no waves, so it walks through the nine powered chapters on the clock.
     const chapter = net?.active && gameMode === "pvp" ? 1 + Math.floor(now / 150) % 9 : game.wave;
     audio.music.setScene(inMenu ? "menu" : game.state === "dead" || game.state === "won" ? "off" : darkWaveActive ? "dark" : "combat", chapter);
-    audio.music.update(fighting ? fightIntensity(danger) : cutscene.active ? .3 : 0);
+    fightLevel = fighting ? fightIntensity(danger) : 0;
+    audio.music.update(cutscene.active ? .3 : fightLevel);
     void audio.music.preloadBlackout(game.wave % 10 >= 7 || (game.wave > 0 && game.wave % 10 === 0));
   }
   /** How hard the fight is right now, 0..1: who is close, how late the wave, how much is left of you. */

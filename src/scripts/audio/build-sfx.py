@@ -4,7 +4,7 @@
 
 <sources> is a folder holding checkouts of the libraries listed in
 assets/audio/CREDITS.md (ff, meta, kenney, oga-N). With prefixes, only matching groups
-are rebuilt. One-shots are levelled to one loudness, so the numbers in
+are rebuilt. `kokoro/` is prepared once with singer.py. One-shots are levelled to one loudness, so the numbers in
 src/modules/sound_bank.ts ARE the mix. Needs numpy scipy pedalboard pyroomacoustics ffmpeg.
 """
 import sys
@@ -17,8 +17,10 @@ import numpy as np
 import pedalboard as pb
 
 from audiolib import *
+from singer import sing
 
 SRC = Path(sys.argv[1])
+KOKORO = str(SRC / "kokoro")
 OUT = Path(__file__).resolve().parents[3] / "assets/audio/bank"
 ONE_SHOT, GUN = -15.0, -9.0
 
@@ -747,33 +749,132 @@ def interface():
 
 @group
 def ambience():
-    def wind(seconds, s, lo, hi):
-        n = noise(seconds, s, .55)
-        slow = lp(noise(seconds, s + 1), .35, 1)
-        slow = .55 + .45 * slow / np.abs(slow).max()
-        whistle = bp(noise(seconds, s + 2), 520, 760) * np.clip(slow - .5, 0, 1) * 2.2
-        return bp(n, lo, hi) * slow + whistle * .5
-
+    """The place, in separate layers: modules/ambience.ts mixes them by zone, weather and time of day."""
     n = 34
-    site = meta("AMBCnst_ConstructionSiteMedium_LOOP_01", 0, n)
-    room_tone = meta("AMBInd_RoomToneMachineRoom_LOOP_01", 0, n)
-    creak = [level(meta(f"METLFric_ScratchCreepyReverb_OS_0{i}"), -20) for i in (1, 2)]
-    drips = mix(*[(level(pitch(trim(load(IMPACT / f"impactGlass_light_00{i % 5}.ogg")), 5)[:int(.1 * SR)], -24), -4, 2.1 + 3.7 * i) for i in range(8)])
-    inside = mix((level(lp(convolve(site, room("hall"), 0, None)[:n * SR], 1500), -20), -9), (level(room_tone, -20), 0),
-                 (level(wind(n, 41, 60, 900), -20), -3), (convolve(mix((creak[0], 0, 7), (creak[1], 0, 21)), room("hall"), 0, -8)[:n * SR], -17),
-                 (convolve(drips, room("hall"), 0, -4), -12))
-    out_loop("amb_interior", loop(width(inside[:n * SR], 1.5), 30, 3), -24, 2, 3)
+
+    def layer(name, seconds, *parts, wide=1.4, target=-24):
+        out_loop(name, loop(width(mix(*parts)[:round((seconds + 3) * SR)], wide), seconds, 3), target, 2, 3)
+
+    def slow(seconds, s, low=.4):
+        x = lp(noise(seconds, s), .35, 1)
+        return low + (1 - low) * (.5 + .5 * x / np.abs(x).max())
+
+    # Inside: a machine hum somewhere below, and the concrete giving back whatever the city does.
+    works = meta("AMBCnst_ConstructionSiteMedium_LOOP_01", 0, n)
+    hum = meta("AMBInd_RoomToneMachineRoom_LOOP_01", 0, n)
+    layer("amb_interior", 30, (level(hum, -20), 0), (level(lp(convolve(works, room("hall"), 0, None)[:n * SR], 1300), -20), -8), wide=1.5)
+    # Outside: a city that is behind a cordon, with something always going on past it.
     city = meta("AMBUrbn_CityAmerican_LOOP_01", 4, 4 + n)
-    trees = meta("WINDVege_LightWindTreesBirds_LOOP_01", 12, 12 + n)
-    far = mix(*[(level(load(OUT / f"explosion_far_{k}.ogg"), -22), g, at) for k, g, at in ((1, -4, 5.5), (2, -8, 16), (3, -5, 26))]) if (OUT / "explosion_far_1.ogg").exists() else silence(1)
-    outside = mix((level(lp(city, 420), -20), -5), (level(hp(trees, 300), -20), -8), (level(wind(n, 51, 90, 2400), -20), 0), (far, -4))
-    out_loop("amb_exterior", loop(width(outside[:n * SR], 1.5), 30, 3), -24, 2, 3)
+    blasts = mix(*[(level(load(OUT / f"explosion_far_{k}.ogg"), -22), g, at) for k, g, at in ((1, -4, 5.5), (2, -8, 16), (3, -5, 26))])
+    layer("amb_exterior", 30, (level(lp(city, 520), -20), 0), (blasts, -5), wide=1.5)
+    # Weather. The wind is neutral and steady: the game does the gusting.
+    m = 24
+    air, moan = noise(m, 41, .55), bp(noise(m, 43), 380, 620) * slow(m, 44, 0) ** 2
+    layer("amb_wind", 20, (level(bp(air, 70, 1800), -20), 0), (level(moan, -20), -9), (level(hp(noise(m, 45, .3), 2500) * slow(m, 46), -20), -17), wide=1.6)
+    rain = meta("RAIN_CityRain_LOOP_01", 0, 24)
+    rain = np.tile(rain, (int(np.ceil(m * SR / len(rain))), 1))
+    layer("amb_rain", 20, (level(rain, -20), 0), (level(hp(noise(m, 47, .2), 3000), -20), -12), wide=1.5)
+    cabin = meta("RAINInt_ForestCabinRain_LOOP_01", 0, 24)
+    cabin = np.tile(cabin, (int(np.ceil(m * SR / len(cabin))), 1))
+    layer("amb_rain_roof", 20, (level(lp(cabin, 2600), -20), 0), (convolve(level(cabin, -20), room("hall"), -8, None)[:m * SR], 0))
+    grains = np.zeros((m * SR, 2), np.float32)  # sand: thousands of tiny ticks riding the gusts
+    rng, ride = np.random.default_rng(48), slow(m, 49, .15)
+    grains[rng.integers(0, len(grains), 60000), rng.integers(0, 2, 60000)] = rng.uniform(-1, 1, 60000)
+    layer("amb_dust", 20, (level(bp(grains * ride, 2500, 9000), -20), -3), (level(bp(noise(m, 50, .4) * slow(m, 51, .3), 200, 1400), -20), 0), wide=1.6)
+    crickets = meta("AMBForst_Night_LOOP_01", 0, 24)
+    crickets = np.tile(crickets, (int(np.ceil(m * SR / len(crickets))), 1))
+    layer("amb_night", 20, (level(hp(crickets, 900), -20), -4), (level(lp(city[:m * SR], 260), -20), -4))
+    birds = meta("WINDVege_LightWindTreesBirds_LOOP_01", 12, 12 + m)
+    layer("amb_day", 20, (level(hp(birds, 700), -20), 0))
     drone = meta("DSGNDron_DroneCreepy_OS_02", 3, 3 + n)
     fire = load(SRC / "oga-5/some-sounds-0/all-in-one_0/fire seamless.wav")
     blaze = np.tile(fire, (5, 1))[:n * SR]
     embers = load(glob(str(SRC / "oga-10/**/torchBurning.ogg"), recursive=True)[0], 30, 30 + n)
-    dark = mix((level(lp(shift(drone, -12), 900), -20), -2), (level(lp(blaze, 220), -20), 0), (level(wind(n, 61, 50, 700), -20), -2), (level(embers, -20), -15))
-    out_loop("amb_blackout", loop(width(dark[:n * SR], 1.5), 30, 3), -23, 2, 3)
+    layer("amb_blackout", 30, (level(lp(shift(drone, -12), 900), -20), -2), (level(lp(blaze, 220), -20), 0), (level(embers, -20), -15), wide=1.5, target=-23)
+
+
+def tuned_tube(midi, hard):
+    """A scaffold tube ringing: the same free-bar partials the score plays."""
+    t = np.arange(int(2.6 * SR)) / SR
+    x = sum(g * np.sin(2 * np.pi * 440 * 2 ** ((midi - 69) / 12) * r * t) * np.exp(-t / d)
+            for r, g, d in ((1, 1, .9), (2.756, .5 * hard, .4), (5.404, .25 * hard, .15)))
+    return np.stack([x, x], 1).astype(np.float32)
+
+
+@group
+def place():
+    """Things that happen by themselves, one at a time, somewhere."""
+    hall = lambda x, wet=-6: convolve(x, room("hall"), wet, 0)
+    street = lambda x, wet=-4: convolve(x, room("street"), wet, 0)
+
+    def put(name, x, target=-18, quality=4):
+        out(name, x, target, 1, .3, quality=quality)
+
+    for i in range(3):  # The crane: tonnes of steel turning a few degrees on a dry bearing.
+        a = pitch(meta(f"METLFric_ScratchCreepy_OS_0{i % 2 + 1}"), [-14, -17, -11][i])
+        groan = fade(lp(a[:int(3.6 * SR)], 1400), .5, 1.6)
+        put(f"site_crane_{i + 1}", hall(mix((level(groan, -16), 0), (fade(sweep(74 - 6 * i, 52, 3, 1.4, 1.2), .6, 1.2), -8)), -3))
+    for i, chord in enumerate(((62, 69), (65, 71), (69, 62), (71, 64))):  # Wind through the scaffold, in the song's key.
+        put(f"site_tube_{i + 1}", hall(mix((tuned_tube(chord[0] + 12, .7), 0), (tuned_tube(chord[1] + 12, .5), -5, .35 + .2 * i)), -4), -20)
+    flag = meta("CLOTHFlp_FlagFlapping_LOOP_01")
+    for i in range(3):
+        put(f"site_tarp_{i + 1}", fade(lp(pitch(flag[int((.3 + 1.7 * i) * SR):], -5)[:int(2.2 * SR)], 4200), .15, .9))
+    for i in range(2):
+        put(f"site_chain_{i + 1}", hall(fade(trim(meta(f"CHAINMvmt_ChainsCreepy_OS_0{i + 1}"))[:int(2.4 * SR)], .02, 1), -5))
+    for i in range(4):
+        t = np.arange(int(.12 * SR)) / SR
+        f = [1150, 890, 1420, 1010][i] * (1 + 1.1 * np.exp(-t / .012)) ** -1 * 2
+        plink = (np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / .022))[:, None].repeat(2, 1).astype(np.float32)
+        put(f"site_drip_{i + 1}", hall(plink, -3), -22)
+    for i, name in enumerate(("falling_02", "falling_03", "falling_09")):
+        put(f"site_grit_{i + 1}", hall(fade(hp(load(FALLING / f"bfh1_rock_{name}.ogg"), 400)[:int(1.3 * SR)], 0, .6), -4), -21)
+    # The city past the cordon.
+    train = meta("TRNSbwy_SubwayPassbyEnter_OS_01")
+    put("city_train", fade(lp(train[:int(8 * SR)], 170), 1.5, 3), -17)
+    for i in range(2):
+        put(f"city_dog_{i + 1}", street(lp(meta(f"ANMLDog_DogBark_OS_0{i + 1}"), 1500), 0), -20)
+    t = np.arange(int(9 * SR)) / SR
+    wail = np.sin(2 * np.pi * np.cumsum(760 + 290 * np.sin(2 * np.pi * t / 4.2)) / SR) * np.sin(np.pi * t / 9) ** 1.5
+    put("city_siren", street(lp(np.stack([wail, wail], 1).astype(np.float32), 1100), 2), -21)
+    # The arena's own public address: the song's first four notes, as a jingle, from tired loudspeakers.
+    chime = mix(*[(tuned_tube(m + 12, .15) * env(2.6, (0, 1), (2.6, .6)), 0, k * .34) for k, m in enumerate((62, 65, 69, 71))])
+    put("city_chime", street(fx(chime, pb.HighpassFilter(500), pb.LowpassFilter(3000), pb.Distortion(9)), 2), -20)
+    # Thunder overhead: the tear, the crack, then the sky rolling away.
+    for i in range(3):
+        s = 300 + 10 * i
+        tear = hp(noise(.5, s), 900) * env(.5, (0, 0), (.12 + .05 * i, .5), (.2 + .05 * i, 1), (.5, 0))
+        roll = lp(noise(6.5, s + 1, .8), 240) * env(6.5, (0, 0), (.25, 1), (1, .55), (1.7, .8), (3.2, .3), (6.5, 0))
+        body = mix((level(tear, -14), -5), (level(roll, -10), 0, .1), (sweep(90, 28, 1.6, .5), 0, .2))
+        put(f"thunder_near_{i + 1}", street(fx(body, pb.Compressor(-20, 3, 5, 200)), -2), -11)
+    # In the dark.
+    rng = np.random.default_rng(320)  # A mop bucket with one bad wheel, somewhere two floors up.
+    rolling = lp(noise(5.5, 321, .6), 500) * .25
+    squeaks = [(rolling, 0)]
+    for k in range(9):
+        t = np.arange(int(.2 * SR)) / SR
+        f = rng.uniform(1500, 1750) * (1 + .22 * np.sin(np.pi * t / .2))
+        x = (np.sin(2 * np.pi * np.cumsum(f) / SR) + .4 * np.sin(4.02 * np.pi * np.cumsum(f) / SR)) * np.sin(np.pi * t / .2) ** 2
+        squeaks.append((np.stack([x, x], 1).astype(np.float32) * .5, -rng.uniform(0, 5), .2 + k * .56 + rng.uniform(0, .05)))
+    put("dark_mop", hall(fade(lp(mix(*squeaks), 2600), .8, 1.2), 2), -21)
+    for i, line in enumerate((((62, .5), (65, .5), (69, .5), (71, 2.2)), ((71, 1.1), (69, 1.1), (64, 2.0)), ((69, .9), (65, .9), (62, 2.4)))):
+        notes, at = [], .1
+        for m, d in line:
+            notes.append((at, m - 12, d * .97, "oo"))
+            at += d
+        call = mix(*[(sing(KOKORO, [(a + .05 * v, m + up, d, w) for a, m, d, w in notes], at + 1, "choir", .8, .35, .14, size, v), g)
+                     for v, (up, size, g) in enumerate(((0, .9, 0), (-12, .82, -1), (0, .97, -4)))])
+        put(f"dark_call_{i + 1}", hall(lp(call, 2000), 4), -20)
+    # Behind the blue door: the song, as far as she ever gets.
+    e = .3
+    song = "62 1 65 1 69 1 71 3 69 3 64 2 65 3 62 8 62 1 65 1 69 1 71 3 74 3 72 2 69 3 67 8 64 1 67 1 71 1 72 3 71 3 67 2 69 3 65 3 64 3 62 2 65 2 64 1 60 3 64 3 57 2 0 11"
+    words, notes, at = song.split(), [], 0
+    for m, d in zip(words[::2], words[1::2]):
+        if m != "0":
+            notes.append((at * e, int(m), int(d) * e * .93, "mm" if int(d) > 2 else "la"))
+        at += int(d)
+    hummed = sing(KOKORO, notes, at * e, "juno", .3, .2, .06, 1.07)
+    behind = lp(convolve(hummed, room("hall"), -2, 0)[:len(hummed)], 1100)
+    out_loop("door_song", behind, -20, 1, 4)
 
 
 @group

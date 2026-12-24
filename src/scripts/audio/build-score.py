@@ -2,12 +2,13 @@
 
   python src/scripts/audio/build-score.py <sources> [piece ...]
 
-A hybrid score: a sampled orchestra (VSCO 2 Community Edition, CC0) playing with analogue-style
-synthesizers built here (unison saws through a ladder filter, gated and pumped by the kick).
-D minor, 100 BPM. The fight is scored by ten chapters, one per wave: a single melody that takes
-ten waves to tell (see CHAPTERS). Each chapter is a set of loops that start together, so the game
-can mix them by intensity. The two cutscene cues are written against the cut list in CUTS below: if a
-cutscene is retimed in three_fps_game.ts, change it here and render the cue again.
+A song, a building site and a grid: a wordless voice (singer.py), struck and bowed scaffolding, a
+sampled orchestra (VSCO 2 Community Edition, CC0) and analogue-style synthesizers built here (unison
+saws through a ladder filter, gated and pumped by the kick). Centred on D, eleven eighths to the bar.
+The fight is scored by ten chapters, one per wave (see CHAPTERS); each is a set of loops that start
+together, so the game can mix them by intensity. The two cutscene cues are written against the cut
+list in CUTS below: if a cutscene is retimed in three_fps_game.ts, change it here and render again.
+<sources> also needs `kokoro/`, prepared once with `python singer.py <sources>/kokoro`.
 """
 import re
 import sys
@@ -20,8 +21,10 @@ import numpy as np
 import pedalboard as pb
 
 from audiolib import *
+from singer import sing
 
 SRC = Path(sys.argv[1])
+KOKORO = str(SRC / "kokoro")
 VSCO = SRC / "vsco"
 BANK = Path(__file__).resolve().parents[3] / "assets/audio/bank"
 OUT = Path(__file__).resolve().parents[3] / "assets/audio/music"
@@ -29,6 +32,7 @@ BPM = 100
 BEAT = 60 / BPM
 BAR = 4 * BEAT
 BARS = 16
+EIGHTHS = 11  # to the bar, in everything but the cutscenes and stingers
 
 # Cut times in seconds, straight from the cutscene code.
 CUTS = {
@@ -236,18 +240,12 @@ def master(x, target, drive=2.0, ceiling=-1.5):
     return limit(x * db(target - now), ceiling)
 
 
-# --- Theme -------------------------------------------------------------------------------
+# --- Notes and chords --------------------------------------------------------------------
 
-# Two bars each. The theme climbs from the home note and never quite rests until the last bar.
-CHORDS = [("D", "Dm"), ("Bb", "Bb"), ("F", "F"), ("C", "C"), ("D", "Dm"), ("G", "Gm"), ("Bb", "Bb"), ("A", "A")]
-TONES = {"Dm": ("D", "F", "A"), "Bb": ("Bb", "D", "F"), "F": ("F", "A", "C"), "C": ("C", "E", "G"),
-         "Gm": ("G", "Bb", "D"), "A": ("A", "C#", "E"), "Eb": ("Eb", "G", "Bb"), "Ddim": ("D", "F", "Ab")}
-THEME = [  # (beat, note, beats)
-    (0, "D4", 3), (3, "A3", 1), (4, "F4", 2), (6, "E4", 2), (8, "D4", 4), (12, "Bb3", 2), (14, "C4", 2),
-    (16, "A4", 3), (19, "G4", 1), (20, "F4", 2), (22, "C4", 2), (24, "E4", 4), (28, "G4", 4),
-    (32, "D4", 3), (35, "A4", 1), (36, "F4", 2), (38, "A4", 2), (40, "Bb4", 3), (43, "A4", 1), (44, "G4", 4),
-    (48, "F4", 3), (51, "G4", 1), (52, "D4", 4), (56, "E4", 4), (60, "C#4", 4),
-]
+TONES = {"Dm": ("D", "F", "A"), "Bb": ("Bb", "D", "F"), "F": ("F", "A", "C"), "C": ("C", "E", "G"), "G": ("G", "B", "D"),
+         "Gm": ("G", "Bb", "D"), "A": ("A", "C#", "E"), "Am": ("A", "C", "E"), "Em": ("E", "G", "B"), "Bo": ("B", "D", "F", "A"),
+         "Eb": ("Eb", "G", "Bb"), "Ebm": ("Eb", "Gb", "Bb"), "Bbm": ("Bb", "Db", "F"), "Fm": ("F", "Ab", "C"), "Db": ("Db", "F", "Ab"),
+         "Ab": ("Ab", "C", "Eb"), "Abm": ("Ab", "B", "Eb"), "Gb": ("Gb", "Bb", "Db")}
 
 
 def voiced(chord, low):
@@ -310,18 +308,24 @@ def lead(notes, bpm_beat, seconds, glide=.06, bright=2600):
 
 # --- The score of a run ------------------------------------------------------------------
 #
-# One melody, ten waves long. Every wave is a chapter with its own harmony, its own 32 bars of the
-# tune and its own machine under it; the theme that opens wave 1 on a lone flute is not heard whole,
-# in full brass, until wave 9, and wave 10 is what is left of it with the power out.
+# Everything grows out of one song and one number.
 #
-#   <n>_bed    16 bars  harmony and arpeggio; always on
-#   <n>_drive  16 bars  drums, bass and string engine
+# The song is Juno's: what the operator's sister was singing the evening they snapped at her. It is
+# sung, by a voice, not played. It always breaks off a bar and a half before the end, in every wave, in
+# the menu and when the run is lost, until wave 9, where she finishes it. In wave 10 the things in
+# the dark sing it instead.
+#
+# The number is eleven: eleven minutes, eleven seconds in here to one outside. Every bar has eleven
+# eighths, 3+3+3+2, so the pulse always trips just before it comes round. No wave is in four.
+#
+# What plays it is the place itself: scaffold tubes, bowed crane steel, buckets, plates, chains and
+# clocks beside the grid's synthesizers, and the orchestra where the weight is needed. Every wave has
+# its own tempo, harmony, machine and weather (the arena changes the sky each wave).
+#
+#   <n>_bed    16 bars  the machine and the harmony; low when nobody is near
+#   <n>_drive  16 bars  drums, bass and short strings
 #   <n>_song   32 bars  the melody
-#   <n>_peak   16 bars  brass, braams and big drums, for when it is going wrong
-#
-# Three colours run through it: the grid (gated and side-chained synthesizers), the arena (solo fiddle,
-# a four-note whistled call, open fifths, war drums) and the deep (slow braams, a clock, strings that
-# only ever climb).
+#   <n>_peak   16 bars  the wall, for when it is going wrong
 
 def save_stem(name, x, target, quality=5, drive=2.0):
     # Mastered with the end of the loop in front of it, so the compressor is already settled
@@ -331,20 +335,25 @@ def save_stem(name, x, target, quality=5, drive=2.0):
     print(f"  {name}: {len(x) / SR:.2f}s", flush=True)
 
 
-
 def tune(text):
-    """"D4:3 A3:1 | F4:8" to [(beat, note, beats)]. Each cell between bars is one chord: 8 beats."""
-    out, beat = [], 0.0
+    """"D4:3 A3:8 | ..." to [(eighth, note, eighths)]. Each cell between bars is two bars: 22 eighths."""
+    out, at = [], 0
     for cell in text.split("|"):
-        start = beat
+        start = at
         for word in cell.split():
-            name, beats = word.split(":")
+            name, length = word.split(":")
             if name != "-":
-                out.append((beat, name, float(beats)))
-            beat += float(beats)
-        assert abs(beat - start - 8) < 1e-6, f"cell is {beat - start} beats: {cell}"
-    assert beat == 128, f"song is {beat} beats"
+                out.append((at, name, int(length)))
+            at += int(length)
+        assert at - start == 2 * EIGHTHS, f"cell is {at - start} eighths: {cell}"
+    assert at == 8 * EIGHTHS, f"section is {at} eighths"
     return out
+
+
+JUNO = """D4:1 F4:1 A4:1 B4:3 A4:3 E4:2 F4:3 D4:6 -:2 | D4:1 F4:1 A4:1 B4:3 D5:3 C5:2 A4:3 G4:6 -:2 |
+          E4:1 G4:1 B4:1 C5:3 B4:3 G4:2 A4:3 F4:3 E4:3 D4:2 | """
+BROKEN = JUNO + "F4:2 E4:1 C4:3 E4:3 A3:2 -:11"
+WHOLE = JUNO + "F4:2 E4:1 C4:3 E4:3 A3:2 D4:9 -:2"
 
 
 @lru_cache(maxsize=4000)
@@ -372,6 +381,35 @@ def growl(midi, seconds, bright):
     return fade(fx(x, pb.Distortion(22), pb.HighpassFilter(350), pb.LowpassFilter(9000)) * .3, .001, min(.03, seconds * .4))
 
 
+@lru_cache(maxsize=1000)
+def tube(midi, hard, take):
+    """A scaffold tube, struck. A free bar's partials (1 : 2.76 : 5.40 : 8.93), never quite in tune with itself."""
+    rng = np.random.default_rng(midi * 7 + take)
+    t = np.arange(int(1.6 * SR)) / SR
+    f, x = hz(midi), np.zeros((len(t), 2))
+    for ratio, gain, decay in ((1, 1, .62), (2.756, .55 * hard, .26), (5.404, .32 * hard, .11), (8.933, .2 * hard, .05)):
+        for side in (0, 1):  # two ears, two standing points along the pipe
+            x[:, side] += gain * rng.uniform(.7, 1) * np.sin(2 * np.pi * f * ratio * rng.uniform(.9985, 1.0015) * t) * np.exp(-t / decay)
+    clank = bp(noise(.03, midi + take), 1800, 7000) * env(.03, (0, 1), (.03, 0)) * .5 * hard
+    x[:len(clank)] += clank
+    return fade(x.astype(np.float32) * .16, .0005, .3)
+
+
+@lru_cache(maxsize=100)
+def bowed(midi, seconds):
+    """Crane steel under a bow: a stretched harmonic stack whose partials swell one after another."""
+    size = round(seconds * SR)
+    t, rng = np.arange(size) / SR, np.random.default_rng(midi)
+    x = np.zeros((size, 2))
+    for k in range(1, 12):
+        f = hz(midi) * k ** 1.012
+        breath = .5 + .5 * np.sin(2 * np.pi * (rng.uniform(.07, .3) * t + rng.random()))
+        for side in (0, 1):
+            x[:, side] += breath ** 2 / k ** .8 * np.sin(2 * np.pi * f * (1 + side * .0012) * t + rng.uniform(0, 6))
+    rasp = bp(noise(seconds + .01, midi + 1, .3), 700, 3200)[:size] * (.5 + .5 * np.sin(2 * np.pi * .17 * t))[:, None]
+    return fade((x * .035 + rasp * .012).astype(np.float32), seconds * .3, seconds * .35)
+
+
 def echoed(s, x, at, gain, pan, wet, step=.75 * BEAT, repeats=3):
     """A note and its ping-pong delay, wrapped around the loop."""
     for k in range(repeats + 1):
@@ -392,7 +430,7 @@ def whistle(midi, seconds):
     return fade(np.repeat((x * .16)[:, None], 2, 1).astype(np.float32), .035, min(.16, seconds * .4))
 
 
-def robot(notes, seconds, at_cut=1.0):
+def robot(notes, seconds):
     """A choir of machines: a saw chord through three moving vowel formants."""
     x = sum(unison(hz(m), seconds + .5, 5, .12, .8, m) for m in notes) / len(notes) ** .5
     mouth = np.linspace(0, 1, 9)
@@ -402,181 +440,294 @@ def robot(notes, seconds, at_cut=1.0):
         voice = bp(x, f1 * .85, f1 * 1.15) + .6 * bp(x, f2 * .88, f2 * 1.12) + .3 * bp(x, f3 * .9, f3 * 1.1)
         blend = np.interp(np.arange(len(x)), [c[0] for c in cut], mouth if side else 1 - mouth)
         out += voice * blend[:, None].astype(np.float32)
-    return fade(out * 1.6 * at_cut, .05, .45)
+    return fade(out * 1.6, .05, .45)
 
 
-def voice(s, name, notes, gain, octave=0):
-    """The melody on one instrument, folded into the octaves that instrument really has."""
-    top = {"horns": n("F5"), "bones": n("Bb4"), "celli": n("A5"), "violas": n("E6"), "tuba": n("F3"), "organ": n("C6")}.get(name, 127)
-    pans = {"horns": -.25, "bones": .25, "celli": -.2, "violas": .15, "violins": .3, "fiddle": -.1, "flute": .15, "harp": .35, "organ": 0}
+WORDS = ["la", "da", "loo", "la", "na", "oo"]
+
+
+def sung(notes, eighth, seconds, manner="juno"):
+    """The song in a voice. notes: [(eighth, note name, eighths)]."""
+    part = []
+    for k, (at, name, length) in enumerate(notes):
+        m = n(name)
+        word = {"hum": "mm", "choir": "oo"}.get(manner) or ("oo" if length >= 6 else WORDS[k % len(WORDS)])
+        part.append((at * eighth, m, length * eighth * (.97 if length < 6 else .92), word))
+    if manner == "choir":  # the ones in the dark: many, low, and not together
+        x = np.zeros((round(seconds * SR), 2), np.float32)
+        for k, (shift, late, size) in enumerate(((-12, 0, .92), (-12, .06, .86), (-24, .03, .8), (0, .09, 1.0), (-5, .05, .9))):
+            take = sing(KOKORO, [(a + late, m + shift, d, w) for a, m, d, w in part], seconds, "choir", .5, .3, .12, size, k)
+            x += take * np.array([1 - .16 * k, .36 + .16 * k], np.float32) * db([0, -1, -2, -7, -8][k])
+        return level(x, -11)
+    x = sing(KOKORO, part, seconds, "juno", .3 if manner == "hum" else .18, .2, .05, 1.07, 3)
+    return level(fx(x, pb.HighpassFilter(170), pb.Compressor(-26, 3, 8, 120), pb.HighShelfFilter(5000, 3, .7)), -10)
+
+
+@lru_cache(maxsize=200)
+def chop(midi, seconds, word):
+    """One syllable of hers, caught by the grid and played like a key."""
+    x = sing(KOKORO, [(0, midi, seconds, word)], seconds + .05, "juno", .1, 0, .01, 1.12, midi)
+    return fade(fx(x, pb.HighpassFilter(300), pb.Bitcrush(10), pb.Distortion(8), pb.HighShelfFilter(4000, 4, .7)) * .28, .001, .04)
+
+
+RANGE_TOP = {"horns": "F5", "bones": "Bb4", "celli": "A5", "violas": "E6", "tuba": "F3", "organ": "C6"}
+PANS = {"horns": -.25, "bones": .25, "celli": -.2, "violas": .15, "violins": .3, "fiddle": -.1, "flute": .15, "harp": .35, "tube": .2}
+
+
+def voice(s, name, notes, eighth, start, gain, octave=0):
+    """A line on one instrument, folded into the octaves that instrument really has."""
+    seconds = 8 * EIGHTHS * eighth
+    if name in ("juno", "hum", "choir"):
+        x = sung([(b, shifted(m, octave), d) for b, m, d in notes], eighth, seconds, name)
+        s.add(x, start, gain - 1, 0, -5 if name != "choir" else 0)
+        return
     if name in ("lead", "grit"):
-        glide, bright = (.05, 3000) if name == "lead" else (.09, 4600)
-        x = lead([(b, shifted(note, octave), d) for b, note, d in notes], BEAT, s.seconds, glide, bright)
+        own = Score(seconds, 2)  # rendered alone: a lead is one long unbroken voice
+        x = lead([(b, shifted(note, octave), d) for b, note, d in notes], eighth, seconds, *((.05, 3000) if name == "lead" else (.09, 4600)))
         if name == "grit":
             x = fx(x, pb.Distortion(16), pb.LowpassFilter(6500)) * db(-7)
-        s.add(x, 0, gain - 5, 0, -8, True)
-        for k in (1, 2):  # dotted-eighth delay
-            s.add(x * db(-9 * k), k * .75 * BEAT, gain - 5, .5 * (-1) ** k, -9, True)
+        for k in range(3):  # and its echo, three eighths behind
+            own.add(x * db(-9 * k), 3 * k * eighth, 0, .25 * k * (-1) ** k, None)
+        s.add(own.dry[:round((seconds + 2) * SR)], start, gain - 5, 0, -8, True)
         return
+    top = n(RANGE_TOP.get(name, "G9"))
     for k, (beat, note, beats) in enumerate(notes):
         m = n(note) + 12 * octave
         while m > top:
             m -= 12
-        long, dyn = beats * BEAT, .75 + .2 * (beat % 4 == 0)
+        at, long, dyn = start + beat * eighth, beats * eighth, .75 + .2 * (beat % EIGHTHS in (0, 3, 6, 9))
         if name == "whistle":
-            s.add(whistle(m, long * .95), beat * BEAT, gain - 4, .1, -1)
+            s.add(whistle(m, long * .95), at, gain - 4, .1, -1)
         elif name == "bell":
-            echoed(s, _pluck(m + 12, .6, 4200, k % 4), beat * BEAT, gain - 9, .3, -3)
+            echoed(s, _pluck(m + 12, .6, 4200, k % 4), at, gain - 9, .3, -3, 3 * eighth)
+        elif name == "tube":
+            s.add(tube(m, .8, k % 3), at, gain + 1, PANS[name], -4)
+        elif name == "chop":
+            for j in range(min(beats, 4)):  # stuttered as long as the note lasts
+                echoed(s, chop(m, eighth * .9, ("da", "la")[j % 2]), at + j * eighth, gain - 3 * j, .3, -7, 3 * eighth, 1)
         elif name == "harp":
-            s.add(play("harp", m, long + 1.2, .8, 0, .6), beat * BEAT, gain, pans[name], -4)
+            s.add(play("harp", m, long + 1.2, .8, 0, .6), at, gain, PANS[name], -4)
         else:
-            s.add(play(name, m, long, dyn, k, .28 if beats < 3 else .45), beat * BEAT, gain, pans[name], -4)
+            s.add(play(name, m, long, dyn, k, .28 if long < 1 else .45), at, gain, PANS.get(name, 0), -4)
 
 
 def shifted(note, octaves):
     return note[:-1] + str(int(note[-1]) + octaves)
 
 
-# Step patterns are sixteenths of one bar unless they are longer; "x" hits, "o" hits softer.
+# Drums: sixteenths of one bar (or two), 22 to the bar, felt 6+6+6+4. "x" hits, "o" hits softer.
+#        1.....2.....3.....4...
 KITS = {
-    "pulse": dict(kick="x.......x.......", hat="..o...o...o...o.", taiko="x...............", snare="", clap=""),
-    "grid": dict(machine=True, kick="x...x...x...x...", snare="....x.......x...", hat="..x.o.x...x.o.xo", taiko="x.........x.....", clap=""),
-    "arena": dict(kick="", snare="", hat="", taiko="x..x..x.x..x.xx.", clap="....x.......x..x", stomp="x.......x..x...."),
-    "cycle": dict(machine=True, kick="x...x...x...x.x.", snare="....x..o....x..o", hat="xoxoxoxoxoxoxoxo", taiko="x.......o.......", clap="............x..."),
-    "deep": dict(kick="x...............", snare="........x.......", hat="", taiko="x..........x....", clap="", clock=True),
-    "climb": dict(kick="x.......x.......", snare="............x...", hat="o.o.o.o.o.o.o.o.", taiko="x..x..x...x...x.", clap="", clock=True),
-    "hunt": dict(kick="x.....x...x.....", snare="....x.......x...", hat="..x...x...x...x.", taiko="x.xx..x.x.xx.xxx", clap="....x.......x...", stomp="x.......x......."),
-    "break": dict(machine=True, kick="x..x..x...x..x..", snare="....x..o.o..x...", hat="x.xxx.xox.xxx.xx", taiko="x...............", clap="....x.......x..."),
-    "all": dict(machine=True, kick="x...x...x...x.x.", snare="....x.......x..x", hat="xoxoxoxoxoxoxoxo", taiko="x..x..x.x..x.xx.", clap="....x.......x...", stomp="x.......x......."),
+    "wake": dict(tick="x...o...x...o...x...o.", stomp="x.....................", bucket="..................x...", chain="............................o..............."),
+    "show": dict(kick="x.....x.....x.....x...", snare="......x...........x...", clap="......x...........x.x.", hat="..x.o...x.o...x.o...x.", plate="..................o..."),
+    "wheel": dict(ratchet="xoxoxoxoxoxoxoxoxoxoxo", taiko="x.....x..x..x.....x.x.", stomp="x...........x.........", clap="......x...........x...", bucket="............x........."),
+    "feed": dict(kick="x.....x.....x.....x.x.", snare="...x.....x.....x....x.", hat="xoxoxoxoxoxoxoxoxoxoxo", plate="x.................x...", clap="............x........."),
+    "dust": dict(stomp="x.................x...", chain="......x...........................o.........", tick="x.....x.....x.....x...", bucket="............o........."),
+    "climb": dict(kick="x.....x.....x.....x...", taiko="x..x..x..x..x..x..x.x.", tick="x.x.x.x.x.x.x.x.x.x.x.", snare="..................x.xx", plate="............o........."),
+    "hunt": dict(taiko="x..x.xx..x.xx.x.x.xxxx", stomp="x.....x...........x...", kick="x...........x.........", clap="......x...........x...", bucket="..x.....x.....x.....x.", chain="o..........................................."),
+    "break": dict(kick="x..x..x.x...x..x..x.x.", snare="......x..o..o.....x..o", hat="x.xxx.x.xxx.x.xxx.xxxx", plate="...x........x.......x.", clap="......x...........x..."),
+    "all": dict(kick="x.....x.....x.....x.x.", snare="......x...........x..x", hat="x.o.x.o.x.o.x.o.x.o.x.", taiko="x..x..x..x..x..x..x.xx", stomp="x...........x.........", clap="......x...........x...", bucket="..o.....o.....o.....o.", tick="x...o...x...o...x...o."),
+    "dark": dict(stomp="x.................x...", taiko="x.....o.....x.....o.o.", chain="............x...............................", plate="..........................................o.", tick="o.....................", kick="x....................."),
 }
+MACHINES = {"show", "feed", "break", "all"}
 _ = None
-BASSLINES = {  # semitones over the root, by sixteenth
-    "held": [0] + [_] * 7 + [0] + [_] * 5 + [7, _],
-    "grid": [_, 0, 0, 12, _, 0, 7, 0, _, 0, 0, 12, _, 10, 7, 0],
-    "drone": [0, _, _, _, _, _, _, _, 0, _, _, 0, _, _, _, _],
-    "cycle": [0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 12, 7, 12],
-    "deep": [0, _, _, _, _, _, _, _, _, _, _, 0, _, 0, _, _],
-    "climb": [0, _, 0, _, 0, _, 0, _, 0, _, 0, _, 0, _, 7, _],
-    "hunt": [0, _, 0, 0, _, 0, 0, _, 12, _, 0, 0, _, 10, 7, _],
-    "break": [0, _, 0, 0, 12, _, 0, _, 0, 13, 12, _, 0, 0, 10, 12],
+BASSLINES = {  # semitones over the root, by eighth
+    "held": [0, _, _, _, _, _, _, _, _, 7, _],
+    "show": [0, 0, 12, 0, 0, 10, 0, 0, 7, 0, 12],
+    "wheel": [0, _, _, 7, _, _, 0, _, _, 0, 7],
+    "feed": [0, 12, 0, 0, 12, 0, 0, 12, 0, 13, 12],
+    "dust": [0, _, _, _, _, _, _, _, _, -2, _],
+    "climb": [0, _, 0, 0, _, 0, 0, _, 0, 0, 7],
+    "hunt": [0, _, 0, _, 0, 0, _, 0, _, 12, 10],
+    "break": [0, 0, 12, 13, _, 0, 12, 0, _, 10, 1],
+    "dark": [0, _, _, 0, _, _, 1, _, _, 0, _],
 }
-ENGINES = {  # short strings: chord-tone indices by sixteenth, 3 = the root an octave up
-    "run": [0, _, 2, _, 0, 2, _, 3, 0, _, 2, _, 3, _, 2, 1],
-    "full": [0, 0, 2, 0, 0, 2, 0, 0, 3, 0, 0, 2, 0, 3, 2, 1],
-    "arena": [0, _, _, 0, _, _, 2, _, 0, _, _, 0, _, 2, 3, _],
-    "climb": [0, 1, 2, 3, 2, 1, 2, 1, 0, 1, 2, 3, 2, 3, 2, 1],
-    "deep": [0, _, _, _, 2, _, _, _, 3, _, _, _, 2, _, _, _],
+ENGINES = {  # short strings by eighth: chord-tone indices, 3 = the root an octave up
+    "limp": [0, _, _, 2, _, _, 1, _, _, 3, _],
+    "run": [0, 2, 3, 0, 2, 3, 0, 2, 3, 2, 1],
+    "reel": [0, 0, 2, 0, 0, 3, 0, 0, 2, 3, 2],
+    "climb": [0, 1, 2, 1, 2, 3, 2, 3, 2, 3, 3],
+    "stab": [0, _, 0, _, 0, _, _, 0, _, 3, 3],
 }
 
+# `e` is the length of an eighth. The first four chords carry the song, the last four leave it.
 CHAPTERS = {
-    1: dict(  # A flute alone on a machine that has just been switched on.
-        chords="Dm Bb F C Dm Gm Bb A", arp=([0, 2, 1, 3, 2, 1, 3, 2], 16, 1400), pad=(380, 900), kit="pulse", bass=("held", 700, 6), engine="run",
-        peak=("theme", "brass"), song="""
-            D4:3 A3:1 F4:2 E4:2 | D4:4 Bb3:2 C4:2 | A4:3 G4:1 F4:2 C4:2 | E4:4 G4:4 | D4:3 A4:1 F4:2 A4:2 | Bb4:3 A4:1 G4:4 | F4:3 G4:1 D4:4 | E4:4 C#4:4 |
-            A4:1 D5:3 E5:2 C5:2 | Bb4:4 D5:2 F4:2 | C5:3 Bb4:1 A4:4 | G4:2 E4:2 G4:4 | A4:1 D5:3 F5:2 E5:2 | D5:3 Bb4:1 G4:4 | F4:2 Bb4:2 D5:2 F5:2 | E5:6 C#5:2""",
-        band=[[("flute", 3, 0), ("harp", 0, 0)], [("flute", 3, 0), ("celli", -1, -1)], [("fiddle", 2, 0), ("bell", -2, 0)], [("fiddle", 1, 0), ("violins", 0, 0), ("lead", -8, 0)]]),
-    2: dict(  # The grid answers: the lead synth takes the tune.
-        chords="Dm C Bb F Gm Dm Eb A", arp=([0, 1, 2, 3, 0, 2, 1, 3], 16, 2300), pad=(500, 1300), kit="grid", bass=("grid", 1300, 9), engine="run",
-        peak=("gate", "brass"), song="""
-            D4:1 F4:1 A4:2 G4:1 F4:1 E4:2 | G4:3 E4:1 C4:4 | D4:1 F4:1 Bb4:2 A4:2 F4:2 | A4:3 G4:1 F4:4 | G4:1 Bb4:1 D5:2 C5:1 Bb4:1 A4:2 | A4:3 F4:1 D4:4 | G4:3 Bb4:1 Eb5:2 D5:2 | C#5:3 E5:1 A4:4 |
-            D5:3 A4:1 F5:2 E5:2 | E5:4 D5:2 C5:2 | D5:3 F5:1 Bb4:4 | C5:3 A4:1 C5:4 | D5:3 G4:1 Bb4:2 D5:2 | F5:3 E5:1 D5:4 | Eb5:2 D5:2 Bb4:2 G4:2 | A4:2 C#5:2 E5:4""",
-        band=[[("lead", 2, 0)], [("lead", 2, 0), ("bell", 0, 0)], [("lead", -4, 0), ("violins", 2, 0)], [("lead", -4, 0), ("violins", 1, 0), ("horns", 2, 0)]]),
-    3: dict(  # The arena: a fiddle, a call, and drums from the other side of the hill.
-        chords="Dm Dm C Dm F C Gm A", arp=None, pad=(260, 520), drone=True, kit="arena", bass=("drone", 500, 5), engine="arena",
-        peak=("war", "braam"), song="""
-            A4:1.5 D5:.5 D5:2 C5:1 A4:3 | F4:1.5 G4:.5 A4:2 D4:4 | G4:1.5 A4:.5 C5:2 G4:1 E4:3 | F4:1.5 E4:.5 D4:6 | A4:1.5 C5:.5 F5:2 E5:1 C5:3 | G4:1.5 C5:.5 E5:2 D5:1 C5:3 | Bb4:1.5 A4:.5 G4:2 D5:4 | C#5:2 B4:1 A4:5 |
-            D5:1.5 E5:.5 F5:2 E5:1 D5:3 | A4:1.5 C5:.5 D5:6 | E5:1.5 D5:.5 C5:2 G4:4 | A4:1.5 G4:.5 F4:2 A4:4 | F5:1.5 E5:.5 C5:2 A4:4 | E5:1.5 D5:.5 C5:1 D5:1 E5:4 | D5:1.5 C5:.5 Bb4:2 G4:4 | A4:2 E4:2 A4:4""",
-        band=[[("fiddle", 3, 0)], [("fiddle", 2, 0), ("whistle", -2, 0)], [("flute", 1, 0), ("fiddle", 2, 0), ("celli", 0, -1)], [("fiddle", 1, 0), ("violins", 1, 0), ("horns", 1, 0)]]),
-    4: dict(  # Speed. The most machine of the ten.
-        chords="Dm F C Gm Bb F Gm A", arp=([0, 3, 2, 3, 1, 3, 2, 3], 16, 3400), pad=(700, 1900), kit="cycle", bass=("cycle", 1900, 12), engine="run",
-        peak=("gate", "gate2"), song="""
-            D4:.75 F4:.75 A4:.5 D5:2 C5:.75 A4:.75 G4:.5 A4:2 | C5:.75 A4:.75 F4:.5 C5:2 A4:4 | G4:.75 C5:.75 E5:.5 G5:2 E5:.75 D5:.75 C5:.5 E5:2 | D5:.75 Bb4:.75 G4:.5 D5:2 Bb4:4 | D5:.75 F5:.75 Bb4:.5 D5:2 C5:.75 Bb4:.75 F4:.5 Bb4:2 | A4:.75 C5:.75 F5:.5 E5:2 C5:4 | Bb4:.75 D5:.75 G5:.5 F5:2 D5:4 | E5:.75 C#5:.75 A4:.5 E5:2 C#5:4 |
-            F5:3 E5:1 D5:2 A4:2 | C5:3 D5:1 F5:4 | E5:3 G5:1 E5:2 C5:2 | D5:3 C5:1 Bb4:4 | F5:3 D5:1 Bb4:2 D5:2 | C5:3 F5:1 A5:4 | G5:3 F5:1 D5:2 Bb4:2 | A4:1 C#5:1 E5:2 A5:4""",
-        band=[[("lead", 3, 0)], [("lead", 2, 0), ("bell", 1, 0)], [("lead", -4, 0), ("violins", 3, 0)], [("grit", -4, 0), ("violins", 2, 0), ("horns", 2, 0)]]),
-    5: dict(  # Down a level. Everything at half speed; the clock is the only thing on time.
-        chords="Dm Dm Bb Bb Gm Gm Eb A", arp=([0, 1, 2, 3], 4, 1100), pad=(200, 620), drone=True, kit="deep", bass=("deep", 800, 11), engine="deep",
-        peak=("braam", "trem"), song="""
-            D4:6 F4:2 | E4:4 A3:4 | D4:6 Bb3:2 | F4:4 D4:4 | G4:6 Bb4:2 | A4:4 G4:4 | G4:6 Eb4:2 | E4:4 C#4:4 |
-            A4:6 D5:2 | C5:4 A4:4 | Bb4:6 D5:2 | F5:4 D5:4 | D5:6 G5:2 | F5:4 D5:4 | Eb5:6 Bb4:2 | C#5:8""",
-        band=[[("horns", 2, 0), ("celli", 1, -1)], [("horns", 2, 0), ("violas", 1, 0)], [("horns", 2, 0), ("violins", 0, 0), ("celli", 0, -1)], [("horns", 2, 0), ("violins", 1, 0), ("violas", 0, 0), ("organ", -5, 0)]]),
-    6: dict(  # The climb back up: every phrase starts higher than the last.
-        chords="Dm Bb Gm A F C Gm A", arp=([0, 1, 2, 3, 2, 1], 12, 2100), pad=(400, 1700), kit="climb", bass=("climb", 1000, 8), engine="climb",
-        peak=("trem", "braam"), song="""
-            D4:2 E4:2 F4:4 | F4:2 G4:2 Bb4:4 | G4:2 A4:2 Bb4:4 | A4:2 B4:2 C#5:4 | C5:2 D5:2 F5:4 | E5:2 D5:2 G5:4 | D5:2 C5:2 Bb4:4 | A4:2 G4:2 E4:4 |
-            A4:2 D5:2 F5:4 | D5:2 C5:2 F5:4 | Bb4:2 D5:2 G5:4 | E5:2 C#5:2 A5:4 | A5:3 G5:1 F5:4 | G5:3 F5:1 E5:4 | D5:2 Bb4:2 G4:4 | E4:2 A4:2 C#5:4""",
-        band=[[("violas", 3, 0), ("harp", 1, 0)], [("violins", 2, 0), ("violas", 1, 0)], [("violins", 2, 0), ("celli", 2, 0), ("bell", -1, 0)], [("violins", 2, 0), ("horns", 2, 0), ("lead", -7, 0)]]),
-    7: dict(  # Hunted. The call goes out, and something answers it.
-        chords="Gm Dm Eb Bb Gm Dm A A", arp=([0, 2, 3, 2], 8, 1600), pad=(300, 900), kit="hunt", bass=("hunt", 1300, 11), engine="full",
-        peak=("war", "brass"), song="""
-            D5:1 G5:2 F5:1 D5:4 | -:4 A4:1 D5:1 F5:2 | Eb5:1 G5:2 F5:1 Bb4:4 | -:4 F4:1 Bb4:1 D5:2 | G4:1 Bb4:2 D5:1 G5:4 | F5:1 E5:1 D5:2 A4:4 | C#5:1 E5:2 D5:1 C#5:4 | A4:2 B4:1 C#5:1 E5:4 |
-            Bb4:3 A4:1 G4:2 D5:2 | F5:3 E5:1 D5:4 | G5:3 F5:1 Eb5:2 Bb4:2 | D5:3 C5:1 Bb4:4 | D5:1 G5:2 F5:1 D5:2 Bb4:2 | A4:1 D5:2 E5:1 F5:4 | E5:3 F5:1 E5:2 C#5:2 | A4:8""",
-        band=[[("whistle", 2, 0), ("flute", 1, 0)], [("grit", -5, 0), ("fiddle", 2, 0)], [("fiddle", 2, 0), ("celli", 2, -1), ("violins", 0, 0)], [("violins", 2, 0), ("horns", 2, 0), ("whistle", -3, 0)]]),
-    8: dict(  # Overclocked: the synths break up, and an organ stands behind them.
-        chords="Dm Dm F C Bb Gm Eb A", arp=([0, 3, 1, 3, 2, 3, 1, 2], 16, 4200), pad=(800, 2400), kit="break", bass=("break", 2300, 16), engine="run",
-        peak=("robot", "gate2"), song="""
-            D5:1.5 D5:.5 C5:1 A4:1 D5:1.5 F5:.5 E5:1 C5:1 | D5:3 A4:1 F4:4 | F5:1.5 F5:.5 E5:1 C5:1 F5:1.5 A5:.5 G5:1 F5:1 | E5:3 D5:1 G4:4 | D5:1.5 D5:.5 C5:1 Bb4:1 D5:1.5 F5:.5 D5:2 | G5:3 F5:1 D5:4 | Eb5:1.5 D5:.5 Bb4:2 G4:1.5 Bb4:.5 Eb5:2 | E5:3 C#5:1 A4:4 |
-            D5:3 A4:1 F5:2 E5:2 | D5:4 A4:2 C5:2 | A5:3 G5:1 F5:2 C5:2 | E5:4 G5:4 | F5:3 D5:1 Bb4:4 | Bb4:1 D5:1 G5:2 F5:2 D5:2 | G5:3 F5:1 Eb5:4 | C#5:2 E5:2 A5:4""",
-        band=[[("grit", 1, 0)], [("grit", 1, 0), ("organ", -3, 0)], [("grit", -4, 0), ("horns", 3, 0)], [("grit", -5, 0), ("horns", 2, 0), ("violins", 2, 0)]]),
-    9: dict(  # The theme of wave 1, at last with everyone playing.
-        chords="Dm Bb F C Dm Gm Bb A", arp=([0, 1, 2, 3, 2, 3, 1, 2], 16, 3000), pad=(700, 2200), kit="all", bass=("grid", 2000, 12), engine="full",
-        peak=("theme", "braam"), song="""
-            D4:3 A3:1 F4:2 E4:2 | D4:4 Bb3:2 C4:2 | A4:3 G4:1 F4:2 C4:2 | E4:4 G4:4 | D4:3 A4:1 F4:2 A4:2 | Bb4:3 A4:1 G4:4 | F4:3 G4:1 D4:4 | E4:4 C#4:4 |
-            D5:3 A4:1 F5:2 E5:2 | D5:4 Bb4:2 C5:2 | A5:3 G5:1 F5:2 C5:2 | E5:4 G5:4 | A5:3 F5:1 D5:2 F5:2 | Bb5:3 A5:1 G5:4 | F5:3 G5:1 D5:4 | E5:2 A5:2 C#5:4""",
-        band=[[("horns", 3, 0), ("bones", 1, -1)], [("horns", 3, 0), ("violins", 1, 1), ("bones", 0, -1)], [("violins", 3, 0), ("horns", 2, 0), ("lead", -6, 0)], [("violins", 3, 0), ("horns", 2, 0), ("grit", -7, 0), ("celli", 2, -1)]]),
-    10: dict(  # Lights out. The bed and the drive are the blackout stems below; only the tune is here.
-        chords="Dm Dm Eb Ddim Dm Bb Eb A", song="""
-            D4:6 F4:2 | E4:2 D4:6 | G4:5 F4:1 Eb4:2 | D4:4 Ab4:4 | A4:6 D5:2 | Bb4:4 F4:4 | G4:4 Bb4:4 | A4:4 C#4:4 |
-            D5:3 A4:1 F4:2 E4:2 | D4:8 | Eb5:3 Bb4:1 G4:4 | Ab4:4 F4:4 | D5:4 F5:4 | D5:4 Bb4:4 | G4:2 Bb4:2 Eb5:4 | E5:4 C#5:4""",
-        band=[[("horns", 2, -1), ("celli", 2, -1)], [("whistle", 0, 0), ("celli", 2, -1)], [("horns", 3, 0), ("bones", 1, -1)], [("violins", 2, 0), ("horns", 2, 0), ("grit", -7, 0)]]),
+    1: dict(  # Low sun. Somebody hums; the scaffold answers. Nearly nothing else.
+        e=.21, chords="Dm G C Am | Bb Gm Eb A", bed=[("tubes", "0..2..1..3.", .5), ("bowed",), ("pad", 250, 700)], kit="wake", bass=("held", 600, 5), engine="limp", peak=["brass", "tuba"],
+        parts=[(BROKEN, [("hum", 2, 0)]),
+               ("D5:3 C5:3 Bb4:3 F4:2 G4:3 F4:6 -:2 | D5:3 Bb4:3 A4:3 G4:2 D4:9 -:2 | Eb5:3 D5:3 Bb4:3 G4:2 F4:3 G4:6 -:2 | A4:3 C#5:3 E5:3 C#5:2 A4:9 -:2", [("celli", 1, -1), ("tube", -2, 0)]),
+               (BROKEN, [("juno", 2, 0), ("harp", -2, 0)]),
+               ("D5:3 C5:3 Bb4:3 F4:2 G4:3 F4:6 -:2 | D5:3 Bb4:3 A4:3 G4:2 D4:9 -:2 | Eb5:3 D5:3 Bb4:3 G4:2 F4:3 G4:6 -:2 | A4:3 C#5:3 E5:3 C#5:2 A4:9 -:2", [("violins", 0, 0), ("celli", 1, -1)])]),
+    2: dict(  # Showtime: the programme's own tune, too bright, and her voice sampled into it.
+        e=.185, chords="Dm Em C F | Fm Db Ab A", bed=[("neon", "0230230231 3", 3000), ("pad", 500, 1700)], kit="show", bass=("show", 1500, 9), engine="run", peak=["gate", "brass"],
+        parts=[("A4:2 A4:1 F4:2 D4:1 E4:3 F4:2 A4:3 D5:3 A4:3 -:2 | B4:2 B4:1 G4:2 E4:1 F#4:3 G4:2 B4:3 E5:3 B4:3 -:2 | C5:2 C5:1 G4:2 E4:1 D4:3 E4:2 G4:3 C5:3 E5:3 D5:2 | C5:3 A4:3 F4:3 G4:2 A4:9 -:2", [("lead", 2, 0), ("bell", -1, 0)]),
+               ("C5:3 Ab4:3 F4:3 G4:2 Ab4:6 C5:3 -:2 | Db5:3 Ab4:3 F4:3 Ab4:2 F5:6 Eb5:3 -:2 | Eb5:3 C5:3 Ab4:3 Bb4:2 C5:6 Eb5:3 -:2 | E5:3 C#5:3 A4:3 B4:2 C#5:9 -:2", [("lead", 1, 0), ("violins", 0, 0)]),
+               (BROKEN, [("chop", 2, 0), ("lead", -6, 0)]),
+               ("C5:3 Ab4:3 F4:3 G4:2 Ab4:6 C5:3 -:2 | Db5:3 Ab4:3 F4:3 Ab4:2 F5:6 Eb5:3 -:2 | Eb5:3 C5:3 Ab4:3 Bb4:2 C5:6 Eb5:3 -:2 | E5:3 C#5:3 A4:3 B4:2 C#5:9 -:2", [("violins", 2, 0), ("horns", 2, 0), ("lead", -5, 0)])]),
+    3: dict(  # Rain. Third floor: a bicycle wheel, a fiddle, a man everyone liked.
+        e=.2, chords="Bo G Am F | Dm Dm C C", bed=[("bowed",), ("fifths",), ("tubes", "0.....2..1.", .35)], kit="wheel", bass=("wheel", 500, 5), engine="reel", peak=["war", "braam"],
+        parts=[("D5:2 E5:1 F5:2 E5:1 D5:1 B4:2 A4:2 B4:3 D5:3 A4:5 | B4:2 D5:1 G5:2 D5:1 B4:1 A4:2 G4:2 A4:3 B4:3 D5:5 | C5:2 D5:1 E5:2 D5:1 C5:1 A4:2 G4:2 A4:3 C5:3 E5:5 | F5:2 E5:1 C5:2 A4:1 C5:1 A4:2 F4:2 G4:3 A4:8", [("fiddle", 3, 0)]),
+               ("A4:3 D5:3 F5:3 E5:2 D5:9 -:2 | F5:3 E5:3 D5:3 A4:2 D5:9 -:2 | G5:3 E5:3 D5:3 C5:2 E5:9 -:2 | C5:3 D5:3 E5:3 G4:2 A4:9 -:2", [("fiddle", 2, 0), ("violas", 1, -1)]),
+               (BROKEN, [("fiddle", 2, 0), ("juno", 0, 0)]),
+               ("A4:3 D5:3 F5:3 E5:2 D5:9 -:2 | F5:3 E5:3 D5:3 A4:2 D5:9 -:2 | G5:3 E5:3 D5:3 C5:2 E5:9 -:2 | C5:3 D5:3 E5:3 G4:2 A4:9 -:2", [("whistle", 1, 0), ("fiddle", 2, 0), ("celli", 1, -1)])]),
+    4: dict(  # Live on the feed. The fastest of the ten, and the most machine.
+        e=.165, chords="Dm G C Am | Bbm Gb Db A", bed=[("neon", "0312031203 2", 4200), ("chops", "x..x....x..")], kit="feed", bass=("feed", 2100, 12), engine="run", peak=["gate", "stabs"],
+        parts=[("D4:1 F4:1 A4:1 D5:3 C5:1 A4:1 F4:1 A4:2 D5:6 C5:3 A4:2 | D4:1 G4:1 B4:1 D5:3 F5:1 D5:1 B4:1 G4:2 D5:6 B4:3 G4:2 | E4:1 G4:1 C5:1 E5:3 G5:1 E5:1 C5:1 D5:2 E5:6 D5:3 C5:2 | E4:1 A4:1 C5:1 E5:3 A5:1 G5:1 E5:1 D5:2 E5:9 -:2", [("lead", 3, 0)]),
+               ("F5:6 Db5:3 Bb4:2 C5:3 Db5:6 -:2 | Gb5:6 Db5:3 Bb4:2 Ab4:3 Bb4:6 -:2 | F5:6 Db5:3 Ab4:2 Bb4:3 Ab4:6 -:2 | E5:6 C#5:3 A4:2 B4:3 C#5:6 -:2", [("lead", 1, 0), ("violins", 1, 0)]),
+               (BROKEN, [("grit", -3, 0), ("chop", 0, 1)]),
+               ("F5:6 Db5:3 Bb4:2 C5:3 Db5:6 -:2 | Gb5:6 Db5:3 Bb4:2 Ab4:3 Bb4:6 -:2 | F5:6 Db5:3 Ab4:2 Bb4:3 Ab4:6 -:2 | E5:6 C#5:3 A4:2 B4:3 C#5:6 -:2", [("grit", -4, 0), ("violins", 2, 0), ("horns", 1, 0)])]),
+    5: dict(  # Dust. A street that repeats, at half the speed of thought. Slow brass, far apart.
+        e=.27, chords="Dm Em Am F | Ebm Ebm Db A", bed=[("bowed",), ("pad", 160, 520), ("choir",)], kit="dust", bass=("dust", 700, 11), engine="limp", peak=["braam", "trem"],
+        parts=[("D4:9 F4:2 A4:11 | G4:9 B4:2 E4:11 | C5:9 B4:2 A4:11 | A4:9 G4:2 F4:11", [("horns", 2, 0), ("celli", 0, -1)]),
+               ("Bb4:9 Gb4:2 Eb4:11 | Gb4:9 Bb4:2 Eb5:11 | F5:9 Db5:2 Ab4:11 | E5:9 C#5:2 A4:11", [("horns", 2, 0), ("violas", 1, 0)]),
+               (BROKEN, [("hum", 1, 0), ("bell", -4, 1)]),
+               ("Bb4:9 Gb4:2 Eb4:11 | Gb4:9 Bb4:2 Eb5:11 | F5:9 Db5:2 Ab4:11 | E5:9 C#5:2 A4:11", [("horns", 2, 0), ("violins", 1, 0), ("organ", -5, 0)])]),
+    6: dict(  # Clear night. Everything climbs and nothing arrives.
+        e=.195, chords="Dm G C Am | Ebm Fm Gm A", bed=[("tubes", "01212321232", .6), ("shepard",), ("pad", 300, 1300)], kit="climb", bass=("climb", 1000, 8), engine="climb", peak=["trem", "braam"],
+        parts=[("D4:3 E4:3 F4:3 G4:2 A4:11 | G4:3 A4:3 B4:3 C5:2 D5:11 | C5:3 D5:3 E5:3 F5:2 G5:11 | E5:3 G5:3 A5:3 G5:2 E5:11", [("violas", 3, 0), ("harp", 1, 0)]),
+               ("Bb4:3 Eb5:3 Gb5:3 F5:2 Eb5:11 | C5:3 F5:3 Ab5:3 G5:2 F5:11 | D5:3 G5:3 Bb5:3 A5:2 G5:11 | E5:3 A5:3 C#6:3 B5:2 A5:11", [("violins", 2, 0), ("violas", 1, -1)]),
+               (BROKEN, [("juno", 1, 0), ("violins", -1, 1)]),
+               ("Bb4:3 Eb5:3 Gb5:3 F5:2 Eb5:11 | C5:3 F5:3 Ab5:3 G5:2 F5:11 | D5:3 G5:3 Bb5:3 A5:2 G5:11 | E5:3 A5:3 C#6:3 B5:2 A5:11", [("violins", 2, 0), ("horns", 2, -1), ("lead", -7, 0)])]),
+    7: dict(  # Storm. A call goes out across the yard, and something answers.
+        e=.18, chords="Bo G Am F | Gm Bbm Gm A", bed=[("fifths",), ("bowed",), ("neon", "0..2..3..2.", 1500)], kit="hunt", bass=("hunt", 1300, 11), engine="stab", peak=["war", "brass"],
+        parts=[("F5:1 D5:2 B4:8 -:3 F5:1 D5:2 A4:5 | -:3 D5:1 B4:2 G4:5 D5:1 G5:2 D5:8 | E5:1 C5:2 A4:8 -:3 E5:1 C5:2 A4:5 | -:3 C5:1 A4:2 F4:5 A4:1 C5:2 F5:8", [("whistle", 2, 0), ("choir", -5, 0)]),
+               ("Bb4:3 D5:3 G5:3 F5:2 D5:9 -:2 | Db5:3 F5:3 Bb5:3 Ab5:2 F5:9 -:2 | D5:3 G5:3 Bb5:3 A5:2 G5:9 -:2 | E5:3 C#5:3 A4:3 B4:2 C#5:9 -:2", [("fiddle", 2, 0), ("celli", 2, -1)]),
+               (BROKEN, [("whistle", 1, 1), ("bones", 1, -1)]),
+               ("Bb4:3 D5:3 G5:3 F5:2 D5:9 -:2 | Db5:3 F5:3 Bb5:3 Ab5:2 F5:9 -:2 | D5:3 G5:3 Bb5:3 A5:2 G5:9 -:2 | E5:3 C#5:3 A4:3 B4:2 C#5:9 -:2", [("violins", 2, 0), ("horns", 2, 0), ("grit", -7, 0)])]),
+    8: dict(  # Ash. The grid is breaking up and so is she: her voice in pieces over a failing machine.
+        e=.172, chords="Dm G C F | Fm Db Abm A", bed=[("neon", "03 13 23 30", 5200), ("chops", "xx.x.xx..xx"), ("pad", 700, 2400)], kit="break", bass=("break", 2400, 16), engine="run", peak=["robot", "stabs"],
+        parts=[("D5:2 D5:2 D5:2 C5:2 A4:3 F4:3 A4:3 D5:5 | D5:2 D5:2 D5:2 F5:2 G5:3 F5:3 D5:3 B4:5 | E5:2 E5:2 E5:2 D5:2 C5:3 G4:3 C5:3 E5:5 | F5:2 F5:2 F5:2 E5:2 C5:3 A4:3 C5:3 F5:5", [("grit", 1, 0)]),
+               ("Ab5:6 F5:3 C5:2 Eb5:3 F5:6 -:2 | F5:6 Db5:3 Ab4:2 C5:3 Db5:6 -:2 | Eb5:6 B4:3 Ab4:2 Bb4:3 B4:6 -:2 | E5:6 C#5:3 A4:2 B4:3 C#5:6 -:2", [("grit", 0, 0), ("horns", 1, -1)]),
+               (BROKEN, [("chop", 2, 0), ("juno", -1, 0), ("grit", -8, -1)]),
+               ("Ab5:6 F5:3 C5:2 Eb5:3 F5:6 -:2 | F5:6 Db5:3 Ab4:2 C5:3 Db5:6 -:2 | Eb5:6 B4:3 Ab4:2 Bb4:3 B4:6 -:2 | E5:6 C#5:3 A4:2 B4:3 C#5:6 -:2", [("violins", 2, 0), ("horns", 2, -1), ("grit", -5, 0)])]),
+    9: dict(  # Fog, and through it the whole song. She gets to the end.
+        e=.2, chords="Dm G C Am/Dm | Bb C F/Dm A", bed=[("tubes", "0230230 2332", .6), ("neon", "02302302332", 2200), ("pad", 500, 2000)], kit="all", bass=("climb", 1700, 11), engine="run", peak=["choirwall", "tuba", "braam"],
+        parts=[(WHOLE, [("juno", 3, 0), ("harp", 0, 0)]),
+               ("D5:3 F5:3 Bb5:3 A5:2 F5:9 -:2 | E5:3 G5:3 C6:3 Bb5:2 G5:9 -:2 | A5:3 C6:3 A5:3 F5:2 D5:9 -:2 | C#5:3 E5:3 A5:3 G5:2 E5:9 -:2", [("violins", 2, 0), ("horns", 2, -1)]),
+               (WHOLE, [("juno", 3, 0), ("horns", 3, 0), ("violins", 1, 1), ("bones", 0, -1)]),
+               ("D5:3 F5:3 Bb5:3 A5:2 F5:9 -:2 | E5:3 G5:3 C6:3 Bb5:2 G5:9 -:2 | A5:3 C6:3 A5:3 F5:2 D5:9 -:2 | C#5:3 E5:3 A5:3 G5:2 E5:9 -:2", [("violins", 3, 0), ("horns", 3, 0), ("celli", 2, -1), ("lead", -5, 0)])]),
+    10: dict(  # The power is out. They know the song too.
+        e=.24, chords="Dm Bo C Am | Bbm Gb Ebm A", bed=[("bowed",), ("choir",), ("pad", 120, 380), ("trem",)], kit="dark", bass=("dark", 900, 12), engine="stab", peak=[],
+        parts=[(BROKEN, [("choir", 3, 0)]),
+               ("Db5:6 Bb4:3 F4:2 Gb4:9 -:2 | Db5:6 Bb4:3 Gb4:2 F4:9 -:2 | Bb4:6 Gb4:3 Eb4:2 F4:9 -:2 | E4:6 A4:3 C#5:2 A4:9 -:2", [("horns", 1, -1), ("celli", 2, -1)]),
+               (BROKEN, [("choir", 3, 0), ("juno", -5, 0)]),
+               ("Db5:6 Bb4:3 F4:2 Gb4:9 -:2 | Db5:6 Bb4:3 Gb4:2 F4:9 -:2 | Bb4:6 Gb4:3 Eb4:2 F4:9 -:2 | E4:6 A4:3 C#5:2 A4:9 -:2", [("bones", 2, -1), ("violins", 1, 0), ("choir", -2, 0)])]),
 }
 
 
 def harmony(c):
-    for i, chord in enumerate(c["chords"].split()):
-        yield i, i * 2 * BAR, "D" if chord == "Ddim" else chord.rstrip("m"), chord
+    """(bar, seconds, root, chord) for sixteen bars. "Am/Dm" changes chord on the second of its two bars."""
+    bar = 0
+    for cell in c["chords"].replace("|", " ").split():
+        first, *second = cell.split("/")
+        for chord in (first, second[0] if second else first):
+            yield bar, bar * EIGHTHS * c["e"], TONES[chord][0], chord
+            bar += 1
+
+
+def held_chords(c):
+    """The same, with repeated bars joined: (index, seconds, length, root, chord)."""
+    joined = []
+    for bar, at, root, chord in harmony(c):
+        if joined and joined[-1][3] == chord and bar % 2:
+            joined[-1][1] += EIGHTHS * c["e"]
+        else:
+            joined.append([at, EIGHTHS * c["e"], root, chord])
+    return [(i, *row) for i, row in enumerate(joined)]
 
 
 def rungs(chord, low):
     """Three chord tones and the first again an octave up."""
-    tones = voiced(chord, low)
+    tones = voiced(chord, low)[:3]
     return tones + [tones[0] + 12]
 
 
-def steps(pattern):
-    for k, c in enumerate(pattern):
-        if c in "xo":
-            yield k, c == "o"
+def pattern(text):
+    """Indices of a step pattern: digits are chord tones, anything else rests."""
+    text = text.replace(" ", "")
+    return [int(ch) if ch.isdigit() else None for ch in (text + "." * EIGHTHS)[:EIGHTHS]]
+
+
+def steps(text):
+    for k, ch in enumerate(text):
+        if ch in "xo":
+            yield k, ch == "o"
 
 
 def bed(c, name):
-    s = Score(BARS * BAR)
-    low, high = c["pad"]
-    for i, at, root, chord in harmony(c):
-        s.add(pad(voiced(chord, n("D3")), 2 * BAR, low, high if i % 4 == 3 else (low + high) / 2, .5, .9), at, -12, 0, -6, True)
-        s.add(play("celli", near(root, n("C2")), 2 * BAR, .4, i, .9), at, -4, -.15)
-        s.add(play("bass", near(root, n("E1")), 2 * BAR, .4, i, .9), at, -3, .1)
-        if c.get("drone"):  # open fifths, no third: older than the machines
-            for sec, m, pan in (("celli", n("D3"), -.3), ("violas", n("A3"), .3)):
-                s.add(play(sec, m, 2 * BAR, .35, i, .9), at, -8, pan, -3)
-        if c["arp"]:
-            pattern, speed, bright = c["arp"]
-            tones, step = rungs(chord, n("D4")), BAR / speed
-            for k in range(2 * speed):
-                swell = np.sin((k + 2 * speed * (i % 4)) / (8 * speed) * np.pi)  # opens over four chords
-                x = neon(tones[pattern[k % len(pattern)]], .35, round(bright * 2 * (.45 + .55 * swell) / 100) * 100, k % 4)
-                g = -17 + 4 * swell + (3 if k % 4 == 0 else 0)
-                if speed >= 12:
-                    s.add(x, at + k * step, g, .55 * np.sin(k * .8), -5, True)
-                else:
-                    echoed(s, x, at + k * step, g + 3, .5, -4)
-    kick_grid(s)
-    save_stem(f"{name}_bed", s.loop(.45), -23)
+    e = c["e"]
+    s = Score(BARS * EIGHTHS * e)
+    for layer, *args in c["bed"]:
+        if layer == "tubes":
+            shape, hard = pattern(args[0]), args[1]
+            for bar, at, root, chord in harmony(c):
+                tones = rungs(chord, n("D4"))
+                for k, step in enumerate(shape):
+                    if step is not None:
+                        accent = k in (0, 3, 6, 9)
+                        s.add(tube(tones[step], hard * (1.2 if accent else .8), (k + bar) % 3), at + k * e + .004 * ((k * 7 + bar) % 3), 3 if accent else -1, .5 * np.sin(k * 1.3), -5)
+        elif layer == "neon":
+            shape, bright = pattern(args[0]), args[1]
+            for bar, at, root, chord in harmony(c):
+                tones = rungs(chord, n("D4"))
+                for k in range(2 * EIGHTHS if e < .19 else EIGHTHS):  # quick waves run in sixteenths
+                    step, length = shape[k % EIGHTHS], e / 2 if e < .19 else e
+                    if step is None:
+                        continue
+                    swell = np.sin((bar % 8 + k / 22) / 8 * np.pi)  # opens over eight bars
+                    x = neon(tones[step], .35, round(bright * (.5 + .5 * swell) / 100) * 100, k % 4)
+                    s.add(x, at + k * length, -14 + 4 * swell + (3 if k % 3 == 0 else 0), .55 * np.sin(k * .8), -5, True)
+        elif layer == "pad":
+            for i, at, length, root, chord in held_chords(c):
+                s.add(pad(voiced(chord, n("D3")), length, args[0], args[1] if i % 4 == 3 else sum(args) / 2, .5, .9), at, -12, 0, -6, True)
+        elif layer == "bowed":
+            for i, at, length, root, chord in held_chords(c):
+                s.add(bowed(near(root, n("D2")), round(length + 1.5, 3)), at, 0, -.3 + .6 * (i % 2), -3)
+        elif layer == "fifths":  # open fifths, no third: older than the machines
+            for i, at, length, root, chord in held_chords(c):
+                for sec, m, pan in (("celli", near(root, n("D3")), -.3), ("violas", near(root, n("D3")) + 7, .3)):
+                    s.add(play(sec, m, length, .4, i, .9), at, -6, pan, -3)
+        elif layer == "trem":
+            for i, at, length, root, chord in held_chords(c):
+                s.add(play("violins_trem", voiced(chord, n("D5"))[1], length, .3, i, 1.2), at, -11, .5, -2)
+                s.add(play("celli_trem", near(root, n("D2")), length, .5, i, .8), at, -4, -.3)
+        elif layer == "choir":
+            for i, at, length, root, chord in held_chords(c):
+                for j, m in enumerate(voiced(chord, n("D3"))[:3]):
+                    x = sing(KOKORO, [(0, m, length + .6, "oo")], length + 1, "choir", .6, .25, .1, .9, 10 * i + j)
+                    s.add(fade(x, 1.0, 1.2), at, -17, -.6 + .6 * j, -2)
+        elif layer == "chops":
+            for bar, at, root, chord in harmony(c):
+                tones = rungs(chord, n("D4"))
+                for k, soft in steps(args[0]):
+                    s.add(chop(tones[(k + bar) % 4], e * .85, ("da", "la", "na")[k % 3]), at + k * e, -12, .6 * (-1) ** k, -7, True)
+        elif layer == "shepard":
+            s.add(endless(s.seconds), 0, -14, 0, -5)
+    for i, at, length, root, chord in held_chords(c):
+        s.add(play("bass", near(root, n("E1")), length, .4, i, .9), at, -3, .1)
+    breathe(s, e)
+    save_stem(name, s.loop(.45), -23)
 
 
-def kick_grid(s):
-    """No kick to hear, only the breathing it would cause."""
-    for b in range(BARS * 4):
-        s.kick(b * BEAT, sound=False)
+def endless(seconds):
+    """Strings that only ever climb: six octave-spaced glides, each fading in below and out above."""
+    size = round(seconds * SR)
+    t, x = np.arange(size) / size, np.zeros((size, 2), np.float32)
+    phase = [0.0, .3]
+    for k in range(6):
+        place = (t + k) / 6  # one voice's whole journey; at the loop each voice becomes the next, in phase
+        for side in (0, 1):
+            f = 55 * 2 ** (place * 6) * (1 + .003 * side)
+            x[:, side] += (saw(f, seconds, phase[side]) * np.sin(np.pi * place) ** 2).astype(np.float32)
+            phase[side] = (phase[side] + (f / SR).sum()) % 1
+    return lp(np.concatenate([x, x]), 3200)[size:] * .14  # settled filter, so the seam is silent
+
+
+def breathe(s, e):
+    """No kick to hear, only the breathing it would cause: on 1, 4, 7 and 10."""
+    for bar in range(round(s.seconds / (EIGHTHS * e))):
+        for k in (0, 3, 6, 9):
+            s.kick((bar * EIGHTHS + k) * e, sound=False)
 
 
 @lru_cache(maxsize=None)
@@ -599,140 +750,154 @@ def tick(k):
     return mix((np.repeat(x[:, None], 2, 1).astype(np.float32) * .2, 0), (hp(noise(.006, 60 + k % 2), 3000) * .15, 0))
 
 
-def drive(c, name):
-    s = Score(BARS * BAR)
-    kit, rng = KITS[c["kit"]], np.random.default_rng(4)
+@lru_cache(maxsize=None)
+def site(kind, take):
+    """Percussion off the building site."""
+    def found(name, semis=0.0, length=.8):
+        return fade(level(pitch(trim(load(SRC / f"meta/corpora/oculus-audio-pack/ogg/{name}.ogg")), semis)[:int(length * SR)], -14), .001, length * .4)
+    if kind == "plate":
+        return mix((found("METLImpt_HammerAnvil_OS_01", -5), 0), (fade(load(SRC / f"kenney/kenney_impact-sounds/Audio/impactPlate_heavy_00{take}.ogg"), 0, .1), -6))
+    if kind == "bucket":
+        return found("METLImpt_BucketDrop_OS_01", [-7, -5, -8][take], .5)
+    if kind == "chain":
+        return found(f"CHAINMvmt_ChainsCreepy_OS_0{take % 2 + 1}", 0, 1.6)
+    # A freewheel: one pawl over one tooth.
+    t = np.arange(int(.03 * SR)) / SR
+    x = (np.sin(2 * np.pi * (3100 + 260 * take) * t) + .6 * np.sin(2 * np.pi * 5350 * t)) * np.exp(-t / .004)
+    return np.repeat(x[:, None], 2, 1).astype(np.float32) * .12
+
+
+def drums(s, c, at, bar):
+    kit, six = KITS[c["kit"]], c["e"] / 2
+    rng = np.random.default_rng(bar)
     taiko = [drum(f"{V1}/other/ethnic/giant/{p}.wav", -2) for p in ("mallet/EthnicLargeMallet_hit_ff_1", "mallet/EthnicLargeMallet_hit_ff_2", "sticks/EthnicLargeSticks_hit_f_1")]
-    toms = [drum(f"{V1}/tenor/tenor_lower/tenor_{p}.wav", -3) for p in ("ff_1", "ff_2", "fff_1", "f_1")]
-    big, snare = drum(f"{V1}/bass/bdrum_fff_1.wav", -1), gated_snare()
+    for part, text in kit.items():
+        cycle = len(text) // (2 * EIGHTHS)
+        text = text[bar % cycle * 2 * EIGHTHS:][:2 * EIGHTHS]
+        for k, soft in steps(text):
+            t, pan = at + k * six + rng.uniform(0, .004), .35 * (-1) ** k
+            if part == "kick":
+                s.kick(at + k * six, -5 - 4 * soft)
+            elif part == "snare":
+                s.add(gated_snare(), t, -4 - 9 * soft, 0, -9)
+            elif part == "clap":
+                s.add(clap(), t, -3, 0, -6)
+            elif part == "stomp":
+                s.add(drum(f"{V1}/bass/bdrum_fff_1.wav", -1), t, 0, 0, -5)
+            elif part == "taiko":
+                s.add(taiko[(k + bar) % 3], t, (0 if k % 6 == 0 else -4) - 4 * soft, -.25 + .1 * (k % 6), -6)
+            elif part == "hat":
+                hat = hp(noise(.05, 300 + k % 5), 7000) * env(.05, (0, 1), (.012 if k % 6 != 4 else .035, .3), (.05, 0))
+                s.add(hat, t, -11 - 5 * soft + rng.uniform(-1.5, 1), pan, -16)
+            elif part == "tick":
+                s.add(tick(k // 2), at + k * six, -3 - 4 * soft, pan, -5)
+            elif part == "ratchet":
+                s.add(site(part, k % 3), t, (0 if k % 6 == 0 else -5) - 3 * soft, .3, -8)
+            else:
+                s.add(site(part, (k + bar) % 3), t, {"plate": -5, "bucket": -4, "chain": -6}[part] - 5 * soft, -pan, -5)
+    if bar % 8 == 7:  # the fill lands on the two short beats that make it eleven
+        toms = [drum(f"{V1}/tenor/tenor_lower/tenor_{p}.wav", -3) for p in ("ff_1", "ff_2", "fff_1", "f_1")]
+        for j in range(5):
+            s.add(toms[j % 4], at + (17 + j) * six, -8 + j, -.5 + j / 4, -7)
+
+
+def drive(c, name):
+    e = c["e"]
+    s = Score(BARS * EIGHTHS * e)
     line, cutoff, dirt = c["bass"]
-    six = BEAT / 4
-    for bar in range(BARS):
-        at, fill = bar * BAR, bar % 4 == 3
-        for k, soft in steps(kit["kick"]):
-            s.kick(at + k * six, -5 - 4 * soft)
-        for k, soft in steps(kit["snare"]):
-            s.add(snare, at + k * six, -4 - 9 * soft, 0, -9)
-        for k, soft in steps(kit["clap"]):
-            s.add(clap(), at + k * six, -3, 0, -6)
-        for k, soft in steps(kit.get("stomp", "")):
-            s.add(big, at + k * six, -1, 0, -6)
-        for k, soft in steps(kit["taiko"]):
-            s.add(taiko[(k + bar) % 3], at + k * six + rng.uniform(0, .006), (0 if k % 4 == 0 else -4) + rng.uniform(-1, .5), -.25 + .17 * (k % 4), -6)
-        for k, soft in steps(kit["hat"]):
-            hat = hp(noise(.05, 300 + k % 5), 7000) * env(.05, (0, 1), (.012 if k % 4 != 2 else .035, .3), (.05, 0))
-            s.add(hat, at + k * six + rng.uniform(0, .004), -11 - 5 * soft + rng.uniform(-1.5, 1), .35 * (-1) ** k, -16)
-        if kit.get("clock"):
-            for k in range(8):
-                s.add(tick(k), at + k * BEAT / 2, -3 if k % 2 == 0 else -6, .4 * (-1) ** k, -5)
-        if fill:
-            for j in range(8):
-                s.add(toms[j % 4], at + (2 + j / 4) * BEAT, -10 + j * .9, -.5 + j / 7, -7)
-        if bar % 8 == 0:
-            s.add(big, at, 2, 0, -4)
-            s.add(drum("Percussion/cymbal-crash1_ff_rr1.wav", 0, -18), at, -4, .2, -6)
-    if not kit["kick"]:
-        kick_grid(s)
-    for i, at, root, chord in harmony(c):
+    machine = c["kit"] in MACHINES
+    for bar, at, root, chord in harmony(c):
+        drums(s, c, at, bar)
+        if bar % 8 == 0 and c["kit"] != "wake":
+            s.add(drum("Percussion/cymbal-crash1_ff_rr1.wav", 0, -18), at, -5, .2, -6)
         low, tones = near(root, n("D1")), rungs(chord, near(root, n("D2")))
-        opening = .6 + .4 * (i % 4) / 3
-        for k in range(32):
-            step = BASSLINES[line][k % 16]
-            if step is not None:
-                rest = next((j for j in range(1, 9) if BASSLINES[line][(k + j) % 16] is not None), 8)
-                accent = 1.0 if k % 16 in (0, 3, 6, 10, 12) else .55
-                if kit.get("machine"):
-                    s.add(growl(low + step, six * .8, round(cutoff * 2.4 * opening / 100) * 100), at + k * six, -7 + 4 * accent + 3 * opening, .35 * (-1) ** k, -14, True)
-                s.add(_bass(low + step, six * (min(rest, 6) - .15), round(cutoff * opening / 50) * 50, accent, dirt), at + k * six, -10 + 3 * accent, 0, None, True)
-            tone = ENGINES[c["engine"]][k % 16]
+        opening, notes = .6 + .4 * (bar % 8) / 7, BASSLINES[line]
+        for k in range(EIGHTHS):
+            strong = k in (0, 3, 6, 9)
+            if notes[k] is not None:
+                rest = next((j for j in range(1, EIGHTHS - k) if notes[k + j] is not None), EIGHTHS - k)
+                accent = 1.0 if strong else .55
+                if machine:
+                    s.add(growl(low + notes[k], round(e * .8, 4), round(cutoff * 2.4 * opening / 100) * 100), at + k * e, -7 + 4 * accent + 3 * opening, .35 * (-1) ** k, -14, True)
+                s.add(_bass(low + notes[k], round(e * (min(rest, 6) - .1), 4), round(cutoff * opening / 50) * 50, accent, dirt), at + k * e, -10 + 3 * accent, 0, None, True)
+            tone = ENGINES[c["engine"]][k]
             if tone is not None:
-                accent = 1.0 if k % 16 in (0, 3, 6, 8, 11, 14) else .5
-                s.add(play("celli_spic", tones[tone], .12, .45 + .5 * accent, k), at + k * six + (k % 3) * .004, -2 + 2 * accent, -.3, -8)
-                if accent == 1.0 or k % 2 == 0:
-                    s.add(play("violas_spic", tones[tone] + 12, .12, .4 + .5 * accent, k), at + k * six + .003, -4 + 2 * accent, .3, -7)
-        s.add(play("bass_spic", near(root, n("E1")), .4, .9, i), at, 2)
-    save_stem(f"{name}_drive", s.loop(.75), -20)
+                s.add(play("celli_spic", tones[tone], .12, .95 if strong else .7, k + bar), at + k * e, -1 if strong else -4, -.3, -8)
+                if strong or e > .17:
+                    s.add(play("violas_spic", tones[tone] + 12, .12, .9 if strong else .65, k + bar), at + k * e + .003, -3 if strong else -6, .3, -7)
+        s.add(play("bass_spic", near(root, n("E1")), .4, .9, bar), at, 1)
+    if "kick" not in KITS[c["kit"]]:
+        breathe(s, e)
+    save_stem(name, s.loop(.7), -20)
 
 
 def song(c, name):
-    s = Score(2 * BARS * BAR)
-    notes = tune(c["song"])
-    for quarter, players in enumerate(c["band"]):
-        part = [x for x in notes if quarter * 32 <= x[0] < (quarter + 1) * 32]
+    e = c["e"]
+    s = Score(2 * BARS * EIGHTHS * e)
+    for quarter, (text, players) in enumerate(c["parts"]):
+        start = quarter * 8 * EIGHTHS * e
         for instrument, gain, octave in players:
-            if instrument in ("lead", "grit"):
-                own = Score(8 * BAR, 2)  # rendered alone: a lead is one long unbroken voice
-                voice(own, instrument, [(b - quarter * 32, m, d) for b, m, d in part], gain, octave)
-                size = round((8 * BAR + 2) * SR)
-                s.add(own.synth[:size], quarter * 8 * BAR, 0, 0, None, True)
-                s.send[round(quarter * 8 * BAR * SR):][:size] += own.send[:size]
-            else:
-                voice(s, instrument, part, gain, octave)
-    for b in range(2 * BARS * 4):
-        s.kick(b * BEAT, sound=False)
-    save_stem(f"{name}_song", s.loop(.4), -20.5)
+            voice(s, instrument, tune(text), e, start, gain, octave)
+        if text == BROKEN:  # where the end of the song should be, only the clock
+            for k in range(4):
+                s.add(tick(k), start + (7 * EIGHTHS + 3 * k) * e, -4 - 2 * k, .3 * (-1) ** k, -3)
+    save_stem(name, s.loop(.4), -20.5)
 
 
 def peak(c, name):
-    s = Score(BARS * BAR)
-    six = BEAT / 4
-    chords = list(harmony(c))
-    parts = c["peak"]
-    for i, at, root, chord in chords:
-        close = voiced(chord, n("D3"))
+    e = c["e"]
+    s = Score(BARS * EIGHTHS * e)
+    parts, bar_length = c["peak"], EIGHTHS * e
+    for bar, at, root, chord in harmony(c):
+        close = voiced(chord, n("D3"))[:3]
         if "gate" in parts:  # a wall of saws chopped by the grid
-            wall = pad([*close, close[0] + 12], 2 * BAR, 1200, 5200, .005, .05)
+            wall = pad([*close, close[0] + 12], bar_length, 1200, 5200, .005, .05)
             gate = np.zeros(len(wall), np.float32)
-            for k, _soft in steps("x.xx.xx.x.xx.xxx" * 2):
-                a = round(k * six * SR)
-                gate[a:a + round(six * .72 * SR)] = 1
+            for k, _soft in steps("x.xx.xx.xx.xx.xx.xxx.x"):
+                a = round(k * e / 2 * SR)
+                gate[a:a + round(e * .36 * SR)] = 1
             gate = np.convolve(gate, np.ones(160) / 160, "same")[:, None].astype(np.float32)
             s.add(wall * gate, at, -7, 0, -9, True)
-        if "gate2" in parts:  # the same idea as stabs, off the beat, with a delay
+        if "stabs" in parts:  # the same wall as stabs, on the wrong side of each beat
             stab = fade(ladder(sum(unison(hz(m + 12), .22, 7, .2, 1, m) for m in close).astype(np.float32), 6000 * np.exp(-np.arange(round(.22 * SR)) / SR / .08) + 300, .3), .001, .05)
-            for k in (3, 6, 11, 14, 19, 22, 27, 30):
-                echoed(s, stab, at + k * six, -15, .5, -7, repeats=2)
-        if "robot" in parts:
-            s.add(robot([m + 12 for m in close], 2 * BAR), at, -4, 0, -5, True)
-            s.add(play("organ", near(root, n("D2")), 2 * BAR, .8, 0, .5), at, -4, 0, -5)
-            for m in close:
-                s.add(play("organ", m + 12, 2 * BAR, .8, 0, .5), at, -9, 0, -5)
-        if "braam" in parts:
-            s.add(braam(near(root, n("D1")), 1.6 * BAR), at, -3, 0, -6)
+            for k in (1, 4, 7, 10):
+                echoed(s, stab, at + k * e, -14, .5, -7, 3 * e, 2)
+        if "robot" in parts and bar % 2 == 0:
+            s.add(robot([m + 12 for m in close], 2 * bar_length), at, -4, 0, -5, True)
+            for m in (near(root, n("D2")), *(m + 12 for m in close)):
+                s.add(play("organ", m, 2 * bar_length, .8, 0, .5), at, -7, 0, -5)
+        if "choirwall" in parts:
+            for j, m in enumerate(close):
+                s.add(play("violins_trem", m + 12, bar_length, .8, bar, .5), at, -5, -.4 + .4 * j, -6)
+                x = sing(KOKORO, [(0, m, bar_length, "la")], bar_length + .3, "choir", .35, .3, .05, .95, bar * 3 + j)
+                s.add(x, at, -13, .5 - .5 * j, -3)
+        if "braam" in parts and bar % 2 == 0:
+            s.add(braam(near(root, n("D1")), 1.6 * bar_length), at, -3, 0, -6)
         if "trem" in parts:
-            for j, m in enumerate(voiced(chord, n("A4") + (2 * i if name == "w6" else 0))):
-                s.add(play("violins_trem", m, 2 * BAR, .8, i, .5), at, -4, -.4 + .4 * j, -6)
+            for j, m in enumerate(voiced(chord, n("A4") + (bar if name == "w6_peak" else 0))[:3]):
+                s.add(play("violins_trem", m, bar_length, .8, bar, .5), at, -4, -.4 + .4 * j, -6)
             for j, m in enumerate(close):
-                s.add(play("horns", m, 2 * BAR, .8, j, .5), at, -2, -.2 + .2 * j, -6)
+                s.add(play("horns", m, bar_length, .8, j, .5), at, -2, -.2 + .2 * j, -6)
         if "brass" in parts:
-            for k, g in ((0, 1), (3, -3), (6, -1), (8, 0), (11, -3), (14, -1), (16, 1), (22, -1), (24, 0), (28, -2), (30, -1)):
+            for k, g in ((0, 1), (2, -3), (3, 0), (6, 0), (8, -3), (9, 1), (10, 1)):
                 for j, m in enumerate(close):
-                    s.add(play("horns_stac", m + (12 if m < n("F3") else 0), .22, .9, k + j), at + k * six, g - 1, -.3 + .2 * j, -5)
-                s.add(play("bones_stac", near(root, n("D2")), .22, .95, k), at + k * six, g + 1, .3, -5)
-                s.add(play("tuba_stac", near(root, n("F1")), .22, .95, k), at + k * six, g + 1, .1, -6)
-        if "theme" in parts:
-            for j, m in enumerate(voiced(chord, n("A4"))):
-                s.add(play("violins_trem", m, 2 * BAR, .7, i, .5), at, -6, -.4 + .4 * j, -6)
-            s.add(play("tuba", near(root, n("F1")), 1.7 * BAR, .9, i, .4), at, 1, .15)
+                    s.add(play("horns_stac", m + (12 if m < n("F3") else 0), .22, .9, k + j), at + k * e, g - 1, -.3 + .2 * j, -5)
+                s.add(play("bones_stac", near(root, n("D2")), .22, .95, k), at + k * e, g + 1, .3, -5)
+                s.add(play("tuba_stac", near(root, n("F1")), .22, .95, k), at + k * e, g + 1, .1, -6)
+        if "tuba" in parts:
+            s.add(play("tuba", near(root, n("F1")), .9 * bar_length, .9, bar, .4), at, 1, .15)
             for j, m in enumerate(close):
-                s.add(play("bones", m, 1.7 * BAR, .85, j, .4), at, -2, .1 + .12 * j, -6)
+                s.add(play("bones", m, .9 * bar_length, .85, j, .4), at, -2, .1 + .12 * j, -6)
         if "war" in parts:
-            for bar in (0, 1):
-                t = at + bar * BAR
-                for k, soft in steps("x..x..x.xx.x.xxx"):
-                    s.add(drum(f"{V1}/tenor/tenor_lower/tenor_{('ff_1', 'ff_2', 'fff_1', 'f_1')[k % 4]}.wav", -6), t + k * six, -3 + (k % 4 == 0) * 2, .4 * np.sin(k), -5)
-                s.add(drum(f"{V1}/bass/bdrum_fff_2.wav", -2), t, 2, 0, -4)
-                s.add(play("horns", near(root, n("A2")), 1.5 * BEAT, 1, bar, .4), t, 1, -.3, -3)  # a horn across the arena
-                s.add(play("horns", near(root, n("A2")) + 7, 2.4 * BEAT, 1, bar + 1, .5), t + 1.5 * BEAT, 1, -.3, -3)
+            for k, _soft in steps("x..x..xx.x..x..x..xxxx"):
+                s.add(drum(f"{V1}/tenor/tenor_lower/tenor_{('ff_1', 'ff_2', 'fff_1', 'f_1')[k % 4]}.wav", -6), at + k * e / 2, -3 + (k % 6 == 0) * 2, .4 * np.sin(k), -5)
+            s.add(drum(f"{V1}/bass/bdrum_fff_2.wav", -2), at, 2, 0, -4)
+            s.add(play("horns", near(root, n("A2")), 3 * e, 1, bar, .4), at, 1, -.3, -3)  # a horn across the yard
+            s.add(play("horns", near(root, n("A2")) + 7, 6 * e, 1, bar + 1, .5), at + 3 * e, 1, -.3, -3)
     if "braam" in parts or "war" in parts:
         s.add(drum(f"{CYM}/Gong/gong_hit_ff.wav", -4, -18), 0, -3, 0, -4)
-    kick_grid(s)
-    save_stem(f"{name}_peak", s.loop(.6), -20)
-
-
-# --- Blackout stems: the grid without power ------------------------------------------------
-
-DARK = [("D", "Dm"), ("D", "Dm"), ("Eb", "Eb"), ("D", "Ddim"), ("D", "Dm"), ("Bb", "Bb"), ("Eb", "Eb"), ("A", "A")]
+    breathe(s, e)
+    save_stem(name, s.loop(.6), -20)
 
 
 def braam(midi, seconds, power=1.0):
@@ -745,65 +910,28 @@ def braam(midi, seconds, power=1.0):
     return fx(mix((low, 0), (fade(s, .01, .6), -9)), pb.Distortion(10), pb.Compressor(-20, 3, 8, 200), pb.Gain(-4))
 
 
-def dark_base():
-    s = Score(BARS * BAR)
-    for i, (root, chord) in enumerate(DARK):
-        at = i * 2 * BAR
-        s.add(pad(voiced(chord, n("D2")), 2 * BAR, 180, 520, 1.2, 1.4), at, -10, 0, -5, True)
-        s.add(play("celli_trem", near(root, n("D2")), 2 * BAR, .5, i, .8), at, -3, -.3)
-        s.add(play("bass", near(root, n("E1")), 2 * BAR, .6, i, .9), at, 0, .1)
-        s.add(play("violins_trem", voiced(chord, n("D5"))[1], 2 * BAR, .3, i, 1.2), at, -13, .5, -2)
-        if i % 2 == 0:
-            s.add(drum(f"{CYM}/Gong/gong_hit_mp.wav", -5, -20), at, -5, 0, -4)
-        for k in range(8):  # a clock that keeps running on batteries
-            s.add(pluck(n("D6"), .12, 1500, k), at + k * BEAT, -34, .6 * (-1) ** k, -3, True)
-    save_stem("dark_base", s.loop(), -22)
-
-
-def dark_drive():
-    s = Score(BARS * BAR)
-    taiko = [drum(f"{V1}/other/ethnic/giant/mallet/EthnicLargeMallet_hit_{p}.wav", -4) for p in ("ff_1", "ff_2", "f_1")]
-    for i, (root, chord) in enumerate(DARK):
-        at, low = i * 2 * BAR, near(root, n("D1"))
-        s.add(braam(near(root, n("D1")), 1.5 * BAR), at, -5, 0, -7)
-        for k in range(32):
-            step = [0, 0, 0, 1, 0, 0, 12, 0, 0, 0, 1, 0, 0, 13, 12, 0][k % 16]
-            if k % 4 or i % 2:
-                s.add(bass_note(low + step, BEAT / 4 * .9, 1100, 1 if k % 16 in (3, 6, 10, 13) else .5, 12), at + k * BEAT / 4, -10, 0, None, True)
-            if k % 2 == 0:
-                s.add(play("celli_spic", near(root, n("D2")) + step, .12, .9, k), at + k * BEAT / 4, -3, -.25, -8)
-        for bar in (0, 1):
-            t = at + bar * BAR
-            for b, g in ((0, 0), (1.5, -4), (2, -2), (3.25, -5), (3.5, -3)):
-                s.add(taiko[int(b * 2) % 3], t + b * BEAT, g, .2 * (-1) ** int(b), -6)
-            s.kick(t, -1, 1.2)
-            s.kick(t + 2 * BEAT, -3, 1.2)
-            s.add(gated_snare(), t + 3 * BEAT, -5, 0, -8)
-    save_stem("dark_drive", s.loop(.75), -19)
-
-
 # --- Menu ----------------------------------------------------------------------------------
 
 def menu():
-    """Same theme, half awake: solo-sized celli, a slow pad and the arpeggio of an idle machine."""
-    beat = 60 / 80
-    bar = 4 * beat
-    s = Score(16 * bar)
-    for i, (root, chord) in enumerate(CHORDS):
-        at = i * 2 * bar
-        s.add(pad(voiced(chord, n("A2")), 2 * bar, 300, 1100 if i % 2 else 700, 1.6, 1.8), at, -11, 0, -4, True)
-        s.add(play("bass", near(root, n("E1")), 2 * bar, .3, i, 1.2), at, -2)
-        tones = voiced(chord, n("D4"))
-        for k in range(32):
-            m = (tones + [tones[0] + 12, tones[1] + 12])[[0, 1, 2, 3, 4, 3, 2, 1][k % 8]]
-            swell = .5 + .5 * np.sin((k + 32 * i) / 128 * 2 * np.pi)
-            s.add(pluck(m, .5, 500 + 1900 * swell, k), at + k * beat / 4, -27 + 4 * swell, .7 * np.sin(k * .55), -2, True)
-        for j, m in enumerate(voiced(chord, n("F3"))[:2]):
-            s.add(play("violas", m, 2 * bar, .3, i + j, 1.4), at, -9, .3 - .6 * j, -3)
-    for k, (at, name, beats) in enumerate(THEME):
-        s.add(play("celli", n(name) - 12, beats * beat, .55, k, .5), at * beat, 0, -.2, -4)
-        if at >= 32:
-            s.add(play("violins", n(name) + 12, beats * beat, .3, k, .6), at * beat, -8, .3, -2)
+    """Before anyone goes in: the tubes in the wind, a pad, and somebody humming who does not know you can hear."""
+    c = dict(CHAPTERS[1], e=.29)
+    e = c["e"]
+    s = Score(BARS * EIGHTHS * e)
+    shape = pattern("0..2..1..3.")
+    for bar, at, root, chord in harmony(c):
+        tones = rungs(chord, n("D4"))
+        for k, step in enumerate(shape):
+            if step is not None:
+                s.add(tube(tones[step], .3, (k + bar) % 3), at + k * e, -10 - 2 * (k % 2), .6 * np.sin(k + bar), -1)
+        for k in range(2 * EIGHTHS):
+            swell = .5 + .5 * np.sin((bar + k / 22) / 8 * 2 * np.pi)
+            s.add(_pluck(tones[k % 4] + 12, .5, round((400 + 1700 * swell) / 50) * 50, k % 4), at + k * e / 2, -31 + 5 * swell, .7 * np.sin(k * .55), -2, True)
+    for i, at, length, root, chord in held_chords(c):
+        s.add(pad(voiced(chord, n("A2")), length, 260, 900 if i % 2 else 600, 1.6, 1.8), at, -12, 0, -4, True)
+        s.add(play("bass", near(root, n("E1")), length, .3, i, 1.2), at, -3)
+        s.add(bowed(near(root, n("D3")), round(length + 1.5, 3)), at, -7, .4, -2)
+    voice(s, "hum", tune(BROKEN), e, 0, 1, 0)
+    voice(s, "celli", tune(c["parts"][1][0]), e, 8 * EIGHTHS * e, 0, -1)
     save_stem("menu", s.loop(), -22, 4)
 
 
@@ -859,43 +987,58 @@ def run_up(s, start, end, tones, gain=-12, bright=2500, speed=16):
 
 def stingers():
     def wave_start(s):
-        run_up(s, 0, .6, [n("D3"), n("A3"), n("D4"), n("F4")], -12)
+        """The song's first four notes, by everything heavy; the fourth is the one nobody expects."""
+        e = .17
+        for k in range(4):
+            s.add(tube(n(["D5", "F5", "A5", "D6"][k]), 1, k % 3), k * .15, -4 + k, -.5 + .3 * k, -4)
         hit(s, .6)
-        for k, (b, m) in enumerate(((0, "D3"), (.75, "D3"), (1.5, "F3"), (2, "A3"))):
-            for sec, up, g in (("horns_stac", 12, 1), ("bones_stac", 0, 0), ("celli_spic", 0, 0)):
-                s.add(play(sec, n(m) + up, .3, 1, k), .6 + b * BEAT, g, -.2 + .2 * k, -5)
-            s.add(bass_note(n(m) - 24, BEAT * .6, 1500), .6 + b * BEAT, -7, 0, -14, True)
-        s.add(braam(n("D1"), 1.6), .6 + 2.5 * BEAT, -4, 0, -6)
+        for k, (at, m, d) in enumerate(((0, "D3", 1), (1, "F3", 1), (2, "A3", 1), (3, "B3", 5))):
+            for sec, up, g in (("horns", 12, 2), ("bones", 0, 1), ("celli", 0, 0)):
+                s.add(play(sec, n(m) + up, d * e, 1, k, .5 if d > 1 else .1), .6 + at * e, g, -.2 + .2 * k, -5)
+            s.add(bass_note(n(m) - 24, d * e * .9, 1500), .6 + at * e, -7, 0, -14, True)
+        s.add(sung([(3, "B4", 5)], e, 2.2, "choir"), .6, -10, 0, -2)
+        hit(s, .6 + 3 * e, 0, False)
+        s.add(braam(n("D1"), 1.5), .6 + 3 * e, -4, 0, -6)
+        s.add(site("plate", 1), .6 + 6 * e, -4, .3, -4)
+        s.add(site("plate", 2), .6 + 9 * e, -4, -.3, -4)
 
     def wave_clear(s):
-        for k, (b, chord, d) in enumerate(((0, "Bb", 2), (2, "C", 2), (4, "Dm", 4))):
-            tutti(s, b * BEAT, chord, d * BEAT, .7, -3 + k)
-        for k, (b, m, d) in enumerate(((0, "D4", 1.5), (1.5, "F4", .5), (2, "G4", 2), (4, "A4", 4))):
-            s.add(play("horns", n(m), d * BEAT, 1, k, .5), b * BEAT, 4, -.2, -4)
-        s.add(drum("Percussion/Timpani/Timpani1_Hit_v3_rr1_Sum.wav", -3.43), 4 * BEAT, 2, 0, -5)
-        run_up(s, 0, 4 * BEAT, [n("D4"), n("F4"), n("A4"), n("C5")], -22, 1800)
-        swell_into(s, 4 * BEAT, 1.4, -9)
+        """The second line of it, hummed, over warm brass. A breath, not a fanfare."""
+        e = .24
+        for k, (at, chord, d) in enumerate(((0, "G", 6), (6, "Dm", 11))):
+            tutti(s, at * e, chord, d * e, .5, -7 + k)
+        s.add(sung([(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3), (6, "D5", 3), (9, "C5", 2), (11, "A4", 6)], e, 4.6), 0, -7, 0, -4)
+        for k, (at, m) in enumerate(((0, "D5"), (3, "B5"), (6, "D6"), (9, "C6"), (11, "A5"))):
+            s.add(tube(n(m), .5, k % 3), at * e, -5, .4 * (-1) ** k, -2)
+        s.add(drum("Percussion/Timpani/Timpani1_Hit_v3_rr1_Sum.wav", -3.43), 6 * e, 0, 0, -5)
 
     def fail(s):
+        """She sings the last line and stops where she always stops. The clock goes on, then it does not."""
         hit(s, 0, 0)
-        s.add(braam(n("D1"), 3.2), 0, -3, 0, -5)
-        for k, (b, m, d) in enumerate(((2, "A3", 3), (5, "G3", 1), (6, "F3", 2), (8, "E3", 2), (10, "D3", 4))):
-            s.add(play("celli", n(m), d * BEAT, .6, k, .7), b * BEAT, 2, -.2, -3)
-            s.add(play("violas", n(m) + 12, d * BEAT, .4, k, .7), b * BEAT, -5, .3, -3)
-        fall = unison(hz(n("D3")) * 2 ** (-np.linspace(0, 1, round(4 * SR)) ** 2 * 1.5), 4, 5, .2)
-        s.add(fade(ladder(fall, 1400 - 1200 * np.linspace(0, 1, len(fall))), .02, 1.5), .1, -13, 0, -6)
+        s.add(braam(n("D1"), 3.2), 0, -4, 0, -5)
+        e = .33
+        s.add(sung([(0, "F4", 2), (2, "E4", 1), (3, "C4", 3), (6, "E4", 3), (9, "A3", 2)], e, 4.4), 2.2, -4, 0, -2)
+        s.add(play("celli", n("D3"), 1.2, .5, 0, .8), 2.2, -3, -.2, -3)
+        s.add(play("celli", n("A2"), 2.6, .5, 1, .8), 2.2 + 3 * e, -3, -.2, -3)
+        for k in range(5):
+            s.add(tick(k), 2.2 + (11 + 1.5 * k) * e, -1 - 1.5 * k, .2 * (-1) ** k, -1)
+        fall = unison(hz(n("D3")) * 2 ** (-np.linspace(0, 1, round(2.4 * SR)) ** 2 * 1.5), 2.4, 5, .2)
+        s.add(fade(ladder(fall, 1400 - 1200 * np.linspace(0, 1, len(fall))), .02, 1.0), .1, -13, 0, -6)
 
     def grid(s):
-        """Power restored: the arpeggio boots, and the theme arrives in the major."""
+        """Power restored: the tubes ring, the grid boots, and for once the line goes all the way home."""
         run_up(s, 0, 2.4, [n("Bb2"), n("F3"), n("Bb3"), n("D4")], -14, 4000)
         swell_into(s, 2.4, 2.0, -6)
         hit(s, 2.4)
-        tutti(s, 2.4, "Bb", 2 * BEAT, .9, 0)
-        tutti(s, 2.4 + 2 * BEAT, "C", 2 * BEAT, .95, 0)
-        tutti(s, 2.4 + 4 * BEAT, "F", 5 * BEAT, 1, 1)
-        hit(s, 2.4 + 4 * BEAT, -1)
-        for k, (b, m, d) in enumerate(((0, "D4", 1.5), (1.5, "F4", .5), (2, "G4", 1), (3, "E4", 1), (4, "A4", 5))):
-            s.add(play("horns", n(m), d * BEAT, 1, k, .5), 2.4 + b * BEAT, 4, -.2, -4)
+        e = .22
+        for k, (at, chord, d) in enumerate(((0, "F", 3), (3, "C", 3), (6, "Am", 5), (11, "Dm", 9))):
+            tutti(s, 2.4 + at * e, chord, d * e, .9, -1)
+        hit(s, 2.4 + 11 * e, 0)
+        line = [(0, "F4", 2), (2, "E4", 1), (3, "C4", 3), (6, "E4", 3), (9, "A3", 2), (11, "D4", 9)]
+        s.add(sung([(a, shifted(m, 1), d) for a, m, d in line], e, 5), 2.4, -5, 0, -4)
+        for k, (at, m, d) in enumerate(line):
+            s.add(play("horns", n(m), d * e, 1, k, .5), 2.4 + at * e, 3, -.2, -4)
+            s.add(tube(n(m) + 24, .8, k % 3), 2.4 + at * e, -5, .3, -3)
 
     stinger("sting_wave", wave_start, 3.4, -17)
     stinger("sting_clear", wave_clear, 4.6, -18, 2.4)
@@ -919,8 +1062,10 @@ def cue_intro():
     # The city resolves: the first real chord of the score.
     hit(s, c["reveal"])
     tutti(s, c["reveal"], "Dm", c["wardens"] - c["reveal"] - .1, 1, 0)
-    for k, m in enumerate(("D4", "A4")):
-        s.add(play("horns", n(m), (.55, .85)[k], 1, k, .3), c["reveal"] + (0, .57)[k], 4, -.2, -4)
+    # The first four notes of the song (see JUNO), as a statement. The last is a wrong note until you know it.
+    for k, m in enumerate(("D4", "F4", "A4", "B4")):
+        s.add(play("horns", n(m), (.17, .17, .17, .8)[k], 1, k, .15 if k < 3 else .3), c["reveal"] + .19 * k, 5, -.2, -4)
+        s.add(tube(n(m) + 12, 1, k % 3), c["reveal"] + .19 * k, -1, .3, -4)
     # The Wardens walk: one braam per cut, a drum under every footfall (0.55 s apart).
     s.add(braam(n("D1"), 1.7), c["wardens"], -2, 0, -6)
     for k in range(1, 4):
@@ -937,6 +1082,8 @@ def cue_intro():
     for k, m in enumerate((n("D5"), n("A5"), n("E6"))):
         s.add(play("violins", m if m < n("F6") else m - 12, 1.1, .35, k, .4), c["arrive"] + .05, -7 - k, -.4 + .4 * k, -2)
     s.add(pad([n("D3"), n("A3"), n("E4")], 1.15, 2400, 500, .01, .2), c["arrive"], -11, 0, -4, True)
+    # The operator stands up in the quiet, and she is there for four notes.
+    s.add(sung([(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3)], .19, 1.4), c["arrive"] + .12, -5, 0, -2)
     # The Wardens out of the sun: low brass answers with the theme.
     s.add(braam(n("Bb0") + 12, 1.6, .8), c["sun"], -3, 0, -6)
     for k, (dt, m, d) in enumerate(((0, "D3", .9), (.9, "F3", .5), (1.4, "E3", .55))):
@@ -969,9 +1116,10 @@ def cue_blackout():
     s = Score(c["end"] + .2, 2.4)
     # Last light: the theme, warm and small.
     s.add(pad([n("Bb2"), n("F3"), n("A3"), n("D4")], c["close"] - c["wide"], 500, 1500, .5, .3), c["wide"], -10, 0, -4, True)
-    for k, (dt, m, d) in enumerate(((0, "D4", 1.0), (1.0, "A3", .4), (1.4, "F4", 1.2))):
-        s.add(play("celli", n(m) - 12, d, .5, k, .3), c["wide"] + dt, 1, -.2, -3)
-        s.add(play("violins", n(m) + 12, d, .3, k, .3), c["wide"] + dt, -7, .3, -2)
+    evening = [(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3), (6, "A4", 3), (9, "E4", 2)]
+    s.add(sung(evening, .235, 2.6, "hum"), c["wide"], -4, 0, -2)
+    for k, (at, m, d) in enumerate(evening):
+        s.add(play("celli", n(m) - 12, d * .235, .5, k, .3), c["wide"] + at * .235, -1, -.2, -3)
     for k in range(17):
         s.add(pluck([n("D4"), n("F4"), n("A4"), n("D5")][k % 4], .4, 1500, k), c["wide"] + k * BEAT / 4, -26, .6 * (-1) ** k, -3, True)
     # The power stutters: the arpeggio is cut to pieces by the lights themselves.
@@ -996,6 +1144,8 @@ def cue_blackout():
         s.add(play("horns", n(m) if n(m) <= n("Bb4") else n(m) - 12, 2.1, 1, k, .4), c["sun"] + .12 * k, 1, -.4 + .25 * k, -4)
         s.add(play("violins_trem", n(m) + 12, 2.3, .8, k, .3), c["sun"], -6, .4 - .25 * k, -4)
     s.add(drum(f"{CYM}/Gong/gong_hit_ff.wav", -4, -16), c["sun"], -2, 0, -4)
+    # They have been listening. The same four notes, from above, by something with many mouths.
+    s.add(sung([(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 5)], .27, 2.6, "choir"), c["sun"] + .2, -2, 0, -1)
     # The weapon on the floor: one low string note, and the machine pulse waking inside it.
     s.add(play("bass", n("D2"), c["out"] - c["floor"], .6, 0, .3), c["floor"], 0)
     s.add(play("celli", n("A2"), c["out"] - c["floor"], .5, 0, .3), c["floor"], -3, -.2, -4)
@@ -1017,11 +1167,13 @@ def finish(name, s, seconds, tail):
     print(f"  {name}: {len(x) / SR:.2f}s", flush=True)
 
 
-PIECES = {f.__name__: f for f in (dark_base, dark_drive, menu, stingers, cue_intro, cue_blackout)}
+PIECES = {f.__name__: f for f in (menu, stingers, cue_intro, cue_blackout)}
 for number, chapter in CHAPTERS.items():
     for part in (bed, drive, song, peak):
-        if part is song or number < 10:
-            PIECES[f"w{number}_{part.__name__}"] = partial(part, chapter, f"w{number}")
+        # The blackout keeps its two stems under their own names; it has no peak, it is one.
+        stem = {"bed": "dark_base", "drive": "dark_drive"}.get(part.__name__) if number == 10 else None
+        if number < 10 or part is not peak:
+            PIECES[stem or f"w{number}_{part.__name__}"] = partial(part, chapter, stem or f"w{number}_{part.__name__}")
 
 
 def run(name):

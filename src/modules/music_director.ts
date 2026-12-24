@@ -3,8 +3,9 @@
 //
 // * A SCENE is a set of loops that start on the same sample and stay in step. Intensity
 //   (0..1, from the fight) opens and closes them, so the music builds without ever restarting.
-// * Combat has ten CHAPTERS, one per wave: one melody that takes ten waves to tell, the tenth in
-//   the blackout. A new wave's chapter takes over on a phrase line, never mid-bar.
+// * Combat has ten CHAPTERS, one per wave, each with its own tempo and harmony around one song, the
+//   tenth in the blackout. A new wave's chapter takes over on a phrase line, never mid-bar.
+// * With nobody near, only a low bed is left: the place itself (ambience.ts) is the music then.
 // * A STINGER is a one-shot (wave start, wave clear…). The scene dips under it.
 // * A CUE is a cutscene's score. It follows the picture's clock and silences the scene.
 
@@ -13,18 +14,18 @@ import { MUSIC_URL } from "./sound_bank";
 export type MusicScene = "off" | "menu" | "combat" | "dark";
 export type Stinger = "sting_wave" | "sting_clear" | "sting_fail" | "sting_grid";
 
-/** Each loop is silent below `from` and fully open at `to` (intensity). */
-interface Stem { file: string; volume: number; from: number; to: number }
+/** Each loop is at `rest` (or silent) below `from` and fully open at `to` (intensity). */
+interface Stem { file: string; volume: number; from: number; to: number; rest?: number }
 const CHAPTERS = 10;
-/** Bars are 2.4 s (100 BPM); chapters change every four. */
-const PHRASE = 9.6;
+/** The first loop of a scene is sixteen bars; chapters change every four. Tempo differs per chapter. */
+const PHRASES = 4;
 
 /** The loops of a scene; in combat, of this wave's chapter. */
 export function stemsFor(scene: MusicScene, wave: number): Stem[] {
   if (scene === "off") return [];
   if (scene === "menu") return [{ file: "menu", volume: .9, from: 0, to: 0 }];
   if (scene === "dark") return [
-    { file: "dark_base", volume: .95, from: 0, to: 0 },
+    { file: "dark_base", volume: .95, from: 0, to: .15, rest: .6 },
     { file: "dark_drive", volume: .8, from: .2, to: .5 },
     { file: "w10_song", volume: .95, from: .04, to: .2 },
   ];
@@ -32,7 +33,7 @@ export function stemsFor(scene: MusicScene, wave: number): Stem[] {
   const n = `w${Math.min(chapter, CHAPTERS - 1)}`; // power is back before the tenth wave ends
   const sooner = Math.min(.3, Math.floor((Math.max(1, wave) - 1) / CHAPTERS) * .15); // each time round, the top opens earlier
   return [
-    { file: `${n}_bed`, volume: .8, from: 0, to: 0 },
+    { file: `${n}_bed`, volume: .85, from: .02, to: .25, rest: .4 },
     { file: `${n}_song`, volume: 1, from: .03, to: .16 },
     { file: `${n}_drive`, volume: .75, from: .1, to: .32 },
     { file: `${n}_peak`, volume: .7, from: .6 - sooner, to: .85 - sooner },
@@ -94,7 +95,8 @@ export function createMusicDirector(host: Host) {
   function opened(stem: Stem) {
     if (stem.to <= stem.from) return stem.volume;
     const k = Math.max(0, Math.min(1, (intensity - stem.from) / (stem.to - stem.from)));
-    return stem.volume * k * k * (3 - 2 * k);
+    const rest = stem.rest ?? 0;
+    return rest + (stem.volume - rest) * k * k * (3 - 2 * k);
   }
 
   /** Every frame. `wave` picks the chapter; it only matters in combat. */
@@ -111,7 +113,8 @@ export function createMusicDirector(host: Host) {
     if (stems.length) Promise.all(stems.map(s => load(s.file))).then(() => {
       if (wanted !== key) return;
       const soon = ctx.currentTime + .1;
-      const at = playing.length ? startedAt + Math.ceil((soon - startedAt) / PHRASE) * PHRASE : soon;
+      const phrase = playing.length ? playing[0].source.buffer!.duration / PHRASES : 0;
+      const at = phrase ? startedAt + Math.ceil((soon - startedAt) / phrase) * phrase : soon;
       const crossing = playing.length > 0;
       stopScene(at, .3);
       startScene(ctx, stems, at, crossing ? .06 : .8);
