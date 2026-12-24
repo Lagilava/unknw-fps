@@ -8,7 +8,7 @@ saws through a ladder filter, gated and pumped by the kick). Centred on D, eleve
 The fight is scored by ten chapters, one per wave (see CHAPTERS); each is a set of loops that start
 together, so the game can mix them by intensity. The two cutscene cues are written against the cut
 list in CUTS below: if a cutscene is retimed in three_fps_game.ts, change it here and render again.
-<sources> also needs `kokoro/`, prepared once with `python singer.py <sources>/kokoro`.
+The singing is recorded by sing-takes.py into <sources>/sung; singer.py explains how.
 """
 import re
 import sys

@@ -15,7 +15,7 @@ import soundfile as sf
 RATE, FRAME = 24000, 480
 HERE = Path(__file__).resolve().parent
 PHONEMES = {"la": "en_L-AA1", "da": "en_D-AA1", "loo": "en_L-UW1", "na": "en_N-AA1", "oo": "en_UW1", "mm": "en_M"}
-LOWEST = 52  # she cannot sing below this: such a line is sung an octave up and brought down afterwards
+LOWEST, HIGHEST = 52, 76  # outside this she is sung in the next octave and moved afterwards
 SHORTEST = .4  # nobody can sing less; shorter notes are cut from one of these
 LEAD, TAIL = .3, .4
 
@@ -25,12 +25,17 @@ def singer_model(repo, weights):
     import librosa
     import torch
     from omegaconf import OmegaConf
+    from transformers.models.llama.modeling_llama import LlamaSdpaAttention
     import soulxsinger.utils.data_processor as data
     from soulxsinger.models.soulxsinger import SoulXSinger
     data.load_wav = lambda path, rate: torch.tensor(librosa.load(path, sr=rate, mono=True)[0])[None]
     model = SoulXSinger(OmegaConf.load(weights / "config.yaml"))
     model.load_state_dict(torch.load(weights / "model.pt", weights_only=True, map_location="cpu", mmap=True)["state_dict"])
     model.eval()
+    model.cfm_decoder.to(torch.bfloat16)  # or every step converts the weights again
+    for layer in model.cfm_decoder.modules():
+        if type(layer).__name__ == "LlamaAttention":
+            layer.__class__ = LlamaSdpaAttention
     vocode = model.vocoder.forward
 
     def full_precision(x):
@@ -40,7 +45,7 @@ def singer_model(repo, weights):
     process = data.DataProcessor(hop_size=FRAME, sample_rate=RATE, device="cpu",
                                  phoneset_path=str(repo / "soulxsinger/utils/phoneme/phone_set.json"))
 
-    def sing(voice, items, seed, steps=12, pitch=None):
+    def sing(voice, items, seed, steps=10, pitch=None):
         """items: [(phoneme, seconds, midi, type)]. With `pitch` (Hz per 20 ms) she follows that curve exactly."""
         torch.manual_seed(seed)
         words = {name: " ".join(str(x[i]) for x in items) for i, name in enumerate(("phoneme", "duration", "note_pitch", "note_type"))}
@@ -68,13 +73,13 @@ def score_of(notes):
     return items + [("<SP>", TAIL, 0, 1)]
 
 
-def lowered(y, octaves):
-    """The same voice from a bigger body."""
+def moved(y, octaves):
+    """The same voice `octaves` lower from a bigger body (negative: higher, from a smaller one)."""
     import pyworld as pw
     f0, t = pw.harvest(y, RATE, f0_floor=80, f0_ceil=900)
     sp, ap = pw.cheaptrick(y, f0, t, RATE), pw.d4c(y, f0, t, RATE)
-    bins = np.clip(np.arange(sp.shape[1]) * 1.16, 0, sp.shape[1] - 1).astype(int)
-    return pw.synthesize(f0 / 2 ** octaves, sp[:, bins].copy(order="C"), ap[:, bins].copy(order="C"), RATE)
+    bins = np.clip(np.arange(sp.shape[1]) * 1.16 ** np.sign(octaves), 0, sp.shape[1] - 1).astype(int)
+    return pw.synthesize(f0 / 2.0 ** octaves, sp[:, bins].copy(order="C"), ap[:, bins].copy(order="C"), RATE)
 
 
 def off_pitch(y, notes):
@@ -91,10 +96,10 @@ def off_pitch(y, notes):
 
 def finished(y, notes):
     """Cut to time zero, silent before she starts and after she stops, breaths between phrases kept."""
-    y = y[int((LEAD - .04) * RATE):]  # the consonant sits just ahead of the beat
+    y = y[int(LEAD * RATE):]  # she opens a note slowly: start it early, so the vowel is on the beat
     t = np.arange(len(y)) / RATE
     first, last = notes[0][0], notes[-1][0] + notes[-1][2]
-    y = y * np.clip((t - first + .02) / .03, 0, 1) * np.clip((last + .3 - t) / .25, 0, 1)
+    y = y * np.clip((t - first + .06) / .02, 0, 1) * np.clip((last + .3 - t) / .25, 0, 1)
     return y / (np.abs(y).max() + 1e-9) * .5
 
 
@@ -130,10 +135,13 @@ def main(folder, repo, weights, part="0/1"):
         octaves = 0
         while low + 12 * octaves < LOWEST:
             octaves += 1
+        if low >= HIGHEST:
+            octaves = -1
         sung = [[a, m + 12 * octaves, d, w] for a, m, d, w in notes]
         best = None
         for attempt in range(3):  # she gets three goes at a line before a wrong note is kept
-            y = sing(job[0][1]["voice"], score_of(sung), job[0][1]["seed"] + 100 * attempt)
+            y = sing(job[0][1]["voice"], score_of(sung), job[0][1]["seed"] + 100 * attempt,
+                     10 if job[0][1]["voice"] == "juno_23" else 6)  # the crowd behind her needs less polish
             off = off_pitch(y, sung)
             wrong = sum(d is None or abs(d) > .7 for d in off)
             if best is None or wrong < best[0]:
@@ -142,7 +150,7 @@ def main(folder, repo, weights, part="0/1"):
                 break
         wrong, y = best
         if octaves:
-            y = lowered(y, octaves)
+            y = moved(y, octaves)
         for (path, want), start in zip(job, starts):
             end = start + want["notes"][-1][0] + want["notes"][-1][2] + LEAD + TAIL
             piece = finished(y[int(start * RATE):int(end * RATE)], want["notes"])

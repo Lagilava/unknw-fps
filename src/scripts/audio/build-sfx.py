@@ -4,7 +4,7 @@
 
 <sources> is a folder holding checkouts of the libraries listed in
 assets/audio/CREDITS.md (ff, meta, kenney, oga-N). With prefixes, only matching groups
-are rebuilt. `kokoro/` is prepared once with singer.py. One-shots are levelled to one loudness, so the numbers in
+are rebuilt. The singing is recorded by sing-takes.py. One-shots are levelled to one loudness, so the numbers in
 src/modules/sound_bank.ts ARE the mix. Needs numpy scipy pedalboard pyroomacoustics ffmpeg.
 """
 import sys
