@@ -1,31 +1,19 @@
 // The Armory and Briefing sheets, rebuilt from the markup both entry points share,
 // and the first-run coach card.
 import { GUNS, GUN_SPECS, type GunType } from "./gun_config";
-import { portrait } from "./lore_art";
+import { photo } from "./menu_photos";
 
 // ── Armory ──────────────────────────────────────────────────────────────────
-// Side-on silhouettes on a 200 x 80 board, muzzle to the right.
-const SHAPES: Record<GunType, string> = {
-  pistol: "M52 24H140V40H104L100 46H92L84 70H66L74 40H52Z",
-  rifle: "M14 34L44 30H70V24H132V30H150V33H188V39H150V44H120L126 68H112L104 44H90L84 62H74L76 44H46L14 54Z",
-  shotgun: "M12 36L50 30H118V26H188V34H118V36H180V44H118V46H86L76 62H64L70 46H50L12 56Z",
-  sniper: "M10 36L46 34H62V30H76V18H128V30H118V34H140V36H194V41H140V44H108V54H96V44H80L72 62H60L64 46H46L10 56Z",
-  smg: "M46 30H62V26H140V32H158V38H140V44H116V70H104V44H92L84 62H72L76 44H62L46 40Z",
-  lmg: "M10 32L44 30H66V22H134V28H192V36H168L178 58H172L162 36H134V44H122V68H92V44H82L74 62H62L66 44H44L10 52Z",
-  dmr: "M12 34L48 32H68V28H84V20H118V28H136V32H190V39H136V44H112L116 60H102L98 44H84L76 62H64L68 44H48L12 54Z",
-  akimbo: "M22 14H92V28H66L60 34L52 56H38L46 28H22ZM108 38H178V52H152L146 58L138 78H124L132 52H108Z",
-  flak: "M12 34L46 30H72V24H150V28H182V46H150V42H128C132 56 124 66 108 66C92 66 86 56 90 44H82L74 64H62L68 44H46L12 56Z",
-};
-const NOTES: Record<GunType, string> = {
-  pistol: "What you walk in with. Snappy and honest; aim for heads and it carries the first few waves.",
-  rifle: "Forgiving at every distance. Correct your aim mid-burst and hold a doorway without committing.",
-  shotgun: "Ends almost anything inside eight metres. A bad reload at mid range is how you go down.",
-  sniper: "One shot, one drone. Every miss is a long window the other side owns.",
-  smg: "A hose for close work. The spread opens fast, so get near and stay moving.",
-  lmg: "Seventy-five rounds before you have to think. Slow to reload, so pick the moment.",
-  dmr: "Deliberate and punchy. Rewards the player who stops to line one up.",
-  akimbo: "Two machine pistols. Run past them, not away from them.",
-  flak: "Automatic scatter. When the room fills up, this empties it.",
+const NOTES: Record<GunType, [kind: string, note: string]> = {
+  pistol: ["Good all-rounder to begin with", "Quick to aim and quick to reload. Go for heads and it will carry you through the first few waves."],
+  rifle: ["Good at any distance", "Easy to control. Hold the trigger, correct your aim as you go, and you can hold a doorway with it."],
+  shotgun: ["For very close range", "Kills almost anything within eight metres. Further away it does very little, so let them come to you."],
+  sniper: ["For long range", "Hits harder than anything else and zooms right in. It is slow between shots, so try not to miss."],
+  smg: ["For close range", "Fires very fast, but the bullets spread out. Get near and keep moving."],
+  lmg: ["For holding your ground", "Seventy-five rounds before you have to reload. The reload is slow, so pick a safe moment."],
+  dmr: ["For medium to long range", "One strong, accurate shot at a time. Stop, line it up, then fire."],
+  akimbo: ["For close range, on the move", "One in each hand and fast to fire. Run past them instead of backing away."],
+  flak: ["For crowds, up close", "A shotgun that keeps firing while you hold the trigger. When the room fills up, this empties it."],
 };
 const ALL = Object.values(GUNS) as GunType[];
 
@@ -44,8 +32,6 @@ function bars(gun: GunType) {
   }).join("");
 }
 
-const silhouette = (gun: GunType) => `<svg viewBox="0 0 200 80" aria-hidden="true"><path d="${SHAPES[gun]}"/></svg>`;
-
 export function installArmory(panel: HTMLElement | null) {
   const grid = panel?.querySelector<HTMLElement>(".loadout-grid");
   if (!panel || !grid || panel.querySelector(".arm-shell")) return;
@@ -56,23 +42,21 @@ export function installArmory(panel: HTMLElement | null) {
   const detail = document.createElement("div");
   detail.className = "arm-detail";
   grid.before(shell);
-  shell.append(grid, detail);
+  shell.append(detail, grid);
 
   const cards = [...grid.querySelectorAll<HTMLElement>(".loadout-card")];
   const show = (card: HTMLElement) => {
     const gun = card.dataset.loadout as GunType;
     if (!GUN_SPECS[gun]) return;
     for (const other of cards) other.classList.toggle("viewing", other === card);
-    const starter = gun === GUNS.PISTOL;
-    detail.innerHTML = `<span class="arm-from ${starter ? "starter" : ""}">${starter ? "You start with this" : "Found in the mystery box"}</span>`
-      + `<h3>${card.querySelector(".loadout-name")?.textContent || gun}</h3>`
-      + `<em>${card.querySelector(".loadout-role")?.textContent || ""}</em>`
-      + `<div class="arm-art">${silhouette(gun)}</div>`
-      + `<div class="arm-bars">${bars(gun)}</div><p>${NOTES[gun]}</p>`;
+    const [kind, note] = NOTES[gun];
+    detail.innerHTML = `<header><h3>${card.querySelector(".loadout-name")?.textContent || gun}</h3><em>${kind}</em></header>`
+      + `<div class="arm-art">${photo(gun)}${gun === GUNS.AKIMBO ? photo(gun) : ""}</div>`
+      + `<div class="arm-bars">${bars(gun)}</div>`
+      + `<div class="arm-note"><b>${gun === GUNS.PISTOL ? "You start every run with this." : "Comes out of the mystery box, by luck."}</b><p>${note}</p></div>`;
   };
   for (const card of cards) {
-    const gun = card.dataset.loadout as GunType;
-    card.insertAdjacentHTML("afterbegin", silhouette(gun));
+    card.insertAdjacentHTML("afterbegin", photo(card.dataset.loadout!));
     card.tabIndex = 0;
     for (const type of ["click", "focus", "pointerenter"]) card.addEventListener(type, () => show(card));
   }
@@ -81,19 +65,25 @@ export function installArmory(panel: HTMLElement | null) {
 
 // ── Briefing ────────────────────────────────────────────────────────────────
 const STEPS = [
-  ["Clear the wave", "Put down everything on the grid. Alone, also stand on the relay marker and hold it."],
-  ["Spend what you earn", "XP buys a gun from the mystery box by the spawn, Pack-a-Punch upgrades in the yard, and perks at the statue out in the plaza."],
-  ["Survive the blackout", "Every tenth wave the power dies and you get the flamethrower. You cannot be hurt until it comes back."],
-  ["Use the street", "Set off a parked car's alarm and they walk to it instead of you."],
+  ["Clear the wave", "Destroy every machine. Playing alone, you also have to stand on the relay marker until its upload finishes."],
+  ["Spend your XP", "Every kill earns XP. Spend it on a new gun at the mystery box, on a stronger one at Pack-a-Punch, or on perks at the statue in the square."],
+  ["Survive the blackout", "On every tenth wave the lights go out and you are given a flamethrower. Nothing can hurt you until the lights are back."],
+  ["Use the street", "The exits lead outside. Set off a parked car's alarm and the machines walk to the noise instead of to you."],
 ];
 const THREATS = [
-  ["warden", "Siege Drone", "Slow and armoured. Its barrages roll across the floor, so keep moving sideways."],
-  ["seraph", "Blink Seraph", "Vanishes and arrives on your flank. Turn when you hear it go."],
-  ["cherub", "Null Cherub", "Closes a ring around you, or cuts your sprint and reload."],
-  ["echo", "Cloned Ghost", "Moves and shoots the way you do. Break line of sight before you reload."],
+  ["warden", "Siege Drone", "Slow, with a lot of armour. It marks the ground and then burns it, so keep moving sideways."],
+  ["seraph", "Blink Seraph", "Disappears, then attacks from beside you. Turn around as soon as it goes."],
+  ["cherub", "Null Cherub", "Shrinks the safe ground around you, and can stop you sprinting and reloading."],
+  ["clone", "Cloned Ghost", "Runs, hides and shoots like another player. Get behind something before you reload."],
+];
+/** Numbered on the plan by renderOverlayScan, in this order. */
+const PLACES = [
+  ["Mystery box", "Gives you a random gun for XP."],
+  ["Pack-a-Punch", "Makes the gun in your hand stronger."],
+  ["Exits", "Three ways out to the street, and the statue that sells perks."],
 ];
 const KEYS: [string, string[]][] = [
-  ["Move", ["KeyW", "KeyA", "KeyS", "KeyD"]], ["Sprint", ["ShiftLeft"]], ["Jump", ["Space"]], ["Fire / aim", ["LMB", "RMB"]],
+  ["Move", ["KeyW", "KeyA", "KeyS", "KeyD"]], ["Sprint", ["ShiftLeft"]], ["Jump", ["Space"]], ["Fire / aim", ["Left click", "Right click"]],
   ["Reload", ["KeyR"]], ["Use", ["KeyE"]], ["Grenade", ["KeyG"]], ["Melee", ["KeyV"]], ["Pause", ["Esc"]],
 ];
 
@@ -105,13 +95,14 @@ export function installBriefing(panel: HTMLElement | null, bindings: () => Recor
   const scan = panel.querySelector<HTMLElement>(".ov-room-scan");
   const shell = document.createElement("div");
   shell.className = "br-shell";
-  shell.innerHTML = `<h2>How a run goes</h2>
-    <div><ul class="br-steps">${STEPS.map(([title, text]) => `<li><b>${title}</b><p>${text}</p></li>`).join("")}</ul>
-    <h3>What comes for you</h3><ul class="br-threats">${THREATS.map(([art, name, text]) =>
-      `<li>${portrait(art, name)}<div><b>${name}</b><p>${text}</p></div></li>`).join("")}</ul></div>
-    <div class="br-side"><h3>Keys</h3><ul class="br-keys"></ul></div>`;
+  shell.innerHTML = `<h2>How to play</h2>
+    <ul class="br-steps">${STEPS.map(([title, text]) => `<li><b>${title}</b><p>${text}</p></li>`).join("")}</ul>
+    <div class="br-side"><h3>Keys</h3><ul class="br-keys"></ul></div>
+    <section class="br-wide"><h3>What comes for you</h3><ul class="br-threats">${THREATS.map(([art, name, text]) =>
+      `<li>${photo(art)}<b>${name}</b><p>${text}</p></li>`).join("")}</ul></section>
+    <section class="br-wide br-plan"><div><h3>The building</h3><p class="br-you">You are the red arrow.</p><ol>${PLACES.map(([name, text]) => `<li><b>${name}</b><p>${text}</p></li>`).join("")}</ol></div></section>`;
   panel.append(shell);
-  if (scan) shell.querySelector(".br-side")!.append(scan);
+  if (scan) shell.querySelector(".br-plan")!.prepend(scan);
   const list = shell.querySelector<HTMLElement>(".br-keys")!;
   const sync = () => {
     list.innerHTML = KEYS.map(([label, codes]) => `<li><span>${label}</span><span>${codes.map(code => `<kbd>${keyName(bindings(), code)}</kbd>`).join("")}</span></li>`).join("");

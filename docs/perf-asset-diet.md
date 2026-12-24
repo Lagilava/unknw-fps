@@ -64,7 +64,7 @@ and at the end:
      detects already-optimised files and skips them rather than recompressing WebP.
    - **MeshoptDecoder**: `createGLTFLoader` in `modules/three_loaders.ts` now sets it. I audited every
      `GLTFLoader`: the landmark loader in `three_fps_game.ts` was a raw `new GLTFLoader()` (now the configured one);
-     `exterior_map.js` (ferrari/tree) and `model_preview.html` now set the decoder themselves;
+     `exterior_map.js` (ferrari/tree) now sets the decoder themselves;
      `zombie_diagnostics.mjs` (node-only harness) still uses a bare loader and its WebP textures won't decode in
      node (it was already DOM-dependent).
    - Per file: see table below. Visual check: `src/tests/perf/glb-visual-diff.spec.cjs` renders original vs
@@ -84,7 +84,7 @@ and at the end:
    `loadSiegeDroneWalkAnimation`, `prepareAngelDroneModel`, `createAngelDroneMaterials`, `loadTexture`, the three
    `SIEGE_DRONE_*`/`ANGEL_DRONE_*` state variables and their imports. None had a caller (drones are the procedural
    Storm Warden), and they referenced `assets/drones/angel/`, which isn't in the repo. **Not reachable, so no 404 risk.**
-   The path constants stay in `asset_paths.ts` (marked dead) only because `model_preview.html` imports them.
+   Their path constants went with the model editor.
 
 ### Per-file GLB sizes (original -> optimised, MiB)
 
@@ -122,7 +122,7 @@ and at the end:
 
 - **Never-requested assets still in `dist/`: 49 files, 41.8 MB** (of 63 MB). Biggest: `Parasite L Starkie.fbx`
   16.5 MB, `character.fbm/*.png` 4.5 MB, two `editor-generated_*.png` 5 MB, unreferenced landmark GLBs. The task
-  only asked to drop shadowed FBX, and some of these are tool inputs (model editor, `?sky=` previews), so I left them.
+  only asked to drop shadowed FBX, and some of these are tool inputs (`?sky=` previews), so I left them.
 - **Kept the FBX fallback code and `FBXLoader` import.** The 47 KB FBXLoader chunk is still fetched at boot though
   it's now only a fallback; lazy-importing it is an easy follow-up.
 - **Boot-time sky HDR (4.4 MB)** and exterior building GLB (1 MB): untouched (not in scope, no quality loss budget).
@@ -135,7 +135,7 @@ and at the end:
 
 1. **Trim never-requested assets from the deploy?** e.g. extend the build filter to skip `Parasite L Starkie.fbx`
    (16.5 MB), `*.fbm/`, `editor-generated_*.png`, unreferenced landmarks. Would take `dist` to roughly 20 MB.
-   Say which of them you want available on Pages (e.g. if the model editor is meant to work on the live site).
+   Say which of them you want available on Pages.
 2. **Possible pre-existing prod bug (not fixed):** in the Vite build, `ferrari.glb` and `tree.glb` are never requested.
    `exterior_map.js` is copied as a *classic script* and `import("three/examples/...")` of a bare specifier has no
    importmap in `index.html`, so I believe those loads throw and the code silently falls back to procedural trees/cars.

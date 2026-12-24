@@ -2085,11 +2085,6 @@
         <span class="ov-nav-text">Intel Records</span>
         <span class="ov-nav-arrow">▶</span>
       </li>
-      <li class="ov-nav-item" id="modelEditorBtn" role="button" tabindex="0" aria-label="Open model editor" title="Open model editor" data-desc="Developer tool — inspect character rigs and animation clips.">
-        <span class="ov-nav-num">08</span>
-        <span class="ov-nav-text">Model Editor</span>
-        <span class="ov-nav-arrow">▶</span>
-      </li>
       <li class="ov-nav-item" id="quitBtn" role="button" tabindex="0" aria-label="Open quit confirmation" title="Open quit confirmation" data-desc="Stand down and close the session.">
         <span class="ov-nav-num">09</span>
         <span class="ov-nav-text">Quit</span>
@@ -2115,9 +2110,8 @@
       <div class="ov-panel-title">Breach Plan</div>
       <div class="ov-panel-copy">Hold the room, manage ammunition, use the Pack station when the wave pressure breaks, and keep moving when the cloned ghosts start cutting angles.</div>
 
-      <div class="ov-room-scan" aria-label="Live room scan">
+      <div class="ov-room-scan" aria-label="Plan of the building">
         <canvas id="ov-scan-canvas" aria-hidden="true"></canvas>
-        <div class="ov-scan-label">The building as it stands</div>
       </div>
 
       <div class="flow-grid">
@@ -2163,8 +2157,8 @@
           <div class="set-group-title">Video</div>
 
           <div class="set-row">
-            <span class="set-label">Performance Mode
-              <span class="set-hint">One-click low-end preset: caps resolution, disables Cinematic Mode and anti-aliasing.</span>
+            <span class="set-label">Fast mode
+              <span class="set-hint">For slower computers. Lowers the picture quality so the game runs smoothly.</span>
             </span>
             <span class="set-choice" id="opt-perfmode">
               <button type="button" data-value="off">Off</button>
@@ -2174,8 +2168,8 @@
           </div>
 
           <div class="set-row">
-            <span class="set-label">Renderer
-              <span class="set-hint">Auto is right for almost everyone. Reloads the page.</span>
+            <span class="set-label">Graphics system
+              <span class="set-hint">Leave it on Auto unless the picture is broken. Changing it reloads the page.</span>
             </span>
             <span class="set-choice" id="opt-renderer">
               <button type="button" data-value="auto">Auto</button>
@@ -2187,7 +2181,7 @@
 
           <div class="set-row">
             <span class="set-label">Resolution
-              <span class="set-hint">Upper limit for the adaptive render scale.</span>
+              <span class="set-hint">Lower is less sharp, but faster.</span>
             </span>
             <input type="range" id="opt-resscale" min="50" max="100" step="5" value="100" aria-label="Resolution scale">
             <span class="set-val" id="opt-resscale-val">100%</span>
@@ -2212,16 +2206,16 @@
           </div>
 
           <div class="set-row">
-            <span class="set-label">Field Of View
-              <span class="set-hint">Offset applied on top of the per-stance FOV.</span>
+            <span class="set-label">Field of view
+              <span class="set-hint">Higher shows more of what is around you.</span>
             </span>
             <input type="range" id="opt-fov" min="-10" max="20" step="1" value="0" aria-label="Field of view offset">
             <span class="set-val" id="opt-fov-val">+0°</span>
           </div>
 
           <div class="set-row">
-            <span class="set-label">Anti-Aliasing
-              <span class="set-hint">MSAA edge smoothing on the 3D scene (FXAA on low-end devices).</span>
+            <span class="set-label">Smooth edges
+              <span class="set-hint">Takes the jagged steps off edges (anti-aliasing).</span>
             </span>
             <span class="set-choice" id="opt-aa">
               <button type="button" data-value="off">Off</button>
@@ -2231,8 +2225,8 @@
           </div>
 
           <div class="set-row">
-            <span class="set-label">Cinematic Mode
-              <span class="set-hint">Film colour grade: teal shadows, amber light, glow and grain. Costs GPU fill.</span>
+            <span class="set-label">Cinematic mode
+              <span class="set-hint">Film colours, glow and grain. Turn it off if the game is slow.</span>
             </span>
             <span class="set-choice" id="opt-cinematic">
               <button type="button" data-value="off">Off</button>
@@ -2242,8 +2236,8 @@
           </div>
 
           <div class="set-row">
-            <span class="set-label">Performance Overlay
-              <span class="set-hint">FPS, frame time and draw calls. Also toggled with F3.</span>
+            <span class="set-label">Show performance
+              <span class="set-hint">Frames per second and other numbers on screen. F3 does the same.</span>
             </span>
             <span class="set-choice" id="opt-perf">
               <button type="button" data-value="off">Off</button>
@@ -2253,20 +2247,20 @@
           </div>
         </div>
 
-        <div class="set-group"><div class="set-group-title">Accessibility &amp; Controls</div><div class="set-row"><span class="set-label">Shadows<span class="set-hint">Disable to reduce rendering work.</span></span><span class="set-choice" id="opt-shadows"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-shadows-val"></span></div><div class="set-row"><span class="set-label">Subtitles<span class="set-hint">Announcer captions.</span></span><span class="set-choice" id="opt-subtitles"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-subtitles-val"></span></div><div class="set-row"><span class="set-label">Invert Y<span class="set-hint">Invert vertical mouse look.</span></span><span class="set-choice" id="opt-inverty"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-inverty-val"></span></div><div class="set-row"><span class="set-label">Toggle Aim<span class="set-hint">Press RMB once to aim; again to release.</span></span><span class="set-choice" id="opt-toggleads"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-toggleads-val"></span></div><div class="set-row"><span class="set-label">Camera Motion<span class="set-hint">Scale camera shake and head bob.</span></span><input type="range" id="opt-motion" min="0" max="100" step="10" value="100" aria-label="Camera motion"><span class="set-val" id="opt-motion-val">100%</span></div><div id="keybinding-list"></div></div>
+        <div class="set-group"><div class="set-group-title">Accessibility &amp; Controls</div><div class="set-row"><span class="set-label">Shadows<span class="set-hint">Turn off if the game is slow.</span></span><span class="set-choice" id="opt-shadows"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-shadows-val"></span></div><div class="set-row"><span class="set-label">Subtitles<span class="set-hint">Show what people say as text.</span></span><span class="set-choice" id="opt-subtitles"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-subtitles-val"></span></div><div class="set-row"><span class="set-label">Invert up and down<span class="set-hint">Moving the mouse up looks down.</span></span><span class="set-choice" id="opt-inverty"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-inverty-val"></span></div><div class="set-row"><span class="set-label">Click to aim<span class="set-hint">Right-click once to aim and again to stop, instead of holding it.</span></span><span class="set-choice" id="opt-toggleads"><button type="button" data-value="off">Off</button><button type="button" data-value="on">On</button></span><span class="set-val" id="opt-toggleads-val"></span></div><div class="set-row"><span class="set-label">Camera movement<span class="set-hint">How much the camera shakes and bobs.</span></span><input type="range" id="opt-motion" min="0" max="100" step="10" value="100" aria-label="Camera motion"><span class="set-val" id="opt-motion-val">100%</span></div><div id="keybinding-list"></div></div>
         <!-- ── AUDIO ─────────────────────────────────────────────────── -->
         <div class="set-group">
           <div class="set-group-title">Audio</div><div class="set-row"><span class="set-label">Music</span><input type="range" id="opt-vol-music" min="0" max="100" step="1" value="65" aria-label="Music volume"><span class="set-val" id="opt-vol-music-val">65%</span></div>
 
           <div class="set-row">
-            <span class="set-label">Master</span>
+            <span class="set-label">Everything</span>
             <input type="range" id="opt-vol-master" min="0" max="100" step="1" value="100" aria-label="Master volume">
             <span class="set-val" id="opt-vol-master-val">100%</span>
           </div>
 
           <div class="set-row">
             <span class="set-label">Gunfire
-              <span class="set-hint">Your weapon and enemy fire.</span>
+              <span class="set-hint">Your guns and theirs.</span>
             </span>
             <input type="range" id="opt-vol-weapons" min="0" max="100" step="1" value="100" aria-label="Gunfire volume">
             <span class="set-val" id="opt-vol-weapons-val">100%</span>
@@ -2274,7 +2268,7 @@
 
           <div class="set-row">
             <span class="set-label">Voices
-              <span class="set-hint">Enemy vocals and the Choir.</span>
+              <span class="set-hint">Juno, the show's host and the enemies.</span>
             </span>
             <input type="range" id="opt-vol-voices" min="0" max="100" step="1" value="100" aria-label="Voice volume">
             <span class="set-val" id="opt-vol-voices-val">100%</span>
@@ -2282,15 +2276,15 @@
 
           <div class="set-row">
             <span class="set-label">World
-              <span class="set-hint">Impacts, interface, ambience and abilities.</span>
+              <span class="set-hint">Footsteps, weather, explosions and menu clicks.</span>
             </span>
             <input type="range" id="opt-vol-world" min="0" max="100" step="1" value="100" aria-label="World volume">
             <span class="set-val" id="opt-vol-world-val">100%</span>
           </div>
 
           <div class="set-row">
-            <span class="set-label">Mute When Unfocused
-              <span class="set-hint">Silence the game when you switch tab or window.</span>
+            <span class="set-label">Mute in the background
+              <span class="set-hint">No sound while you are in another tab or window.</span>
             </span>
             <span class="set-choice" id="opt-mute-blur">
               <button type="button" data-value="off">Off</button>
@@ -2305,7 +2299,7 @@
           <div class="set-group-title">Controls</div>
 
           <div class="set-row">
-            <span class="set-label">Mouse Sensitivity</span>
+            <span class="set-label">Mouse sensitivity</span>
             <input type="range" id="sens-slider" min="0.3" max="3.0" step="0.1" value="1.0"
               aria-label="Mouse sensitivity" title="Mouse sensitivity">
             <span class="set-val" id="sens-val">1.0x</span>
@@ -2334,7 +2328,7 @@
 
       <div class="set-foot">
         <button class="ov-action-btn" id="settingsResetBtn" type="button">Reset to defaults</button>
-        <span class="set-note" id="settings-note">Settings are stored in this browser only.</span>
+        <span class="set-note" id="settings-note">Saved in this browser.</span>
       </div>
 
       <!-- Legacy control the engine already binds to; the buttons above drive it. -->
@@ -2444,7 +2438,7 @@
       </div>
 
       <div class="ov-action-row">
-        <button class="ov-action-btn danger" id="launchLoadoutBtn" type="button">Go in with this gun</button>
+        <button class="ov-action-btn danger" id="launchLoadoutBtn" type="button">Start with the pistol</button>
         <span class="ov-selected-note">Selected: <span id="selected-loadout-val">Service Pistol</span></span>
       </div>
     </div>
@@ -2667,24 +2661,16 @@
     </div>
 
     <div class="ov-panel" id="quitPanel" data-menu-panel="quit">
-      <div class="ov-brief-header">
-        <div class="ov-tag cyan">Session Control</div>
-        <div class="ov-tag red">Confirm Quit</div>
-      </div>
-
-      <div class="ov-panel-title">Quit</div>
-      <div class="ov-panel-copy">Stand down from the current session. If the browser blocks closing this tab, the interface will return you safely to mission control.</div>
-
-      <div class="quit-box">
-        <strong>Before You Leave</strong>
-        <span>Sensitivity, cinematic grading, best score, and selected loadout are preserved locally. Active combat progress is intentionally not saved as campaign state.</span>
-      </div>
-
+      <div class="ov-panel-title">Leaving?</div>
+      <dl class="quit-box">
+        <div><dt>Saved</dt><dd>Your best wave, the story you have unlocked, everything you found, and your settings.</dd></div>
+        <div><dt>Not saved</dt><dd>The run you are in. Next time you start again from wave one.</dd></div>
+      </dl>
       <div class="ov-action-row">
-        <button class="ov-action-btn danger" id="quitConfirmBtn" type="button">Close Window</button>
-        <button class="ov-action-btn" id="quitCancelBtn" type="button">Cancel</button>
-        <span class="ov-selected-note" id="quit-status">Awaiting confirmation</span>
+        <button class="ov-action-btn danger" id="quitConfirmBtn" type="button">Close the game</button>
+        <button class="ov-action-btn" id="quitCancelBtn" type="button">Go back</button>
       </div>
+      <p class="ov-selected-note" id="quit-status" role="status"></p>
     </div>
   </div>
 </div>
@@ -2692,42 +2678,46 @@
 <!-- ════════════════ MULTIPLAYER PANEL ════════════════ -->
 <div id="mp-panel">
   <div class="mp-card">
-    <div class="mp-title">Multiplayer</div>
-    <div class="mp-eyebrow">// Co-op Waves &amp; PvP FFA · Peer-to-Peer //</div>
+    <h2>Multiplayer</h2>
+    <button type="button" class="mp-btn" id="mp-close-btn">Back</button>
 
-    <div class="mp-row">
-      <input id="mp-name-input" maxlength="5" placeholder="NAME" autocomplete="off" spellcheck="false" />
-      <button type="button" class="mp-btn primary" id="mp-mode-btn">Mode: Co-op</button>
-    </div>
+    <label class="mp-name">Your name, up to 5 letters
+      <input id="mp-name-input" maxlength="5" placeholder="Name" autocomplete="off" spellcheck="false" />
+    </label>
 
+    <h3>What do you want to play?</h3>
+    <button type="button" id="mp-mode-btn" data-mode="coop">
+      <span data-pick="coop"><b>Together</b>Fight the waves side by side.</span>
+      <span data-pick="pvp"><b>Against each other</b>Everybody for themselves. Most kills wins.</span>
+    </button>
+
+    <h3>Who has the code?</h3>
     <div class="mp-row">
-      <button type="button" class="mp-btn primary" id="mp-host-btn">Host a game</button>
+      <button type="button" class="mp-btn" id="mp-host-btn">Host a game</button>
       <button type="button" class="mp-btn" id="mp-join-toggle">Join a game</button>
     </div>
 
     <div class="mp-row hidden" id="mp-join-row">
-      <input id="mp-code-input" maxlength="6" placeholder="CODE" autocomplete="off" spellcheck="false" />
-      <button type="button" class="mp-btn primary" id="mp-join-btn">Connect</button>
+      <input id="mp-code-input" maxlength="6" placeholder="Code" aria-label="Your friend's code" autocomplete="off" spellcheck="false" />
+      <button type="button" class="mp-btn primary" id="mp-join-btn">Join</button>
     </div>
 
     <div id="mp-code-wrap">
       <div id="mp-code-display" title="Click to copy"></div>
-      <div id="mp-code-hint">Click to copy</div>
+      <div id="mp-code-hint">Click the code to copy it</div>
     </div>
 
-    <div id="mp-status">Not connected.</div>
+    <div id="mp-status">Not connected yet.</div>
     <div class="mp-roster" id="mp-roster"></div>
 
     <div class="mp-foot">
-      <button type="button" class="mp-btn hidden" id="mp-start-btn">Launch Co-op</button>
-      <button type="button" class="mp-btn danger hidden" id="mp-leave-btn">Disconnect</button>
-      <button type="button" class="mp-btn" id="mp-close-btn">Close</button>
+      <button type="button" class="mp-btn primary hidden" id="mp-start-btn">Start the game</button>
+      <button type="button" class="mp-btn hidden" id="mp-leave-btn">Disconnect</button>
     </div>
-    <div class="mp-hint">Co-op shares the wave room. PvP FFA is every operator for themselves.</div>
   </div>
 </div>
 
-<!-- ════════════════ MENU TRANSITION SCRIPT ════════════════ -->
+
 <script>
 (() => {
   const loading = document.getElementById('loading-screen');
