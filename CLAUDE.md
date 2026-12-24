@@ -591,8 +591,8 @@ no legs — box-derived capsules sat under the body (phantom hits in the air bel
 head shots sailing over). Each capsule is `{ bone, a, b, boneRadius, perpW }` in
 bone space; `getEnemyShotDistance` resolves it through `bone.matrixWorld` and scales
 the radius by the bone's LIVE smallest perpendicular stretch (`boneWorldScale`) —
-never bake a scale at build time: the
-  gameplay pulse overwrites `mesh.scale` later. `getEnemyHitCenter` uses the chest
+never bake a scale at build time: the gameplay
+pulse overwrites `mesh.scale` later. `getEnemyHitCenter` uses the chest
 bone (`hitCenterBone`). Verify with `__rbTest.probeAngelHitboxes()` /
 `src/tests/ai/angel-hitboxes.spec.cjs` (body coverage, no hits under the body,
 visible head → "head").
