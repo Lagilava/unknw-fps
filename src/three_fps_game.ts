@@ -59,6 +59,7 @@ import { createBlendLayer, measureGait } from "./modules/anim_blend";
 import { groundClip, measureFootRest } from "./modules/anim_grounding";
 import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS } from "./modules/zombie_assets.js";
 import { LANDMARKS } from "./modules/landmarks.js";
+import { buildSkyline } from "./modules/skyline.js";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
 import { createEnemyNav } from "./modules/enemy_nav";
 import { installIntelGallery } from "./modules/intel_gallery";
@@ -1045,102 +1046,8 @@ declare module "three" {
     window.__rbFireSkyDome = dome; // dev diagnostic
   }
 
-  // Cheap distant skyline: one InstancedMesh (1 draw) of simple boxes in a wide ring so
-  // the city recedes toward the horizon and fades into fog — infinite-feeling, ~0 cost.
-  function buildDistantSkyline() {
-    if (scene.getObjectByName("DistantSkyline")) return;
-    const count = 60;
-    const geo = new THREE.BoxGeometry(1, 1, 1);
-    // Bake recessed windows and floor bands into all four facades. The old
-    // inward-facing window planes cut diagonally through axis-aligned towers.
-    const facade = document.createElement("canvas");
-    facade.width = 256; facade.height = 512;
-    const ctx = facade.getContext("2d");
-    ctx.fillStyle = "#a3a8a7"; ctx.fillRect(0, 0, 256, 512);
-    for (let row = 0; row < 20; row++) {
-      const y = row * 25 + 7;
-      ctx.fillStyle = "#787f80"; ctx.fillRect(0, y + 17, 256, 2);
-      for (let col = 0; col < 8; col++) {
-        const x = col * 32 + 7;
-        ctx.fillStyle = "#48555d"; ctx.fillRect(x - 1, y - 1, 20, 17);
-        ctx.fillStyle = (row * 13 + col * 7) % 11 === 0 ? "#a1a99c" : "#607d89";
-        ctx.fillRect(x, y, 18, 14);
-        ctx.fillStyle = "#b4bbb8"; ctx.fillRect(x, y + 14, 18, 2);
-        ctx.fillStyle = "#879595"; ctx.fillRect(x + 8, y, 1, 14);
-      }
-    }
-    const facadeMap = new THREE.CanvasTexture(facade);
-    facadeMap.colorSpace = THREE.SRGBColorSpace;
-    facadeMap.anisotropy = Math.min(8, renderer.capabilities?.getMaxAnisotropy?.() || 1);
-    // Roof faces sample a blank piece of cladding rather than window grids.
-    for (let i = 0; i < geo.attributes.normal.count; i++) {
-      if (Math.abs(geo.attributes.normal.getY(i)) > 0.5) geo.attributes.uv.setXY(i, 0.002, 0.002);
-    }
-    const mat = new THREE.MeshStandardMaterial({ color: 0xd7dfe1, map: facadeMap, roughness: 0.82, metalness: 0.08 });
-    // At night the towers are lit: offices at random, and the arena's light up their corners.
-    const arena = window.RoomBreachEnvironment.atmoGLSL;
-    if (arena) {
-      mat.customProgramCacheKey = () => "skyline-lit";
-      mat.onBeforeCompile = (shader) => {
-        arena.use(shader);
-        shader.vertexShader = "varying vec3 vTower;\n" + shader.vertexShader.replace("#include <begin_vertex>",
-          "#include <begin_vertex>\n vTower = vec3(uv, instanceMatrix[3].x * .37 + instanceMatrix[3].z * .11);");
-        shader.fragmentShader = `varying vec3 vTower;\n${arena.lines}
-          float towerHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n` +
-          shader.fragmentShader.replace("#include <emissivemap_fragment>", `
-          #include <emissivemap_fragment>
-          if (vTower.x > .004) {
-            vec2 g = vec2(vTower.x * 8., (1. - vTower.y) * 20.48), id = floor(g), f = fract(g);
-            float h = towerHash(id + floor(vTower.z)), floorOn = step(.82, towerHash(vec2(id.y, floor(vTower.z) + 3.)));
-            float pane = step(.2, f.x) * step(f.x, .8) * step(.26, f.y) * step(f.y, .86);
-            vec3 lamp = mix(vec3(1., .67, .34), vec3(.5, .85, 1.), step(.72, h * 7. - floor(h * 7.)));
-            totalEmissiveRadiance += lamp * pane * max(step(.76, h), floorOn * step(.3, h)) * rbState.w * rbState.w * (.25 + 1.2 * h);
-            float edge = max(step(vTower.x, .012), step(.988, vTower.x)) * step(.45, towerHash(vec2(floor(vTower.z), 9.)));
-            totalEmissiveRadiance += rbLines.rgb * rbLines.w * edge * rbState.w * (1.1 + 5. * pow(fract(vTower.y - rbState.z * .13 + vTower.z), 18.));
-          }`);
-      };
-    }
-    const inst = new THREE.InstancedMesh(geo, mat, count);
-    inst.name = "DistantSkyline"; inst.frustumCulled = false; inst.castShadow = false; inst.receiveShadow = false;
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-    const tone = new THREE.Color(), buildings = [];
-    let seed = 1337; const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return ((seed >>> 0) / 0xffffffff); };
-    const cx = 0, cz = 40; // world centre
-    for (let i = 0; i < count; i++) {
-      const ang = (i / count) * Math.PI * 2 + rnd() * 0.08;
-      // The southern skyline used to overlap the playable street with enormous,
-      // non-colliding towers. Keep it behind the authored district's buildings.
-      const rad = Math.sin(ang) > 0.15 ? 360 + rnd() * 50 : 150 + rnd() * 190;
-      const w = 12 + rnd() * 26, h = 24 + rnd() * 90, d = 12 + rnd() * 26;
-      p.set(cx + Math.cos(ang) * rad, h * 0.5 - 1, cz + Math.sin(ang) * rad);
-      s.set(w, h, d);
-      m.compose(p, q, s);
-      inst.setMatrixAt(i, m);
-      const v = 0.78 + rnd() * 0.20;
-      tone.setRGB(v * (0.88 + rnd() * 0.05), v * (0.84 + rnd() * 0.05), v * (0.78 + rnd() * 0.06));
-      inst.setColorAt(i, tone);
-      buildings.push({ ang, w, h, d, x: p.x, z: p.z });
-    }
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    scene.add(inst);
-
-    // A stepped mechanical crown breaks the repeated cuboid silhouette.
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0x5d6263, roughness: 0.8, metalness: 0.18 });
-    const crowns = new THREE.InstancedMesh(geo, crownMat, count);
-    crowns.name = "DistantSkylineCrowns"; crowns.frustumCulled = false;
-    for (let i = 0; i < buildings.length; i++) {
-      const b = buildings[i];
-      const tier = i % 4 === 0 ? 0.42 : i % 3 === 0 ? 0.62 : 0.76;
-      p.set(b.x, b.h + 2.2, b.z); s.set(b.w * tier, 4.4, b.d * tier); m.compose(p, q, s); crowns.setMatrixAt(i, m);
-    }
-    crowns.instanceMatrix.needsUpdate = true; scene.add(crowns);
-
-
-  }
-
   async function buildSkyEnvironment() {
-    buildDistantSkyline();
+    buildSkyline(THREE, scene, !!(renderer as any).isWebGPURenderer);
     try {
       // The single source of truth for the sky: a real CC0 equirectangular HDR, falling
       // back to the procedural canvas sky only if the file is missing or the loader fails.
@@ -4549,10 +4456,6 @@ function createLightningEffect() {
     // visibility is locked by the shader-cache invariant.)
     const skyline = scene.getObjectByName("DistantSkyline");
     if (skyline) skyline.visible = !shouldDarken;
-    for (const name of ["DistantSkylineCrowns", "DistantSkylineWindows"]) {
-      const detail = scene.getObjectByName(name);
-      if (detail) detail.visible = !shouldDarken;
-    }
     if (scene.background && (scene.background as any).isColor) (scene.background as any).setHex(shouldDarken ? 0x273b49 : SKY_HAZE);
     // Disable HDRI lighting and reflections completely during the eclipse.
     // Retain the texture binding to avoid recompiling every PBR material at wave changes.

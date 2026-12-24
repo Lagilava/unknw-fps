@@ -362,16 +362,23 @@
     actorMaterials.add(material);
     const prev = material.onBeforeCompile;
     // Read the key before replacing the hook: three's default key is the hook's source.
-    const key = `${material.customProgramCacheKey()}|rb-actor`;
+    const key = `${material.customProgramCacheKey()}|rb-actor2`;
     material.customProgramCacheKey = () => key;
     material.onBeforeCompile = function (shader, renderer) {
       prev.call(this, shader, renderer);
       shader.uniforms.rbSky = siteSky; shader.uniforms.rbLamp = siteLamp;
+      shader.uniforms.rbNight = atmo.state; shader.uniforms.rbEdge = atmo.lines;
       shader.uniforms.rbSkyOrigin = siteSkyOrigin; shader.uniforms.rbSkySize = siteSkySize;
       shader.vertexShader = "varying vec3 vRbActor;\n" + shader.vertexShader.replace("#include <worldpos_vertex>",
         "#include <worldpos_vertex>\n  vRbActor = (modelMatrix * vec4(transformed, 1.0)).xyz;");
       shader.fragmentShader = "varying vec3 vRbActor;\n" + RB_SKY_UNIFORMS +
-        shader.fragmentShader.replace("#include <aomap_fragment>", RB_ACTOR_SKY);
+        "uniform vec4 rbNight, rbEdge;\n" + shader.fragmentShader.replace("#include <aomap_fragment>", RB_ACTOR_SKY)
+          // After dark the arena's light picks out the edge of every body, so nobody melts into the night.
+          .replace("#include <opaque_fragment>", `{
+            float rbRim = 1. - clamp(dot(normalize(normal), normalize(vViewPosition)), 0., 1.);
+            outgoingLight += (rbEdge.rgb * .7 + .15) * rbRim * rbRim * rbRim * smoothstep(.35, 1., rbNight.w) * .55;
+          }
+          #include <opaque_fragment>`);
     };
     material.needsUpdate = true;
   }

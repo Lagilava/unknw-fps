@@ -35,7 +35,7 @@ interface Weather {
 const BASE: Weather = {
   name: "GOLDEN CYCLE",
   sunAz: -39, sunEl: 17, sunColor: 0xffc386, sun: 4.6,
-  zenith: 0x2f6296, mid: 0x86aac2, horizon: 0xe2bf96, glow: 0xffb469, glowPower: 1.0,
+  zenith: 0x2f6296, mid: 0x86aac2, horizon: 0xd8b48e, glow: 0xffb469, glowPower: 0.7,
   cloudLit: 0xffe3bf, cloudShade: 0x8f94a8, clouds: 0.85, overcast: 0, stars: 0,
   env: 1.0, haze: 0.0042, mist: 0.012, shaft: 1,
   wet: 0.22, rain: 0, wind: 0.25,
@@ -63,17 +63,17 @@ export const WEATHER: Weather[] = [
     haze: 0.0082, mist: 0.03, shaft: 0.15, wet: 1, rain: 0.85, wind: 0.55, motes: 0,
     night: 0.6, lines: 1.5, lattice: 0.25 },
   { ...BASE, name: "AFTERGLOW",
-    sunAz: -128, sunEl: 9, sunColor: 0xffa14e, sun: 4.6,
-    zenith: 0x20508a, mid: 0x7f9aa8, horizon: 0xffb36a, glow: 0xff9a3e, glowPower: 1.6,
-    cloudLit: 0xffbd7c, cloudShade: 0x5b5f7e, clouds: 0.95, env: 1.05,
+    sunAz: -128, sunEl: 9, sunColor: 0xff9a4a, sun: 4.2,
+    zenith: 0x1b4478, mid: 0x6f8598, horizon: 0xd98f5c, glow: 0xff8a38, glowPower: 0.8,
+    cloudLit: 0xffbd7c, cloudShade: 0x5b5f7e, clouds: 0.95, env: 0.95,
     haze: 0.0038, mist: 0.024, wet: 0.95, wind: 0.15, motes: 0.25, night: 0.4, lines: 1.05, lattice: 0.4 },
   { ...BASE, name: "DUST STORM",
     sunAz: -20, sunEl: 34, sunColor: 0xffad5e, sun: 1.7,
-    zenith: 0x7d6a52, mid: 0xa8875f, horizon: 0xb08a5e, glow: 0xffc070, glowPower: 0.7,
-    cloudLit: 0xc9a273, cloudShade: 0x6f553c, clouds: 0.7, overcast: 0.8, env: 0.95,
-    haze: 0.0135, mist: 0.05, shaft: 0.4, wet: 0, wind: 1,
+    zenith: 0x4d5a68, mid: 0x8c7a63, horizon: 0xa07c55, glow: 0xffb765, glowPower: 0.6,
+    cloudLit: 0xc9a273, cloudShade: 0x54504c, clouds: 0.7, overcast: 0.8, env: 0.95,
+    haze: 0.0098, mist: 0.045, shaft: 0.45, wet: 0, wind: 1,
     motes: 1, moteColor: 0xe0a465, moteSize: 0.026, moteFall: 0.35, sheets: 1,
-    night: 0.45, lines: 1.5, lineColor: 0xffb04a, lattice: 0.15 },
+    night: 0.5, lines: 1.8, lineColor: 0x5fe0ff, lattice: 0.15 },
   { ...BASE, name: "NIGHT CYCLE",
     sunAz: -50, sunEl: 42, sunColor: 0xb4ceff, sun: 2.3,
     zenith: 0x070e24, mid: 0x14294b, horizon: 0x2a5570, glow: 0x5f9ad8, glowPower: 0.45,
@@ -93,10 +93,10 @@ export const WEATHER: Weather[] = [
     haze: 0.0085, mist: 0.03, shaft: 0.8, wet: 0.1, wind: 0.3,
     motes: 1, moteColor: 0xb8aaa4, moteSize: 0.034, moteFall: 0.55, night: 0.7, lines: 1.6, lineColor: 0xff6a3c, lattice: 0.4 },
   { ...BASE, name: "WHITEOUT",
-    sunAz: -39, sunEl: 30, sunColor: 0xe6f0f4, sun: 0.9,
-    zenith: 0x8fa3ad, mid: 0xa3b5bc, horizon: 0xaabbc0, glow: 0xe4eef0, glowPower: 0.5,
-    cloudLit: 0xb9c8ce, cloudShade: 0x93a5ad, clouds: 0.4, overcast: 0.6, env: 0.9,
-    haze: 0.0185, mist: 0.07, shaft: 0.2, wet: 0.65, wind: 0.08,
+    sunAz: -39, sunEl: 26, sunColor: 0xfff0dc, sun: 1.9,
+    zenith: 0x5f7684, mid: 0x7d929d, horizon: 0x8d9fa8, glow: 0xf4ead8, glowPower: 0.45,
+    cloudLit: 0xa9bac2, cloudShade: 0x71858f, clouds: 0.4, overcast: 0.6, env: 0.9,
+    haze: 0.0112, mist: 0.06, shaft: 0.5, wet: 0.75, wind: 0.08,
     motes: 0.8, moteColor: 0xf2f8fa, moteSize: 0.02, moteFall: 0.25, night: 0.5, lines: 1.9, lattice: 0 },
 ];
 
@@ -277,6 +277,7 @@ const RAIN_VERTEX = /* glsl */`${FALL_COMMON}
     gl_Position = vA > 0. ? projectionMatrix * viewMatrix * vec4(p, 1.) : vec4(2., 2., 2., 1.);
   }`;
 const SPLASH_VERTEX = /* glsl */`${FALL_COMMON}
+  varying float vUp, vK;
   void main() {
     float life = uTime * (1.7 + seed.w) + seed.z * 7., k = fract(life), n = floor(life);
     vec2 r = vec2(h12(seed.xy * 91.7 + n), h12(seed.yx * 53.3 + n * 1.37)) * 26. - 13.;
@@ -284,8 +285,11 @@ const SPLASH_VERTEX = /* glsl */`${FALL_COMMON}
     p.y = p.z > 122. ? (abs(p.x) > 32. ? .13 : .06) : .022;
     vP = position.xy * 2.;
     vA = step(seed.w, uAmount) * (1. - covered(p)) * (1. - k) * (1. - smoothstep(6., 13., length(r)));
-    p.xz += position.xy * (.05 + .2 * k);
-    gl_Position = vA > 0. ? projectionMatrix * viewMatrix * vec4(p, 1.) : vec4(2., 2., 2., 1.);
+    vUp = step(.45, fract(seed.x * 97.));
+    vec4 mv;
+    if (vUp > .5) { mv = viewMatrix * vec4(p + vec3(0., .055, 0.), 1.); mv.xy += position.xy * vec2(.07 + .09 * k, .11); vK = k; }
+    else { p.xz += position.xy * (.03 + .12 * k); mv = viewMatrix * vec4(p, 1.); vK = k; }
+    gl_Position = vA > 0. ? projectionMatrix * mv : vec4(2., 2., 2., 1.);
   }`;
 const MOTE_VERTEX = /* glsl */`${FALL_COMMON}
   uniform float uSize, uSheets;
@@ -481,8 +485,13 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   const lite = opts.lowEnd;
   const rain = drift("Weather / rain", lite ? 1100 : 4200, RAIN_VERTEX,
     `void main() { float a = (1. - abs(vP.x) * 2.) * smoothstep(-.5, .1, vP.y) * smoothstep(.5, .3, vP.y); gl_FragColor = vec4(uTint, a * vA * .34); ${OUT} }`, {}, 6);
-  const splash = drift("Weather / splashes", lite ? 160 : 700, SPLASH_VERTEX,
-    `void main() { float d = length(vP); float a = smoothstep(.6, .85, d) * smoothstep(1., .9, d); gl_FragColor = vec4(uTint, a * vA * .55); ${OUT} }`, {}, 5);
+  const splash = drift("Weather / splashes", lite ? 240 : 1100, SPLASH_VERTEX,
+    `varying float vUp, vK; void main() { float a;
+      if (vUp > .5) { // drops thrown up and falling back
+        a = 0.; for (int i = 0; i < 5; i++) { float s = float(i) * .5 - 1., h = 4. * vK * (1. - vK) * (1. - .3 * s * s); vec2 q = vP - vec2(s * (.25 + .6 * vK), -.95 + 1.6 * h); a += smoothstep(.17, .05, length(q * vec2(1., .8))); }
+        a = min(a, 1.) * .8;
+      } else { float d = length(vP); a = smoothstep(.7, .92, d) * smoothstep(1., .94, d) * .22; }
+      gl_FragColor = vec4(uTint, a * vA); ${OUT} }`, {}, 5);
   const motes = drift("Weather / motes", lite ? 260 : 1100, MOTE_VERTEX,
     `varying float vSheet; uniform float uGlow; void main() { float d = dot(vP, vP); if (d > 1.) discard;
       float a = vSheet > .5 ? pow(1. - d, 2.) * .085 : pow(1. - d, 1.4) * .8;
@@ -518,8 +527,9 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   beams.name = "Arena / searchlights"; beams.renderOrder = 3; beams.frustumCulled = false; scene.add(beams);
 
   // The wave and its weather, projected in the air ahead of the player when it starts.
-  let holoAz = 0;
-  const billboard = new THREE.Mesh(new THREE.PlaneGeometry(74, 30), new THREE.ShaderMaterial({
+  let holoAz = 0, holoClear = false;
+  const CRANE = { x: 0, z: 2 }, HOLO_AT = 48;
+  const billboard = new THREE.Mesh(new THREE.PlaneGeometry(27, 10.95), new THREE.ShaderMaterial({
     uniforms: { uHolo: { value: holo }, uLine: { value: now.lineColor }, uTime: fall.uTime, uGain: { value: 0 } },
     vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
     fragmentShader: `varying vec2 vUv; uniform sampler2D uHolo; uniform vec3 uLine; uniform float uTime, uGain; ${HASH}
@@ -546,6 +556,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     lineU.uGain.value = .25 + .4 * s.lines;
     const lens = scene.userData.streetLampLens;
     if (lens) lens.emissiveIntensity = .25 + 5 * Math.max(0, s.night - .3);
+    for (const [mat, day, night] of scene.userData.nightGlow || []) mat.emissiveIntensity = day + (night - day) * s.night;
     (beams.material as any).uniforms.uTint.value.copy(s.lineColor).lerp(s.sunColor, .45).multiplyScalar(.2 * Math.max(0, s.night - .3));
     const sun = (window as any).__extSun;
     if (sun) {
@@ -618,7 +629,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     /** Write the wave across the sky ahead (`facing` is an azimuth) and send a ring through the grid. */
     announce(wave: number, facing: number) {
       drawHolo(wave, current.name);
-      holoAz = facing;
+      holoAz = facing; holoClear = false;
       sweep = 0;
     },
     /** Sweep to a wave's weather. `instant` skips the change (menu, first wave, tests). */
@@ -654,10 +665,16 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
       atmo.state.value.z = time;
       sweep += dt / 3.2; skyU.uSweep.value = sweep;
       const h = sweep * 3.2; // seconds since the wave began
-const seen = !dark && h < 7.5 ? Math.min(1, Math.max(0, (h - .4) * 1.6)) * Math.min(1, (7.5 - h) * .8) * (Math.sin(h * 61) > .96 ? .4 : 1) : 0;
+      const seen = !dark && h < 7.5 ? Math.min(1, Math.max(0, (h - .4) * 1.6)) * Math.min(1, (7.5 - h) * .8) * (Math.sin(h * 61) > .96 ? .4 : 1) : 0;
       billboard.visible = seen > 0;
       if (seen > 0) {
-        billboard.position.set(eye.x + Math.cos(holoAz) * 110, 34, eye.z + Math.sin(holoAz) * 110);
+        if (!holoClear) { // step aside if the crane mast stands in front of it
+          holoClear = true;
+          const cx = CRANE.x - eye.x, cz = CRANE.z - eye.z, off = Math.atan2(Math.sin(Math.atan2(cz, cx) - holoAz), Math.cos(Math.atan2(cz, cx) - holoAz));
+          if (Math.hypot(cx, cz) < HOLO_AT + 4 && Math.abs(off) < .4) holoAz += off > 0 ? off - .4 : off + .4;
+        }
+        // Between the objective text at the top of the screen and the heads of the enemies.
+        billboard.position.set(eye.x + Math.cos(holoAz) * HOLO_AT, eye.y + 12.4, eye.z + Math.sin(holoAz) * HOLO_AT);
         billboard.rotation.y = -holoAz - Math.PI / 2;
         (billboard.material as any).uniforms.uGain.value = seen;
       }

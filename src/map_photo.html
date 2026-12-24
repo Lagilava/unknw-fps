@@ -23,6 +23,8 @@ env.buildLevel(THREE,scene,renderer,[]);
 const { loadInteriorSet } = await import('./modules/interior_set.ts');
 await loadInteriorSet(THREE,scene,renderer,[],GLTFLoader);
 await window.buildExteriorPlayArea(THREE,scene,renderer);
+const { buildSkyline } = await import('./modules/skyline.ts');
+buildSkyline(THREE,scene);
 const hdr=await new RGBELoader().loadAsync('../assets/hdri/kloppenheim_06_puresky_2k.hdr');
 hdr.mapping=THREE.UVMapping;hdr.generateMipmaps=false;hdr.minFilter=hdr.magFilter=THREE.LinearFilter;hdr.wrapS=THREE.RepeatWrapping;
 const { createArenaWeather } = await import('./modules/arena_weather.ts');
@@ -56,6 +58,14 @@ const views={
  'Cars':[[21,1.7,147],[29,.6,160]],
  'Tree':[[-31,2,176],[-39,4,166]],
  'District':[[32,10,210],[-15,5,170]],
+ 'Menu':[[0,3.2,38],[2,11,-30]],
+ 'East':[[-20,2.2,40],[60,20,10]],
+ 'Exit':[[0,2.4,123],[2,5,200]],
+ 'WestFront':[[-30,1.9,152],[-46,6.5,138]],
+ 'EastFront':[[30,1.9,190],[46,6.5,174]],
+ 'Alley':[[44,1.9,157],[62,4,158]],
+ 'Gantry':[[4,1.9,190],[-3,6.5,217]],
+ 'SetBack':[[69,1.9,192],[66,5,172]],
 };
 function view(name){const v=views[name]||views.Street;camera.position.fromArray(v[0]);camera.lookAt(...v[1]);camera.updateMatrixWorld();draw();document.title='UNKNW — '+name;}
 for(const name of Object.keys(views)){const b=document.createElement('button');b.textContent=name;b.onclick=()=>view(name);document.getElementById('views').append(b);}

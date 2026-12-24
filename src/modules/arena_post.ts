@@ -32,15 +32,20 @@ const GATHER = /* glsl */`
   float fbm(vec2 p) { float s = 0., a = .5; for (int i = 0; i < 3; i++) { s += a * ns(p); p = p * 2.03 + vec2(17.1, 9.7); a *= .5; } return s / .875; }
   float dep(vec2 uv) { return textureLod(tDepth, uv, 0.).r; }
   vec3 viewAt(vec2 uv, float d) { vec4 p = uInvProj * vec4(vec3(uv, d) * 2. - 1., 1.); return p.xyz / p.w; }
+  // A half-size pixel sits on the corner between four depth texels, so read positions at a texel's
+  // own centre: otherwise depth and place disagree and flat walls get stripes.
+  vec2 texel(vec2 uv) { vec2 s = vec2(textureSize(tDepth, 0)); return (floor(uv * s + .01) + .5) / s; }
+  vec3 posAt(vec2 uv) { uv = texel(uv); return viewAt(uv, dep(uv)); }
   void main() {
     oRefl = vec4(0.); oOcc = vec4(1., 1e4, 0., 1.);
-    float d = dep(vUv);
+    vec2 here = texel(vUv);
+    float d = dep(here);
     if (d >= .999999) return;
-    vec3 P = viewAt(vUv, d);
-    vec2 px = 1. / uSize;
+    vec3 P = viewAt(here, d);
+    vec2 px = 1. / vec2(textureSize(tDepth, 0));
     // Normal from depth, taking the nearer neighbour on each axis so edges stay clean.
-    vec3 r = viewAt(vUv + vec2(px.x, 0.), dep(vUv + vec2(px.x, 0.))) - P, l = P - viewAt(vUv - vec2(px.x, 0.), dep(vUv - vec2(px.x, 0.)));
-    vec3 u = viewAt(vUv + vec2(0., px.y), dep(vUv + vec2(0., px.y))) - P, b = P - viewAt(vUv - vec2(0., px.y), dep(vUv - vec2(0., px.y)));
+    vec3 r = posAt(here + vec2(px.x, 0.)) - P, l = P - posAt(here - vec2(px.x, 0.));
+    vec3 u = posAt(here + vec2(0., px.y)) - P, b = P - posAt(here - vec2(0., px.y));
     vec3 N = cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(b.z) ? u : b);
     float nl = length(N);
     if (!(nl > 1e-12)) return;
@@ -54,7 +59,7 @@ const GATHER = /* glsl */`
       for (int i = 0; i < AO_TAPS; i++) {
         float k = (float(i) + ign) / float(AO_TAPS), a = float(i) * 2.399963 + ign * 6.2831853;
         vec2 q = vUv + vec2(cos(a) * uSize.y / uSize.x, sin(a)) * scr * k * k;
-        vec3 v = viewAt(q, dep(q)) - P;
+        vec3 v = posAt(q) - P;
         float vv = dot(v, v);
         occ += max(0., dot(v, N) - .015 - z * .0012) / (vv + .02) * smoothstep(R * R * 1.6, 0., vv);
       }

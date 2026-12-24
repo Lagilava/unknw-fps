@@ -591,7 +591,7 @@
     // Broad stains in world space break visible tile repetition without decals,
     // lights, extra meshes, or per-frame CPU work. WebGPU keeps the scanned maps.
     function weatherSurface(material, road) {
-      material.customProgramCacheKey = () => `photo-weather-v2-${road ? 1 : 0}`;
+      material.customProgramCacheKey = () => `photo-weather-v3-${road ? 1 : 0}`;
       material.onBeforeCompile = shader => {
         ARENA.use(shader);
         shader.vertexShader = 'varying vec3 vPhotoWorld;\n' + shader.vertexShader;
@@ -617,6 +617,23 @@
           float photoDamp = ${road ? 'smoothstep(.48,.84,photoMottle)*.4' : '(1.-smoothstep(.1,1.25,vPhotoWorld.y))*smoothstep(.2,.8,photoMottle)*.5'};
           diffuseColor.rgb *= mix(vec3(.91,.89,.85),vec3(1.04,1.03,1.01),photoMottle);
           diffuseColor.rgb *= 1.-photoDamp*.28;
+          ${!road ? '' : `
+          if (vPhotoWorld.z > 121.) {
+            // Years of repairs: trenches dug and refilled, tar run into the cracks, lanes
+            // polished by tyres. Drawn in world space, so nothing repeats and nothing is added.
+            vec2 rp = vPhotoWorld.xz, cellId = floor(rp / vec2(6.5, 11.)), q = fract(rp / vec2(6.5, 11.)) * vec2(6.5, 11.);
+            float rh = photoHash(cellId), rh2 = photoHash(cellId + 17.);
+            vec2 lo = vec2(.4 + 2. * rh, .5 + 4. * rh2), hi = lo + vec2(1.2 + 2.6 * rh2, 1.4 + 5. * rh);
+            vec2 inside = min(q - lo, hi - q); float edgeD = min(inside.x, inside.y), pw = fwidth(edgeD) + .004;
+            float on = step(.52, photoHash(cellId + 5.)), patchA = smoothstep(-pw, pw, edgeD) * on;
+            diffuseColor.rgb *= 1. - patchA * (.34 - .5 * step(.5, rh2) * rh);
+            diffuseColor.rgb *= 1. - .55 * on * (1. - smoothstep(.03, .05 + pw, abs(edgeD)));
+            float crackN = photoNoise(rp * .62) + .5 * photoNoise(rp * 1.7 + 9.) + .2 * photoNoise(rp * 6.);
+            float crack = 1. - smoothstep(.006, .02 + fwidth(crackN), abs(crackN - .85));
+            diffuseColor.rgb *= 1. - .6 * crack * smoothstep(.45, .7, photoNoise(rp * .11 + 3.));
+            float lane = abs(abs(rp.x) - 8.6); lane = abs(lane - .85);
+            diffuseColor.rgb *= 1. + .2 * (1. - smoothstep(.0, .9, abs(abs(rp.x) - 8.6))) - .16 * (1. - smoothstep(.1, .5, lane));
+          }`}
           float photoWet = rbState.x * ${road ? '1.' : '(.45+.55*photoDamp)'};
           diffuseColor.rgb *= 1.-photoWet*.38;
         `).replace('#include <roughnessmap_fragment>', `
@@ -684,8 +701,8 @@
             vec3 lampC = mix(vec3(1., .66, .34), vec3(.55, .85, 1.), step(.78, h2));
             float lit = step(1. - (.18 + .34 * rbState.w), h) * step(.02, rbState.w);
             float blind = step(1. - .45 * step(.5, h3), f.y) * (.75 + .25 * step(.5, fract(f.y * 26.)));
-            vec3 inside = c * (lit * lampC * (.25 + 2.1 * rbState.w) + vec3(.035, .04, .05) * (1. - rbState.w * .8));
-            inside = mix(inside, vec3(.5, .47, .42) * (lit * lampC * (.12 + .9 * rbState.w) + .03), blind);
+            vec3 inside = c * (lit * lampC * (.1 + 2.25 * rbState.w) + vec3(.035, .04, .05) * (1. - rbState.w * .8));
+            inside = mix(inside, vec3(.5, .47, .42) * (lit * lampC * (.05 + .97 * rbState.w) + .03), blind);
             float bar = max(step(abs(f.x - .5), .018), step(abs(f.y - .62), .014));
             totalEmissiveRadiance = inside * (1. - bar);
             diffuseColor.rgb *= .25;
@@ -788,7 +805,7 @@
       bucket(mat).push(geo);
     }
 
-    function flushBuckets() {
+    function flushBuckets(shadows = true) {
       for (const [mat, geos] of _buckets) {
         if (!geos.length) continue;
         const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos);
@@ -798,7 +815,7 @@
         // this was the missing half of the exterior shadow setup: everything received
         // but nothing cast, so the outdoors had no shadows at all. Transparent mats
         // (glass, water, decals) stay non-casting.
-        mesh.castShadow = mat.transparent !== true;
+        mesh.castShadow = shadows && mat.transparent !== true;
         mesh.name = "ext_merged";
         scene.add(mesh);
         extWallMeshes.push(mesh);
@@ -886,7 +903,7 @@
           // World AABB of everything that matters for gameplay shadows:
           // interior (x ±68, z -40..122) + exterior (x ±74, z 118..232), y 0..26.
           const min = new THREE.Vector3(-76, -1, -42);
-          const max = new THREE.Vector3(76, 34, EXT_Z_FAR + 4);
+          const max = new THREE.Vector3(76, 34, 246); // the city beyond the barrier casts nothing
           const look = new THREE.Matrix4().lookAt(sun.position, target, new THREE.Vector3(0, 1, 0));
           const toLight = new THREE.Matrix4().copy(look).transpose(); // rotation only, world->light
           const p = new THREE.Vector3();
@@ -959,115 +976,460 @@
       for (const z of [145, 207, 263]) queueCyl(0.5, 0.5, 0.02, -6, 0.049, z, M.manhole, 20);
     }
 
-    // ── Buildings ─────────────────────────────────────────────────────────
-    function buildBuilding(cx, cz, w, d, h, bodyMat) {
-      const rng = seededRandom(`bld-${cx}-${cz}`);
-      const pickWindow = () => rng() < 0.28 ? M.winOff : M.winDim;
-
-      // Main body
-      queueBox(w, h, d, cx, h*0.5, cz, bodyMat);
-      addCollider(cx, cz, w+0.1, d+0.1);
-
-      // Ledges at each floor boundary (every 3.5 units)
-      const floors = Math.floor(h / 3.5);
-      for (let f = 1; f < floors; f++) {
-        const ly = f * 3.5;
-        queueBox(w + 0.24, 0.12, d + 0.24, cx, ly, cz, M.concrete);
-      }
-
-      // Base trim (dark metallic)
-      queueBox(w + 0.1, 0.5, d + 0.1, cx, 0.25, cz, M.metalBase);
-
-      // Windows on front face (south-facing, lower Z side)
-      const faceZ = cz - d*0.5 - 0.08;
-      const cols = Math.max(2, Math.floor(w / 3.8));
-      const rows = Math.max(2, Math.floor(h / 3.5));
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const wx = cx - w*0.5 + (c+0.5)*(w/cols);
-          const wy = 2.0 + r*3.5;
-          queueBox(1.56, 1.94, 0.06, wx, wy, faceZ + 0.02, M.concrete);
-          queueBox(1.30, 1.70, 0.10, wx, wy, faceZ, pickWindow());
+    // ── Street kit ────────────────────────────────────────────────────────
+    // Buildings are assembled from real parts (piers, spandrels, sills, panes set back in
+    // the wall) instead of a box with windows drawn on it. put() writes plain boxes straight
+    // into one buffer per material, so thousands of parts still cost one draw per material.
+    const _parts = new Map();
+    const FACES = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+    function put(mat, x0, y0, z0, x1, y1, z1, hidden = 0) {
+      if (x1 <= x0 || y1 <= y0 || z1 <= z0) return;
+      let b = _parts.get(mat);
+      if (!b) _parts.set(mat, b = { p: [], n: [], t: [], i: [] });
+      const tile = surfaceTileSize.get(mat), room = mat.userData.rooms;
+      const ra = room ? 1 + Math.floor(windowRng() * 200) : 0, rb = room ? 1 + Math.floor(windowRng() * 200) : 0;
+      for (let f = 0; f < 6; f++) {
+        if (hidden & (1 << f) || (f === 3 && y0 <= .06)) continue;
+        const [nx, ny, nz] = FACES[f], base = b.p.length / 3;
+        // Right-hand direction of the face as you look at it, and its up.
+        const r = ny ? [1, 0, 0] : [nz, 0, -nx], u = ny ? [0, 0, -ny] : [0, 1, 0];
+        for (let c = 0; c < 4; c++) {
+          const su = c === 1 || c === 2 ? 1 : -1, sv = c > 1 ? 1 : -1;
+          const dx = nx + r[0] * su + u[0] * sv, dy = ny + r[1] * su + u[1] * sv, dz = nz + r[2] * su + u[2] * sv;
+          const x = dx > 0 ? x1 : x0, y = dy > 0 ? y1 : y0, z = dz > 0 ? z1 : z0;
+          b.p.push(x, y, z); b.n.push(nx, ny, nz);
+          if (tile) b.t.push((nx ? z : x) / tile, (ny ? z : y) / tile);
+          else if (room) b.t.push(ra + (su > 0 ? .998 : .002), rb + (sv > 0 ? .998 : .002));
+          else b.t.push(su > 0 ? 1 : 0, sv > 0 ? 1 : 0);
         }
+        b.i.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
+    }
+    function flushParts() {
+      for (const [mat, b] of _parts) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(b.p, 3));
+        geo.setAttribute('normal', new THREE.Float32BufferAttribute(b.n, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.t, 2));
+        geo.setIndex(b.i);
+        copyUvToUv2(geo);
+        bucket(mat).push(geo);
+      }
+      _parts.clear();
+    }
+    // Any other geometry: positioned, turned and merged with its material.
+    function queueGeo(geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) {
+      if (geo.index === null) geo.setIndex([...Array(geo.attributes.position.count).keys()]);
+      for (const name of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(name)) geo.deleteAttribute(name);
+      _q.setFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ'));
+      _m4.compose(new THREE.Vector3(x, y, z), _q, new THREE.Vector3(1, 1, 1));
+      geo.applyMatrix4(_m4);
+      copyUvToUv2(geo);
+      bucket(mat).push(geo);
+    }
+    const queueTilt = (w, h, d, x, y, z, mat, rx, ry, rz) => {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      mapSurfaceUV(geo, mat); queueGeo(geo, mat, x, y, z, rx, ry, rz);
+    };
+    // A straight bar between two points (cables, braces, stair strings).
+    function queueBar(ax, ay, az, bx, by, bz, size, mat) {
+      const dx = bx - ax, dy = by - ay, dz = bz - az, len = Math.hypot(dx, dy, dz);
+      queueGeo(new THREE.BoxGeometry(size, size, len), mat, (ax + bx) / 2, (ay + by) / 2, (az + bz) / 2, -Math.asin(dy / len), Math.atan2(dx, dz));
+    }
 
-      // The old generator dressed only its south face, leaving the skyline as
-      // giant beige proxy boxes from most gameplay angles. Dress all visible
-      // elevations with a slightly sparser cadence on sides/rears.
-      const sideCols = Math.max(2, Math.floor(d / 4.2));
-      for (let r = 0; r < rows; r++) {
-        const wy = 2.0 + r * 3.5;
-        for (let c = 0; c < sideCols; c++) {
-          const wz = cz - d * 0.5 + (c + 0.5) * (d / sideCols);
-          queueBox(0.06, 1.9, 1.5, cx - w * 0.5 - 0.06, wy, wz, M.concrete);
-          queueBox(0.10, 1.62, 1.22, cx - w * 0.5 - 0.08, wy, wz, pickWindow());
-          queueBox(0.06, 1.9, 1.5, cx + w * 0.5 + 0.06, wy, wz, M.concrete);
-          queueBox(0.10, 1.62, 1.22, cx + w * 0.5 + 0.08, wy, wz, pickWindow());
-        }
-        if (r % 2 === 0 || h < 18) {
-          for (let c = 0; c < cols; c++) {
-            const wx = cx - w * 0.5 + (c + 0.5) * (w / cols);
-            queueBox(1.24, 1.58, 0.10, wx, wy, cz + d * 0.5 + 0.08, pickWindow());
+    // Painted metal and cloth shared by awnings, doors, bins, the tram and the laundry.
+    const PAINT = {};
+    for (const [name, color, rough] of [['green', 0x2f4f46, .7], ['rust', 0x8a4630, .75], ['cream', 0xd9cdb2, .7], ['navy', 0x24364f, .65], ['ochre', 0xc08a35, .75], ['plaster', 0xcfc4b0, .92], ['tile', 0x2c5652, .3], ['black', 0x15171a, .6]]) {
+      const m = std({ color, roughness: rough });
+      m.name = `Exterior / paint ${name}`;
+      m.userData.impactSurface = name === 'plaster' || name === 'tile' ? 'concrete' : 'metal';
+      weatherSurface(m, false);
+      PAINT[name] = m;
+    }
+
+    // ── Signs, posters, screens ───────────────────────────────────────────
+    // One canvas holds everything printed or painted in the district. Three materials read it:
+    // printed boards, boards and screens that light up after dark, and flat paint on surfaces.
+    const SIGN_SIZE = 2048, SIGN_H = 3072, signCells = new Map();
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = SIGN_SIZE; signCanvas.height = SIGN_H;
+    {
+      const g = signCanvas.getContext('2d');
+      let sx = 4, sy = 4, row = 0;
+      const cell = (id, w, h, paint) => {
+        if (sx + w + 4 > SIGN_SIZE) { sx = 4; sy += row + 8; row = 0; }
+        g.save(); g.translate(sx, sy); g.beginPath(); g.rect(0, 0, w, h); g.clip(); paint(w, h); g.restore();
+        signCells.set(id, [sx / SIGN_SIZE, 1 - (sy + h) / SIGN_H, (sx + w) / SIGN_SIZE, 1 - sy / SIGN_H]);
+        sx += w + 8; row = Math.max(row, h);
+      };
+      const text = (s, x, y, size, color, font = '700', align = 'center', max) => {
+        g.font = `${font} ${size}px Arial, Helvetica, sans-serif`; g.textAlign = align; g.textBaseline = 'middle'; g.fillStyle = color; g.fillText(s, x, y, max);
+      };
+      const board = (w, h, back, edge) => { g.fillStyle = back; g.fillRect(0, 0, w, h); if (edge) { g.strokeStyle = edge; g.lineWidth = 5; g.strokeRect(9, 9, w - 18, h - 18); } };
+      cell('market', 800, 110, (w, h) => { board(w, h, '#23443a', '#cdb981'); text('WEST END MARKET', w / 2, h / 2 + 3, 62, '#efe2bd', '700', 'center', w - 60); });
+      cell('records', 800, 110, (w, h) => { board(w, h, '#b9b2a0'); text('C I V I C   R E C O R D S', w / 2, h / 2 + 3, 52, '#3a3933', '700', 'center', w - 60); });
+      cell('coffee', 800, 110, (w, h) => { board(w, h, '#5b2f22'); text('Corner Coffee', w / 2, h / 2 + 3, 72, '#f1d9b4', 'italic 700', 'center', w - 60); });
+      cell('pharmacy', 800, 110, (w, h) => { board(w, h, '#e8ebe6'); g.fillStyle = '#187a53'; g.fillRect(34, 41, 60, 26); g.fillRect(51, 24, 26, 60); text('EAST PHARMACY', w / 2 + 40, h / 2 + 3, 62, '#1d4a3a', '700', 'center', w - 160); });
+      cell('hardware', 800, 110, (w, h) => { board(w, h, '#a93a24', '#f0cf6a'); text('UNION HARDWARE', w / 2, h / 2 + 3, 64, '#fbe6a5', '900', 'center', w - 60); });
+      cell('transit', 800, 110, (w, h) => { board(w, h, '#1d3152'); text('DISTRICT TRANSIT', w / 2 + 30, h / 2 + 3, 58, '#eef3f6', '700', 'center', w - 160); g.strokeStyle = '#f0b13a'; g.lineWidth = 14; g.beginPath(); g.arc(70, 55, 30, 0, 7); g.stroke(); });
+      cell('blade-coffee', 110, 330, (w, h) => { board(w, h, '#5b2f22', '#f1d9b4'); 'COFFEE'.split('').forEach((c, i) => text(c, w / 2, 36 + i * 51, 46, '#f1d9b4')); });
+      cell('blade-rooms', 110, 330, (w, h) => { board(w, h, '#1b2a33', '#d8c48e'); 'ROOMS'.split('').forEach((c, i) => text(c, w / 2, 46 + i * 60, 52, '#f3e2b2')); });
+      cell('blade-cross', 160, 160, (w, h) => { board(w, h, '#0c2a20'); g.fillStyle = '#4fe0a0'; g.fillRect(20, 60, 120, 40); g.fillRect(60, 20, 40, 120); });
+      cell('blade-tools', 110, 330, (w, h) => { board(w, h, '#a93a24', '#f0cf6a'); 'TOOLS'.split('').forEach((c, i) => text(c, w / 2, 46 + i * 60, 52, '#fbe6a5', '900')); });
+      cell('stop', 300, 420, (w, h) => { board(w, h, '#e9e6da'); g.fillStyle = '#1d3152'; g.fillRect(0, 0, w, 96); text('TRAM 7', w / 2, 52, 58, '#f0b13a', '900');
+        for (let i = 0; i < 9; i++) { text(['Civic', 'Union St', 'West End', 'The Square', 'Hospital', 'Ferry Pier', 'Block 9', 'Depot', 'Closed'][i], 70, 130 + i * 31, 21, i === 8 ? '#a93a24' : '#333', '600', 'left'); g.fillStyle = i === 3 ? '#a93a24' : '#1d3152'; g.beginPath(); g.arc(42, 130 + i * 31, 8, 0, 7); g.fill(); } });
+      cell('poster-live', 300, 420, (w, h) => { board(w, h, '#0e1b26'); g.strokeStyle = '#59d6e8'; g.lineWidth = 5; for (let r = 40; r < 190; r += 26) { g.beginPath(); for (let k = 0; k < 7; k++) g[k ? 'lineTo' : 'moveTo'](150 + r * Math.cos(k * Math.PI / 3), 180 + r * Math.sin(k * Math.PI / 3)); g.stroke(); } text('LIVE', w / 2, 180, 84, '#fff', '900'); text('STAY IN.', w / 2, 338, 38, '#ffd58a'); text('STAY LIVELY.', w / 2, 382, 38, '#ffd58a'); });
+      cell('poster-send', 300, 420, (w, h) => { board(w, h, '#e2a23c'); g.fillStyle = '#7a2a1c'; g.beginPath(); g.moveTo(150, 250); g.lineTo(80, 150); g.lineTo(125, 150); g.lineTo(125, 40); g.lineTo(175, 40); g.lineTo(175, 150); g.lineTo(220, 150); g.fill(); text('SEND', w / 2, 296, 58, '#7a2a1c', '900'); text('SOMETHING', w / 2, 344, 42, '#7a2a1c', '900'); text('DOWN', w / 2, 390, 50, '#7a2a1c', '900'); });
+      cell('poster-tram', 300, 420, (w, h) => { board(w, h, '#a9c4bd'); g.fillStyle = '#23443a'; g.fillRect(60, 120, 180, 170); g.fillStyle = '#eadfbe'; g.fillRect(74, 140, 152, 70); g.fillStyle = '#ffd98a'; g.beginPath(); g.arc(100, 260, 13, 0, 7); g.arc(200, 260, 13, 0, 7); g.fill(); text('LINE 7', w / 2, 60, 52, '#23443a', '900'); text('to the ferry pier', w / 2, 346, 31, '#23443a', '600'); text('every 12 minutes', w / 2, 386, 27, '#23443a', '600'); });
+      cell('billboard', 960, 400, (w, h) => { const s = g.createLinearGradient(0, 0, 0, h); s.addColorStop(0, '#12283b'); s.addColorStop(1, '#c4623e'); g.fillStyle = s; g.fillRect(0, 0, w, h); g.fillStyle = '#0b1018'; for (let i = 0; i < 26; i++) g.fillRect(i * 38, h - 70 - ((i * 53) % 90), 34, 200); text('STAY IN.', 60, 120, 110, '#fff3dc', '900', 'left'); text('STAY LIVELY.', 60, 232, 110, '#fff3dc', '900', 'left'); text('THE GALLERY', w - 40, h - 34, 34, '#ffd58a', '700', 'right'); });
+      cell('screen-live', 960, 440, (w, h) => { board(w, h, '#071a22'); g.strokeStyle = '#1c5866'; g.lineWidth = 2; for (let y = 0; y < 14; y++) for (let x = 0; x < 24; x++) { g.beginPath(); for (let k = 0; k < 7; k++) g[k ? 'lineTo' : 'moveTo'](x * 42 + (y % 2) * 21 + 22 * Math.sin(k * Math.PI / 3), y * 36 + 22 * Math.cos(k * Math.PI / 3)); g.stroke(); } g.fillStyle = '#e5344a'; g.fillRect(40, 40, 170, 68); text('LIVE', 125, 77, 50, '#fff', '900'); text('SEND SOMETHING', w / 2, 210, 96, '#dffaff', '900', 'center', w - 80); text('DOWN', w / 2, 330, 130, '#8df0ff', '900'); });
+      cell('screen-side', 440, 440, (w, h) => { board(w, h, '#071a22', '#59d6e8'); text('GRID', w / 2, 130, 90, '#8df0ff', '700'); text('07', w / 2, 290, 210, '#fff', '900'); });
+      cell('dest', 360, 64, (w, h) => { board(w, h, '#0a0a08'); text('7  FERRY PIER', w / 2, h / 2 + 2, 42, '#ffb340', '700'); });
+      cell('van', 640, 210, (w, h) => { text('THE GALLERY', 20, 74, 82, '#e9eef0', '900', 'left', w - 40); text('outside broadcast unit 4', 22, 150, 44, '#9fd9e4', '600', 'left', w - 40); });
+      cell('flat-1', 760, 200, (w, h) => { g.globalAlpha = .85; text('W. ELEVATION  2 of 6', 14, 60, 66, '#1c1a17', '900', 'left', w - 30); text('THIS FACE NOT ON CAMERA', 14, 144, 52, '#1c1a17', '900', 'left', w - 30); });
+      cell('flat-2', 760, 200, (w, h) => { g.globalAlpha = .85; text('STREET 7 / FRONTS ONLY', 14, 60, 60, '#7a2016', '900', 'left', w - 30); text('RETURN TO STORE AFTER USE', 14, 144, 48, '#7a2016', '900', 'left', w - 30); });
+      cell('ghost', 700, 460, (w, h) => { g.globalAlpha = .42; g.strokeStyle = '#efe6d2'; g.lineWidth = 12; g.strokeRect(12, 12, w - 24, h - 24); text('ADLER & SONS', w / 2, 110, 88, '#efe6d2', '900', 'center', w - 80); text('FURNITURE', w / 2, 230, 112, '#efe6d2', '900', 'center', w - 80); text('CARRIED TO YOUR DOOR', w / 2, 350, 46, '#efe6d2', '700', 'center', w - 80);
+        g.globalCompositeOperation = 'destination-out'; g.globalAlpha = .8; for (let i = 0; i < 260; i++) { const a = (i * 131) % w, b = (i * 197) % h; g.fillRect(a, b, 4 + i % 21, 2 + i % 7); } });
+      cell('tag-1', 420, 170, (w, h) => { g.translate(12, 120); g.rotate(-.07); text('WHO IS WATCHING', 0, 0, 44, '#d8e4e6', 'italic 900', 'left', w - 40); g.fillStyle = '#d8e4e6'; for (const x of [40, 150, 262]) g.fillRect(x, 16, 4, 20 + x % 23); });
+      cell('tag-2', 330, 170, (w, h) => { g.strokeStyle = '#6fd6cf'; g.lineWidth = 13; g.lineJoin = 'round'; g.beginPath(); g.moveTo(24, 130); g.lineTo(60, 30); g.lineTo(96, 130); g.moveTo(120, 34); g.lineTo(120, 128); g.lineTo(178, 128); g.moveTo(206, 34); g.lineTo(206, 130); g.moveTo(236, 34); g.lineTo(272, 130); g.lineTo(306, 34); g.stroke(); });
+      cell('slow', 330, 330, (w, h) => { g.globalAlpha = .8; g.scale(1, 1.55); text('SLOW', w / 2, h / 3.1, 118, '#e8e6dd', '900', 'center', w); });
+      cell('arrow', 150, 420, () => { g.globalAlpha = .8; g.fillStyle = '#e8e6dd'; g.fillRect(62, 150, 26, 260); g.beginPath(); g.moveTo(75, 6); g.lineTo(136, 176); g.lineTo(14, 176); g.fill(); });
+      cell('tram-only', 330, 330, (w, h) => { g.globalAlpha = .75; g.scale(1, 1.5); text('TRAM', w / 2, h * .2, 104, '#e2b64a', '900', 'center', w); text('ONLY', w / 2, h * .48, 104, '#e2b64a', '900', 'center', w); });
+      const blot = (w, h, color, count, spread, seed) => { const r = seededRandom(seed); for (let i = 0; i < count; i++) { const a = r() * 6.283, d = Math.pow(r(), 1.6) * spread * w / 2, s = (1 - d / w) * w * (.05 + .16 * r()); const x = w / 2 + Math.cos(a) * d, y = h / 2 + Math.sin(a) * d * h / w; const k = g.createRadialGradient(x, y, 0, x, y, s); k.addColorStop(0, color); k.addColorStop(1, color.replace(/[\d.]+\)$/, '0)')); g.fillStyle = k; g.fillRect(x - s, y - s, s * 2, s * 2); } };
+      cell('oil', 250, 250, (w, h) => blot(w, h, 'rgba(8,8,10,.34)', 60, .62, 'oil'));
+      cell('litter', 250, 250, (w, h) => { const r = seededRandom('litter'); for (let i = 0; i < 34; i++) { g.save(); g.translate(16 + r() * (w - 32), 16 + r() * (h - 32)); g.rotate(r() * 6.3); g.fillStyle = ['#d9d4c4', '#b9b3a2', '#94714a', '#a8b9bb', '#c9a75a'][i % 5]; g.fillRect(-6, -4, 5 + r() * 11, 4 + r() * 8); g.restore(); } });
+      cell('leaves', 250, 250, (w, h) => { const r = seededRandom('leaves'); for (let i = 0; i < 120; i++) { const a = r() * 6.283, d = Math.sqrt(r()) * w * .46; g.save(); g.translate(w / 2 + Math.cos(a) * d, h / 2 + Math.sin(a) * d); g.rotate(r() * 6.3); g.fillStyle = ['#8a6a2c', '#6f5a26', '#a2783a', '#5b5a2a'][i % 4]; g.beginPath(); g.ellipse(0, 0, 5, 2.6, 0, 0, 7); g.fill(); g.restore(); } });
+      cell('soot', 200, 400, (w, h) => { const k = g.createLinearGradient(0, 0, 0, h); k.addColorStop(0, 'rgba(18,14,10,.5)'); k.addColorStop(1, 'rgba(18,14,10,0)'); const r = seededRandom('soot'); g.fillStyle = k; for (let i = 0; i < 34; i++) { const x = r() * w; g.globalAlpha = .16; g.fillRect(x, 0, 6 + r() * 34, h * (.3 + .7 * r())); } });
+    }
+    const signTex = new THREE.CanvasTexture(signCanvas);
+    signTex.colorSpace = THREE.SRGBColorSpace;
+    signTex.anisotropy = Math.min(8, renderer.capabilities?.getMaxAnisotropy?.() || 1);
+    const signBoard = std({ map: signTex, roughness: .7 }), signGlow = std({ map: signTex, roughness: .5, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: .12 });
+    const signPaint = std({ map: signTex, roughness: .9, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const screenMat = std({ color: 0x050708, map: signTex, roughness: .25, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 1.6 });
+    signBoard.name = 'Exterior / signs'; signGlow.name = 'Exterior / lit signs'; signPaint.name = 'Exterior / painted marks'; screenMat.name = 'Exterior / broadcast screens';
+    signBoard.userData.impactSurface = signGlow.userData.impactSurface = 'metal'; signPaint.userData.impactSurface = 'concrete'; screenMat.userData.impactSurface = 'glass';
+    weatherSurface(signPaint, false); weatherSurface(signBoard, false);
+    // The screens are live pictures: rows of diodes, a slow roll bar, and dead with the lines in a blackout.
+    screenMat.customProgramCacheKey = () => 'district-screens';
+    screenMat.onBeforeCompile = shader => {
+      ARENA.use(shader);
+      shader.fragmentShader = 'uniform vec4 rbState, rbLines;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+        #include <emissivemap_fragment>
+        vec2 px = vMapUv * vec2(1024., 1536.), led = fract(px), aa = fwidth(px);
+        float dots = mix(smoothstep(.62, .3, length(led - .5)) * 1.5, .75, smoothstep(.3, .9, max(aa.x, aa.y)));
+        float roll = 1. + .35 * smoothstep(.96, 1., sin(vMapUv.y * 26. + rbState.z * 1.3));
+        totalEmissiveRadiance *= dots * roll * min(1., rbLines.w);`);
+    };
+    // arena_weather.ts turns these up after dark: [material, by day, by night].
+    scene.userData.nightGlow = [[signGlow, .12, 1.15], [screenMat, 1.3, 2.1]];
+    function sign(id, x, y, z, width, ry = 0, mat = signBoard, rx = 0) {
+      const c = signCells.get(id), geo = new THREE.PlaneGeometry(width, width * (c[3] - c[1]) * SIGN_H / ((c[2] - c[0]) * SIGN_SIZE)), uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) > .5 ? c[2] : c[0], uv.getY(i) > .5 ? c[3] : c[1]);
+      queueGeo(geo, mat, x, y, z, rx, ry);
+    }
+    const mark = (id, x, z, width, ry = 0, y = .062) => sign(id, x, y, z, width, ry, signPaint, -Math.PI / 2);
+
+    // ── Fronts ────────────────────────────────────────────────────────────
+    // A front is a wall plane: u runs along it, y up, o out of it (0 = the building line).
+    const REVEAL = .35; // how deep the windows sit in the wall
+    const front = (x, z, rx, rz, nx, nz, len) => ({ x, z, rx, rz, nx, nz, len,
+      hide: nx > 0 ? 2 : nx < 0 ? 1 : nz > 0 ? 32 : 16 });
+    function on(f, mat, u0, u1, y0, y1, o0, o1, hidden) {
+      const ax = f.x + f.rx * u0 + f.nx * o0, bx = f.x + f.rx * u1 + f.nx * o1, az = f.z + f.rz * u0 + f.nz * o0, bz = f.z + f.rz * u1 + f.nz * o1;
+      put(mat, Math.min(ax, bx), y0, Math.min(az, bz), Math.max(ax, bx), y1, Math.max(az, bz), hidden ?? f.hide);
+    }
+    const at = (f, u, o) => [f.x + f.rx * u + f.nx * o, f.z + f.rz * u + f.nz * o];
+    const facing = f => Math.atan2(f.nx, f.nz);
+    const signOn = (f, id, u, y, o, width, mat) => { const [x, z] = at(f, u, o); sign(id, x, y, z, width, facing(f), mat); };
+
+    const FRONTS = {
+      walkup:  { pitch: 2.9, ww: 1.2, wh: 2.0, sill: .75, trim: 'stone', heads: true, cornice: 'brackets' },
+      deco:    { pitch: 3.1, ww: 1.6, wh: 2.6, sill: .5, trim: 'stone', fins: .34, dark: true, cornice: 'steps' },
+      loft:    { pitch: 4.4, ww: 3.4, wh: 2.5, sill: .65, trim: 'concrete', mullions: 3, cornice: 'plain', piers: .16 },
+      oriel:   { pitch: 3.0, ww: 1.3, wh: 2.1, sill: .65, trim: 'stone', heads: true, cornice: 'brackets', oriels: true },
+      flats:   { pitch: 3.8, ww: 2.3, wh: 2.35, sill: .12, trim: 'concrete', cornice: 'plain', balconies: true, bands: true },
+      modern:  { pitch: 5.0, ww: 4.5, wh: 2.1, sill: .8, trim: 'concrete', mullions: 4, cornice: 'plain', bands: true, dark: true },
+    };
+    const pane = rng => rng() < .3 ? M.winOff : rng() < .5 ? M.winBlue : M.winDim;
+
+    function windowGrid(f, spec, style, rng, near, y0, rows, fh, openings) {
+      const { body, trim } = spec, n = Math.max(1, Math.floor((f.len - 1.4) / style.pitch)), pitch = (f.len - 1.4) / n;
+      const ww = Math.min(style.ww * pitch / style.pitch, pitch - .5), yTop = y0 + rows * fh, spots = [];
+      let last = 0;
+      for (let c = 0; c < n; c++) {
+        const mid = .7 + (c + .5) * pitch, a = mid - ww / 2, b = mid + ww / 2;
+        on(f, body, last, a, y0, yTop, -REVEAL, 0);
+        last = b;
+        let y = y0;
+        for (let r = 0; r < rows; r++) {
+          const wy = y0 + r * fh + style.sill, wt = Math.min(wy + style.wh, yTop - .2);
+          on(f, style.dark ? M.metalDark : body, a, b, y, wy, -REVEAL, style.dark ? -.12 : 0);
+          y = wt;
+          on(f, pane(rng), a, b, wy, wt, -REVEAL, -.29);
+          on(f, trim, a - .1, b + .1, wy - .12, wy, -.29, .11);
+          if (near) {
+            // Sash: a ring of frame, a meeting rail, and glazing bars on the big panes.
+            const w = .07, F = spec.sash;
+            on(f, F, a, a + w, wy, wt, -.29, -.2); on(f, F, b - w, b, wy, wt, -.29, -.2);
+            on(f, F, a + w, b - w, wt - w, wt, -.29, -.2); on(f, F, a + w, b - w, wy, wy + w, -.29, -.2);
+            for (let k = 1; k < (style.mullions || 1); k++) { const u = a + (b - a) * k / style.mullions; on(f, F, u - .03, u + .03, wy, wt, -.29, -.21); }
+            if (style.mullions) on(f, F, a, b, wt - .62, wt - .57, -.29, -.22);
           }
+          if (style.heads) { on(f, trim, a - .14, b + .14, wt, wt + .26, -.29, .07); if (near) on(f, trim, mid - .12, mid + .12, wt - .02, wt + .34, -.2, .13); }
+          spots.push({ c, r, mid, a, b, wy, wt });
+        }
+        on(f, body, a, b, y, yTop, -REVEAL, 0);
+      }
+      on(f, body, last, f.len, y0, yTop, -REVEAL, 0);
+      if (style.bands) for (let r = 0; r <= rows; r++) on(f, trim, 0, f.len, y0 + r * fh - .14, y0 + r * fh + .1, -.05, .14);
+      if (style.fins) for (let c = 0; c <= n; c++) { const u = .7 + c * pitch; on(f, trim, u - .16, u + .16, y0, yTop + (c % 2 ? 1.5 : 2.3), 0, style.fins); }
+      if (style.piers) for (let c = 0; c <= n; c++) { const u = Math.min(f.len - .45, Math.max(.45, .7 + c * pitch)); on(f, body, u - .38, u + .38, y0, yTop, 0, style.piers); on(f, trim, u - .44, u + .44, yTop - .5, yTop - .2, 0, style.piers + .07); }
+      return spots;
+    }
+
+    function cornice(f, spec, style, y, near) {
+      const { trim } = spec, E = f.len;
+      if (style.cornice === 'brackets') {
+        on(f, trim, -.1, E + .1, y - .5, y - .3, 0, .14); on(f, trim, -.42, E + .42, y - .02, y + .16, -.3, .5); on(f, trim, -.55, E + .55, y + .16, y + .3, -.3, .62);
+        if (near) for (let u = .3; u < E; u += .72) on(f, trim, u - .1, u + .1, y - .34, y - .02, 0, .4);
+      } else if (style.cornice === 'steps') {
+        on(f, trim, 0, E, y - .3, y, 0, .12); on(f, trim, E * .12, E * .88, y, y + .9, -.3, .06); on(f, trim, E * .3, E * .7, y + .9, y + 1.7, -.3, .1);
+      } else { on(f, trim, -.12, E + .12, y - .12, y + .14, -.3, .16); }
+    }
+
+    // Balcony: slab, railing, a door behind it, and whatever the tenant keeps out there.
+    function balcony(f, s, rng) {
+      const y = s.wy - .1, a = s.a - .35, b = s.b + .35, D = 1.25;
+      on(f, M.concrete, a, b, y - .16, y, 0, D, 0);
+      on(f, M.metalDark, a, b, y + 1.0, y + 1.06, D - .08, D - .02, 0); on(f, M.metalDark, a, b, y + .08, y + .12, D - .07, D - .03, 0);
+      for (const u of [a, b - .06]) { on(f, M.metalDark, u, u + .06, y + 1.0, y + 1.06, 0, D - .02, 0); on(f, M.metalDark, u, u + .06, y, y + 1.0, D - .08, D - .02, 0); for (let o = .16; o < D - .1; o += .16) on(f, M.metalDark, u + .02, u + .045, y, y + 1.0, o, o + .025, 0); }
+      for (let u = a + .14; u < b - .1; u += .14) on(f, M.metalDark, u, u + .025, y + .1, y + 1.0, D - .065, D - .04, 0);
+      const k = rng();
+      if (k < .35) { const cloth = [PAINT.cream, PAINT.rust, PAINT.navy, M.white, PAINT.ochre]; let u = a + .25; while (u < b - .6) { const w = .35 + rng() * .4; on(f, cloth[Math.floor(rng() * 5)], u, u + w, y + 1.08 - .5 - rng() * .5, y + 1.09, D, D + .03, 0); u += w + .08; } }
+      else if (k < .65) for (let i = 0; i < 3; i++) { const u = a + .35 + i * .55; on(f, PAINT.rust, u, u + .28, y, y + .26, D - .5, D - .22, 0); const [x, z] = at(f, u + .14, D - .36); queueGeo(new THREE.IcosahedronGeometry(.2 + rng() * .12, 0), PAINT.green, x, y + .45, z, rng() * 3, rng() * 3); }
+      else on(f, PAINT.cream, b - 1.0, b - .15, y, y + .62, .05, .42, 0);
+    }
+
+    const plywood = M.wood.clone();
+    plywood.color.setRGB(2.1, 1.75, 1.3); plywood.name = 'Exterior / set plywood'; surfaceTileSize.set(plywood, 2); weatherSurface(plywood, false);
+    // The stage-set back: what looks like a street from the avenue is a front held up from behind.
+    function setBack(f, h, rng, label) {
+      on(f, plywood, 0, f.len, 0, h, -REVEAL, -.24);
+      for (let u = .06; u <= f.len; u += 1.22) on(f, M.wood, Math.min(u, f.len - .1), Math.min(u, f.len - .1) + .09, 0, h, -.24, -.08);
+      for (let y = .02; y < h; y += 2.44) on(f, M.metalDark, 0, f.len, y, y + .1, -.08, 0);
+      for (let u = 1.8; u < f.len; u += 4.9) {
+        on(f, M.metalDark, u - .06, u + .06, 0, h, -.08, .06);
+        const [ax, az] = at(f, u, .1), [bx, bz] = at(f, u + 2.6, .1);
+        for (let y = .2; y + 4.9 < h; y += 4.9) queueBar(ax, y, az, bx, y + 4.8, bz, .07, M.metalDark);
+        on(f, M.concrete, u - .35, u + .35, 0, .3, -.08, .36);
+      }
+      signOn(f, label, Math.min(f.len / 2, 7), 3.4, -.07 + .02, 6, signPaint);
+    }
+
+    function roofTop(cx, cz, w, d, h, spec, rng, near) {
+      put(M.roof, cx - w / 2 + .3, h - .3, cz - d / 2 + .3, cx + w / 2 - .3, h + .02, cz + d / 2 - .3);
+      // Parapet and coping, so the roof has an edge with thickness.
+      const P = 1.05, T = .3;
+      for (const [x0, z0, x1, z1] of [[-w / 2, -d / 2, w / 2, -d / 2 + T], [-w / 2, d / 2 - T, w / 2, d / 2], [-w / 2, -d / 2 + T, -w / 2 + T, d / 2 - T], [w / 2 - T, -d / 2 + T, w / 2, d / 2 - T]]) {
+        put(spec.body, cx + x0, h - .02, cz + z0, cx + x1, h + P, cz + z1);
+        put(spec.trim, cx + x0 - .06, h + P, cz + z0 - .06, cx + x1 + .06, h + P + .12, cz + z1 + .06);
+      }
+      // Stair head with a door, then plant.
+      const sx = cx + (rng() - .5) * w * .3, sz = cz + (rng() - .5) * d * .4;
+      put(spec.body, sx - 1.6, h, sz - 2.1, sx + 1.6, h + 2.7, sz + 2.1); put(spec.trim, sx - 1.8, h + 2.7, sz - 2.3, sx + 1.8, h + 2.86, sz + 2.3);
+      put(M.metalDark, sx - .5, h, sz - 2.16, sx + .5, h + 2.1, sz - 2.1);
+      for (let i = 0; i < (near ? 5 : 3); i++) {
+        const x = cx + (rng() - .5) * (w - 5), z = cz + (rng() - .5) * (d - 5), s = .8 + rng() * .7;
+        put(M.metal, x - s, h + .25, z - s * .7, x + s, h + 1.3 + rng() * .6, z + s * .7); put(M.metalBase, x - s * .9, h, z - s * .6, x + s * .9, h + .25, z + s * .6);
+        if (near) { queueCyl(.42, .42, .16, x, h + 1.95, z, M.metalDark, 12); put(M.metal, x + s, h + .5, z - .22, x + s + 2.2, h + .9, z + .22); }
+      }
+      for (let i = 0; i < (near ? 6 : 2); i++) queueCyl(.09, .09, 1.1 + rng(), cx + (rng() - .5) * (w - 2), h + .7, cz + (rng() - .5) * (d - 2), M.metalDark, 6);
+      if (near) for (let i = 0; i < 3; i++) { // aerials
+        const x = cx + (rng() - .5) * (w - 2), z = cz + (rng() - .5) * (d - 2), t = 2.4 + rng() * 2;
+        put(M.metalDark, x - .025, h, z - .025, x + .025, h + t, z + .025);
+        for (let k = 0; k < 4; k++) put(M.metalDark, x - .5 + k * .07, h + t - .15 - k * .2, z - .012, x + .5 - k * .07, h + t - .125 - k * .2, z + .012);
+      }
+    }
+    function waterTower(x, y, z) {
+      for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { put(M.metalDark, x + a * 1.05 - .07, y, z + b * 1.05 - .07, x + a * 1.05 + .07, y + 3.2, z + b * 1.05 + .07); queueBar(x + a * 1.05, y + .2, z + b * 1.05, x - b * 1.05, y + 3, z + a * 1.05, .05, M.metalDark); }
+      put(M.metalDark, x - 1.5, y + 3.2, z - 1.5, x + 1.5, y + 3.34, z + 1.5);
+      queueCyl(1.35, 1.42, 2.7, x, y + 4.7, z, M.wood, 20);
+      for (const k of [.5, 1.3, 2.1]) queueCyl(1.45, 1.45, .05, x, y + 3.5 + k, z, M.metalDark, 20);
+      queueCyl(.05, 1.6, 1.1, x, y + 6.6, z, M.metalDark, 20);
+    }
+
+    // Zig-zag fire escape down a front.
+    function fireEscape(f, y0, rows, fh, u0) {
+      const L = 4.6, D = 1.15;
+      for (let r = 0; r < rows; r++) {
+        const y = y0 + r * fh + .55;
+        on(f, M.metalDark, u0, u0 + L, y - .07, y, .02, D, 0);
+        for (const q of [.5, 1.0]) { on(f, M.metalDark, u0, u0 + L, y + q, y + q + .04, D - .05, D - .01, 0); for (const u of [u0, u0 + L - .04]) on(f, M.metalDark, u, u + .04, y + q, y + q + .04, .02, D, 0); }
+        for (let u = u0; u <= u0 + L; u += L / 10) on(f, M.metalDark, u, u + .03, y, y + 1.0, D - .045, D - .015, 0);
+        for (const u of [u0 + .2, u0 + L - .25]) { const [ax, az] = at(f, u, .02), [bx, bz] = at(f, u, D - .1); queueBar(ax, y - .75, az, bx, y - .05, bz, .05, M.metalDark); }
+        if (r < rows - 1) for (const o of [.38, .92]) {
+          const [ax, az] = at(f, u0 + (r % 2 ? L - .5 : .5), o), [bx, bz] = at(f, u0 + (r % 2 ? 1.1 : L - 1.1), o); queueBar(ax, y, az, bx, y + fh, bz, .06, M.metalDark);
+          if (o < .5) for (let k = 1; k < 11; k++) { const t = k / 11, u = u0 + (r % 2 ? L - .5 + (1.6 - L) * t : .5 + (L - 1.6) * t); on(f, M.metalDark, u - .1, u + .1, y + fh * t - .02, y + fh * t + .02, .38, .92, 0); }
         }
       }
+      for (const o of [.55, .95]) on(f, M.metalDark, u0 + .4, u0 + .44, y0 - 1.2, y0 + .5, o, o + .04, 0);
+      for (let y = y0 - 1.1; y < y0 + .5; y += .3) on(f, M.metalDark, u0 + .4, u0 + .43, y, y + .03, .55, .99, 0);
+    }
 
-      // Corner piers and a shallow crown give each volume a readable frame and
-      // keep roof silhouettes from ending as featureless rectangular cutouts.
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        queueBox(0.34, h + 0.5, 0.34, cx + sx * (w * 0.5 - 0.12), (h + 0.5) * 0.5, cz + sz * (d * 0.5 - 0.12), M.metalBase);
+    // Bay window running up the front, with glass on three sides.
+    function oriel(f, spec, u0, u1, y0, rows, fh, rng) {
+      const D = .95, y1 = y0 + rows * fh - .3;
+      on(f, spec.trim, u0 - .1, u1 + .1, y0 - .1, y0 + .12, 0, D + .1, 0); on(f, spec.trim, u0 + .3, u1 - .3, y0 - .5, y0 - .1, 0, D * .55, 0);
+      for (let r = 0; r < rows; r++) {
+        const y = y0 + r * fh, t = Math.min(y + fh, y1);
+        on(f, PAINT.plaster, u0, u1, y, y + .85, 0, D, 0); on(f, spec.trim, u0 - .04, u1 + .04, y + .8, y + .92, 0, D + .06, 0);
+        on(f, PAINT.plaster, u0, u1, y + 2.85, t, 0, D, 0);
+        on(f, pane(rng), u0 + .1, u1 - .1, y + .9, y + 2.87, .02, D - .1, 0);
+        for (const u of [u0, (u0 + u1) / 2 - .05, u1 - .1]) on(f, spec.sash, u, u + .1, y + .85, y + 2.9, D - .12, D, 0);
+        on(f, spec.sash, u0, u1, y + 2.2, y + 2.27, D - .1, D - .02, 0);
+        for (const u of [u0, u1 - .1]) on(f, spec.sash, u, u + .1, y + .85, y + 2.9, 0, .1, 0);
       }
-      if (w > 13 && h > 18) {
-        queueBox(w * 0.62, 1.1, d * 0.62, cx, h + 1.15, cz, bodyMat);
-        queueBox(w * 0.66, 0.18, d * 0.66, cx, h + 1.76, cz, M.metalDark);
-      }
+      on(f, M.metalDark, u0 - .12, u1 + .12, y1, y1 + .16, 0, D + .12, 0); on(f, M.metalDark, u0 + .3, u1 - .3, y1 + .16, y1 + .4, 0, D - .2, 0);
+    }
 
-      // Rooftop details
-      queueBox(w + 0.3, 0.65, d + 0.3, cx, h + 0.32, cz, M.roof);
-      // AC units on roof
-      const acCount = Math.floor(2 + rng() * 3);
-      for (let a = 0; a < acCount; a++) {
-        const ax = cx + (rng()-0.5)*(w*0.7);
-        const az = cz + (rng()-0.5)*(d*0.7);
-        const aw = 0.8 + rng()*0.6, ah = 0.6 + rng()*0.5, ad = 0.7 + rng()*0.5;
-        queueBox(aw, ah, ad, ax, h + 0.65 + ah*0.5, az, M.metalDark);
-      }
-      // Water tower (on taller buildings)
-      if (h > 30) {
-        const wtx = cx + (rng()-0.5)*w*0.4;
-        const wtz = cz + (rng()-0.5)*d*0.4;
-        queueCyl(0.06, 0.08, 2.5, wtx, h + 1.9, wtz, M.metalDark, 6);
-        queueCyl(0.06, 0.08, 2.5, wtx + 0.9, h + 1.9, wtz, M.metalDark, 6);
-        queueCyl(0.06, 0.08, 2.5, wtx - 0.9, h + 1.9, wtz, M.metalDark, 6);
-        queueCyl(0.7, 0.8, 1.8, wtx, h + 3.5, wtz, M.wood, 10);
-        queueCyl(0.75, 0.75, 0.15, wtx, h + 4.45, wtz, M.metalDark, 10);
-      }
-      // Antenna
-      if (rng() > 0.4) {
-        const antx = cx + (rng()-0.5)*w*0.5;
-        const antz = cz + (rng()-0.5)*d*0.5;
-        queueCyl(0.02, 0.03, 3.0 + rng()*2, antx, h + 2.1, antz, M.metalDark, 4);
-      }
-
-      // Fire escape on one face (if wide enough)
-      if (w >= 18 && rng() > 0.3) {
-        const feX = cx - w*0.5 + 3;
-        const feZ = cz - d*0.5 - 0.2;
-        const feLevels = Math.min(3, Math.floor(h / 3.5) - 1);
-        for (let fl = 0; fl < feLevels; fl++) {
-          const fy = 2.0 + fl * 3.5;
-          // Platform
-          queueBox(2.2, 0.08, 1.2, feX, fy, feZ - 0.7, M.metalDark);
-          // Railing
-          queueBox(2.2, 0.6, 0.05, feX, fy + 0.34, feZ - 1.25, M.metalDark);
-          // Vertical rail posts
-          queueCyl(0.04, 0.04, 0.7, feX - 1.0, fy + 0.35, feZ - 1.25, M.metalDark, 4);
-          queueCyl(0.04, 0.04, 0.7, feX + 1.0, fy + 0.35, feZ - 1.25, M.metalDark, 4);
-          // Ladder between levels
-          if (fl < feLevels - 1) {
-            queueBox(0.05, 3.5, 0.05, feX - 0.4, fy + 1.75, feZ - 0.7, M.metalDark);
-            queueBox(0.05, 3.5, 0.05, feX + 0.4, fy + 1.75, feZ - 0.7, M.metalDark);
+    // `plan` lists the shop from one end to the other in metres from the middle of the front:
+    // wall, glass, door, shutter. Whatever is not listed is wall, so things can hang on it.
+    function shopFront(f, shop, spec, rng) {
+      const mid = f.len / 2, half = (f.len - 3) / 2, B = .35, wall = shop.wall, H = 3.3; // the wall face the story props hang on
+      let last = -half;
+      const plan = [...shop.plan].sort((a, b) => a[1] - b[1]);
+      on(f, M.metalBase, 0, mid - half, 0, 3.9, -REVEAL, .02); on(f, M.metalBase, mid + half, f.len, 0, 3.9, -REVEAL, .02);
+      for (const [kind, a, b] of [...plan, ['end', half, half]]) {
+        on(f, wall, mid + last, mid + a, 0, H + .15, -REVEAL, B); on(f, M.stone, mid + last - .02, mid + a + .02, 0, .32, B - .02, B + .05);
+        if (kind === 'end') break;
+        const u0 = mid + a, u1 = mid + b; last = b;
+        on(f, wall, u0, u1, H - .25, H + .15, -REVEAL, B);
+        if (kind === 'glass') {
+          on(f, shop.accent, u0, u1, 0, .55, -REVEAL, .12); on(f, M.stone, u0 - .05, u1 + .05, .55, .64, -REVEAL, .22);
+          const n = Math.max(1, Math.round((u1 - u0) / 1.7));
+          for (let k = 0; k < n; k++) {
+            const p = u0 + (u1 - u0) * k / n, q = u0 + (u1 - u0) * (k + 1) / n;
+            on(f, M.winDim, p, q, .64, H - .25, -REVEAL, -.2); on(f, shop.accent, p, p + .07, .64, H - .25, -.2, -.08);
           }
+          on(f, shop.accent, u1 - .07, u1, .64, H - .25, -.2, -.08); on(f, shop.accent, u0, u1, 2.35, 2.42, -.2, -.09);
+        } else if (kind === 'door') {
+          on(f, M.winDim, u0 + .1, u1 - .1, .3, 2.25, -REVEAL, -.24); on(f, M.winOff, u0 + .1, u1 - .1, 2.4, H - .25, -REVEAL, -.24);
+          for (const [p, q] of [[u0, u0 + .14], [u1 - .14, u1]]) on(f, shop.accent, p, q, 0, H - .25, -.24, -.1);
+          on(f, shop.accent, u0, u1, 0, .32, -REVEAL, -.18); on(f, shop.accent, u0, u1, 2.22, 2.42, -.24, -.1); on(f, M.metal, u1 - .3, u1 - .25, .95, 1.45, -.24, -.12);
+          on(f, M.stone, u0 - .1, u1 + .1, 0, .16, -.2, B + .25);
+        } else {
+          for (let y = .05, k = 0; y < H - .3; y += .11, k++) on(f, M.metal, u0, u1, y, y + .11, -REVEAL, k % 2 ? .02 : .05);
+          on(f, M.metalDark, u0, u0 + .1, 0, H - .25, -.1, .14); on(f, M.metalDark, u1 - .1, u1, 0, H - .25, -.1, .14); on(f, M.metalDark, u0, u1, H - .6, H - .25, -.1, .3);
+          signOn(f, shop.tag || 'tag-1', (u0 + u1) / 2, 1.35, .062, Math.min(3, u1 - u0 - .3), signPaint);
+        }
+      }
+      // Fascia, the name, and lamps bent over it.
+      const F0 = mid - half - .15, F1 = mid + half + .15;
+      on(f, shop.accent, F0, F1, H + .15, 4.35, 0, .5); on(f, spec.trim, F0 - .12, F1 + .12, 4.35, 4.5, 0, .72); on(f, spec.trim, F0, F1, H + .06, H + .15, 0, .58);
+      const W = Math.min(8.4, half * 1.5);
+      signOn(f, shop.name, mid, 3.88, .515, W, signGlow);
+      for (let k = -1; k <= 1; k++) { const u = mid + k * W * .36, [ax, az] = at(f, u, .6), [bx, bz] = at(f, u, 1.2); queueBar(ax, 4.5, az, bx, 4.86, bz, .035, M.metalDark); on(f, M.metalDark, u - .16, u + .16, 4.7, 4.84, 1.06, 1.36, 0); on(f, lampLens, u - .12, u + .12, 4.68, 4.7, 1.1, 1.32, 0); }
+      // Awnings: striped cloth on a slope with a hanging edge.
+      for (const [a, b] of shop.awnings) {
+        const n = Math.max(2, Math.round((b - a) / .62)), step = (b - a) / n, slope = Math.atan2(.72, 1.5), ry = facing(f);
+        for (let k = 0; k < n; k++) {
+          const u = mid + a + (k + .5) * step, mat = k % 2 ? PAINT.cream : shop.cloth, [x, z] = at(f, u, 1.2);
+          queueTilt(step, .035, 1.66, x, 2.98, z, mat, slope, ry, 0); on(f, mat, u - step / 2, u + step / 2, 2.36, 2.63, 1.93, 1.96, 0);
+        }
+        for (const u of [mid + a, mid + b]) { const [ax, az] = at(f, u, .4), [bx, bz] = at(f, u, 1.92); queueBar(ax, 2.6, az, bx, 2.6, bz, .035, M.metalDark); }
+      }
+      if (shop.blade) {
+        const [id, u, y, w] = shop.blade, [x, z] = at(f, mid + u, 1.0), ry = facing(f), c = signCells.get(id), h = w * (c[3] - c[1]) * SIGN_H / ((c[2] - c[0]) * SIGN_SIZE);
+        for (const s of [-1, 1]) { const [px, pz] = at(f, mid + u + s * .075, 1.0); sign(id, px, y, pz, w, ry + s * Math.PI / 2 * (f.rx * f.nz - f.rz * f.nx > 0 ? 1 : -1), signGlow); }
+        on(f, M.metalDark, mid + u - .07, mid + u + .07, y - h / 2 - .04, y + h / 2 + .04, 1.0 - w / 2 - .03, 1.0 + w / 2 + .03, 0);
+        for (const k of [-.35, .35]) on(f, M.metalDark, mid + u - .025, mid + u + .025, y + h * k, y + h * k + .05, 0, 1.0 - w / 2, 0);
+      }
+      for (const [id, u] of shop.posters || []) { const [x, z] = at(f, mid + u, B + .012); sign(id, x, 1.62, z, .95, facing(f), signBoard); }
+    }
+
+    function buildBuilding(spec) {
+      const { cx, cz, w, d, h, side } = spec, near = !!spec.shop, rng = seededRandom(`bld-${cx}-${cz}`), style = FRONTS[spec.style];
+      spec.trim = M[style.trim]; spec.sash = spec.sash || (style.dark || style.mullions ? PAINT.black : PAINT.cream);
+      addCollider(cx, cz, w + 0.1, d + 0.1);
+      put(spec.body, cx - w / 2 + REVEAL, 0, cz - d / 2 + REVEAL, cx + w / 2 - REVEAL, h - .3, cz + d / 2 - REVEAL);
+      const street = front(cx - side * w / 2, cz - d / 2, 0, 1, -side, 0, d), rear = front(cx + side * w / 2, cz - d / 2, 0, 1, side, 0, d);
+      const north = front(cx - w / 2, cz - d / 2, 1, 0, 0, -1, w), south = front(cx - w / 2, cz + d / 2, 1, 0, 0, 1, w);
+      const G = 4.5, rows = Math.max(2, Math.round((h - G) / 3.45)), fh = (h - G) / rows;
+      const upper = f => windowGrid(f, spec, style, rng, near, G, rows, fh);
+      const sideWall = f => {
+        // The flank: brick to the ground, high windows, pipes, meters, a unit or two.
+        on(f, spec.body, 0, f.len, 0, G, -REVEAL, 0); on(f, M.stone, 0, f.len, 0, .5, 0, .06);
+        const spots = upper(f); cornice(f, spec, style, h, false);
+        if (!near) return spots;
+        for (const u of [.35, f.len - .5]) { on(f, M.metalDark, u, u + .13, .2, h - .3, .02, .15, 0); for (let y = 2; y < h; y += 3) on(f, M.metalDark, u - .04, u + .17, y, y + .08, 0, .17, 0); }
+        for (const s of spots) if (rng() < .22) { on(f, M.metal, s.mid - .42, s.mid + .42, s.wy - .02, s.wy + .55, -.2, .5, 0); on(f, M.metalDark, s.mid - .36, s.mid + .36, s.wy + .06, s.wy + .47, .5, .52, 0); }
+        for (const s of spots) if (rng() < .3) signOn(f, 'soot', s.mid, s.wy - .95, .012, .8, signPaint);
+        return spots;
+      };
+      const spots = upper(street);
+      cornice(street, spec, style, h, near);
+      sideWall(north); sideWall(south);
+      if (near) {
+        shopFront(street, spec.shop, spec, rng);
+        setBack(rear, h + .8, rng, side > 0 ? 'flat-1' : 'flat-2');
+        on(street, spec.body, 0, d, 3.9, G, -REVEAL, 0);
+      } else {
+        // Out in the district nobody gets close: plain shop bays are enough.
+        for (let u = .4; u + 3 < d; u += 3.6) { on(street, spec.body, u - .4, u + .2, 0, G, -REVEAL, .1); on(street, rng() < .3 ? M.metalDark : M.winDim, u + .2, u + 3.2, .5, 3.4, -REVEAL, -.2); on(street, M.stone, u + .2, u + 3.2, 0, .5, -REVEAL, 0); }
+        on(street, spec.body, 0, d, 3.4, G, -REVEAL, .1); on(street, spec.trim, 0, d, 3.3, 3.5, 0, .5);
+        if (spec.outer) sideWall(rear); else on(rear, spec.body, 0, d, 0, h, -REVEAL, 0);
+      }
+      if (style.balconies) for (const s of spots) if ((s.c + s.r) % 2 === 0 || !near) near ? balcony(street, s, rng) : on(street, M.concrete, s.a - .3, s.b + .3, s.wy - .2, s.wy + .8, 0, 1.0, 0);
+      if (style.oriels && near) for (const [a, b] of [[2.2, 5.4], [d - 5.4, d - 2.2]]) oriel(street, spec, a, b, G + .35, rows, fh, rng);
+      if (spec.escape) fireEscape(street, G, rows, fh, spec.escape);
+      roofTop(cx, cz, w, d, h, spec, rng, near);
+      if (spec.tower) waterTower(cx - side * 5.5, h, cz + spec.tower);
+      if (spec.billboard) {
+        const x = cx - side * (w / 2 - 1.6), y = h + 5.2, z = cz + spec.billboard;
+        sign('billboard', x - side * .13, y, z, 10.5, -side * Math.PI / 2, signGlow);
+        put(M.metalDark, x - .1, y - 2.35, z - 5.4, x + .1, y + 2.35, z + 5.4);
+        for (const k of [-4.4, -1.5, 1.5, 4.4]) { put(M.metalDark, x - .08, h, z + k - .08, x + .08, y, z + k + .08); queueBar(x, y + 1, z + k, x + side * 2.6, h, z + k, .09, M.metalDark); }
+        put(M.metalDark, x - side * .5 - .4, y - 2.7, z - 5.4, x - side * .5 + .4, y - 2.62, z + 5.4);
+        for (const k of [-3.6, 0, 3.6]) put(lampLens, x - side * .8 - .1, y - 2.5, z + k - .3, x - side * .8 + .1, y - 2.42, z + k + .3);
+      }
+      return { street, north, south, rear };
+    }
+
+    const lampLens = std({ color: 0xffedcc, roughness: 0.38, metalness: 0, emissive: 0xffcf88, emissiveIntensity: 0.25 });
+    lampLens.name = 'Exterior / lamp lens'; lampLens.userData.impactSurface = 'glass';
+    scene.userData.streetLampLens = lampLens; // brightened after dark by arena_weather.ts
+
+    function buildAllBuildings() {
+      // The story props (lore_data.ts BEATS) hang on these fronts: at 142 on both corner shops,
+      // 170 on Civic Records and 172 on Union Hardware the plan must stay wall.
+      const west = buildBuilding({ side: -1, cx: -55, cz: 140, w: 22, d: 24, h: 15.5, body: M.brick, style: 'walkup', escape: 14.6, shop: { name: 'market', wall: M.stone, accent: PAINT.green, cloth: PAINT.green,
+        plan: [['glass', -9.9, -5.4], ['glass', -4.9, -1.3], ['door', -.9, .6], ['glass', 3.6, 6.6], ['shutter', 7.1, 9.9]], awnings: [[-9.9, -1.3], [3.6, 6.6]], blade: ['blade-rooms', 10.4, 7, .9], posters: [] } });
+      buildBuilding({ side: -1, cx: -55, cz: 177, w: 22, d: 28, h: 24, body: M.concrete, style: 'deco', shop: { name: 'records', wall: M.stone, accent: M.metalDark, cloth: PAINT.navy,
+        plan: [['glass', -11.8, -8.6], ['door', -3.6, -1.7], ['door', -1.3, .6], ['glass', 1.8, 5.8], ['glass', 6.6, 11.6]], awnings: [], posters: [['poster-live', -4.4]] } });
+      buildBuilding({ side: -1, cx: -55, cz: 211, w: 22, d: 22, h: 18.5, body: M.brickDark, style: 'loft', tower: 4, shop: { name: 'coffee', wall: M.brickDark, accent: PAINT.rust, cloth: PAINT.rust,
+        plan: [['glass', -9, -3.4], ['door', -2.6, -1.1], ['glass', -.4, 4.4], ['shutter', 5.4, 8.8]], tag: 'tag-2', awnings: [[-9, -3.4], [-.4, 4.4]], blade: ['blade-coffee', -9.6, 6.6, .85] } });
+      buildBuilding({ side: 1, cx: 55, cz: 140, w: 22, d: 24, h: 19, body: PAINT.plaster, style: 'oriel', sash: PAINT.green, shop: { name: 'pharmacy', wall: M.stone, accent: PAINT.tile, cloth: PAINT.tile,
+        plan: [['glass', -9.9, -6.2], ['glass', -5.5, -1.6], ['door', -1, .6], ['glass', 3.6, 9.9]], awnings: [[-9.9, -1.6]], blade: ['blade-cross', 10.3, 5.6, 1.1], posters: [['poster-tram', 1.1]] } });
+      buildBuilding({ side: 1, cx: 55, cz: 177, w: 22, d: 28, h: 16.5, body: M.brickDark, style: 'flats', shop: { name: 'hardware', wall: M.brickDark, accent: PAINT.rust, cloth: PAINT.ochre,
+        plan: [['shutter', -11.8, -8], ['glass', -2.6, 1.8], ['door', 2.4, 4], ['glass', 4.6, 11.4]], awnings: [[-2.6, 1.8], [4.6, 11.4]], blade: ['blade-tools', 11.9, 6.6, .85], posters: [['poster-live', -7.2]] } });
+      buildBuilding({ side: 1, cx: 55, cz: 211, w: 22, d: 22, h: 25, body: M.brick, style: 'modern', billboard: 0, shop: { name: 'transit', wall: M.concrete, accent: PAINT.navy, cloth: PAINT.navy,
+        plan: [['glass', -9, -4.6], ['glass', -4, .4], ['door', 1, 2.4], ['door', 2.7, 4.1], ['glass', 5, 9]], awnings: [[.6, 4.5]], posters: [['poster-tram', 4.55]] } });
+      signOn(west.south, 'ghost', 11, 9.4, .014, 9, signPaint);
+      signOn(west.south, 'tag-1', 5, 1.7, .014, 3.4, signPaint);
+    }
+
+    // The city beyond the barrier: the same fronts with less detail. Nothing out there throws
+    // a shadow on the playable street (the sun is always to the north), so it casts none.
+    function buildProceduralCity(far) {
+      const mats = [M.brickDark, M.concrete, M.brick, M.stone, PAINT.plaster], styles = ['loft', 'deco', 'walkup', 'modern', 'flats', 'oriel'];
+      for (const side of [-1, 1]) {
+        if (!far) { for (let row = 0; row < 3; row++) buildBuilding({ side, cx: side * 106, cz: 140 + row * 37, w: 24, d: 25, h: 24 + row * 7, body: mats[row], style: styles[(row * 2 + (side > 0 ? 1 : 0)) % 6] }); continue; }
+        for (let row = 0; row < 7; row++) for (let col = 0; col < 3; col++) {
+          const z = 254 + row * 38;
+          if (z > EXT_Z_FAR) continue;
+          const i = row + col * 2 + (side > 0 ? 1 : 0);
+          buildBuilding({ side, cx: side * (55 + col * 31), cz: z, w: 22, d: 26, h: [21, 30, 17.5, 38, 26][i % 5] + (row > 1 ? 8 : 0), body: mats[(row + col + (side > 0 ? 2 : 0)) % 5], style: styles[(i * 5 + row) % 6], outer: col === 0 });
         }
       }
     }
@@ -1087,71 +1449,6 @@
       scene.add(mesh); extWallMeshes.push(mesh);
     }
 
-    function dressStorefront(side, z, frontage, label, awningMat) {
-      const faceX = side * 43.8;
-      // Ground-floor shop fronts face the avenue, with recessed doors and framed glazing.
-      queueBox(0.3, 3.8, frontage, faceX, 1.9, z, M.stone);
-      for (const offset of [-frontage * 0.3, frontage * 0.3]) {
-        queueBox(0.12, 2.5, frontage * 0.29, faceX - side * 0.21, 1.75, z + offset, M.winDim);
-        for (const edge of [-1, 1]) queueBox(0.16, 2.7, 0.12, faceX - side * 0.3, 1.75, z + offset + edge * frontage * 0.145, M.metalDark);
-        queueBox(0.16, 0.12, frontage * 0.31, faceX - side * 0.3, 0.48, z + offset, M.concrete);
-        for (const split of [-1, 0, 1]) queueBox(0.16, 2.7, 0.06, faceX - side * 0.3, 1.75, z + offset + split * frontage * 0.07, M.metalDark);
-        queueBox(0.16, 0.06, frontage * 0.31, faceX - side * 0.3, 2.4, z + offset, M.metalDark);
-      }
-      queueBox(0.15, 2.8, 1.5, faceX - side * 0.25, 1.45, z, M.metalDark);
-      queueBox(0.16, 2.25, 1.15, faceX - side * 0.35, 1.55, z, M.winDim);
-      queueBox(0.2, 0.08, 0.4, faceX - side * 0.46, 1.2, z + 0.4, M.metal);
-      queueBox(2.2, 0.15, frontage + 0.6, faceX - side * 0.85, 3.55, z, awningMat);
-      queueBox(0.12, 0.4, frontage + 0.6, faceX - side * 1.9, 3.4, z, awningMat);
-      addStreetSign(label, faceX - side * 0.35, 4.65, z, Math.min(8, frontage * 0.7), -side * Math.PI / 2);
-    }
-
-    function buildAllBuildings() {
-      const awningGreen = std({ color: 0x3f5750, roughness: 0.92 });
-      const awningRust = std({ color: 0x805c46, roughness: 0.92 });
-      const blocks = [
-        [-1, 140, 24, 14, M.brick, 'WEST END / MARKET', awningGreen],
-        [-1, 177, 28, 21, M.concrete, 'CIVIC / RECORDS', awningRust],
-        [-1, 211, 22, 17.5, M.brickDark, 'CORNER / COFFEE', awningGreen],
-        [ 1, 140, 24, 17.5, M.stone, 'EAST / PHARMACY', awningRust],
-        [ 1, 177, 28, 14, M.brickDark, 'UNION / HARDWARE', awningGreen],
-        [ 1, 211, 22, 21, M.brick, 'DISTRICT / TRANSIT', awningRust],
-      ];
-      for (const [side, z, depth, height, mat, label, awning] of blocks) {
-        buildBuilding(side * 55, z, 22, depth, height, mat);
-        dressStorefront(side, z, depth - 3, label, awning);
-      }
-    }
-
-    // Procedural CITY GRID flanking the central avenue. A seeded (deterministic)
-    // grid of blocks separated by cross-streets (skipped rows/cols). The central
-    // avenue and the hand-authored near-plaza are kept clear. buildBuilding
-    // auto-registers each as a movement + Rapier collider and merges geometry into
-    // the shared buckets, so draw-call cost stays low even at city scale.
-    function buildProceduralCity() {
-      // Ordered urban blocks continue the street beyond the playable district.
-      const mats = [M.brickDark, M.concrete, M.brick, M.stone];
-      for (const side of [-1, 1]) {
-        for (let row = 0; row < 7; row++) {
-          for (let col = 0; col < 3; col++) {
-            const x = side * (55 + col * 31);
-            const z = 254 + row * 38;
-            if (z > EXT_Z_FAR) continue;
-            const height = [21, 28, 17.5, 35, 24.5][(row + col * 2 + (side > 0 ? 1 : 0)) % 5];
-            buildBuilding(x, z, 22, 26, height, mats[(row + col) % mats.length]);
-          }
-        }
-        for (let row = 0; row < 3; row++) buildBuilding(side * 106, 140 + row * 37, 24, 25, 21 + row * 7, mats[row]);
-      }
-    }
-
-    // ── Neon signs ────────────────────────────────────────────────────────
-    // Track neon meshes for flicker animation
-    const _neonMeshes = []; // { mesh, baseIntensity, color }
-
-    function addNeonWithGlow() { /* neon lights removed */ }
-
-    function buildNeons() { /* neon lights removed per user request */ }
 
     // ── Benches ──────────────────────────────────────────────────────────
     function buildBenches() {
@@ -1167,10 +1464,6 @@
 
     // ── Lampposts ────────────────────────────────────────────────────────
     function buildLampposts() {
-      const lens = std({ color: 0xffedcc, roughness: 0.38, metalness: 0,
-        emissive: 0xffcf88, emissiveIntensity: 0.25 });
-      lens.userData.impactSurface = "glass";
-      scene.userData.streetLampLens = lens; // brightened after dark by arena_weather.ts
       const posts = [
         [-37,130],[37,130],[-37,148],[37,148],
         [-37,166],[37,166],[-37,184],[37,184],
@@ -1185,7 +1478,7 @@
         // cylinder stood vertically beside the pole, leaving both parts floating.
         queueBox(1.3, 0.10, 0.10, poleX + towardRoad * 0.65, 6.95, lz, M.lampPole);
         queueBox(0.72, 0.22, 0.40, poleX + towardRoad * 1.3, 6.99, lz, M.metalDark);
-        queueBox(0.58, 0.025, 0.29, poleX + towardRoad * 1.3, 6.885, lz, lens);
+        queueBox(0.58, 0.025, 0.29, poleX + towardRoad * 1.3, 6.885, lz, lampLens);
         addCollider(poleX, lz, 0.2, 0.2);
       }
     }
@@ -1466,6 +1759,190 @@
       }
     }
 
+    // ── The avenue ────────────────────────────────────────────────────────
+    const TRACKS = [-14.5, 14.5];
+    const setts = M.sidewalk.clone(); // stone setts between the rails: the paving scan, darkened by traffic
+    setts.color.setHex(0x8d8984); setts.name = 'Exterior / track setts'; surfaceTileSize.set(setts, 1.6); weatherSurface(setts, false);
+    function buildTramway() {
+      for (const x of TRACKS) {
+        queueBox(2.5, .012, EXT_Z_FAR - EXT_Z_NEAR - 2, x, .046, (EXT_Z_FAR + EXT_Z_NEAR) / 2 + 1, setts);
+        for (const s of [-1, 1]) { put(M.metal, x + s * .72 - .035, .04, EXT_Z_NEAR + 2, x + s * .72 + .035, .06, EXT_Z_FAR); put(PAINT.black, x + s * .72 - .09, .04, EXT_Z_NEAR + 2, x + s * .72 - .035, .056, EXT_Z_FAR); }
+        for (const z of [128, 190, 222]) mark('tram-only', x, z, 1.9, x > 0 ? 0 : Math.PI);
+      }
+      // Poles and wires: the avenue gets a ceiling of fine lines.
+      let before = null;
+      for (let z = 128; z <= EXT_Z_FAR; z += 25) {
+        for (const s of [-1, 1]) {
+          const x = s * 20.1;
+          queueCyl(.09, .13, 8.2, x, 4.1, z, M.lampPole, 8); queueCyl(.2, .24, .5, x, .25, z, M.metalBase, 8);
+          put(M.lampPole, Math.min(x, s * 13.6), 7.0, z - .04, Math.max(x, s * 13.6), 7.08, z + .04); queueBar(x, 8, z, s * 14, 7.08, z, .03, M.metalDark);
+          put(M.metalDark, s * 14.5 - .05, 6.4, z - .05, s * 14.5 + .05, 7.0, z + .05);
+          if (z < PLAY_Z_FAR) addCollider(x, z, .3, .3);
+        }
+        if (before !== null) for (const s of [-1, 1]) for (const [y, x, sag] of [[6.38, 14.5, .05], [7.9, 20.1, .7]]) {
+          let pz = before, py = y;
+          for (let k = 1; k <= 4; k++) { const t = k / 4, nz = before + (z - before) * t, ny = y - sag * 4 * t * (1 - t); queueBar(s * x, py, pz, s * x, ny, nz, .022, PAINT.black); pz = nz; py = ny; }
+        }
+        before = z;
+      }
+    }
+    function plan(w, len, r) { // rounded rectangle seen from above
+      const s = new THREE.Shape(), a = w / 2, b = len / 2;
+      s.moveTo(-a + r, -b); s.lineTo(a - r, -b); s.quadraticCurveTo(a, -b, a, -b + r * 1.4); s.lineTo(a, b - r * 1.4); s.quadraticCurveTo(a, b, a - r, b); s.lineTo(-a + r, b); s.quadraticCurveTo(-a, b, -a, b - r * 1.4); s.lineTo(-a, -b + r * 1.4); s.quadraticCurveTo(-a, -b, -a + r, -b);
+      return s;
+    }
+    const queuePlan = (shape, h, x, y, z, mat, bevel = 0) => queueGeo(new THREE.ExtrudeGeometry(shape, { depth: h, curveSegments: 6, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelOffset: -bevel, bevelSegments: 2 }), mat, x, y, z, -Math.PI / 2);
+    const carGlass = std({ color: 0x10181d, roughness: .06, metalness: .35 });
+    carGlass.name = 'Exterior / vehicle glass'; carGlass.userData.impactSurface = 'glass';
+    const redLamp = std({ color: 0x300406, roughness: .3, emissive: 0xff2430, emissiveIntensity: 1.2 });
+    redLamp.name = 'Exterior / red lamp'; redLamp.userData.impactSurface = 'glass';
+
+    function buildTram(x, z, solid) {
+      const L = 13.4, W = 2.5, R = .8;
+      queuePlan(plan(W - .1, L - .1, R), .5, x, .26, z, PAINT.black);
+      queuePlan(plan(W, L, R), .95, x, .72, z, PAINT.green, .03);
+      queuePlan(plan(W + .03, L + .03, R), .09, x, 1.6, z, PAINT.ochre);
+      queuePlan(plan(W - .07, L - .07, R), 1.1, x, 1.68, z, carGlass);
+      queuePlan(plan(W, L, R), .42, x, 2.76, z, PAINT.cream, .03);
+      queuePlan(plan(W - .16, L - .3, R), .16, x, 3.17, z, PAINT.cream, .07);
+      for (const s of [-1, 1]) {
+        const px = x + s * W / 2;
+        for (let k = -4; k <= 4; k++) put(PAINT.cream, px - .05, 1.68, z + k * 1.22 - .06, px + .012, 2.78, z + k * 1.22 + .06);
+        put(PAINT.cream, px - .05, 2.42, z - 5.5, px + .012, 2.47, z + 5.5);
+        for (const dz of [-3.66, 3.66]) { // folding doors
+          put(PAINT.black, px - .03, .5, z + dz - .62, px + .02, 2.72, z + dz + .62);
+          for (const q of [-.31, .31]) { put(PAINT.cream, px - .02, .56, z + dz + q - .27, px + .035, 1.15, z + dz + q + .27); put(carGlass, px - .02, 1.2, z + dz + q - .23, px + .034, 2.62, z + dz + q + .23); }
+        }
+        for (const e of [-1, 1]) { put(M.white, x + s * .72 - .13, .98, z + e * (L / 2 - .1) - .12, x + s * .72 + .13, 1.2, z + e * (L / 2 - .04) + .1); put(e < 0 ? lampLens : redLamp, x + s * .72 - .09, 1.02, z + e * (L / 2 + .02) - .06, x + s * .72 + .09, 1.16, z + e * (L / 2 + .02) + .06); }
+        for (const w of [-4.1, -2.4, 2.4, 4.1]) queueGeo(new THREE.CylinderGeometry(.33, .33, .12, 18), M.metalDark, x + s * .72, .36, z + w, 0, 0, Math.PI / 2);
+        for (const e of [-1, 1]) sign('dest', x, 2.98, z + e * (L / 2 + .035), 1.5, e > 0 ? 0 : Math.PI, signGlow);
+      }
+      put(M.metal, x - .6, 3.36, z - 4.4, x + .6, 3.66, z - 2.2); put(M.metal, x - .5, 3.36, z + 2.6, x + .5, 3.58, z + 4.2);
+      for (const s of [-.5, .5]) { queueBar(x + s, 3.5, z, x + s * .6, 4.9, z + 1.1, .045, M.metalDark); queueBar(x + s * .6, 4.9, z + 1.1, x + s * .8, 6.32, z + .1, .04, M.metalDark); }
+      put(M.metalDark, x - .75, 6.3, z + .02, x + .75, 6.36, z + .2);
+      if (solid) addCollider(x, z, W + .1, L + .1);
+    }
+
+    function buildBroadcastTruck(x, z) {
+      // Cab at the north end, a tall control room behind it, a dish on the roof.
+      const side = new THREE.Shape();
+      side.moveTo(0, .5); side.lineTo(2.05, .5); side.lineTo(2.05, 1.35); side.lineTo(1.75, 2.45); side.lineTo(0, 2.55); side.lineTo(0, .5);
+      const cab = new THREE.ExtrudeGeometry(side, { depth: 2.2, bevelEnabled: true, bevelSize: .06, bevelThickness: .06, bevelOffset: -.06, bevelSegments: 2 });
+      queueGeo(cab, PAINT.navy, x - 1.1, 0, z - 2.1, 0, Math.PI / 2);
+      queueTilt(1.95, 1.02, .04, x, 1.9, z - 4.03, carGlass, .27, 0, 0);
+      for (const s of [-1, 1]) { put(carGlass, x + s * 1.115 - .02, 1.5, z - 3.6, x + s * 1.115 + .02, 2.25, z - 2.5); put(lampLens, x + s * .8 - .16, .85, z - 4.2, x + s * .8 + .16, 1.05, z - 4.12); put(M.metalDark, x + s * 1.3 - .12, 1.5, z - 3.75, x + s * 1.3 + .12, 2.05, z - 3.68); }
+      put(M.metalDark, x - 1.1, .42, z - 4.24, x + 1.1, .72, z - 4.05);
+      put(PAINT.navy, x - 1.25, .85, z - 2.05, x + 1.25, 3.55, z + 4.1); put(PAINT.cream, x - 1.27, 1.25, z - 2.0, x + 1.27, 1.38, z + 4.0);
+      put(M.metalBase, x - .95, .5, z - 2.2, x + .95, .85, z + 4.0);
+      sign('van', x - 1.262, 2.45, z + 1, 4.4, -Math.PI / 2, signPaint); sign('van', x + 1.262, 2.45, z + 1, 4.4, Math.PI / 2, signPaint);
+      for (const s of [-1, 1]) for (const w of [-3.1, 2.1, 3.0]) { queueGeo(new THREE.CylinderGeometry(.44, .44, .28, 22), PAINT.black, x + s * .98, .46, z + w, 0, 0, Math.PI / 2); queueGeo(new THREE.CylinderGeometry(.24, .24, .3, 14), M.metal, x + s * .985, .46, z + w, 0, 0, Math.PI / 2); }
+      for (const s of [-1, 1]) put(redLamp, x + s * 1.0 - .1, 1.0, z + 4.1, x + s * 1.0 + .1, 1.2, z + 4.13);
+      queueCyl(.1, .14, .8, x, 3.95, z + 2.4, M.metalDark, 10);
+      queueGeo(new THREE.SphereGeometry(1.25, 22, 8, 0, Math.PI * 2, 0, .95), M.white, x, 4.95, z + 3.2, -2.0, 0);
+      queueBar(x, 4.4, z + 2.4, x, 5.6, z + 1.5, .05, M.metalDark);
+      addCollider(x, z - .05, 2.6, 8.5);
+    }
+
+    // The arena shows itself here: a lighting truss over the avenue with the live feed on it.
+    function buildGantry(z) {
+      const X = 21.6, Y = 9.4, S = .55, B = 1.55;
+      for (const s of [-1, 1]) {
+        for (const a of [-1, 1]) for (const b of [-1, 1]) put(M.metal, s * X + a * S - .05, .3, z + b * S - .05, s * X + a * S + .05, Y + 2.4, z + b * S + .05);
+        for (let y = .4, k = 0; y < Y + 1; y += 1.4, k++) {
+          for (const b of [-1, 1]) { const q = k % 2 ? 1 : -1; queueBar(s * X - S * q, y, z + b * S, s * X + S * q, y + 1.4, z + b * S, .045, M.metal); queueBar(s * X + b * S, y, z - S * q, s * X + b * S, y + 1.4, z + S * q, .045, M.metal); }
+        }
+        put(M.concrete, s * X - 1.0, 0, z - 1.0, s * X + 1.0, .5, z + 1.0); addCollider(s * X, z, 2, 2);
+      }
+      for (const y of [Y, Y + 1.1]) for (const b of [-1, 1]) put(M.metal, -X, y - .05, z + b * S - .05, X, y + .05, z + b * S + .05);
+      for (let x = -X, k = 0; x < X - .1; x += B, k++) for (const b of [-1, 1]) queueBar(x, k % 2 ? Y + 1.1 : Y, z + b * S, x + B, k % 2 ? Y : Y + 1.1, z + b * S, .045, M.metal);
+      sign('screen-live', 0, Y - .1, z - .86, 9.8, Math.PI, screenMat); put(PAINT.black, -5, Y - 2.45, z - .84, 5, Y + 2.25, z - .56);
+      for (const s of [-1, 1]) { sign('screen-side', s * 11.6, Y - .1, z - .86, 3.4, Math.PI, screenMat); put(PAINT.black, s * 11.6 - 1.8, Y - 1.9, z - .84, s * 11.6 + 1.8, Y + 1.7, z - .56); }
+      for (const x of [-18.5, -16.4, -8, -6.4, 6.4, 8, 16.4, 18.5]) { // lamps under the truss
+        put(M.metalDark, x - .03, Y - .55, z - .03, x + .03, Y, z + .03); queueTilt(.5, .5, .55, x, Y - .75, z - .1, PAINT.black, -.6, 0, 0); queueTilt(.42, .42, .03, x, Y - .92, z - .33, lampLens, -.6, 0, 0);
+      }
+    }
+
+    function buildCrossing() {
+      for (const s of [-1, 1]) for (const z of [147.6, 158.4]) {
+        const x = s * 20.2, n = z < 153 ? -1 : 1;
+        queueCyl(.07, .1, 5.6, x, 2.8, z, M.metalDark, 8); addCollider(x, z, .3, .3);
+        put(M.metalDark, Math.min(x, s * 13), 5.5, z - .05, Math.max(x, s * 13), 5.6, z + .05);
+        for (const [px, py] of [[s * 13.4, 5.1], [x, 3.0]]) {
+          put(PAINT.black, px - .19, py - .55, z - .15, px + .19, py + .5, z + .15); put(PAINT.black, px - .32, py - .68, z - n * .02 - .02, px + .32, py + .63, z - n * .02 + .02);
+          [redLamp, PAINT.ochre, PAINT.green].forEach((m, i) => { queueGeo(new THREE.CylinderGeometry(.115, .115, .04, 14), m, px, py + .3 - i * .33, z + n * .16, Math.PI / 2); put(PAINT.black, px - .14, py + .41 - i * .33, n > 0 ? z + .15 : z - .34, px + .14, py + .44 - i * .33, n > 0 ? z + .34 : z - .15); });
+        }
+      }
+    }
+
+    // Works, crates, bins, a cafe: each has a collider if you could walk into it.
+    function buildStreetLife() {
+      const rng = seededRandom('street-life');
+      const crate = (x, y, z, s, mat = M.wood, ry = 0) => { queueBox(s, s * .8, s, x, y + s * .4, z, mat, ry); };
+      const barrier = (x, z, ry = 0) => { const c = Math.cos(ry), s = -Math.sin(ry); for (const [y, m] of [[.95, M.white], [.62, PAINT.rust]]) queueBox(2, .22, .05, x, y, z, m, ry); for (const k of [-.85, .85]) { queueBox(.07, 1.05, .07, x + c * k, .55, z + s * k, M.metalDark, ry); queueBox(.1, .06, .6, x + c * k, .08, z + s * k, M.metalDark, ry); } put(redLamp, x + c * .85 - .07, 1.08, z + s * .85 - .07, x + c * .85 + .07, 1.24, z + s * .85 + .07); };
+      const bin = (x, z, mat, ry = 0) => { // four-wheeled street bin
+        const g = new THREE.CylinderGeometry(1.0, .82, 1.05, 4, 1); g.rotateY(Math.PI / 4); g.scale(1.35, 1, .82); queueGeo(g, mat, x, .72, z, 0, ry);
+        queueTilt(1.98, .08, 1.24, x, 1.28, z, PAINT.black, .05, ry, 0); const c = Math.abs(Math.cos(ry)) > .5; addCollider(x, z, c ? 2 : 1.3, c ? 1.3 : 2);
+      };
+      const bags = (x, z, n) => { for (let i = 0; i < n; i++) { const g = new THREE.IcosahedronGeometry(.3 + rng() * .14, 1); g.scale(1, .8, 1); queueGeo(g, PAINT.black, x + (rng() - .5) * .9, .3, z + (rng() - .5) * .9, 0, rng() * 6); } };
+
+      // Road works on the west lane: an open trench, spoil, pipes, a ring of barriers.
+      put(PAINT.black, -8.4, .04, 134.4, -5.6, .056, 141.6);
+      for (const [x0, z0, x1, z1] of [[-8.5, 134.3, -8.4, 141.7], [-5.6, 134.3, -5.5, 141.7], [-8.5, 134.2, -5.5, 134.3], [-8.5, 141.7, -5.5, 141.8]]) put(M.wood, x0, .04, z0, x1, .24, z1);
+      { const g = new THREE.ConeGeometry(1.5, 1.05, 11, 3), p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * (1 + .22 * Math.sin(i * 2.7)), p.getY(i), p.getZ(i) * (1 + .22 * Math.cos(i * 1.9))); g.computeVertexNormals(); queueGeo(g, M.sidewalk, -3.7, .55, 139.4); }
+      for (let i = 0; i < 5; i++) queueGeo(new THREE.CylinderGeometry(.16, .16, 3.4, 12, 1, true), PAINT.rust, -3.9 + (i % 3) * .33 + (i > 2 ? .17 : 0), i > 2 ? .5 : .2, 135.6, Math.PI / 2);
+      for (const z of [133.4, 142.6]) for (const x of [-8.2, -5.9, -3.6]) barrier(x, z);
+      for (const x of [-9.3, -2.2]) for (const z of [135, 138, 141]) barrier(x, z, Math.PI / 2);
+      addCollider(-5.75, 138, 7.3, 9.4);
+
+      // Kit for the broadcast: cases, cable drums, cables run to the truss.
+      buildBroadcastTruck(-6.5, 210.5);
+      for (const [x, z, s] of [[-2.9, 212.6, 1.1], [-1.7, 212.7, 1.1], [-2.9, 214, .9]]) { crate(x, .1, z, s, PAINT.black); put(M.metal, x - s / 2 - .01, .1 + s * .78, z - s / 2 - .01, x + s / 2 + .01, .1 + s * .82, z + s / 2 + .01); addCollider(x, z, s, s); }
+      crate(-2.3, .98, 212.6, .85, PAINT.black);
+      for (const [x, z] of [[2.6, 213.6], [4.5, 212.8]]) { for (const s of [-.45, .45]) queueGeo(new THREE.CylinderGeometry(.75, .75, .08, 20), M.wood, x + s, .8, z, 0, 0, Math.PI / 2); queueGeo(new THREE.CylinderGeometry(.42, .42, .84, 14), PAINT.black, x, .8, z, 0, 0, Math.PI / 2); addCollider(x, z, 1.1, 1.5); }
+      for (const [ax, az, bx, bz] of [[-5.2, 213, -2, 216.4], [-2, 216.4, 20.6, 216.9], [-5.2, 213.4, -20.6, 216.6], [3, 213.6, 6, 216.7]]) queueBar(ax, .07, az, bx, .07, bz, .06, PAINT.black);
+
+      // Tram stop.
+      put(PAINT.ochre, 16.3, .04, 194, 16.7, .06, 214);
+      for (const z of [201, 206]) { put(M.metalDark, 18.3, 0, z - .06, 18.42, 2.6, z + .06); put(M.metalDark, 17, 2.5, z - .05, 18.4, 2.6, z + .05); }
+      put(PAINT.navy, 16.8, 2.6, 200.6, 18.7, 2.72, 206.4); put(M.glass, 18.34, .5, 201.1, 18.38, 2.3, 205.9); put(M.wood, 17.75, .5, 201.6, 18.2, .58, 205.4);
+      for (const z of [202, 205]) put(M.metalDark, 17.9, 0, z - .05, 18.05, .5, z + .05);
+      sign('stop', 18.32, 1.5, 200.2, .9, -Math.PI / 2); put(M.metalDark, 18.33, .1, 199.7, 18.4, 2.3, 200.7); addCollider(18.1, 203.2, .8, 7.2);
+
+      // Market stall, cafe tables, hardware on the pavement.
+      for (const z of [131.2, 133, 134.8]) { put(M.wood, -42.9, .5, z - .75, -41.9, .62, z + .75); for (const k of [-.6, .6]) put(M.wood, -42.8, .1, z + k - .05, -42, .5, z + k + .05); for (let i = 0; i < 2; i++) for (let j = 0; j < 3; j++) { const m = [PAINT.rust, PAINT.ochre, PAINT.green][(i + j) % 3], cx = -42.65 + i * .48, cz = z - .5 + j * .5; put(M.wood, cx - .22, .62, cz - .22, cx + .22, .74, cz + .22); for (let k = 0; k < 5; k++) queueGeo(new THREE.IcosahedronGeometry(.085, 0), m, cx + (rng() - .5) * .28, .79, cz + (rng() - .5) * .28); } }
+      addCollider(-42.4, 133, 1.1, 5.2);
+      for (const z of [204, 206.6, 212, 214.4]) { const x = -41.2; queueCyl(.38, .38, .04, x, .84, z, PAINT.cream, 16); queueCyl(.035, .035, .72, x, .48, z, M.metalDark, 6); queueCyl(.24, .24, .03, x, .14, z, M.metalDark, 12); for (const s of [-1, 1]) { put(PAINT.rust, x - .2, .52, z + s * .68 - .2, x + .2, .57, z + s * .68 + .2); put(PAINT.rust, x - .2, .57, z + s * .87 - .02, x + .2, 1.0, z + s * .87 + .02); for (const a of [-.16, .16]) for (const b of [-.16, .16]) put(M.metalDark, x + a - .012, .12, z + s * .68 + b - .012, x + a + .012, .52, z + s * .68 + b + .012); } addCollider(x, z, .8, 1.9); }
+      for (let i = 0; i < 6; i++) queueTilt(.05, 2.1, .16, 42.95, 1.12, 184 + i * .26, M.wood, 0, 0, -.16);
+      for (const z of [186.6, 187.5]) { queueCyl(.27, .22, .5, 42.4, .37, z, M.metal, 14); }
+      addCollider(42.6, 185.8, .9, 4.4);
+
+      // Kerbside: post box, news boxes, meters, bollards, planters.
+      for (const s of [-1, 1]) {
+        queueCyl(.26, .28, 1.3, s * 33.5, .8, 146, PAINT.rust, 16); queueCyl(.05, .3, .16, s * 33.5, 1.53, 146, PAINT.rust, 16); addCollider(s * 33.5, 146, .6, .6);
+        for (const [i, m] of [PAINT.navy, PAINT.ochre, PAINT.green].entries()) { const z = 161.5 + i * .62; put(m, s * 33.6 - .25, .4, z - .25, s * 33.6 + .25, 1.25, z + .25); put(M.winOff, s * 33.6 - .26, .8, z - .18, s * 33.6 + .26, 1.18, z + .18); put(M.metalDark, s * 33.6 - .2, .12, z - .2, s * 33.6 + .2, .4, z + .2); }
+        addCollider(s * 33.6, 162.1, .6, 1.8);
+        for (let z = 132; z <= 208; z += 8) { put(M.metalDark, s * 32.6 - .03, .12, z - .03, s * 32.6 + .03, 1.2, z + .03); queueGeo(new THREE.CapsuleGeometry(.1, .16, 3, 8), M.metal, s * 32.6, 1.32, z); }
+        for (let z = 162; z <= 188; z += 3.7) { queueCyl(.11, .13, .8, s * 12.4, .45, z, M.metalBase, 10); queueCyl(.115, .115, .06, s * 12.4, .72, z, M.white, 10); }
+        for (const z of [163.5, 186.5]) { put(M.concrete, s * 8 - 1.6, 0, z - .55, s * 8 + 1.6, .62, z + .55); put(M.stone, s * 8 - 1.7, .62, z - .65, s * 8 + 1.7, .7, z + .65); for (let i = 0; i < 9; i++) queueGeo(new THREE.IcosahedronGeometry(.28 + rng() * .2, 1), PAINT.green, s * 8 - 1.3 + i * .33, .86 + rng() * .15, z + (rng() - .5) * .5, rng() * 3, rng() * 3); addCollider(s * 8, z, 3.4, 1.3); }
+        // Alleys between the fronts: bins, pallets, washing overhead.
+        for (const [z0, z1] of [[152, 163], [191, 200]]) {
+          bin(s * 49, z0 + 1.1, s > 0 ? PAINT.green : PAINT.navy); bin(s * 52, z0 + 1.1, PAINT.rust); bags(s * 54.4, z0 + 1, 5); bags(s * 47, z0 + .9, 3);
+          for (let i = 0; i < 5; i++) for (let k = 0; k < 5; k++) put(M.wood, s * 61 - .6, .05 + i * .15, z1 - 1.8 + k * .26, s * 61 + .6, .14 + i * .15, z1 - 1.66 + k * .26);
+          addCollider(s * 61, z1 - 1.2, 1.3, 1.3); crate(s * 58.6, .02, z1 - 1, .9); crate(s * 58.5, .74, z1 - 1, .7, M.wood, .3); addCollider(s * 58.6, z1 - 1, 1, 1);
+          for (const [x, y] of [[47, 8.4], [51, 11.2], [57, 9.6]]) {
+            queueBar(s * x, y, z0, s * x, y - .1, z1, .02, PAINT.black);
+            for (let z = z0 + .9; z < z1 - 1; z += .75 + rng() * .5) { const w = .45 + rng() * .3, h = .6 + rng() * .8; put([PAINT.cream, M.white, PAINT.rust, PAINT.navy, PAINT.ochre][Math.floor(rng() * 5)], s * x - .012, y - .08 - h, z, s * x + .012, y - .06, z + w); }
+          }
+          mark('litter', s * 50, z0 + 4, 3, 1); mark('oil', s * 56, z0 + 5, 3.6, 2);
+        }
+      }
+      // Wear on the road: words, arrows, drips under the parked cars, what the wind leaves.
+      for (const [x, ry] of [[-8.6, Math.PI], [8.6, 0]]) { mark('slow', x, ry ? 128.5 : 162.5, 3, ry); mark('arrow', x, ry ? 146 : 170, 1, ry); mark('arrow', x, 203, 1, ry); }
+      for (const [x, z] of [[-28, 138], [-28, 154], [28, 142], [28, 160], [-28, 170], [28, 178], [-28, 196], [24, 188], [-23, 184]]) mark('oil', x, z, 2.6 + rng() * 1.6, rng() * 6);
+      for (let i = 0; i < 14; i++) mark(i % 3 ? 'leaves' : 'litter', (i % 2 ? 1 : -1) * (30 + rng() * 1.2), 128 + i * 6.6, 1.8 + rng() * 1.4, rng() * 6);
+      for (const { cx, cz } of TREE_SPOTS) mark('leaves', cx - Math.sign(cx) * 2.6, cz + 1, 3.4, rng() * 6, .125);
+    }
+
     // ── GLTF loaders ─────────────────────────────────────────────────────
     // The built page has no importmap, so a bare "three/examples/..." import from this classic
     // script fails there. three_fps_game.ts publishes its configured loader (MeshoptDecoder set;
@@ -1708,7 +2185,7 @@
         for (const y of [0.75, 1.4]) queueBox(46, 0.08, 0.08, side * 48, y, 229.7, M.metalDark);
         for (let x = 26; x < 71; x += 2) queueBox(0.08, 1.5, 0.08, side * x, 0.75, 229.7, M.metalDark);
       }
-      for (let x = -22; x <= 22; x += 4) {
+      for (let x = -24; x <= 24; x += 4) {
         queueBox(3.7, 0.85, 0.85, x, 0.425, 229.3, M.concrete);
         addCollider(x, 229.3, 3.7, 0.85);
         queueBox(3.7, 0.15, 0.88, x, 0.8, 229.3, M.yellow);
@@ -1724,16 +2201,25 @@
     setupExtLighting();
     buildGround();
     buildAllBuildings();
-    buildProceduralCity();
+    buildProceduralCity(false);
+    buildTramway();
+    buildCrossing();
+    buildGantry(217);
+    buildTram(14.5, 204, true);
+    buildStreetLife();
     buildBoundaryDressing();
     buildBenches();
     buildLampposts();
-    buildNeons();
     buildHydrantsAndProps();
     buildPlantedAreas();
     const leafTrees = !window.__mobileMode && !renderer.isWebGPURenderer;
     if (leafTrees) buildLeafTrees();
+    flushParts();
     flushBuckets();
+    buildProceduralCity(true);
+    buildTram(-14.5, 268, false);
+    flushParts();
+    flushBuckets(false);
     // Preserve the cars used by the HTTP game on every platform. The unused Ferrari
     // file requires Draco and previously fell back silently. Only trees need streaming.
     if (window.__mobileMode) {
