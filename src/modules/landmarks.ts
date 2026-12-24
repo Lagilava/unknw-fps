@@ -28,5 +28,5 @@
 const B = "../assets/world/";
 export const LANDMARKS = [
   // ── Hero landmark: statue centrepiece in the reachable exterior plaza ──
-  { url: B + "landmark-statue.glb", x: 0, z: 175, scale: 6, rotationY: 0, collider: { w: 4, d: 4 } },
+  { url: B + "quay-guardian.glb", x: 0, z: 175, scale: 6, rotationY: Math.PI, collider: { w: 4, d: 4 } },
 ];
