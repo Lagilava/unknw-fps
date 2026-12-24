@@ -5,7 +5,7 @@ import { acceptPosition } from "./modules/network_position";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
 import { loadStreetLight } from "./modules/street_light";
-import { graphicsChip, keepStillShadows, skipIdleLights } from "./modules/render_savings";
+import { graphicsChip, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
@@ -2181,6 +2181,7 @@ declare module "three" {
       cinematicPass = new ShaderPass(createGradeShader(THREE));
       fxaaPass = new ShaderPass(FXAAShader);
       composer.addPass(renderPass);
+      if (window.__rbShadows) window.__rbDepthFirst = skipHiddenSurfaces(THREE, renderPass, window.__rbShadows.still);
       if (!lowEndMode) {
         // Contact shading, wet-ground reflections and light shafts (arena_post.ts).
         prepareDepth(THREE, composer);

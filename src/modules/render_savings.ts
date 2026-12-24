@@ -120,12 +120,12 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
   shadowMap.render = function (lights: any[], scene: any, camera: any) {
     if (!lights.length) return; // full-screen passes and previews: nothing to draw, nothing to forget
     const light = lights[0], shadow = light.shadow;
+    frame++;
+    collect(scene, camera.layers); // always: skipHiddenSurfaces works from this list too
     if (!shadowMap.enabled || !shadowMap.autoUpdate || lights.length !== 1 || !light.isDirectionalLight || shadowMap.type === THREE.VSMShadowMap) {
       forget(); stats.mode = "three";
       return drawAll.call(shadowMap, lights, scene, camera);
     }
-    frame++;
-    collect(scene, camera.layers);
     if (still.length !== stillCount) { stillCount = still.length; valid = false; }
     stats.still = still.length; stats.moving = moving.length;
 
@@ -161,7 +161,70 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     }
     renderer.setRenderTarget(before, face, mip);
   };
-  return { stats, forget, drawAll: (lights: any[], scene: any, camera: any) => { forget(); dirty = null; drawAll.call(shadowMap, lights, scene, camera); } };
+  return { stats, still: still as readonly any[], forget, drawAll: (lights: any[], scene: any, camera: any) => { forget(); dirty = null; drawAll.call(shadowMap, lights, scene, camera); } };
+}
+
+/**
+ * Draws the depth of everything that stands still before the scene itself, so walls and shop fronts
+ * hidden behind others are never shaded. The surface shaders are by far the biggest cost of a frame,
+ * and from the street more than half of that went on pixels that were painted over again.
+ * The depth is pushed a hair away from the camera, so the visible surface always passes.
+ */
+export function skipHiddenSurfaces(THREE: typeof ThreeTypes, renderPass: any, still: readonly any[]) {
+  const depthScene = new THREE.Scene(), ink = new THREE.Color();
+  depthScene.matrixWorldAutoUpdate = false;
+  const depthMaterial = (side: ThreeTypes.Side) => new THREE.MeshBasicMaterial({
+    colorWrite: false, side, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 });
+  const materials = new Map<ThreeTypes.Side, ThreeTypes.Material>();
+  const doubles = new Map<any, any>(), stats = { occluders: 0, enabled: true };
+
+  /** Only solid surfaces that sit exactly where their geometry says: a shader that moves vertices must not qualify
+   *  (the swaying leaves are cut out with alphaTest, so they do not). */
+  const solid = (m: any) => m.visible && !m.transparent && m.opacity >= 1 && !m.alphaTest && !m.alphaMap && !m.alphaHash && !m.wireframe
+    && !m.displacementMap && !m.polygonOffset && m.colorWrite && m.depthWrite && m.depthTest;
+  const shown = (o: any, scene: any) => { for (; o; o = o.parent) { if (!o.visible) return false; if (o === scene) return true; } return false; };
+
+  function gather(scene: any) {
+    for (const d of doubles.values()) d.visible = false;
+    stats.occluders = 0;
+    for (const o of still) {
+      if (o.isBatchedMesh || !solid(o.material) || !shown(o, scene)) continue;
+      let d = doubles.get(o);
+      if (!d || d.geometry !== o.geometry) {
+        if (d) depthScene.remove(d);
+        d = o.isInstancedMesh ? new THREE.InstancedMesh(o.geometry, undefined, 0) : new THREE.Mesh(o.geometry);
+        d.matrixAutoUpdate = d.matrixWorldAutoUpdate = false;
+        doubles.set(o, d); depthScene.add(d);
+      }
+      if (o.isInstancedMesh) { d.instanceMatrix = o.instanceMatrix; d.count = o.count; d.boundingSphere = o.boundingSphere; }
+      const side = o.material.side;
+      if (!materials.has(side)) materials.set(side, depthMaterial(side));
+      d.material = materials.get(side);
+      d.matrixWorld.copy(o.matrixWorld); d.layers.mask = o.layers.mask; d.frustumCulled = o.frustumCulled; d.visible = true;
+      stats.occluders++;
+    }
+    for (const [o, d] of doubles) if (!d.visible && !o.parent) { depthScene.remove(d); doubles.delete(o); }
+  }
+
+  const draw = renderPass.render;
+  renderPass.render = function (renderer: any, writeBuffer: any, readBuffer: any, ...rest: any[]) {
+    const { scene, camera } = this, background = scene.background;
+    if (stats.enabled) gather(scene); else stats.occluders = 0;
+    if (!stats.occluders || this.renderToScreen || (background && !background.isColor)) return draw.call(this, renderer, writeBuffer, readBuffer, ...rest);
+    const autoClear = renderer.autoClear, alpha = renderer.getClearAlpha();
+    renderer.getClearColor(ink);
+    // three clears again whenever the scene has a background colour, so clear with it here instead.
+    if (background) renderer.setClearColor(background, 1);
+    renderer.autoClear = false;
+    renderer.setRenderTarget(readBuffer);
+    renderer.clear();
+    camera.updateWorldMatrix(true, false);
+    renderer.render(depthScene, camera);
+    scene.background = null; this.clear = false;
+    try { draw.call(this, renderer, writeBuffer, readBuffer, ...rest); }
+    finally { scene.background = background; this.clear = true; renderer.setClearColor(ink, alpha); renderer.autoClear = autoClear; }
+  };
+  return { stats };
 }
 
 /** The graphics chip the browser is really using, and whether it is the weak one. */

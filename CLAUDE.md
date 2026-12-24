@@ -51,7 +51,7 @@ Room breach fps11/
 │   │   ├── landmarks.ts                        ← GLB landmark manifest (the statue)
 │   │   ├── skyline.ts                          ← Distant city: one mesh, facades drawn in the shader
 │   │   ├── street_light.ts                     ← Loads the street's baked light volumes
-│   │   ├── render_savings.ts                   ← Kept sun shadows, idle-light skip, graphics chip check
+│   │   ├── render_savings.ts                   ← Kept sun shadows, depth-first pass, idle-light skip, graphics chip check
 │   │   ├── chip_notice.ts                      ← Tells the player when the browser uses the weak chip
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
@@ -793,6 +793,9 @@ Rules:
   shadows of still casters once and redraws only what moves on top; `window.__rbShadows.stats.mode` should
   read `kept` in play (`all` while the sun moves). Anything that casts and never stops moving costs a redraw,
   anything that starts moving costs one rebuild. `skipIdleLights` skips the maths of lights at zero.
+  `skipHiddenSurfaces` draws the depth of still casters before the scene, so covered walls are never shaded
+  (street scene pass: 821 -> 452 ms in the software renderer, picture identical). A material whose shader
+  MOVES vertices must stay out of `solid()` there, or it gets holes. Compare with `__rbDepthFirst.stats.enabled = false`.
 
 ## The visible-light count is a shader-cache invariant (read before touching lights)
 
