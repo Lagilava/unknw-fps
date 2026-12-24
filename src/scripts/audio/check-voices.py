@@ -10,7 +10,6 @@ Needs `pip install faster-whisper distillmos transformers funasr librosa`. Runs 
 """
 import difflib
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -23,18 +22,9 @@ from funasr import AutoModel
 from huggingface_hub import snapshot_download
 from transformers import AutoFeatureExtractor, WavLMForXVector
 
+from spoken import spoken
+
 LINES = json.loads((Path(__file__).resolve().parents[3] / "src/modules/juno_lines.ts").read_text().split("export default ", 1)[1])
-# "Ferry" is heard as "fairy" in this accent; the phonemes are right.
-SPELLINGS = {"-": " ", "fairy": "ferry", "27": "twenty seven", "forty": "40", "nine": "9", "eight": "8"}
-
-
-def plain(text):
-    text = text.lower()
-    for a, b in SPELLINGS.items():
-        text = text.replace(a, b)
-    return re.sub(r"[^a-z0-9 ]", "", text).split()
-
-
 def script(path):
     name, *rest = path.name.split(".")
     say = [phrase for phrase, _ in LINES[name]["say"]]
@@ -66,7 +56,7 @@ def main(store, files):
         emo = {label.split("/")[-1]: round(float(p), 2) for label, p in zip(told["labels"], told["scores"]) if p > .05}
         scores[str(path)] = s = dict(
             path=str(path), sec=round(len(y) / 16000, 1), words=words, heard=heard, emo=emo, emb=emb.tolist(), mos=round(mos, 2),
-            acc=round(difflib.SequenceMatcher(None, plain(script(path)), plain(heard), autojunk=False).ratio(), 2),
+            acc=round(difflib.SequenceMatcher(None, spoken(script(path)), spoken(heard), autojunk=False).ratio(), 2),
             pitch=round(float(np.median(f0))) if len(f0) else 0, melody=round(float(np.percentile(steps, 90) - np.percentile(steps, 10)), 1))
         print(path.name, s["sec"], "acc", s["acc"], "mos", s["mos"], "pitch", s["pitch"], "melody", s["melody"], emo, "|", heard if s["acc"] < .99 else "", flush=True)
         store.write_text(json.dumps(scores))

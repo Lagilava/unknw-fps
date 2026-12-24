@@ -317,8 +317,8 @@ export function createStage() {
     c.globalAlpha = .72; line(words.small, 500, h * .032, h * .57); c.globalAlpha = 1;
     if (words.live) {
       const x = w / 2 - Math.min(w / 2 - h * .03, h * .75) + h * .14;
-      c.fillStyle = "#a50d22"; c.fillRect(x, h * .69, h * .21, h * .09);
-      c.fillStyle = "#c9c2b4"; c.font = `700 ${h * .068}px ${face}`; c.fillText("LIVE", x + h * .105, h * .758);
+      c.fillStyle = "#a50d22"; c.fillRect(x, h * .13, h * .21, h * .09);
+      c.fillStyle = "#c9c2b4"; c.font = `700 ${h * .068}px ${face}`; c.fillText("LIVE", x + h * .105, h * .198);
     }
     surface(lettering, null, 1, 1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, page);

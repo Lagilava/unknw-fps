@@ -1,6 +1,6 @@
 """Cuts the chosen takes of the story voices (Juno, you, Vey) into assets/audio/vo/<id>.ogg, with the rooms they are heard in.
 
-  python src/scripts/audio/build-juno.py <scores.json> <picks.json> [dir with syllables.npz, for the bar she sings]
+  python src/scripts/audio/build-juno.py <scores.json> <picks.json> <dir with the sung takes>
 
 act-juno.py records the takes, check-voices.py scores them, picks.json names the winners: {"juno_9.0": "path.wav"}.
 The words live in modules/juno_lines.ts, phrase by phrase with the silences between; this cuts each take at
@@ -8,7 +8,6 @@ its phrases, sets those silences, and writes the timing back, which drives the c
 """
 import difflib
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -17,14 +16,8 @@ import pedalboard as pb
 import soundfile as sf
 from scipy.signal import resample_poly
 
-import singer
 from audiolib import *
-
-
-def note(name):
-    """"D4" to a MIDI number."""
-    base = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}[name[0]]
-    return base + 12 * (int(name[-1]) + 1) - (1 if "b" in name else 0)
+from spoken import spoken
 
 ROOT = Path(__file__).resolve().parents[3]
 OUT = ROOT / "assets/audio/vo"
@@ -33,16 +26,12 @@ RATE = 24000
 rng = np.random.default_rng(9)
 
 
-def tokens(text):
-    return re.sub(r"[^a-z0-9 ]", "", text.lower().replace("-", " ").replace("forty", "40").replace("27", "twenty seven").replace("fairy", "ferry")).split()
-
-
 def cut(take, phrases):
     """One take, split where its phrases meet: in the quietest moment between the two words."""
     y, rate = sf.read(take["path"], dtype="float64")
     assert rate == RATE
-    script = [(w, i) for i, p in enumerate(phrases) for w in tokens(p)]
-    heard = [(w, start, end) for word, start, end, _ in take["words"] for w in tokens(word)]
+    script = [(w, i) for i, p in enumerate(phrases) for w in spoken(p)]
+    heard = [(w, start, end) for word, start, end, _ in take["words"] for w in spoken(word)]
     match = difflib.SequenceMatcher(None, [w for w, _ in script], [w for w, *_ in heard], autojunk=False)
     first, last = {}, {}
     for a, b, size in match.get_matching_blocks():
@@ -81,38 +70,10 @@ def silence(seconds):
     return np.zeros((round(seconds * SR), 2), np.float32)
 
 
-def song(folder):
-    """The bar she never sang, from the tune in build-score.py, with her own syllables."""
-    if not (folder / "syllables.npz").exists():
-        singer.speak(folder)
-    eighth = .27
-    notes = [("F4", 2, "la"), ("E4", 1, "da"), ("C4", 3, "loo"), ("E4", 3, "la"), ("A3", 2, "na"), ("D4", 9, "oo")]
-    part, at = [], 0
-    for name, length, word in notes:
-        part.append((at * eighth, note(name), length * eighth * .96, word))
-        at += length
-    # The last note cracks: a short jump above it before it settles.
-    last = part[-1]
-    part[-1:] = [(last[0], last[1], .7, "oo"), (last[0] + .72, last[1] + 5, .09, "oo"), (last[0] + .86, last[1] - 1, last[2] - .86, "oo")]
-    x = singer.sing(folder, part, at * eighth + .4, "juno", .45, .4, .05, 1.02, 9)
-    return level(x, -15)
-
-
-def same_voice(x, spoken):
-    """Tilts the sung bar's average spectrum to that of her speech, so the singer and the speaker are one person."""
-    def colour(y):
-        frames = np.lib.stride_tricks.sliding_window_view(y, 2048)[::512] * np.hanning(2048)
-        power = np.abs(np.fft.rfft(frames, axis=1)) ** 2
-        loud = power.sum(1) > np.percentile(power.sum(1), 40)
-        mean, f = power[loud].mean(0), np.fft.rfftfreq(2048, 1 / SR)
-        bands = np.geomspace(150, 9000, 14)  # wide, so it hears the voice and not the notes
-        return bands, np.array([10 * np.log10(mean[(f > b / 1.35) & (f < b * 1.35)].mean() + 1e-12) for b in bands])
-    bands, want = colour(spoken[:, 0]); _, have = colour(x[:, 0])
-    tilt = want - have
-    tilt = np.clip(tilt - np.median(tilt), -9, 9) * .8
-    n = len(x)
-    gain = 10 ** (np.interp(np.log(np.maximum(np.fft.rfftfreq(n, 1 / SR), 1)), np.log(bands), tilt) / 20)
-    return np.fft.irfft(np.fft.rfft(x, axis=0) * gain[:, None], n, axis=0).astype(np.float32)
+def song(folder, name):
+    """What she sings on a line: the dry take <folder>/<line id>.wav."""
+    y, rate = sf.read(folder / f"{name}.wav", always_2d=True)
+    return level(np.repeat(resample_poly(y.mean(1), SR, rate).astype(np.float32)[:, None], 2, 1), -15)
 
 
 def trim(y, floor=.012):
@@ -157,17 +118,17 @@ if __name__ == "__main__":
     for name, line in lines.items():
         words = [phrase for phrase, _ in line["say"]]
         k = words.index("♪") if "♪" in words else None
-        spoken = [words] if k is None else [words[:k], words[k + 1:]]
+        halves = [words] if k is None else [words[:k], words[k + 1:]]
         pieces = []
-        for part, phrases in enumerate(spoken):
+        for part, phrases in enumerate(halves):
             got = cut(scores[picks[f"{name}.{part}"]], phrases)
             # One gain for the whole take: a whisper stays a whisper next to a shout.
             whole = np.concatenate(got)
             gain = 10 ** (-20 / 20) / np.sqrt(np.mean(whole[np.abs(whole) > .02 * np.abs(whole).max()] ** 2))
             pieces += [stereo(p * gain) for p in got]
             if k is not None and part == 0:
-                pieces.append(level(same_voice(song(Path(sys.argv[3])), np.concatenate(pieces)), -21))
-        parts, cues, at = [], [], .15 if name != "vey_welcome" else .9
+                pieces.append(level(song(Path(sys.argv[3]), name), -21))
+        parts, cues, at = [], [], {"vey_welcome": .9, "bus_stop": 1.1}.get(name, .15)
         parts.append(silence(at))
         for x, (_, pause) in zip(pieces, line["say"]):
             cues.append([round(at, 2), round(at + len(x) / SR, 2)])
@@ -183,6 +144,12 @@ if __name__ == "__main__":
             x = mix((x, 0), (convolve(x, room("hall"), -24, None, .5), 0))
         elif name == "you_ferry":  # close to the phone, keeping it down
             x = fx(x, pb.HighpassFilter(130), pb.LowpassFilter(7500), pb.Compressor(-24, 3, 5, 120))
+        elif name == "bus_stop":  # two chimes and a small tired loudspeaker
+            t = np.arange(round(1.3 * SR)) / SR
+            chime = sum(np.sin(2 * np.pi * f * np.maximum(t - t0, 0)) * np.exp(-np.maximum(t - t0, 0) * 5) * (t > t0) for f, t0 in ((784, 0), (587, .42)))
+            x = mix((x, 0), (np.repeat(chime[:, None], 2, 1).astype(np.float32) * .16, 0))
+            x = fx(x, pb.HighpassFilter(380), pb.LowpassFilter(3600), pb.Compressor(-22, 4, 3, 90))
+            x = mix((x, -3), (convolve(x, room("hall"), -24, None, .4), -3))
         else:  # through a thick pane: the top is dulled, the corridor rings a little
             x = fx(x, pb.HighpassFilter(150), pb.HighShelfFilter(4500, -2.5, .7), pb.Compressor(-24, 2.5, 8, 140))
             x = mix((x, 0), (convolve(x, room("hall"), -25, None, .9), 0))

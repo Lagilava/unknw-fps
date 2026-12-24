@@ -439,6 +439,7 @@ kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; 
 .ar-memories div { display: grid; gap: 8px; }
 .ar-memories strong { font: 800 20px/1.25 var(--slab); }
 .ar-memories p { font: 500 17px/1.55 var(--grot); }
+.ar-memories p::first-letter { float: left; margin: 5px 9px 0 0; font: 900 50px/.8 var(--slab); }
 .ar-memories span:not(.photo) { font: 700 15px/1.3 var(--grot); }
 .ar-memories li.locked { display: block; background: none; border: 2px dashed var(--ink); }
 

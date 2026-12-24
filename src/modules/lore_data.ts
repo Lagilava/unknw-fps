@@ -2,7 +2,7 @@
 // One rule: every wave you survive, three years pass outside, and your sister gets older.
 // Players open these pages in any order and may have skipped every scene, so each one has to make sense
 // by itself: `about` says in plain words who, when and why, then comes the document. Whole sentences, no
-// riddles. Nothing here may tell the player that they can stop.
+// riddles. Only Juno's list, after wave 22, says that you can stop. What hides under the story is in CLAUDE.md.
 // `wave` is the wave that has to be cleared to recover an entry; 0 is open from the start.
 import { LINE, junoAge, quoteOf, textOf, type LineId } from "./juno";
 
@@ -103,13 +103,14 @@ export const CHAPTERS: Chapter[] = [
   {
     id: "song", wave: 9, part: "3. Juno gets older", title: "The Song She Never Finished", art: "choir",
     hook: "Why Juno stopped singing, and how she started again.",
-    about: "Twenty-seven years after you left. Three pages from Juno's diary, about the argument you had on the Sunday before you went.",
+    about: "Twenty-seven years after you left. Juno writes in her diary about the argument you had on the Sunday before you went, and about the song she was singing.",
     text: [
       "I came in singing. You were at the table with all the bills. I'd got as far as the last line when you said I was a weight round your neck. I stopped. A few days later you were gone.",
-      "I've never sung the last line since. I know it's silly. It feels as if finishing the song means you're not coming back to hear it.",
+      "It's only the song I made up when I was little, for the nights you worked late. Who's that rowing in the dark? One more crossing, one more mark. Cold black water, wind and foam. And then there's one more line.",
+      "I've never sung that last line since. It feels as if finishing the song means you're not coming back to hear it.",
       "I'm 44. I've been angry with you for longer than I ever lived with you. I'm going to go in on Wednesday and finish it.",
     ],
-    quote: { who: "Juno's diary, that Wednesday", line: "Did it. I was out of tune. I think you smiled." },
+    quote: { who: "Juno's diary, that Wednesday: the last line", line: "Let go the oars, you're home." },
   },
   {
     id: "adeyemi", wave: 11, part: "3. Juno gets older", title: "Goodbye, Mrs. Adeyemi", art: "architect",
@@ -149,11 +150,11 @@ export const CHAPTERS: Chapter[] = [
     hook: "Juno can't visit any more, so she sends someone.",
     about: "Sixty-six years after you left, Juno is 83 and too weak to travel. Her granddaughter is 16 and has never met you. Juno gave her a list for the visits. She talks about it in a voice message to a friend.",
     text: [
-      "So Gran wrote me a list. It says go on a Wednesday. It says wear her red coat, so they know who sent me. It says bring lunch, even though you can't give it to them.",
+      "So Gran wrote me a list. It says go on a Wednesday. It says wear her red coat, so they know who sent me. It says bring lunch, even though you can't give it to them. She even wrote down how I have to start, and she made me promise not to change it.",
       "Then it says, don't tell them anything sad. And under that there's a whole page of sad things, and she's crossed them all out.",
       "They're 21. They're five years older than me. And they used to do my gran's hair for school. I cried on the bus the whole way home.",
     ],
-    quote: { who: "The last thing on Juno's list", line: "Tell them I finished the song." },
+    quote: { who: "The last line of Juno's list. She has underlined it, and it isn't for her granddaughter", line: "You can stop whenever you like." },
   },
 ];
 
@@ -248,8 +249,8 @@ export const BEATS: Beat[] = [
   { id: "method", place: "South-east block", title: "The show's rules for staff", look: "paper",
     at: [16, 1.45, 60], ry: Math.PI, face: ["SHOW NOTES", "1. PAY THE FAMILY", "2. LET THEM VISIT", "3. KEEP THEM IN"],
     text: [
-      "How to keep a player fighting. 1. Pay the family well. 2. Let the family visit. 3. Never let the player think about leaving.",
-      "Somebody has written underneath: Are the visits making them homesick? And somebody has answered: Yes, but the viewers love them.",
+      "How to keep a player fighting. 1. Pay the family well. 2. Let the family visit. 3. Never let the player think about leaving. If a visitor brings it up, turn the sound off.",
+      "Somebody has written underneath: The sister in Block 9 is always very careful what she says. And somebody has answered: Good. Leave her sound on.",
     ] },
   { id: "cores", place: "Lift core A", title: "Visiting hours", look: "plate",
     at: [-31.4, 1.5, 0], ry: 0, face: ["VISITING HOURS", "WEDNESDAY, 2 to 4", "Please do not shout"],
