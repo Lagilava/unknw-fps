@@ -7,9 +7,13 @@ const SKY_URL = "../assets/world/interior-sky.png";
  *  back to the plain cover boxes there, so the arena is never left without cover. */
 export async function loadInteriorSet(THREE: any, scene: any, renderer: any, wallMeshes: any[], GLTFLoader: any) {
   const env = (window as any).RoomBreachEnvironment;
-  const [gltf, sky] = await Promise.all([
+  const [gltf, sky, crane] = await Promise.all([
     createGLTFLoader(THREE, GLTFLoader).loadAsync(SET_URL).catch((e: unknown) => { console.warn("[interior] set failed to load:", e); return null; }),
     new THREE.TextureLoader().loadAsync(SKY_URL).catch(() => null),
+    createGLTFLoader(THREE, GLTFLoader).loadAsync("../assets/world/crane-access.glb")
+      .catch((error: unknown) => { console.warn("[interior] crane detail unavailable", error); return null; }),
   ]);
-  return env.installInteriorSet(THREE, scene, renderer, wallMeshes, gltf, gltf ? sky : null);
+  const set = env.installInteriorSet(THREE, scene, renderer, wallMeshes, gltf, gltf ? sky : null);
+  if (set && crane) set.add(crane.scene);
+  return set;
 }

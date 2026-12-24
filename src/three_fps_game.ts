@@ -13521,7 +13521,7 @@ async function spawnEnemies(wave, options: any = {}) {
     player.xp += Math.max(0, amount | 0);
   }
 
-  function createPackStation() {
+  function createPackStation(press: import("three").Group | null) {
     if (packState.station) return;
     const center = mapToWorld(Math.floor(MAP_W * 0.5), Math.floor(MAP_H * 0.5));
     const root = new THREE.Group();
@@ -13537,35 +13537,52 @@ async function spawnEnemies(wave, options: any = {}) {
     const trimMat  = new THREE.MeshStandardMaterial({ color: 0xffd700, emissive: 0xcc7700, emissiveIntensity: 1.2, roughness: 0.26, metalness: 0.52 });
     const accentMat = new THREE.MeshStandardMaterial({ color: 0xff88ff, emissive: 0xbb00dd, emissiveIntensity: 2.0, roughness: 0.20, metalness: 0.10 });
 
-    // Stepped base platform
-    const baseLow  = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.18, 1.55), baseMat);
-    baseLow.position.y = 0.09;
-    const baseMid  = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.15, 1.32), baseMat);
-    baseMid.position.y = 0.255;
-    const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.055, 1.38), trimMat);
-    baseTrim.position.y = 0.34;
+    if (press) {
+      root.add(press);
+    } else {
+      // Stepped base platform
+      const baseLow  = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.18, 1.55), baseMat);
+      baseLow.position.y = 0.09;
+      const baseMid  = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.15, 1.32), baseMat);
+      baseMid.position.y = 0.255;
+      const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.055, 1.38), trimMat);
+      baseTrim.position.y = 0.34;
 
-    // Main column body
-    const column = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.42, 0.72), baseMat);
-    column.position.y = 1.04;
+      // Main column body
+      const column = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.42, 0.72), baseMat);
+      column.position.y = 1.04;
 
-    // Large holographic display screen
-    const screen      = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.58, 0.038), glowMat);
-    screen.position.set(0, 1.28, -0.38);
-    const screenFrame = new THREE.Mesh(new THREE.BoxGeometry(1.10, 0.66, 0.022), trimMat);
-    screenFrame.position.set(0, 1.28, -0.395);
+      // Large holographic display screen
+      const screen      = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.58, 0.038), glowMat);
+      screen.position.set(0, 1.28, -0.38);
+      const screenFrame = new THREE.Mesh(new THREE.BoxGeometry(1.10, 0.66, 0.022), trimMat);
+      screenFrame.position.set(0, 1.28, -0.395);
 
-    // Gold weapon slot with glow strip
-    const slot     = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.10, 0.08), trimMat);
-    slot.position.set(0, 0.74, -0.42);
-    const slotGlow = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.035, 0.055), glowMat);
-    slotGlow.position.set(0, 0.695, -0.43);
+      // Gold weapon slot with glow strip
+      const slot     = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.10, 0.08), trimMat);
+      slot.position.set(0, 0.74, -0.42);
+      const slotGlow = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.035, 0.055), glowMat);
+      slotGlow.position.set(0, 0.695, -0.43);
 
-    // Side accent panels
-    const sideAccL = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.72, 0.60), accentMat);
-    sideAccL.position.set(-0.60, 1.02, 0);
-    const sideAccR = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.72, 0.60), accentMat);
-    sideAccR.position.set(0.60, 1.02, 0);
+      // Side accent panels
+      const sideAccL = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.72, 0.60), accentMat);
+      sideAccL.position.set(-0.60, 1.02, 0);
+      const sideAccR = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.72, 0.60), accentMat);
+      sideAccR.position.set(0.60, 1.02, 0);
+
+      // Corner energy pylons
+      const pylonGeo  = new THREE.CylinderGeometry(0.040, 0.048, 1.62, 8);
+      const pylonCapG = new THREE.SphereGeometry(0.058, 8, 6);
+      for (const [cx, cz] of [[-0.76, -0.50], [0.76, -0.50], [-0.76, 0.30], [0.76, 0.30]]) {
+        const pylon = new THREE.Mesh(pylonGeo, baseMat);
+        pylon.position.set(cx, 1.01, cz);
+        const cap = new THREE.Mesh(pylonCapG, glowMat);
+        cap.position.set(cx, 1.85, cz);
+        root.add(pylon, cap);
+      }
+      root.add(baseLow, baseMid, baseTrim, column, screen, screenFrame,
+               slot, slotGlow, sideAccL, sideAccR);
+    }
 
     // Three rotating rings — different speeds and axes
     const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.024, 10, 52), glowMat);
@@ -13579,17 +13596,6 @@ async function spawnEnemies(wave, options: any = {}) {
     const ring3 = new THREE.Mesh(new THREE.TorusGeometry(0.40, 0.015, 8, 36), accentMat);
     ring3.rotation.set(Math.PI * 0.32, 0, 0);
     ring3.position.y = 1.50;
-
-    // Corner energy pylons
-    const pylonGeo  = new THREE.CylinderGeometry(0.040, 0.048, 1.62, 8);
-    const pylonCapG = new THREE.SphereGeometry(0.058, 8, 6);
-    for (const [cx, cz] of [[-0.76, -0.50], [0.76, -0.50], [-0.76, 0.30], [0.76, 0.30]]) {
-      const pylon = new THREE.Mesh(pylonGeo, baseMat);
-      pylon.position.set(cx, 1.01, cz);
-      const cap = new THREE.Mesh(pylonCapG, glowMat);
-      cap.position.set(cx, 1.85, cz);
-      root.add(pylon, cap);
-    }
 
     // Holographic energy cylinder around the top assembly
     const holoCyl = new THREE.Mesh(
@@ -13664,9 +13670,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const stationLight = new THREE.PointLight(0xb84dff, 2.4, 6.5, 1.8);
     stationLight.position.y = 1.65;
 
-    root.add(baseLow, baseMid, baseTrim, column, screen, screenFrame,
-             slot, slotGlow, sideAccL, sideAccR,
-             ring1, ring2, ring3, holoCyl, aura,
+    root.add(ring1, ring2, ring3, holoCyl, aura,
              energyCore, coreInner, halo, stationLight);
 
     root.userData.ring  = ring1;
@@ -13678,7 +13682,7 @@ async function spawnEnemies(wave, options: any = {}) {
     root.userData.coreInner    = coreInner;
     root.userData.halo         = halo;
     root.userData.motes        = motes;
-    // ~26 static boxes, pylons, caps and halo teeth share five materials: one draw each.
+    // Batch the halo teeth and any fallback housing parts.
     // The spinning rings and the bobbing halo move, so they stay separate meshes.
     mergeStaticChildren(root, new Set([ring1, ring2, ring3, halo]));
 
@@ -26115,6 +26119,9 @@ async function spawnEnemies(wave, options: any = {}) {
 
       setLoadingProgress("Building breach room", 0.58);
       buildLevel(THREE, scene, renderer, wallMeshes);
+      const pressAsset = createGLTFLoader().loadAsync("../assets/world/yard-press.glb")
+        .then(asset => asset.scene)
+        .catch(error => { console.warn("Using fallback upgrade station", error); return null; });
       await loadInteriorSet(THREE, scene, renderer, wallMeshes, GLTFLoader);
       // Phase 3: mirror the interior wall grid into the Rapier world as fixed
       // colliders (additive — not yet queried for gameplay collision).
@@ -26141,7 +26148,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // In the background: nothing waits for sound, and anything not here yet is just silent.
       void audio.load({ lite: lowEndMode });
       void audio.music.preload();
-      createPackStation();
+      createPackStation(await pressAsset);
       buildCutscenePropShadow();
       createMysteryBox();
       warmObjectTextures(scene);

@@ -32,6 +32,26 @@ export function buildSkyline(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, 
   const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 0xffffffff; };
 
   const box = (t: Tier, id: number, kind: number) => {
+    // Near towers share one draw with their sun fins and projecting slab edges.
+    if (id <= 17 && kind < 8 && t.y1 - t.y0 > 12 && t.w > 6 && t.d > 6) {
+      const bottom = Math.max(t.y0, 6.5);
+      const side = id > 7;
+      const span = side ? t.d : t.w;
+      const depth = side ? t.w : t.d;
+      const trim = (u: number, width: number, projection: number, y0: number, y1: number) => {
+        const offset = (side ? -Math.sign(t.x) : 1) * (depth / 2 + projection / 2 - .04);
+        box({ x: t.x + (side ? offset : u), z: t.z + (side ? u : offset),
+              w: side ? projection : width, d: side ? width : projection, y0, y1 }, id, 9);
+      };
+      if (kind === 3 || kind === 2) {
+        const bays = Math.max(3, Math.round(span / 2.4));
+        for (let i = 1; i < bays; i++) trim(span * (i / bays - .5), .23, .72, bottom, t.y1);
+      } else {
+        const interval = kind === 0 ? 7 : kind === 1 ? 3.7 : 6.6;
+        for (let y = bottom + interval; y < t.y1 - 1; y += interval)
+          trim(0, span + .36, kind === 4 ? 1.24 : .68, y, y + .32);
+      }
+    }
     const x0 = t.x - t.w / 2, x1 = t.x + t.w / 2, z0 = t.z - t.d / 2, z1 = t.z + t.d / 2;
     const sides: [number, number, number, number, number, number, number][] = [
       [x0, z1, x1, z1, 0, 1, t.w], [x1, z1, x1, z0, 1, 0, t.d], [x1, z0, x0, z0, 0, -1, t.w], [x0, z0, x0, z1, -1, 0, t.d]];
