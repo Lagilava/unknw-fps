@@ -45,12 +45,6 @@ await page.waitForTimeout(1800);
 console.log("intel panel:", await activePanel());
 await shot("04-intel");
 
-// 5) MODEL PREVIEW
-await page.click("#modelEditorBtn");
-await page.waitForTimeout(1800);
-console.log("model panel:", await activePanel());
-await shot("05-model");
-
 // back to briefing, then start -> HUD
 await page.click("#startBtn");
 await page.waitForTimeout(3000);

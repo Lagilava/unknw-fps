@@ -50,7 +50,6 @@ export function getMenuElements(doc = document) {
     settingsBtn: doc.getElementById("settingsBtn"),
     intelBtn: doc.getElementById("intelBtn"),
     multiplayerBtn: doc.getElementById("multiplayerBtn"),
-    modelEditorBtn: doc.getElementById("modelEditorBtn"),
     quitBtn: doc.getElementById("quitBtn"),
     briefingPanel: doc.getElementById("briefingPanel"),
     loadoutPanel: doc.getElementById("loadoutPanel"),

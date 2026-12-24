@@ -80,11 +80,8 @@ import { GUN_VOICES, VOICE_LINES, type StepSurface, type VoiceLine } from "./mod
 import { loadSettings, saveSettings } from "./modules/settings.js";
 import { createGLTFLoader as createConfiguredGLTFLoader } from "./modules/three_loaders.js";
 import {
-  applyModelEditorTransform,
-  captureModelEditorBase,
-  loadModelEditorState,
-  MODEL_EDITOR_STORAGE_KEY,
-} from "./modules/model_editor_state.js";
+  fitModel,
+} from "./modules/model_fit.js";
 import {
   loadActive as loadDevActive,
   ACTIVE_KEY as DEV_ACTIVE_KEY,
@@ -442,7 +439,6 @@ declare module "three" {
     settingsBtn,
     intelBtn,
     multiplayerBtn,
-    modelEditorBtn,
     quitBtn,
     menuPanels,
     loadoutCards,
@@ -1232,30 +1228,6 @@ declare module "three" {
   // Tuned to match the faster Siege Drone pace while keeping the humanoid gait readable
   const SIEGE_DRONE_WALK_TIME_SCALE = 1.7;
   const SIEGE_DRONE_TARGET_HEIGHT = PLAYER_H * 2.95; // taller, looming — more intimidating
-
-  let modelEditorState = loadModelEditorState();
-  const modelEditorRoots = new Set();
-
-  function registerModelEditorRoot(root, modelKey) {
-    if (!root || !modelKey) return root;
-    root.userData.modelEditorKey = modelKey;
-    captureModelEditorBase(root);
-    applyModelEditorTransform(root, modelKey, modelEditorState);
-    modelEditorRoots.add(root);
-    return root;
-  }
-
-  function refreshModelEditorRoots(nextState = modelEditorState) {
-    modelEditorState = nextState || loadModelEditorState();
-    for (const root of modelEditorRoots) {
-      applyModelEditorTransform(root, (root as any).userData.modelEditorKey, modelEditorState);
-    }
-  }
-
-  window.addEventListener("storage", (event) => {
-    if (event.key !== MODEL_EDITOR_STORAGE_KEY) return;
-    refreshModelEditorRoots(loadModelEditorState());
-  });
 
   // far=480 covers the full interior+exterior AND keeps the 9500-radius sky dome
   // visible (a shorter far plane would clip the dome and blacken the sky).
@@ -8288,8 +8260,8 @@ function createLightningEffect() {
         if (Array.isArray(obj.material)) obj.material.forEach(m => m?.dispose?.());
         else obj.material?.dispose?.();
       }
-      PLAYER_CHARACTER_FBX.userData.modelEditorHeight = new THREE.Box3().setFromObject(PLAYER_CHARACTER_FBX).getSize(new THREE.Vector3()).y;
-      registerModelEditorRoot(PLAYER_CHARACTER_FBX, "player");
+      PLAYER_CHARACTER_FBX.userData.builtHeight = new THREE.Box3().setFromObject(PLAYER_CHARACTER_FBX).getSize(new THREE.Vector3()).y;
+      fitModel(PLAYER_CHARACTER_FBX, "player");
     } catch (err) {
       console.warn("Pete.fbx could not be loaded; using fallback third-person body.", err);
       PLAYER_CHARACTER_FBX = null;
@@ -9944,7 +9916,7 @@ function createLightningEffect() {
     root.userData.clonedGhost = ghostRuntime;
 
     const h = PLAYER_H * 0.98;
-    root.userData.modelEditorHeight = h;
+    root.userData.builtHeight = h;
     root.userData.hitOffset = new THREE.Vector3(0, h * 0.54, 0);
     root.userData.hitRadius = 0.42;
     root.userData.hitVolumes = [
@@ -9961,7 +9933,7 @@ function createLightningEffect() {
     root.userData.collisionMinY = PLAYER_FOOT_CLEARANCE;
     root.userData.collisionMaxY = h;
     root.userData.lightningNode = weaponRig.muzzle || root;
-    registerModelEditorRoot(root, "clone");
+    fitModel(root, "clone");
     setHumanoidEnemyAction({ mesh: root }, "idle", 0);
     return root;
   }
@@ -9999,7 +9971,7 @@ function createLightningEffect() {
       const visualSize = visualBox.getSize(new THREE.Vector3());
       const visualCenter = visualBox.getCenter(new THREE.Vector3());
       const bodyRadius = Math.max(visualSize.x, visualSize.z);
-      root.userData.modelEditorHeight = visualSize.y;
+      root.userData.builtHeight = visualSize.y;
 
       const hitVolumes = [
         { name: "head",     a: new THREE.Vector3(visualCenter.x, visualBox.min.y + visualSize.y * 0.86, visualCenter.z), b: new THREE.Vector3(visualCenter.x, visualBox.min.y + visualSize.y * 0.96, visualCenter.z), radius: Math.max(0.12, bodyRadius * 0.20) },
@@ -10076,9 +10048,9 @@ function createLightningEffect() {
       const visualSize = visualBox.getSize(new THREE.Vector3());
       const visualCenter = visualBox.getCenter(new THREE.Vector3());
       const bodyRadius = Math.max(visualSize.x, visualSize.z);
-      root.userData.modelEditorHeight = visualSize.y;
+      root.userData.builtHeight = visualSize.y;
       applyAngelDroneVariant(root, type, rig, visualBox, visualSize, visualCenter, bodyRadius);
-      registerModelEditorRoot(root, "angel");
+      fitModel(root, "angel");
 
       // Real-time PointLight removed for perf — angel/Warden types rely on their
       // emissive materials only now (see enemy light-budget removal).
@@ -10093,7 +10065,7 @@ function createLightningEffect() {
       // geometry) and resolved through bone.matrixWorld per shot, so what is on
       // screen is what gets hit.
       // Radii stay in bone units too (boneRadius) and are scaled by the bone's
-      // LIVE world scale per shot: the model editor rescales the root here at
+      // LIVE world scale per shot: fitModel rescales the root here at
       // build time and the gameplay pulse overwrites mesh.scale later, so any
       // scale baked now would be wrong in play.
       const wardenRig = warden.rig;
@@ -15283,7 +15255,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const known = ["root", "briefing", "settings", "loadout", "intel", "quit"];
     const nextPanel = known.includes(panelName) ? panelName : "root";
     const navItems = [startBtn, resumeBtn, restartBtn, loadoutBtn, briefingBtn, settingsBtn,
-                      intelBtn, multiplayerBtn, modelEditorBtn, quitBtn].filter(Boolean);
+                      intelBtn, multiplayerBtn, quitBtn].filter(Boolean);
 
     if (panelName === "multiplayer") {
       if (overlay) overlay.dataset.panel = "multiplayer";
@@ -15709,7 +15681,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (resumeBtn) resumeBtn.classList.add("hidden-menu");
       if (restartBtn) restartBtn.classList.add("hidden-menu");
       if (quitBtn) quitBtn.classList.remove("hidden-menu");
-      if (quitConfirmBtn) quitConfirmBtn.textContent = "Close Window";
+      if (quitConfirmBtn) quitConfirmBtn.textContent = "Close the game";
       setMenuPanel("root");
       return;
     }
@@ -15853,12 +15825,6 @@ async function spawnEnemies(wave, options: any = {}) {
     overlay?.classList.remove("hidden");
     document.exitPointerLock?.();
     renderOverlayScan();
-  }
-
-  function openModelEditor() {
-    const editorUrl = new URL("./model_preview.html", window.location.href).href;
-    const editorWindow = window.open(editorUrl, "_blank", "noopener,noreferrer");
-    if (!editorWindow) window.location.href = editorUrl;
   }
 
   let pendingWeaponSwitch: { gun: GunType; flame?: boolean; elapsed: number; duration: number } | null = null;
@@ -21448,88 +21414,66 @@ async function spawnEnemies(wave, options: any = {}) {
     ctx.textBaseline = "alphabetic";
   }
 
+  /** The plan on the Briefing screen. Its numbers match PLACES in modules/screens.ts. */
   function renderOverlayScan() {
     if (!ovScanCanvas || !ovScanCtx) return;
-
-    // Match canvas resolution to its CSS display size
-    const rect = ovScanCanvas.getBoundingClientRect();
-    const w = Math.max(1, Math.round(rect.width  || ovScanCanvas.offsetWidth  || 320));
-    const h = Math.max(1, Math.round(rect.height || ovScanCanvas.offsetHeight || 160));
-    if (ovScanCanvas.width !== w)  ovScanCanvas.width  = w;
+    const width = ovScanCanvas.clientWidth;
+    if (!width) return; // the Briefing is closed
+    const ctx = ovScanCtx, dpr = window.devicePixelRatio || 1, ink = "#132621", paper = "#e8ede1", red = "#b3202c";
+    const w = Math.round(width * dpr), s = w / MAP_W, h = Math.round(s * MAP_H);
+    if (ovScanCanvas.width !== w) ovScanCanvas.width = w;
     if (ovScanCanvas.height !== h) ovScanCanvas.height = h;
+    ctx.fillStyle = paper;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = ink;
+    for (let my = 0; my < MAP_H; my++) for (let mx = 0; mx < MAP_W; mx++) {
+      if (MAP[my][mx] === "#") ctx.fillRect(Math.floor(mx * s), Math.floor(my * s), Math.ceil(s), Math.ceil(s));
+    }
+    const first = mapToWorld(0, 0); // the middle of the top left cell
+    const at = (x: number, z: number): [number, number] => [((x - first.x) / CELL + .5) * s, ((z - first.z) / CELL + .5) * s];
+    const badge = (x: number, y: number, n: number) => {
+      ctx.fillStyle = red;
+      ctx.beginPath();
+      ctx.arc(x, y, 13 * dpr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.font = `800 ${17 * dpr}px "UNKNW Grotesque", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(n), x, y + dpr);
+    };
 
-    const pad = 6;
-    const s = Math.min((w - pad * 2) / MAP_W, (h - pad * 2) / MAP_H);
-
-    // Background
-    ovScanCtx.clearRect(0, 0, w, h);
-    ovScanCtx.fillStyle = "#bcdce0";
-    ovScanCtx.fillRect(0, 0, w, h);
-
-    // Map grid — walls and open cells
-    for (let my = 0; my < MAP_H; my++) {
-      for (let mx = 0; mx < MAP_W; mx++) {
-        const ch = MAP[my][mx];
-        ovScanCtx.fillStyle =
-          ch === "#" ? "#8f7f4c" :
-          ch === "+" ? "#edf1e8" :
-                       "#bcdce0";
-        ovScanCtx.fillRect(pad + mx * s, pad + my * s, Math.ceil(s), Math.ceil(s));
+    if (game.state === "playing" || game.state === "paused") {
+      ctx.fillStyle = red;
+      for (const enemy of isCoopGuest() && coopMinimapEnemies.length ? coopMinimapEnemies : enemies) {
+        if (!enemy.alive) continue;
+        ctx.beginPath();
+        ctx.arc(...at(enemy.mesh?.position?.x ?? enemy.x, enemy.mesh?.position?.z ?? enemy.z), 4 * dpr, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
-    // Pack station
+    const [px, py] = at(yaw.position.x, yaw.position.z);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(-yaw.rotation.y);
+    ctx.fillStyle = red;
+    ctx.beginPath();
+    ctx.moveTo(0, -13 * dpr);
+    ctx.lineTo(9 * dpr, 10 * dpr);
+    ctx.lineTo(0, 5 * dpr);
+    ctx.lineTo(-9 * dpr, 10 * dpr);
+    ctx.fill();
+    ctx.restore();
+    badge(...at(MYSTERY_BOX_POS.x, MYSTERY_BOX_POS.z), 1);
     if (packState.station) {
-      const pc = worldToMap(packState.station.position.x, packState.station.position.z);
-      const sx = pad + (pc.mx + 0.5) * s;
-      const sy = pad + (pc.my + 0.5) * s;
-      ovScanCtx.save();
-      ovScanCtx.translate(sx, sy);
-      ovScanCtx.rotate(Math.PI * 0.25);
-      ovScanCtx.fillStyle = "#c43f22";
-      const hs = Math.max(2, s * 0.55);
-      ovScanCtx.fillRect(-hs * 0.5, -hs * 0.5, hs, hs);
-      ovScanCtx.restore();
+      // It stands right by the spawn, so its number goes beside it.
+      const [x, y] = at(packState.station.position.x, packState.station.position.z);
+      ctx.fillStyle = red;
+      ctx.fillRect(x - 26 * dpr, y - 3 * dpr, 30 * dpr, 6 * dpr);
+      badge(x - 28 * dpr, y, 2);
     }
-
-    // Live enemies
-    const scanEnemies = isCoopGuest() && coopMinimapEnemies.length ? coopMinimapEnemies : enemies;
-    for (const enemy of scanEnemies) {
-      if (!enemy.alive) continue;
-      const ex = enemy.mesh?.position?.x ?? enemy.x;
-      const ez = enemy.mesh?.position?.z ?? enemy.z;
-      const ec = worldToMap(ex, ez);
-      const epx = pad + (ec.mx + 0.5) * s;
-      const epy = pad + (ec.my + 0.5) * s;
-      const r = Math.max(1.8, s * 0.42);
-      if (enemy.aggroed) {
-        ovScanCtx.strokeStyle = "#b01e72";
-        ovScanCtx.lineWidth = 0.9;
-        ovScanCtx.beginPath();
-        ovScanCtx.arc(epx, epy, r + 2.2, 0, Math.PI * 2);
-        ovScanCtx.stroke();
-      }
-      ovScanCtx.fillStyle = "#b01e72";
-      ovScanCtx.beginPath();
-      ovScanCtx.arc(epx, epy, r, 0, Math.PI * 2);
-      ovScanCtx.fill();
-    }
-
-    // Player — dot + forward direction tick
-    const pc = worldToMap(yaw.position.x, yaw.position.z);
-    const ppx = pad + (pc.mx + 0.5) * s;
-    const ppy = pad + (pc.my + 0.5) * s;
-    const tickLen = Math.max(5, s * 1.8);
-    ovScanCtx.strokeStyle = "#132621";
-    ovScanCtx.lineWidth = 1.2;
-    ovScanCtx.beginPath();
-    ovScanCtx.moveTo(ppx, ppy);
-    ovScanCtx.lineTo(ppx - Math.sin(yaw.rotation.y) * tickLen, ppy - Math.cos(yaw.rotation.y) * tickLen);
-    ovScanCtx.stroke();
-    ovScanCtx.fillStyle = "#132621";
-    ovScanCtx.beginPath();
-    ovScanCtx.arc(ppx, ppy, Math.max(2, s * 0.55), 0, Math.PI * 2);
-    ovScanCtx.fill();
+    for (const exit of MAP[MAP_H - 1].matchAll(/\++/g)) badge((exit.index + exit[0].length / 2) * s, h - 15 * dpr, 3);
   }
 
   // Three tiers so a glance at the crosshair says what happened: plain hit, headshot
@@ -22003,8 +21947,8 @@ async function spawnEnemies(wave, options: any = {}) {
   function syncMultiplayerModeLabels() {
     const modeBtn = document.getElementById("mp-mode-btn");
     const startBtnMp = document.getElementById("mp-start-btn");
-    if (modeBtn) modeBtn.textContent = "Mode: " + (gameMode === "pvp" ? "PvP FFA" : "Co-op");
-    if (startBtnMp) startBtnMp.textContent = gameMode === "pvp" ? "Launch PvP FFA" : "Launch Co-op";
+    if (modeBtn) modeBtn.dataset.mode = gameMode;
+    if (startBtnMp) startBtnMp.textContent = "Start the game";
   }
 
   function enterHostLaunchedGame(msg: any = {}) {
@@ -22504,7 +22448,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const applyNameInput = () => {
       const nextName = sanitizeName(nameInput?.value || myName);
       if (!nextName) {
-        setStatus("Enter a display name first.");
+        setStatus("Type your name first.");
         return false;
       }
       myName = nextName;
@@ -22520,7 +22464,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     if (codeWrap) codeWrap.onclick = () => {
       const code = codeDisplay?.textContent.trim();
-      if (code) navigator.clipboard?.writeText(code).then(() => setStatus("Code " + code + " copied to clipboard!")).catch(() => {});
+      if (code) navigator.clipboard?.writeText(code).then(() => setStatus("Code " + code + " copied.")).catch(() => {});
     };
     function refreshModeLabels() {
       syncMultiplayerModeLabels();
@@ -22542,11 +22486,11 @@ async function spawnEnemies(wave, options: any = {}) {
       if (rosterEl) {
         if (net?.active) {
           const rows = [
-            `<div class="mp-roster-row"><span><span class="mp-dot">●</span> ${escapeHtml(myName)}</span><span class="mp-roster-role">${net.isHost ? "HOST" : "YOU"}</span></div>`,
+            `<div class="mp-roster-row"><span><span class="mp-dot">●</span> ${escapeHtml(myName)}</span><span class="mp-roster-role">${net.isHost ? "You, hosting" : "You"}</span></div>`,
           ];
           for (const [id, name] of pvpNames) {
             if (id === myNetId) continue;
-            rows.push(`<div class="mp-roster-row"><span>${escapeHtml(name)}</span><span class="mp-roster-role">${id === net.hostId ? "HOST" : "PEER"}</span></div>`);
+            rows.push(`<div class="mp-roster-row"><span>${escapeHtml(name)}</span><span class="mp-roster-role">${id === net.hostId ? "Host" : ""}</span></div>`);
           }
           rosterEl.innerHTML = rows.join("");
         } else {
@@ -22559,7 +22503,7 @@ async function spawnEnemies(wave, options: any = {}) {
         const hasPeer = remotePlayers.size > 0;
         startBtnMp.classList.toggle("hidden", !canShow);
         startBtnMp.disabled = canShow && !hasPeer;
-        startBtnMp.title = !canShow ? "" : hasPeer ? "Launch game" : "At least one peer must connect first";
+        startBtnMp.title = !canShow ? "" : hasPeer ? "Start the game" : "Wait for a friend to join first";
       }
       if (leaveBtn) leaveBtn.classList.toggle("hidden", !net?.active);
       refreshRoomBadge();
@@ -22577,8 +22521,9 @@ async function spawnEnemies(wave, options: any = {}) {
       const activePanel = document.querySelector("[data-menu-panel].active")?.dataset.menuPanel || "root";
       setMenuPanel(activePanel);
     };
-    if (modeBtn) modeBtn.onclick = () => {
-      gameMode = gameMode === "pvp" ? "coop" : "pvp";
+    if (modeBtn) modeBtn.onclick = event => {
+      const picked = (event.target as HTMLElement).closest<HTMLElement>("[data-pick]")?.dataset.pick;
+      gameMode = picked || (gameMode === "pvp" ? "coop" : "pvp");
       refreshModeLabels();
       syncCinematicControlLock();
       if (net?.active && net.isHost) net.send({ t: "config", id: myNetId, seq: nextNetSeq(), sentAt: Math.round(performance.now()), mode: gameMode });
@@ -22596,7 +22541,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (isHost) {
           if (codeWrap) codeWrap.style.display = "flex";
           if (codeDisplay) codeDisplay.textContent = code;
-          setStatus("Share the code above — friends click Join and enter it.");
+          setStatus("Give your friends this code. They choose Join a game and type it in.");
         } else {
           setStatus("Connecting to " + code + "…");
         }
@@ -22605,21 +22550,21 @@ async function spawnEnemies(wave, options: any = {}) {
       net.on("peerjoin", () => {
         const sentAt = Math.round(performance.now());
         net.send({ t: "hello", id: myNetId, seq: nextNetSeq(), sentAt, name: myName, gun: currentGun });
-        setStatus("Operator connected.");
+        setStatus("A friend joined.");
         refreshMultiplayerUi();
       });
-      net.on("peerleave", id => { removeRemotePlayer(id); setStatus("An operator disconnected."); refreshMultiplayerUi(); });
+      net.on("peerleave", id => { removeRemotePlayer(id); setStatus("Somebody left."); refreshMultiplayerUi(); });
       net.on("data", (msg, fromId) => handleNetData(msg, fromId));
       net.on("error", err => setStatus("Network: " + (err?.message || err?.type || err)));
       net.on("reconnecting", ({ attempt, delayMs }) => {
-        setStatus(`Signal server disconnected — reconnecting (attempt ${attempt}, ${Math.round(delayMs / 1000)}s)…`);
+        setStatus(`Lost the connection. Trying again in ${Math.round(delayMs / 1000)} s (try ${attempt})…`);
       });
       net.on("reconnected", () => {
-        setStatus("Reconnected to signal server.");
+        setStatus("Connected again.");
       });
       // ── Host migration (fully P2P) ──────────────────────────────────────────
       net.on("migrating", () => {
-        setStatus("Host left — migrating session to a new host…");
+        setStatus("The host left. Moving the game to another player…");
         // Freeze the host-down watchdog while migration is in progress.
         lastEnemySnapshotTime = 0;
         addKillFeed?.("HOST LOST — MIGRATING…");
@@ -22633,7 +22578,7 @@ async function spawnEnemies(wave, options: any = {}) {
         lastEnemySnapshotTime = 0; // we are the source now; no inbound snapshots expected
         refreshRoomBadge?.();
         refreshMultiplayerUi();
-        setStatus("You are now the host. Session continues.");
+        setStatus("You are the host now. The game carries on.");
         addKillFeed?.("YOU ARE NOW THE HOST");
       });
       net.on("hostmigrated", () => {
@@ -22641,13 +22586,13 @@ async function spawnEnemies(wave, options: any = {}) {
         myNetId = net.selfId;
         lastEnemySnapshotTime = performance.now(); // restart watchdog fresh
         lastEnemySnapshotSeq = 0; // accept the new host's snapshot stream from scratch
-        setStatus("Reconnected — new host active.");
+        setStatus("Connected again. The game has a new host.");
         refreshMultiplayerUi();
       });
       net.on("icefailed", info => {
         // P2P (ICE) could not form even though signalling worked. Surface the
         // real cause (NAT/TURN) so it isn't mistaken for a dead server.
-        setStatus("Network: " + (info?.message || "Direct connection blocked by NAT — a TURN relay is needed."));
+        setStatus("Network: " + (info?.message || "Your network would not let the two computers connect."));
       });
       net.on("fatal", err => {
         // The peer is already destroyed inside netcode — reset local state so
@@ -22678,12 +22623,12 @@ async function spawnEnemies(wave, options: any = {}) {
       clearAllEnemiesForCoop();
       peerMessageSeq.clear();
       lastEnemySnapshotSeq = 0; lastEnemySnapshotTime = 0;
-      setStatus("Starting host…");
+      setStatus("Getting a code…");
       try {
         const lib = await wireNet();
         net.host(lib.makeRoomCode());
       } catch (err) {
-        setStatus("Failed to load networking: " + err.message);
+        setStatus("Multiplayer could not load: " + err.message);
       }
     };
     if (joinToggle) joinToggle.onclick = () => {
@@ -22704,7 +22649,7 @@ async function spawnEnemies(wave, options: any = {}) {
         await wireNet();
         net.join(code);
       } catch (err) {
-        setStatus("Failed to load networking: " + err.message);
+        setStatus("Multiplayer could not load: " + err.message);
       }
     };
     if (leaveBtn) leaveBtn.onclick = () => {
@@ -22728,7 +22673,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (startBtnMp) startBtnMp.onclick = () => {
       if (!net?.active || !net.isHost) return;
       if (remotePlayers.size < 1) {
-        setStatus("At least one peer must connect before launch.");
+        setStatus("Wait for a friend to join before you start.");
         refreshMultiplayerUi();
         return;
       }
@@ -25418,7 +25363,6 @@ async function spawnEnemies(wave, options: any = {}) {
   if (briefingBtn) briefingBtn.onclick = () => setMenuPanel("briefing");
   if (settingsBtn) settingsBtn.onclick = () => setMenuPanel("settings");
   if (intelBtn) intelBtn.onclick = () => setMenuPanel("intel");
-  if (modelEditorBtn) modelEditorBtn.onclick = () => openModelEditor();
   if (launchLoadoutBtn) launchLoadoutBtn.onclick = () => {
     if (game.state === "paused") {
       setMenuPanel("root");
@@ -25546,7 +25490,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
 
     window.close();
-    if (quitStatus) quitStatus.textContent = "Browser blocked close - use the tab controls";
+    if (quitStatus) quitStatus.textContent = "Your browser will not let the game close itself. Close the tab instead.";
   };
 
   for (const item of document.querySelectorAll(".ov-nav-item[role='button']")) {
@@ -25557,14 +25501,6 @@ async function spawnEnemies(wave, options: any = {}) {
       item.click();
     });
   }
-
-  window.addEventListener("keydown", (event) => {
-    if (event.defaultPrevented) return;
-    if (event.key === "F8") {
-      event.preventDefault();
-      openModelEditor();
-    }
-  });
 
   applySelectedLoadoutUI();
   setupLoadoutPreviews();

@@ -4,7 +4,8 @@
 // one of its sections.
 import { PREMISE, CHAPTERS, MEMORIES, PEOPLE, TIMELINE, BEATS, type Chapter } from "./lore_data";
 import { foundBeats } from "./story_beats";
-import { plate, portrait } from "./lore_art";
+import { plate } from "./lore_art";
+import { photo, personPhoto, visitPhoto } from "./menu_photos";
 import { loadCareer } from "./career";
 
 const REVEAL_KEY = "rb-archive-reveal";
@@ -163,7 +164,8 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
   const shelf = () => {
     const seen = seenSet();
     let part = "", html = heading("The Story", "Start here, then read the chapters in order. Clear more waves to unlock more.")
-      + `<section class="ar-premise">${PREMISE.map(p => `<p>${escape(p)}</p>`).join("")}</section>`;
+      + `<section class="ar-premise"><div>${PREMISE.map(p => `<p>${escape(p)}</p>`).join("")}</div>`
+      + `<figure>${photo("you")}<figcaption>You</figcaption></figure><figure>${photo("juno_1")}<figcaption>Juno</figcaption></figure></section>`;
     for (const chapter of CHAPTERS) {
       if (chapter.part !== part) html += `${part ? "</div>" : ""}<div class="ar-part">${escape(part = chapter.part)}</div><div class="ar-shelf">`;
       const open = isOpen(chapter.wave);
@@ -202,8 +204,8 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
   renderers.memories = () => {
     pages.memories.innerHTML = heading("Visits", "What Juno has said to you between waves. Each wave is three years for her, so she is older every time.")
       + `<ol class="ar-memories">${MEMORIES.map(m => isOpen(m.wave)
-        ? `<li><span>${escape(m.who)} · ${m.wave * 3} years after you left</span><strong>${escape(m.about)}</strong><p>${escape(m.line)}</p></li>`
-        : `<li class="locked"><p aria-label="Unrecovered">▓▓▓▓▓ ▓▓▓ ▓▓▓▓▓▓▓▓ ▓▓▓▓</p><span>Wave ${m.wave}</span></li>`).join("")}</ol>`;
+        ? `<li>${photo(visitPhoto(m.wave))}<div><span>${escape(m.who)}, ${m.wave * 3} years after you left</span><strong>${escape(m.about)}</strong><p>${escape(m.line)}</p></div></li>`
+        : `<li class="locked"><span>Clear wave ${m.wave} for this visit.</span></li>`).join("")}</ol>`;
   };
 
   // ── People ───────────────────────────────────────────────────────────────
@@ -215,8 +217,8 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
       + `<div class="ar-people"><div class="ar-faces">${PEOPLE.map(p => {
         const known = isOpen(p.wave);
         return `<button type="button" data-person="${p.id}" class="${p.id === person.id ? "on" : ""} ${known ? "" : "locked"}">`
-          + `${portrait(known ? p.art : "operator", "")}<span>${known ? escape(p.name) : "Unknown"}</span></button>`;
-      }).join("")}</div><figure class="ar-dossier">${portrait(open ? person.art : "operator", open ? person.name : "Unknown")}<figcaption>`
+          + `${known ? photo(personPhoto(p.id)) : '<span class="photo"></span>'}<span class="ar-name">${known ? escape(p.name) : "Unknown"}</span></button>`;
+      }).join("")}</div><figure class="ar-dossier">${open ? photo(personPhoto(person.id), person.name) : '<span class="photo"></span>'}<figcaption>`
       + `<h4>${open ? escape(person.name) : "Unknown"}</h4><em>${open ? escape(person.role) : lockNote(person.wave)}</em>`
       + (open ? `<p>${escape(person.bio)}</p>${person.line ? `<q>${escape(person.line)}</q>` : ""}` : "") + `</figcaption></figure></div>`;
   };

@@ -35,7 +35,6 @@ Room breach fps11/
 │   ├── server.js                              ← LAN/internet multiplayer server (launched via the root .bat/.ps1 scripts)
 │   ├── menu_halo.css                          ← The whole UI's look ("The ferry company")
 │   ├── dev.html                                ← Standalone Developer Console (preset UI, dev-only)
-│   ├── model_preview.html                     ← Standalone character/animation inspector
 │   ├── modules/
 │   │   ├── gun_config.ts                      ← GUN_SPECS (damage, ammo, spread, recoil, ADS FOV)
 │   │   ├── dom_ui.ts                           ← getHudElements(), getMenuElements(), loading controller
@@ -67,7 +66,8 @@ Room breach fps11/
 │   │   ├── arena_post.ts                       ← Contact shade, wet reflections, light shafts (one pass)
 │   │   ├── color_grade.ts                      ← Tone map + colour: standard look and Cinematic Mode
 │   │   ├── interior_set.ts                     ← Loads the building-site set (GLB) into the interior
-│   │   ├── model_editor_state.ts               ← Model-editor persistence
+│   │   ├── model_fit.ts                        ← Standard size, height and turn of the imported character models
+│   │   ├── menu_photos.ts                      ← The one-ink printed photographs in the menus
 │   │   ├── sjm.js                              ← F8 diagnostics overlay (clone movement)
 │   │   └── three_loaders.ts                    ← GLTFLoader / FBXLoader helpers
 │   ├── scripts/                                ← optimize-textures.mjs, convert-zombie.mjs
@@ -337,6 +337,11 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
   halyard (a new perk needs a `PERK_FLAGS` entry), and every carried gun on a rack up the right edge, the one in
   hand painted yellow. The guns are drawn from the weapon models: rerun `src/scripts/render-weapon-icons.cjs`, then
   `ink-weapon-icons.py`, when a gun changes. While a relay uploads, `#hud[data-uploading]` glitches the lettering.
+- **Printed photographs** (`modules/menu_photos.ts`, `assets/textures/menu/`) are the menus' only pictures of guns,
+  machines and people: the game's own models as one-ink halftone masks, so they print in the card's text colour.
+  Rerun `photograph-menu.cjs`, then `print-menu-photos.py` (both in `src/scripts/`) when a model changes. Vey and
+  Mrs. Adeyemi are models only for this; build them first (see the script's header) and do not commit their GLBs.
+- Menu words are plain sentences a first-time teen player understands: no "render scale", "PvP FFA", "operator".
 - Water belongs to the death screen only. A waterline over the game for health was tried and removed
   on request. The ten-wave punch card (`punchCard`) is the run, on pause and death.
 - It must stay cheap: static SVG and CSS, and only `transform` animates.
@@ -360,7 +365,7 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
 - **Panel state lives on `overlay.dataset.panel`.** `"root"` = the Halo landing state
   (list only, no sub-screen); CSS keys off `#overlay[data-panel="root"]`. Nav order:
   New Mission / Multiplayer / Loadout / Briefing / Settings / Intel Records /
-  Model Editor / Quit. ↑/↓/Enter drive the list, Esc backs out of a sub-screen —
+  Quit. ↑/↓/Enter drive the list, Esc backs out of a sub-screen —
   that listener is **capture-phase and calls `stopPropagation()`**, or the same Esc
   press would also hit the game's pause/resume handler.
 - The HUD is hidden whenever `<body>` lacks `gameplay-view` (it used to be covered by
@@ -378,7 +383,7 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
   `modules/lore_data.ts`, art is SVG in `modules/lore_art.ts`. Entries unlock by best wave
   cleared (`modules/career.ts`).
 - `modules/result_screen.ts` draws the death screen into `#state-overlay` (score, the
-  punch card, years gone and Juno's age, next locked chapter). `modules/screens.ts` rebuilds Armory and Briefing from the
+  punch card, years gone and Juno's age, next locked chapter). `modules/screens.ts` rebuilds Armory and Briefing (its numbered plan is `renderOverlayScan`) from the
   shared markup and draws the first-run coach card (`#mission-help`). Their CSS is at the end of
   `menu_halo.css`, along with Settings, Multiplayer, Quit and notice styling.
 - `modules/player_prefs.ts` holds the newer preferences (`rb-prefs-v1`); add one to
@@ -586,8 +591,8 @@ no legs — box-derived capsules sat under the body (phantom hits in the air bel
 head shots sailing over). Each capsule is `{ bone, a, b, boneRadius, perpW }` in
 bone space; `getEnemyShotDistance` resolves it through `bone.matrixWorld` and scales
 the radius by the bone's LIVE smallest perpendicular stretch (`boneWorldScale`) —
-never bake a scale at build time: the model editor rescales the root there and the
-gameplay pulse overwrites `mesh.scale` later. `getEnemyHitCenter` uses the chest
+never bake a scale at build time: the
+  gameplay pulse overwrites `mesh.scale` later. `getEnemyHitCenter` uses the chest
 bone (`hitCenterBone`). Verify with `__rbTest.probeAngelHitboxes()` /
 `src/tests/ai/angel-hitboxes.spec.cjs` (body coverage, no hits under the body,
 visible head → "head").
@@ -980,7 +985,7 @@ Backend is chosen in the renderer-selection block (~line 280) and is **device-aw
 - Pass order: Render → ArenaPost → Bloom → Grade (tone map + colour, display-referred out) → FXAA.
 - `ArenaPost` (`modules/arena_post.ts`) reads the scene depth: half-res contact shade and wet-ground
   reflections, quarter-res light shafts. Off on low-end devices or with Settings → Video →
-  Reflections & Shading (`advancedLight`). Keep its NaN guard: bloom spreads one bad pixel to the frame.
+  Reflections and shading (`advancedLight`). Keep its NaN guard: bloom spreads one bad pixel to the frame.
 - Film grain is keyed to `gl_FragCoord` (real target pixels), not `uv * resolution`
   (CSS pixels, which stair-stepped at non-1 pixel ratios).
 - No motion blur: it was removed on request. three's AfterimagePass is a max() feedback of old

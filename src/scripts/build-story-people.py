@@ -42,6 +42,9 @@ PEOPLE = {
     "juno_77": dict(age=77, hair="set", wear="cardigan", tall=1.52, glasses=True),
     "gran_16": dict(age=16, hair="curls", wear="coat", tall=1.68, who="gran"),
     "you_21": dict(age=21, hair="cropped", wear="jacket", tall=1.76, sex="male", who="you"),
+    # Only photographed for the menus (photograph-menu.cjs), so their GLBs are not committed.
+    "vey_52": dict(age=52, hair="set", wear="coat", tall=1.80, sex="male", who="vey"),
+    "adeyemi_60": dict(age=60, hair="cropped", wear="cardigan", tall=1.60, who="adeyemi", glasses=True),
     "child_3": dict(age=3, hair="puffs", wear="puffer", tall=.95, who="child"),
 }
 
@@ -80,7 +83,7 @@ def body(age, sex="female", who="juno"):
     else: b = (12 - age) / 11; mix = {"baby": b, "child": 1 - b}
     V = BASE.copy()
     old = mix.get("old", 0)
-    heavy = {"juno": .10 + .30 * old * (1 - old) * 2, "gran": 0, "you": 0, "child": 0}[who]
+    heavy = {"juno": .10 + .30 * old * (1 - old) * 2, "gran": 0, "you": 0, "child": 0, "vey": .12, "adeyemi": .62}[who]
     for a, w in mix.items():
         for r, rw in RACE.items(): add(V, f"macrodetails/{r}-{sex}-{a}", w * rw)
         add(V, f"macrodetails/universal-{sex}-{a}-averagemuscle-averageweight", w * (1 - heavy))
@@ -97,6 +100,13 @@ def body(age, sex="female", who="juno"):
         if who == "gran": add(V, "chin/chin-height-decr", .2); both("cheek/{}-cheek-volume-incr", .3); add(V, "nose/nose-scale-horiz-incr", .15)
     if who == "you":
         add(V, "chin/chin-width-incr", .15); add(V, "head/head-oval", .3); add(V, "chin/chin-bones-incr", .2); both("cheek/{}-cheek-bones-incr", .3)
+    if who == "vey":
+        # A long, well kept television face with a chin on it.
+        add(V, "chin/chin-width-incr", .35); add(V, "chin/chin-bones-incr", .45); both("cheek/{}-cheek-bones-incr", .55); both("cheek/{}-cheek-volume-decr", .35)
+        add(V, "mouth/mouth-scale-horiz-incr", .45); add(V, "nose/nose-scale-horiz-decr", .3); add(V, "mouth/mouth-laugh-lines-in", .6)
+    if who == "adeyemi":
+        both("cheek/{}-cheek-volume-incr", .55); both("eyes/{}-eye-bag-incr", .5); add(V, "nose/nose-scale-horiz-incr", .35)
+        add(V, "mouth/mouth-lowerlip-volume-incr", .35); add(V, "head/head-round", .4); add(V, "mouth/mouth-laugh-lines-in", .6)
     return V
 
 EXPR = lambda u, V, w=1.: [add(V, f"expression/units/{r}/{u}", w * rw) for r, rw in RACE.items()]
