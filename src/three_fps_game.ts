@@ -1,3 +1,4 @@
+import { prepareStride } from "./modules/stride_filter";
 import { createDamageIndicators } from "./modules/damage_indicators";
 import { createWeaponMaterials } from "./modules/weapon_materials";
 import { readPlayerAnimationBank } from "./modules/player_animation_bank";
@@ -8308,7 +8309,7 @@ function createLightningEffect() {
       for (const key of Object.keys(PLAYER_ANIMATION_PATHS)) {
         if (!bank[key]) throw new Error(`Animation bank missing ${key}`);
       }
-      Object.assign(PLAYER_CHARACTER_ANIMS, bank);
+      for (const [key, clip] of Object.entries(bank)) PLAYER_CHARACTER_ANIMS[key] = prepareStride(key, clip);
       setLoadingProgress("Player animations ready", 0.38);
       return;
     } catch (err) {
@@ -8329,7 +8330,7 @@ function createLightningEffect() {
           const animFbx = await withFilteredFbxWarnings(async () => (await getFbxLoader()).loadAsync(new URL(path, window.location.href).href));
           clip = animFbx.animations?.[0] ?? null;
         }
-        if (clip) PLAYER_CHARACTER_ANIMS[key] = clip;
+        if (clip) PLAYER_CHARACTER_ANIMS[key] = prepareStride(key, clip);
       } catch (err) {
         console.warn(`${path} could not be loaded; skipping player animation.`, err);
       } finally {

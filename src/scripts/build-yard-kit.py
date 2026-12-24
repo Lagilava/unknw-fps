@@ -105,6 +105,14 @@ for j in range(8):
 disc(.043,1.294,-.166,.022,.012,brass)
 disc(.043,1.294,-.173,.015,.008,ink)
 rod((.051,1.448,-.131),(.072,1.537,-.13),.004,ink)
+# Radio cradle with webbing, adjusters and lower tie downs
+for s in [-1,1]:
+    box(s*.082,1.447,-.103,.032,.144,.026,ink,.005,s*.32)
+    box(s*.082,1.447,-.118,.019,.132,.006,teal,.002,s*.32)
+    box(s*.087,1.462,-.123,.038,.024,.009,steel,.003,s*.32)
+    box(s*.087,1.462,-.128,.026,.013,.004,ink,.001,s*.32)
+    box(s*.065,1.226,-.108,.029,.099,.023,ink,.004,-s*.39)
+    box(s*.076,1.199,-.122,.035,.018,.01,brass,.003,-s*.39)
 radio=export('ReceiverPack',False)
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.export_scene.gltf(filepath=str(ROOT/'assets/world/yard-kit.glb'),use_selection=True,export_animations=False,
