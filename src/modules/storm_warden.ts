@@ -1,4 +1,5 @@
-import { celestialMotion } from './celestial_motion.js';
+import { createDronePerformance } from './celestial_performance.js';
+import type { DroneKind } from './celestial_performance.js';
 
 // The Storm Warden — procedural skinned enemy character.
 //
@@ -678,26 +679,14 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   let baseY = null;
   let dead = false, deadTime = 0;
   let prevIsAttacking = false;
-  let motionFrame = 42;
 
   let attackWindUp = 0;             // 0→1 charge
   let attackFireFlash = 0;          // 0→1→0 on fire
   let fireHoldTimer = 0;
   let reactorPulsePhase = 0;
   let crownSpin = 0;
-  let hoverPhase = Math.random() * Math.PI * 2;
 
   let separation = 0;               // 0 = assembled (attacking), 1 = scattered (flying fast)
-  let bodyPitch = 0;                // forward dive tilt
-  let bodyBank = 0;                 // roll into turns
-
-  // AI-phase pose blends (driven by enemyRef.aiPhase from the game's warden brain).
-  // Smoothed 0..1 weights so phase changes read as deliberate posture shifts.
-  let poseRush = 0;                 // hunt: arms swept back, head down, rod fan folded flat
-  let poseAnchor = 0;               // anchor: planted stance, rod fan flared open
-  let poseRecover = 0;              // recover: loose side-drift sway
-  let latBank = 0;                  // strafe bank from lateral velocity
-
   let ringPulseScale = 0.08, ringPulseOpacity = 0;
   let rageBlend = 0;
   const rageColor = new THREE.Color(palette.rage ?? 0xffb8ff);
@@ -708,31 +697,22 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   const seed: Record<string, any> = {};
   function reseed() {
     const flight = flightSequence++;
-    seed.f1 = .84 + ((flight * 3) % 7) * .05 + Math.random() * .02;
-    seed.f2 = 0.85 + Math.random() * 0.3;
-    seed.f3 = 0.85 + Math.random() * 0.3;
     seed.p1 = flightOrigin + (flight * 2.39996323) % (Math.PI * 2);
-    seed.p2 = (flight * 1.38) % (Math.PI * 2) + .25 * Math.random();
-    seed.p3 = Math.random() * Math.PI * 2;
-    seed.tw = 0.6 + Math.random() * 1.2;  // Seraph head-twitch cadence
-    seed.fr = 2.2 + Math.random() * 2.6;  // Cherub freeze cadence
-    hoverPhase = Math.random() * .16;
   }
 
-  // ── Expressive-motion state (all springs/damps — never accumulated into
-  //    transforms; offsets are recomputed from base poses every frame) ─────────
-  let headYaw = 0;                      // smoothed head look offset (all variants)
-  let twitchTimer = 0.8, twitchYaw = 0; // Seraph: sudden head snaps
-  let freezeTimer = 3, freezeHold = 0, freezeTilt = 0, bobGate = 1; // Cherub freeze-then-tilt
-  let prevSpeedNorm = 0, overshoot = 0, overshootVel = 0; // Seraph stop-overshoot spring
-  let flinch = 0, flinchVel = 0, prevHitFlash = 0, flinchSide = 1; // hit reaction spring
+  let flinch = 0, flinchVel = 0, prevHitFlash = 0, flinchSide = 1; // hit reaction spring (visor, halo)
+  let hitSerial = 0;
   let crownWobble = 0, crownWobbleVel = 0, prevTurn = 0; // halo wobble on hard turns
-  let rodLagPitch = 0;                  // back-rig rods lag the body pitch (delayed follow)
   let shardFlare = 0;                   // Warden crown shards flare when aggroed
-  let barrageBlend = 0;                 // Warden Rolling Barrage stance
-  let channelBlend = 0;                 // Cherub Sanctuary Collapse channel stance
+  let barrageCount = 0;                 // shells of the current barrage already thrown
+  let channelBlend = 0;                 // Cherub Sanctuary Collapse channel
   let empFlash = 0, prevEmpT = 0;       // Cherub Null Field EMP release pop
-  let blinkCrouch = 0, arrivalWhip = 0, prevPhaseOut = 0; // Seraph blink coil + arrival whip
+  let arrivalWhip = 0, prevPhaseOut = 0; // Seraph blink arrival
+  // How it acts: joint angles come from celestial_performance.ts, per type.
+  let performance: ReturnType<typeof createDronePerformance> = null, performanceKind: DroneKind = null;
+  // Velocity and acceleration of the body as it really moves, so guests' copies fly like the host's.
+  let lastX = NaN, lastZ = 0, velX = 0, velZ = 0, accX = 0, accZ = 0, lastLift = 0, climb = 0;
+  let pelvisY = 0;
   reseed();
 
   // Separable parts, captured on first update (after the skeleton settles into bind).
@@ -920,17 +900,17 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
 
     // ── Ability stance blends (anticipation → release, keyed off existing AI
     //    timings; no AI/ability logic changed here) ───────────────────────────
-    barrageBlend = damp(barrageBlend, enemyRef?.barrageActive === true ? 1 : 0, 5, dt);
     channelBlend = damp(channelBlend, (enemyRef?.megaBlastTimer || 0) > 0 ? 1 : 0, 7, dt);
     const empT = enemyRef?.empWindUp || 0;
     const empCharge = empT > 0 ? clamp01(1 - empT / 0.6) : 0; // parts contract as EMP charges
-    if (prevEmpT > 0 && empT <= 0) { empFlash = 1; motionFrame = 0; }              // release pop on detonation
+    if (prevEmpT > 0 && empT <= 0) empFlash = 1;              // release pop on detonation
     prevEmpT = empT;
     empFlash = damp(empFlash, 0, 8, dt);
 
     // ── Hit reaction: underdamped flinch spring driven by enemyRef.hitFlash ──
     const hitFlash = enemyRef?.hitFlash || 0;
-    if (hitFlash > prevHitFlash + 0.04) {
+    const struck = hitFlash > prevHitFlash + 0.04;
+    if (struck) {
       flinchVel += 5 + hitFlash * 7;   // impulse; spring below snaps then settles
       flinchSide = -flinchSide;        // alternate jerk direction per hit
       crownWobbleVel += flinchSide * 2.2; // halo kicked by the impact too
@@ -958,7 +938,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
 
     // ── Charge / fire ───────────────────────────────────────────────────────
     attackWindUp = damp(attackWindUp, (windUpTimer > 0 ? 0.18 + windUpProgress * 0.82 : atkPulse), isAttacking ? 10 : 8, dt);
-    if (isAttacking && !prevIsAttacking) { if (motionFrame >= 20) motionFrame = 0; attackFireFlash = 1; fireHoldTimer = 0.08; ringPulseScale = 0.08; ringPulseOpacity = 1; }
+    if (isAttacking && !prevIsAttacking) { attackFireFlash = 1; fireHoldTimer = 0.08; ringPulseScale = 0.08; ringPulseOpacity = 1; }
     prevIsAttacking = isAttacking;
     if (fireHoldTimer > 0) fireHoldTimer -= dt; else attackFireFlash = damp(attackFireFlash, 0, 14, dt);
     const charge = smoothstep(attackWindUp);
@@ -976,9 +956,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     separation = damp(separation, sepTarget, sepTarget > separation ? (phaseOut > 0 ? 14 : 5) : 9, dt);
     applySeparation(separation, elapsed * 2.4);
 
-    // Seraph Blink Strike: coil/compress into the phase-out, whip on arrival.
-    blinkCrouch = damp(blinkCrouch, phaseOut, 16, dt);
-    if (prevPhaseOut > 0.5 && phaseOut <= 0.01) { arrivalWhip = 1; motionFrame = 0; } // reassembled — snap
+    if (prevPhaseOut > 0.5 && phaseOut <= 0.01) arrivalWhip = 1; // reassembled — snap
     prevPhaseOut = phaseOut;
     arrivalWhip = damp(arrivalWhip, 0, 6, dt);
 
@@ -1008,177 +986,66 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       }
     }
 
-    // ── Hover float — per-variant personality + per-instance desync ──────────
-    hoverPhase += dt * (isSeraph ? 1.7 : 1.2) * seed.f1;
-    let bob;
-    if (isCherub) {
-      // Erratic: multiple detuned sines, gated by the freeze-then-tilt beat.
-      freezeTimer -= dt;
-      if (freezeHold > 0) {
-        freezeHold -= dt;
-        bobGate = damp(bobGate, 0, 18, dt);            // sudden freeze
-        if (freezeHold <= 0) { freezeTimer = seed.fr + Math.random() * 2.5; freezeTilt = 0; }
-      } else {
-        bobGate = damp(bobGate, 1, 3, dt);             // slow resume
-        if (freezeTimer <= 0) {
-          freezeHold = 0.30 + Math.random() * 0.35;
-          freezeTilt = (Math.random() < 0.5 ? -1 : 1) * (0.3 + Math.random() * 0.25);
-        }
-      }
-      bob = (Math.sin(hoverPhase * 0.9 + seed.p1) * 0.07
-           + Math.sin(hoverPhase * 1.63 * seed.f2 + seed.p2) * 0.05
-           + Math.sin(hoverPhase * 2.71 + seed.p3) * 0.03) * bobGate;
-    } else {
-      bobGate = 1;
-      bob = Math.sin(hoverPhase + seed.p1) * 0.10 + Math.cos(hoverPhase * 1.9 + 0.7 + seed.p2) * 0.04
-        + .016 * Math.sin(hoverPhase * 3.1 * seed.f3 + seed.p3);
+    // ── The performance ─────────────────────────────────────────────────────
+    const kind: DroneKind = isSeraph ? "seraph" : isCherub ? "cherub" : "warden";
+    if (performanceKind !== kind) {
+      performance = createDronePerformance(kind); performanceKind = kind; pelvisY = rig.pelvis.position.y;
     }
-    warden.position.y = baseY + HOVER_BASE + bob + charge * 0.35 + separation * 0.18
-      + barrageBlend * 0.22           // Warden rises calling the barrage line
-      - blinkCrouch * 0.26            // Seraph compresses into the blink
-      + channelBlend * 0.10           // Cherub lifts slightly while channeling
-      - empCharge * 0.14;             // ...but hunkers as the EMP compresses
-
-    // ── AI-phase pose weights ───────────────────────────────────────────────
-    // The game's warden brain publishes enemyRef.aiPhase (hunt/advance/anchor/
-    // recover). Blend smoothed weights so posture shifts read as deliberate.
-    const aiPhase = enemyRef?.aiPhase || null;
-    poseRush    = damp(poseRush,    aiPhase === "hunt" ? 1 : smoothstep(speedNorm) * 0.55, 4.5, dt);
-    poseAnchor  = damp(poseAnchor,  aiPhase === "anchor" ? 1 : 0, 5.5, dt);
-    poseRecover = damp(poseRecover, aiPhase === "recover" ? 1 : 0, 4, dt);
-
-    // Lateral (strafe) velocity in the body frame → banking into the slide.
-    let latNorm = 0;
-    if (enemyRef?.mesh) {
-      const yawv = enemyRef.mesh.rotation.y;
-      const vX = enemyRef.smoothVelX || 0, vZ = enemyRef.smoothVelZ || 0;
-      latNorm = clamp((vX * Math.cos(yawv) - vZ * Math.sin(yawv)) / 8.0, -1, 1);
+    const mesh = enemyRef?.mesh, yawNow = mesh ? mesh.rotation.y : 0, cos = Math.cos(yawNow), sin = Math.sin(yawNow);
+    if (mesh && dt > 0) {
+      const mx = mesh.position.x - lastX, mz = mesh.position.z - lastZ;
+      // A blink or a respawn is not flight.
+      const jumped = !(Math.hypot(mx, mz) < 1.2);
+      const k = 1 - Math.exp(-9 * dt), nx = jumped ? 0 : mx / dt, nz = jumped ? 0 : mz / dt;
+      const ox = velX, oz = velZ;
+      velX += (nx - velX) * k; velZ += (nz - velZ) * k;
+      const ka = 1 - Math.exp(-7 * dt);
+      accX += ((velX - ox) / dt - accX) * ka; accZ += ((velZ - oz) / dt - accZ) * ka;
+      lastX = mesh.position.x; lastZ = mesh.position.z;
+      const lift = enemyRef.verticalLift || 0;
+      climb += ((lift - lastLift) / dt - climb) * ka; lastLift = lift;
     }
-    latBank = damp(latBank, latNorm * (isCherub ? .18 : .34), isSeraph ? 9 : isCherub ? 3 : 5, dt);
-
-    // ── Seraph: overshoot when it stops hard (afterimage-y follow-through) ───
-    const decel = prevSpeedNorm - speedNorm;
-    prevSpeedNorm = speedNorm;
-    if (isSeraph && decel > dt * 1.8) overshootVel += decel * 12;
-    for (let i=0;i<steps;i++) {
-      overshootVel += (-overshoot * 130 - overshootVel * 9) * h;
-      overshoot += overshootVel * h;
+    // Where the target is, as the head has to turn to see it.
+    let lookYaw = 0, lookPitch = 0;
+    if (mesh && enemyRef.aggroed && Number.isFinite(enemyRef.goalX)) {
+      const tx = enemyRef.goalX - mesh.position.x, tz = enemyRef.goalZ - mesh.position.z;
+      lookYaw = clamp(Math.atan2(tx * cos - tz * sin, tx * sin + tz * cos), -.9, .9);
+      lookPitch = clamp(Math.atan2(.55 + (enemyRef.verticalLift || 0) * .22, Math.max(1, Math.hypot(tx, tz))), 0, .4);
     }
-
-    // ── Dive tilt + bank + idle sway ────────────────────────────────────────
-    // Anticipation: Warden rears back through the lance wind-up (charge term),
-    // Cherub bows forward into its channel.
-    bodyPitch = damp(bodyPitch, -separation * 0.5 - speedNorm * 0.12 - poseRush * 0.16 + poseAnchor * 0.06
-      + charge * 0.20 - channelBlend * 0.12, 4, dt);
-    bodyBank  = damp(bodyBank, clamp(visualTurn * -0.22, -0.5, 0.5), 6, dt);
-    // Release + follow-through: forward snap on fire, whip on blink arrival,
-    // overshoot spring on hard stops. All decay back through their own damps.
-    const curve = celestialMotion[isSeraph ? 1 : isCherub ? 2 : 0];
-    motionFrame = Math.min(42, motionFrame + dt * 60);
-    const index = Math.min(41, Math.floor(motionFrame));
-    const alpha = motionFrame - index, start = index * 3;
-    const kick = curve[start] * (1-alpha) + curve[start+3] * alpha;
-    const roll = curve[start+1] * (1-alpha) + curve[start+4] * alpha;
-    const follow = curve[start+2] * (1-alpha) + curve[start+5] * alpha;
-    rig.spine.rotation.x = bodyPitch + kick - attackFireFlash * .18 - arrivalWhip * .16 - overshoot * .5;
-    // Seraph cants harder into its strafes (extra bank from lateral velocity).
-    rig.chest.rotation.z = bodyBank + roll + latBank * (isSeraph ? 2.0 : 1.0) + flinch * 0.05 * flinchSide;
-    rig.chest.rotation.x = flinch * 0.09 - channelBlend * 0.15 + empCharge * 0.12;
-    // Seraph: constant fast micro-adjustments; others hold steady.
-    rig.chest.rotation.y = isSeraph
-      ? (Math.sin(elapsed * 9.3 * seed.f1) + Math.sin(elapsed * 13.7 + seed.p1)) * 0.012
-      : 0;
-    // Warden idle sway is slower + weightier; per-instance detuned everywhere.
-    const swayAmp = isSeraph ? 0.03 : isCherub ? 0.04 : 0.06;
-    const swaySpd = isSeraph ? 0.55 : isCherub ? 0.24 : 0.3;
-    rig.spine.rotation.y = Math.sin(elapsed * swaySpd * seed.f2 + seed.p2) * swayAmp * (1 - separation)
-      + poseRecover * Math.sin(elapsed * 1.7 * seed.f3 + seed.p3) * 0.12; // recover: loose scanning sway
-
-    // ── Arm aim + locomotion arm posture ────────────────────────────────────
-    // (Shoulders/head/rods are reset by applySeparation each frame, so these
-    // additive offsets never accumulate.)
-    const aim = smootherStep(attackWindUp) * (1 - separation);
-    if (rig.shoulderR) rig.shoulderR.rotation.x -= aim * 1.0 + attackFireFlash * 0.4;
-    if (rig.shoulderL) rig.shoulderL.rotation.x -= aim * 0.7;
-    // Rush: arms trail behind like swept wings; anchor: squared-up stance.
-    if (rig.shoulderL) { rig.shoulderL.rotation.x += poseRush * 0.55 - poseAnchor * 0.12; rig.shoulderL.rotation.z += poseRush * 0.34; }
-    if (rig.shoulderR) { rig.shoulderR.rotation.x += poseRush * 0.5  - poseAnchor * 0.08; rig.shoulderR.rotation.z -= poseRush * 0.34; }
-    // ── Per-variant head + shoulder personality (additive after the
-    //    applySeparation reset, so nothing accumulates) ───────────────────────
-    if (isSeraph) {
-      // Quick, twitchy, alert: sudden head snaps toward new bearings.
-      twitchTimer -= dt;
-      if (twitchTimer <= 0) {
-        twitchTimer = seed.tw * (0.5 + Math.random());
-        twitchYaw = (Math.random() - 0.5) * 0.9;
-      }
-      headYaw = damp(headYaw, twitchYaw + clamp(visualTurn * 0.6, -0.4, 0.4), 16, dt); // snap-fast
-    } else if (isCherub) {
-      // Slow creepy observation drift + the freeze-tilt.
-      headYaw = damp(headYaw, Math.sin(elapsed * 0.31 * seed.f3 + seed.p3) * 0.3, 2.2, dt);
-    } else {
-      // Warden: head/visor leads its turns (deliberate hunter tracking).
-      headYaw = damp(headYaw, clamp(visualTurn * 0.9, -0.55, 0.55), 6, dt);
+    const serial = enemyRef?.hitSerial || 0;
+    if (struck) {
+      const known = serial !== hitSerial, a = Math.random() * 6.28;
+      const wx = known ? enemyRef.hitDirX || 0 : Math.sin(a), wz = known ? enemyRef.hitDirZ || 0 : Math.cos(a);
+      performance.strike(wx * cos - wz * sin, wx * sin + wz * cos, clamp(known ? enemyRef.hitPower || 1 : .8, .35, 2), !!enemyRef.hitHigh);
     }
-    if (rig.head) {
-      rig.head.rotation.y += headYaw;
-      rig.head.rotation.z += flinch * 0.06 * flinchSide
-        + (isCherub ? Math.sin(elapsed * 0.23 * seed.f2 + seed.p2) * 0.16 + freezeTilt * (1 - bobGate) : 0);
-      rig.head.rotation.x += follow + flinch * -0.08 - channelBlend * 0.25;
-    }
-    // Large, distinct casting silhouettes. applySeparation resets shoulders and
-    // head each frame, so these offsets blend out without transform drift.
-    const cast = windUpTimer > 0 ? smoothstep(windUpProgress) : 0;
-    if (!isSeraph && !isCherub) {
-      // Lance: draw the right arm back, aim, then drive it forward on discharge.
-      rig.shoulderR.rotation.y += cast * 0.65;
-      rig.shoulderR.rotation.z -= cast * 0.45;
-      rig.shoulderR.rotation.x -= attackFireFlash * 0.65;
-      // Barrage: both arms raised overhead, fan open throughout the channel.
-      rig.shoulderL.rotation.x -= barrageBlend * 1.6;
-      rig.shoulderR.rotation.x -= barrageBlend * 1.6;
-      rig.shoulderL.rotation.z += barrageBlend * 0.55;
-      rig.shoulderR.rotation.z -= barrageBlend * 0.55;
-      rig.head.rotation.x -= barrageBlend * 0.3;
-    } else if (isSeraph) {
-      // Blink: fold the arms across the core; arrival opens into a striking pose.
-      rig.shoulderL.rotation.x -= blinkCrouch * 0.95;
-      rig.shoulderR.rotation.x -= blinkCrouch * 0.95 + arrivalWhip * 1.1;
-      rig.shoulderL.rotation.z -= blinkCrouch * 0.7 - arrivalWhip * 0.8;
-      rig.shoulderR.rotation.z += blinkCrouch * 0.7 - arrivalWhip * 0.8;
-      rig.shoulderL.rotation.y += cast * 0.5;
-      rig.shoulderR.rotation.y -= cast * 0.5;
-    } else {
-      // Collapse: a wide sustained channel; EMP: gather inward, throw outward.
-      rig.shoulderL.rotation.z += channelBlend * 0.8 - empCharge * 0.65 + empFlash * 0.9;
-      rig.shoulderR.rotation.z -= channelBlend * 0.8 - empCharge * 0.65 + empFlash * 0.9;
-      rig.shoulderL.rotation.y += empCharge * 0.6;
-      rig.shoulderR.rotation.y -= empCharge * 0.6;
-    }
-
-    // Warden: shoulders counter-rotate against the sway as it moves (weighty gait).
-    if (!isSeraph && !isCherub) {
-      const cnt = Math.sin(elapsed * 0.9 * seed.f2 + seed.p2) * 0.05 * (0.4 + speedNorm * 0.6);
-      if (rig.shoulderL) rig.shoulderL.rotation.y += cnt;
-      if (rig.shoulderR) rig.shoulderR.rotation.y -= cnt;
-    }
-    // Cherub: arms rise into the channel/EMP charge, thrown wide on EMP release.
-    if (channelBlend > 0.01 || empCharge > 0.01 || empFlash > 0.01) {
-      if (rig.shoulderL) { rig.shoulderL.rotation.x -= channelBlend * 1.15 + empCharge * 0.5; rig.shoulderL.rotation.z += empFlash * 0.5; }
-      if (rig.shoulderR) { rig.shoulderR.rotation.x -= channelBlend * 1.05 + empCharge * 0.5; rig.shoulderR.rotation.z -= empFlash * 0.5; }
-    }
-    // Head: tucks into the dive at rush speed, lifts to sight the target on anchor.
-    if (rig.head) rig.head.rotation.x += poseRush * 0.26 - poseAnchor * 0.12;
-    // Rod fan: folds flat backwards in the rush, flares wide open while charging;
-    // Rolling Barrage flares it even wider and lifts it (calling down the line).
-    // The whole fan also LAGS the body pitch (delayed-follow secondary motion).
-    rodLagPitch = damp(rodLagPitch, bodyPitch, 7, dt);
-    const rodLag = (rodLagPitch - bodyPitch) * 1.6;
-    const fanOpen = poseAnchor * (0.45 + charge * 0.8) - poseRush * 0.5 + barrageBlend * 0.55 + channelBlend * 0.4;
+    hitSerial = serial;
+    const thrown = enemyRef?.barrageActive ? enemyRef.barrageSpawned || 0 : 0;
+    const beat = thrown > barrageCount ? 1 : 0;
+    barrageCount = thrown;
+    const pose = performance.update(dt, {
+      time: elapsed, vx: velX * cos - velZ * sin, vz: velX * sin + velZ * cos, ax: accX * cos - accZ * sin, az: accX * sin + accZ * cos,
+      climb, turnRate: visualTurn, phase: enemyRef?.aiPhase || null, aggroed: !!enemyRef?.aggroed,
+      windUp: windUpTimer > 0 ? windUpProgress : -1, barrage: enemyRef?.barrageActive === true, barrageBeat: beat,
+      channel: channelBlend > .02 && (enemyRef?.megaBlastTimer || 0) > 0 ? channelBlend : 0, empCharge, phaseOut,
+      lookYaw, lookPitch, hurt: rageBlend,
+    });
+    warden.position.y = baseY + HOVER_BASE + separation * 0.18;
+    rig.pelvis.position.set(pose.px, pelvisY + pose.py, pose.pz);
+    rig.pelvis.rotation.set(pose.bow, pose.turn, pose.bank);
+    rig.spine.rotation.set(pose.spineX, pose.spineY, pose.spineZ);
+    rig.chest.rotation.set(pose.chestX, pose.chestY, pose.chestZ);
+    // applySeparation has just put these four back to their base pose.
+    rig.head.rotation.x += pose.headX; rig.head.rotation.y += pose.headY; rig.head.rotation.z += pose.headZ;
+    rig.shoulderL.rotation.x += pose.lArm; rig.shoulderL.rotation.y += pose.lTwist; rig.shoulderL.rotation.z += pose.lOut;
+    rig.shoulderR.rotation.x += pose.rArm; rig.shoulderR.rotation.y -= pose.rTwist; rig.shoulderR.rotation.z -= pose.rOut;
+    rig.elbowL.rotation.x = performance.elbow(pose.lElbow);
+    rig.elbowR.rotation.x = performance.elbow(pose.rElbow);
+    rig.handL.rotation.set(pose.lHand, 0, pose.lHandZ);
+    rig.cannonR.rotation.x = pose.rHand;
     for (let ri = 0; ri < rig.rods.length; ri++) {
       const rod = rig.rods[ri];
-      rod.group.rotation.z += ((ri - 2) / 2) * fanOpen * 0.5; // spread outward from the centre rod
-      rod.group.rotation.x += -poseRush * 0.65 + poseAnchor * 0.1 - barrageBlend * 0.35 + rodLag; // sweep back / present / lift
+      rod.group.rotation.z -= ((ri - 2) / 2) * pose.fan * 0.42;
+      rod.group.rotation.x += Math.min(0, pose.fan) * .55 - pose.chestX * .5;
     }
 
     // ── Reactor / face core / crown spin ────────────────────────────────────
@@ -1224,14 +1091,20 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     // ── Discharge ring on fire ──────────────────────────────────────────────
     const dialCharge = Math.max(windUpProgress,channelBlend,empCharge,empFlash,arrivalWhip,atkPulse);
     for(const {bone,side,index} of wings.values()) {
-      const wave=Math.sin(elapsed*2.5-index*.68+seed.p1);
-      const spread=isSeraph ? .16*wave+.4*blinkCrouch-.18*arrivalWhip :
-        isCherub ? .11*wave+.21*contract : .032*wave+.15*charge;
-      bone.rotation.y=side*(spread+.045*index);
-      bone.rotation.z=isCherub ? .27*Math.sin(elapsed*.95)+side*(.035*wave+.12*empFlash)
-        : side*(spread*.48-.04*index+flinch*.06);
-      bone.position.x=side*(isCherub ? .06*wave+.21*empFlash : .055*attackFireFlash);
-      bone.position.z=-.29-index*.026-(isCherub ? .1*(1+wave) : .08*blinkCrouch);
+      // Each blade answers a little after the one inside it.
+      const ripple=Math.sin(elapsed*2.1-index*.6+seed.p1)*.03;
+      if(isCherub) {
+        const out=contract*-.12+empFlash*.4+Math.max(0,pose.wingLift)*.2;
+        const angle=performance.spin;
+        bone.rotation.set(0,side*(-pose.wingOpen*.5+ripple),angle);
+        bone.position.set(0,.21,-.29-.05*(1+Math.sin(elapsed*1.7+index))-pose.wingCurl*.2);
+        bone.scale.setScalar(1+out);
+        continue;
+      }
+      const step=1+index*.16;
+      bone.rotation.set(pose.wingCurl*.35, side*(-pose.wingOpen*step+.045*index+ripple),
+        side*(pose.wingLift*step+pose.wingCurl*index*.12-.03*index+ripple*.6));
+      bone.position.set(side*.055*attackFireFlash,.21,-.29-index*.026);
     }
     dial.rotation.z += dt*(isSeraph ? -1 : 1)*(.65+dialCharge*6);
     dial.scale.setScalar(1+.32*dialCharge);
@@ -1248,12 +1121,10 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       dischargeRingMat.opacity = 0; ringPulseScale = 0.08;
     }
 
-    // ── Rage (< 40% HP): tremor + overload colour ───────────────────────────
+    // ── Rage (< 40% HP): overload colour (the body's sag and shorts are in the performance) ───────────────────────────
     rageBlend = damp(rageBlend, smoothstep(clamp01(1 - hpRatio / 0.40)), 1.2, dt);
     if (rageBlend > 0.01) {
-      const rt = rageBlend;
-      rig.spine.rotation.x += Math.sin(elapsed * 57) * 0.05 * rt;
-      rig.chest.rotation.z += Math.cos(elapsed * 44) * 0.04 * rt;
+      const rt = rageBlend * (.75 + .25 * Math.sin(elapsed * 23) * Math.sin(elapsed * 7.3));
       energyMats.forEach((m) => { if (m.userData.baseColor) m.color.lerpColors(m.userData.baseColor, rageColor, rt * 0.7); });
     }
   }
@@ -1336,19 +1207,14 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       auraMat.opacity=.72;
       dial.scale.setScalar(1);
       deadTime = 0; separation = 0; attackWindUp = 0; attackFireFlash = 0;
-      prevIsAttacking = false; motionFrame = 42; fireHoldTimer = 0;
-      bodyPitch = 0; bodyBank = 0; ringPulseOpacity = 0; rageBlend = 0; crownSpin = 0;
-      poseRush = 0; poseAnchor = 0; poseRecover = 0; latBank = 0;
-      // Expressive-motion state + fresh per-instance desync seeds (pool recycle).
-      headYaw = 0; twitchTimer = 0.8; twitchYaw = 0;
-      freezeTimer = 3; freezeHold = 0; freezeTilt = 0; bobGate = 1;
-      prevSpeedNorm = 0; overshoot = 0; overshootVel = 0;
-      flinch = 0; flinchVel = 0; prevHitFlash = 0; flinchSide = 1;
+      prevIsAttacking = false; fireHoldTimer = 0;
+      ringPulseOpacity = 0; rageBlend = 0; crownSpin = 0;
+      flinch = 0; flinchVel = 0; prevHitFlash = 0; flinchSide = 1; hitSerial = 0;
       if (armorFlashOn) setArmorFlash(0);
-      crownWobble = 0; crownWobbleVel = 0; prevTurn = 0;
-      rodLagPitch = 0; shardFlare = 0;
-      barrageBlend = 0; channelBlend = 0; empFlash = 0; prevEmpT = 0;
-      blinkCrouch = 0; arrivalWhip = 0; prevPhaseOut = 0;
+      crownWobble = 0; crownWobbleVel = 0; prevTurn = 0; shardFlare = 0;
+      barrageCount = 0; channelBlend = 0; empFlash = 0; prevEmpT = 0; arrivalWhip = 0; prevPhaseOut = 0;
+      lastX = NaN; velX = velZ = accX = accZ = lastLift = climb = 0;
+      performance?.reset();
       reseed();
       if (baseY !== null) warden.position.y = baseY + HOVER_BASE;
       for (const p of sepParts) { p.obj.position.set(p.bx, p.by, p.bz); p.obj.rotation.set(p.rx, p.ry, p.rz); }
@@ -1356,8 +1222,9 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       if(rig.reactorCore)rig.reactorCore.scale.setScalar(1);
       if(rig.faceCore)rig.faceCore.scale.setScalar(1);
       warden.rotation.set(0, 0, 0);
-      if (rig.spine) rig.spine.rotation.set(0, 0, 0);
-      if (rig.chest) rig.chest.rotation.set(0, 0, 0);
+      for (const joint of [rig.pelvis, rig.spine, rig.chest, rig.elbowL, rig.elbowR, rig.handL, rig.cannonR]) joint?.rotation.set(0, 0, 0);
+      if (performanceKind) rig.pelvis.position.set(0, pelvisY, 0);
+      for (const { bone } of wings.values()) bone.scale.setScalar(1);
     }
   }
   function dispose() {

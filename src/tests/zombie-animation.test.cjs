@@ -23,11 +23,11 @@ test('idle desynchronizes, stationary AI runs still idle, and one-shots ignore s
   assert.equal(a._diag().activeName,'idle');
   a.update(.02,{alive:true,aggroed:true,visualSpeed:0});
   assert.equal(a._diag().activeName,'scream');
-  assert.ok(a.actions.scream.timeScale>2);
+  assert.ok(a.actions.scream.timeScale>1);   // its own speed, whatever the run was doing
   for(let i=0;i<60;i++)a.update(.02,{alive:true,aggroed:true,visualSpeed:0});
   assert.equal(a._diag().activeName,'idle');
   a.setDead(); a.update(.02,{alive:false});
-  assert.equal(a.actions.death.timeScale,1);
+  assert.ok(a.actions.death.timeScale>=1&&a.actions.death.timeScale<1.5);
   a.setDead(false);a.update(.02,{alive:true,aggroed:true});
   assert.equal(a._diag().activeName,'scream');
   a.dispose();b.dispose();f.geometry.dispose();f.material.dispose();

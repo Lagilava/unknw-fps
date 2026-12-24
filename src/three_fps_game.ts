@@ -60,9 +60,12 @@ import { celestialKind, createCelestialFX } from "./modules/celestial_fx.js";
 import { createVestMotion } from "./modules/vest_motion.js";
 import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
 import { createTronSpawn } from "./modules/tron_spawn.js";
-import { createZombieCharacter } from "./modules/zombie_character.js";
+import { createSiteCrew } from "./modules/site_crew.js";
+import { createZombieCharacter, ZOMBIE_FALL_SECONDS } from "./modules/zombie_character.js";
+import { prepareZombieClips } from "./modules/zombie_clips";
 import { createBlendLayer, measureGait } from "./modules/anim_blend";
 import { groundClip, measureFootRest } from "./modules/anim_grounding";
+import { inPlaceClip, trackNode } from "./modules/anim_inplace";
 import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS } from "./modules/zombie_assets.js";
 import { LANDMARKS } from "./modules/landmarks.js";
 import { buildSkyline } from "./modules/skyline.js";
@@ -1441,6 +1444,7 @@ declare module "three" {
   const lightningPool = [];
   let PLAYER_CHARACTER_FBX = null;
   const PLAYER_CHARACTER_ANIMS: Record<string, any> = {};
+  let siteCrew: any = null, playerRest: any = null; // the clones' bodies, and how the player's joints rest
   let ZOMBIE_CHARACTER_GLB = null;       // shared base scene; per-enemy clones via SkeletonUtils
   const ZOMBIE_CHARACTER_ANIMS: Record<string, any> = {};     // { idle, walk, run, attack, scream, crawl, runCrawl, dying, death }
   const SHOTGUN_PELLET_PATTERN = [
@@ -1964,7 +1968,7 @@ declare module "three" {
     // Count the current wave as beaten, or nextWave() refuses to move on.
     recycleEnemiesToPool(enemies.splice(0, enemies.length).map(enemy => { unregisterEnemy(enemy); return enemy; }));
     pendingEnemyDeaths.length = 0;
-    enemyRemovalQueue.length = 0;
+    clearDeathVisuals();
     relay = null;
     if (relayMarker) relayMarker.visible = false;
     game.totalEnemies = game.killed = 1;
@@ -5859,7 +5863,7 @@ function createLightningEffect() {
   ]);
   const TP_UPPER_BODY_TRACK_RE = /arm|hand|shoulder|clavicle/i;
   function isUpperBodyTrack(track) {
-    return TP_UPPER_BODY_TRACK_RE.test(getAnimationTrackNodeName(track.name) || "");
+    return TP_UPPER_BODY_TRACK_RE.test(trackNode(THREE, track.name) || "");
   }
   // Fraction of the original unarmed arm-swing blended back UNDER the rifle-carry
   // layer while moving (0 = frozen carry pose, 1 = full unarmed swing). Kept low so
@@ -6363,7 +6367,7 @@ function createLightningEffect() {
     model.updateMatrixWorld(true);
   }
 
-  function createHumanoidEnemyActions(model) {
+  function createHumanoidEnemyActions(model, crew = false) {
     const mixer = new THREE.AnimationMixer(model);
     const ONCE = new Set(["fire", "reload", "reload_pistol", "reload_smg", "reload_akimbo", "jump", "jumpRifle", "jumpNeutral", "jumpForward", "jumpBack", "startWalk", "stopWalk", "startWalkBack", "stopWalkBack", "death"]);
     const source = {
@@ -6393,8 +6397,9 @@ function createLightningEffect() {
     const actions = {};
     const jumpInfo = {};
     const groundRig = makeGroundRig(model);
-    for (const [name, rawClip] of Object.entries(source)) {
-      if (!rawClip) continue;
+    for (const [name, playerClip] of Object.entries(source)) {
+      if (!playerClip) continue;
+      const rawClip = crew ? siteCrew.fitClip(playerClip, playerRest) : playerClip;
       // Grounded exactly like the player's (same rig and scale); cached per source
       // clip so pooled clones and remote avatars share one measured copy.
       let clip = humanoidClipCache.get(rawClip);
@@ -8357,6 +8362,14 @@ function createLightningEffect() {
     }));
   }
 
+  async function loadSiteCrew() {
+    if (!PLAYER_CHARACTER_FBX || !skeletonClone || window.location.protocol === "file:") return;
+    const crew = createSiteCrew(THREE, skeletonClone);
+    playerRest = crew.rest(PLAYER_CHARACTER_FBX);
+    await crew.load(createGLTFLoader());
+    if (crew.ready) siteCrew = crew;
+  }
+
   async function loadZombieCharacterAssets() {
     if (window.location.protocol === "file:") {
       console.warn("Zombie assets are not loaded from file:// pages; zombies disabled.");
@@ -8419,34 +8432,8 @@ function createLightningEffect() {
     };
     let rawZombieClips: Record<string, any> = await loadRawClips(true);
     if (Object.keys(rawZombieClips).length < entries.length) rawZombieClips = await loadRawClips(false);
-    for (const [key, rawClip] of Object.entries(rawZombieClips)) {
-      // CRITICAL: Mixamo clips carry a Hips.position track in CENTIMETRES (~100),
-      // but the GLB skeleton is in metres (~1). Played as-is, the mixer teleports the
-      // skinned mesh ~100 units into the air (invisible) while collision stays at the
-      // bind-pose box. Stripping the .position tracks (in-place clip) keeps it grounded
-      // and visible — exactly what the player/ghost rigs already do.
-      ZOMBIE_CHARACTER_ANIMS[key] = ZOMBIE_CHARACTER_GLB
-        ? makeInPlaceClipForModel(rawClip, ZOMBIE_CHARACTER_GLB, { preserveHipsHeight: key === 'death' || key === 'dying' })
-        : rawClip;
-    }
-    // Crawling starts below standing height. Use the idle clip's source-unit
-    // reference rather than mapping the crawl's first crouched frame to standing.
-    const standingHeight = rawZombieClips.idle?.tracks.find(t => /Hips\.position$/.test(t.name))?.values[1];
-    if (standingHeight) for (const key of ['crawl', 'runCrawl']) {
-      if (rawZombieClips[key]) ZOMBIE_CHARACTER_ANIMS[key] = makeInPlaceClipForModel(rawZombieClips[key],
-        ZOMBIE_CHARACTER_GLB, { preserveHipsHeight: true, sourceHipsHeight: standingHeight });
-    }
-    // Standing clips lost their pelvis height with the in-place strip: ground them
-    // on the shared source rig (bone-space correction, so it carries to every
-    // scaled clone). Death/dying/crawl already carry a retargeted hips track.
-    const zRig = ZOMBIE_CHARACTER_GLB ? makeGroundRig(ZOMBIE_CHARACTER_GLB) : null;
-    const zGround = {};
-    // (Bite/lunge/neck only ever play as upper-body layers, which drop hips tracks.)
-    if (zRig) for (const key of ["idle", "walk", "run", "scream", "attack"]) {
-      if (!ZOMBIE_CHARACTER_ANIMS[key] || !rawZombieClips[key]) continue;
-      ZOMBIE_CHARACTER_ANIMS[key] = groundClip(THREE, ZOMBIE_CHARACTER_ANIMS[key], rawZombieClips[key], zRig, "loop");
-      zGround[key] = +(ZOMBIE_CHARACTER_ANIMS[key].userData?.groundCorrection ?? 0).toFixed(3);
-    }
+    const { clips, ground: zGround } = prepareZombieClips(THREE, ZOMBIE_CHARACTER_GLB, rawZombieClips);
+    Object.assign(ZOMBIE_CHARACTER_ANIMS, clips);
     window.__rbZombieGround = zGround; // metres the pelvis was lowered (−) / raised (+) per clip
   }
 
@@ -8457,7 +8444,7 @@ function createLightningEffect() {
     setLoadingProgress("Loading player rig", 0.2);
     await loadPlayerCharacterAssets();
     setLoadingProgress("Loading zombie rig", 0.34);
-    await loadZombieCharacterAssets();
+    await Promise.all([loadZombieCharacterAssets(), loadSiteCrew()]);
     setLoadingProgress("Player rig loaded", 0.38);
   }
 
@@ -9399,57 +9386,7 @@ function createLightningEffect() {
     setSiegeSmartTarget(enemy, target);
   }
 
-  function getAnimationTrackNodeName(trackName) {
-    try {
-      return THREE.PropertyBinding.parseTrackName(trackName).nodeName;
-    } catch (err) {
-      const dot = trackName.lastIndexOf(".");
-      return dot > 0 ? trackName.slice(0, dot) : "";
-    }
-  }
-
-  function makeInPlaceClipForModel(clip, model, options: any = {}) {
-    const nodeNames = new Set();
-    model.traverse(obj => {
-      if (obj.name) nodeNames.add(obj.name);
-    });
-    const preserveBonePositions = options.preserveBonePositions === true;
-
-    const tracks = clip.tracks.filter(track => {
-      const nodeName = getAnimationTrackNodeName(track.name);
-      if (nodeName && !nodeNames.has(nodeName)) return false;
-      // Drop bone SCALE tracks. Mixamo animation FBXs bound onto the converted GLB
-      // skeleton can carry stray/near-zero scale keys; when a clip that has them plays
-      // (e.g. run/walk) it scales bones to garbage and the skinned mesh visibly
-      // deforms/explodes. Humanoid locomotion never legitimately scales bones, so this
-      // is always safe and fixes the zombie deformation.
-      if (track.name.endsWith(".scale")) return false;
-      if (!track.name.endsWith(".position")) return true;
-      return preserveBonePositions && nodeName && nodeName !== model.name;
-    });
-
-    // Death needs vertical hip travel or the collapsed pose floats at standing
-    // height. Retarget centimetre FBX translation into the target skeleton units,
-    // preserving X/Z in place so the visual cannot escape its collision location.
-    if (options.preserveHipsHeight) {
-      const heightTrack = clip.tracks.find(t => /Hips\.position$/.test(t.name));
-      const hips = heightTrack && model.getObjectByName(getAnimationTrackNodeName(heightTrack.name));
-      if (hips && Math.abs(heightTrack.values[1]) > 0.001) {
-        const referenceHeight = options.sourceHipsHeight || heightTrack.values[1];
-        const ratio = hips.position.y / referenceHeight;
-        const values = new Float32Array(heightTrack.values.length);
-        for (let i = 0; i < values.length; i += 3) {
-          values[i] = hips.position.x;
-          values[i + 1] = hips.position.y + (heightTrack.values[i + 1] - referenceHeight) * ratio;
-          values[i + 2] = hips.position.z;
-        }
-        tracks.push(new THREE.VectorKeyframeTrack(heightTrack.name, heightTrack.times, values));
-      }
-    }
-    const inPlaceClip = new THREE.AnimationClip(`${clip.name || "walk"}_in_place`, clip.duration, tracks);
-    inPlaceClip.optimize();
-    return inPlaceClip;
-  }
+  const makeInPlaceClipForModel = (clip, model, options: any = {}) => inPlaceClip(THREE, clip, model, options);
 
   // Airborne span of a jump clip, read from the SOURCE clip's hips height (the
   // in-place copy drops it): lift-off is where the hips climb back through their
@@ -9486,7 +9423,7 @@ function createLightningEffect() {
   function dampenTorsoBounce(clip, nodeNameRe, factor = 0.5) {
     for (const track of clip.tracks) {
       if (!(track instanceof THREE.QuaternionKeyframeTrack)) continue;
-      const nodeName = getAnimationTrackNodeName(track.name);
+      const nodeName = trackNode(THREE, track.name);
       if (!nodeName || !nodeNameRe.test(nodeName)) continue;
       const values = track.values;
       const count = values.length / 4;
@@ -9829,24 +9766,28 @@ function createLightningEffect() {
     root.userData.baseScale = type.scale || 1;
     root.userData.clonedGhostModel = true;
 
-    const model = PLAYER_CHARACTER_FBX && skeletonClone ? skeletonClone(PLAYER_CHARACTER_FBX) : createFallbackThirdPersonModel();
+    // A worker off the building site, already to size. Without one, a tinted copy of the player stands in.
+    const worker = siteCrew?.next() || null;
+    const model = worker ? worker.model : PLAYER_CHARACTER_FBX && skeletonClone ? skeletonClone(PLAYER_CHARACTER_FBX) : createFallbackThirdPersonModel();
     model.name = "Cloned ghost operator";
     root.add(model);
 
-    const box = new THREE.Box3().setFromObject(model);
-    const size = box.getSize(new THREE.Vector3());
-    const scale = PLAYER_H / Math.max(0.001, size.y || PLAYER_H);
-    model.scale.setScalar(scale);
-    root.updateMatrixWorld(true);
+    if (!worker) {
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      const scale = PLAYER_H / Math.max(0.001, size.y || PLAYER_H);
+      model.scale.setScalar(scale);
+      root.updateMatrixWorld(true);
 
-    const aligned = new THREE.Box3().setFromObject(model);
-    const center = aligned.getCenter(new THREE.Vector3());
-    model.position.x -= center.x;
-    model.position.y -= aligned.min.y;
-    model.position.z -= center.z;
+      const aligned = new THREE.Box3().setFromObject(model);
+      const center = aligned.getCenter(new THREE.Vector3());
+      model.position.x -= center.x;
+      model.position.y -= aligned.min.y;
+      model.position.z -= center.z;
+    }
     model.rotation.y = Math.PI;
 
-    model.traverse(obj => {
+    if (!worker) model.traverse(obj => {
       if (!obj.isMesh) return;
       obj.castShadow = false;
       obj.receiveShadow = false;
@@ -9866,8 +9807,11 @@ function createLightningEffect() {
       obj.material = Array.isArray(obj.material) ? tinted : tinted[0];
     });
 
-    const ghostRuntime: any = createHumanoidEnemyActions(model);
+    const ghostRuntime: any = createHumanoidEnemyActions(model, !!worker);
     ghostRuntime.model = model;
+    ghostRuntime.worker = worker?.name ?? null;
+    // Longer legs cover more ground per step than the player's.
+    ghostRuntime.stride = (worker?.tall ?? PLAYER_H) / PLAYER_H;
     ghostRuntime.rightHand = findRightHandBone(model);
     ghostRuntime.leftHand = findLeftHandBone(model);
     ghostRuntime.muzzleTimer = 0;
@@ -9878,7 +9822,7 @@ function createLightningEffect() {
 
     // Collect emissive materials from the model itself — glow that literally IS the model
     const glowMaterials = [];
-    model.traverse(obj => {
+    if (!worker) model.traverse(obj => {
       if (!obj.isMesh) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const mat of mats) {
@@ -9944,7 +9888,7 @@ function createLightningEffect() {
     const weaponRig = createWeaponViewModel(cloneGunType, root);
     configureThirdPersonWeaponTransform(weaponRig.gun, cloneGunType);
     weaponRig.gun.visible = true;
-    weaponRig.gun.traverse(obj => {
+    if (!worker) weaponRig.gun.traverse(obj => {
       if (!obj.isMesh || !obj.material) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       const nextMats = mats.map(mat => {
@@ -9965,25 +9909,27 @@ function createLightningEffect() {
       .map(bone => ({bone, pose: bone.quaternion.clone()}));
     root.userData.clonedGhost = ghostRuntime;
 
-    const h = PLAYER_H * 0.98;
+    const h = worker ? worker.tall * 0.98 : PLAYER_H * 0.98;
+    const k = h / (PLAYER_H * 0.98), wide = k * (1 + ((worker?.girth ?? 1) - 1) * 0.7); // hit areas follow the build
     root.userData.builtHeight = h;
     root.userData.hitOffset = new THREE.Vector3(0, h * 0.54, 0);
-    root.userData.hitRadius = 0.42;
+    root.userData.hitRadius = 0.42 * k;
+    const capsule = (name, ax, ay, bx, by, radius) => ({ name, a: new THREE.Vector3(ax * k, h * ay, 0), b: new THREE.Vector3(bx * k, h * by, 0), radius });
     root.userData.hitVolumes = [
-      { name: "head", a: new THREE.Vector3(0, h * 0.79, 0), b: new THREE.Vector3(0, h * 0.95, 0), radius: 0.16 },
-      { name: "torso", a: new THREE.Vector3(0, h * 0.42, 0), b: new THREE.Vector3(0, h * 0.76, 0), radius: 0.26 },
-      { name: "pelvis", a: new THREE.Vector3(0, h * 0.3, 0), b: new THREE.Vector3(0, h * 0.44, 0), radius: 0.21 },
-      { name: "leftArm", a: new THREE.Vector3(-0.28, h * 0.68, 0), b: new THREE.Vector3(-0.42, h * 0.42, 0), radius: 0.075 },
-      { name: "rightArm", a: new THREE.Vector3(0.28, h * 0.68, 0), b: new THREE.Vector3(0.42, h * 0.42, 0), radius: 0.075 },
-      { name: "leftLeg", a: new THREE.Vector3(-0.14, h * 0.31, 0), b: new THREE.Vector3(-0.15, h * 0.06, 0), radius: 0.09 },
-      { name: "rightLeg", a: new THREE.Vector3(0.14, h * 0.31, 0), b: new THREE.Vector3(0.15, h * 0.06, 0), radius: 0.09 },
+      capsule("head", 0, 0.79, 0, 0.95, 0.16 * k),
+      capsule("torso", 0, 0.42, 0, 0.76, 0.26 * wide),
+      capsule("pelvis", 0, 0.3, 0, 0.44, 0.21 * wide),
+      capsule("leftArm", -0.28, 0.68, -0.42, 0.42, 0.075 * wide),
+      capsule("rightArm", 0.28, 0.68, 0.42, 0.42, 0.075 * wide),
+      capsule("leftLeg", -0.14, 0.31, -0.15, 0.06, 0.09 * wide),
+      capsule("rightLeg", 0.14, 0.31, 0.15, 0.06, 0.09 * wide),
     ];
     root.userData.healthOffset = new THREE.Vector3(0, h + 0.3, 0);
     root.userData.collisionRadius = 0.36;
     root.userData.collisionMinY = PLAYER_FOOT_CLEARANCE;
     root.userData.collisionMaxY = h;
     root.userData.lightningNode = weaponRig.muzzle || root;
-    fitModel(root, "clone");
+    if (!worker) fitModel(root, "clone");
     setHumanoidEnemyAction({ mesh: root }, "idle", 0);
     return root;
   }
@@ -10031,28 +9977,10 @@ function createLightningEffect() {
         { name: "rightLeg", a: new THREE.Vector3(visualCenter.x + bodyRadius * 0.14, visualBox.min.y + visualSize.y * 0.32, visualCenter.z), b: new THREE.Vector3(visualCenter.x + bodyRadius * 0.15, visualBox.min.y + visualSize.y * 0.04, visualCenter.z), radius: Math.max(0.08, bodyRadius * 0.10) },
       ];
 
-      // Adapter: feed the game-agnostic factory clean signals each frame. Melee wind-up
-      // maps to isAttacking so the attack clip plays during the telegraph.
-      const zref = { alive: true, aggroed: false, visualSpeed: 0, visualTurn: 0, isAttacking: false, crawling: false, locoState: null, hitFlash: 0, attackVariant: '' };
+      // The character reads the live enemy itself: speed, target, wind-up, and where the last shot went in.
+      const nobody = { alive: true, meleeWindUp: -1 };
       root.userData.zombieAnim = zombie;
-      root.userData.mixer = { update: (dt) => {
-        const e = root.userData.enemyRef;
-        if (e) {
-          zref.alive = e.alive !== false;
-          zref.aggroed = !!e.aggroed;
-          zref.visualSpeed = e.visualSpeed || 0;
-          zref.visualTurn = e.visualTurn || 0;
-          zref.isAttacking = (e.meleeWindUp >= 0) || !!e.isAttacking;
-          zref.crawling = !!e.crawling;
-          zref.hitFlash = e.hitFlash || 0;
-          zref.attackVariant = e.attackVariant || '';
-          zref.locoState = e.locoState || null; // walk/run/idle chosen by the AI brain
-        }
-        zombie.update(dt, zref);
-        // Write-back: the character controller flags full-body one-shot locks (scream)
-        // on zref; mirror it onto the real enemy so the AI brain can hold the mover.
-        if (e) (e as any).zombieAnimLocked = !!(zref as any).zombieAnimLocked;
-      } };
+      root.userData.mixer = { update: (dt) => zombie.update(dt, root.userData.enemyRef || nobody) };
       root.userData.walkAction = null;
       root.userData.walkClipDuration = 0;
       root.userData.rig = null; // factory owns the bones; no warden-style procedural rig
@@ -10865,6 +10793,8 @@ function createLightningEffect() {
     enemy.meleeWindUp = -1;
     enemy.lightningWindUp = 0;
     enemy.hitFlash = 0;
+    enemy.hitSerial = 0;
+    enemy.deathVisualRemaining = 0;
     enemy.verticalLift = 0;
     enemy.liftTimer = 0.65 + Math.random() * 1.6;
     enemy.liftPhase = 0;
@@ -10993,6 +10923,7 @@ function createLightningEffect() {
 
   function recycleEnemiesToPool(oldEnemies) {
     for (const enemy of oldEnemies) {
+      if (keepFalling(enemy)) continue;
       setEnemyAlive(enemy, false);
       hideMegaBlast(enemy);
       resetEnemyAura(enemy);
@@ -11001,6 +10932,24 @@ function createLightningEffect() {
       if (enemy.hpBar?.mesh) scene.remove(enemy.hpBar.mesh);
       enemyPools[enemy.typeName]?.push(enemy);
     }
+  }
+
+  // A body still falling when its wave ends finishes the fall first, and only then can be used again.
+  function keepFalling(enemy) {
+    if (!(enemy.deathVisualRemaining > 0) || !enemyRemovalQueue.includes(enemy)) return false;
+    enemy.poolAfterFall = true;
+    return true;
+  }
+  function finishDeathVisual(enemy) {
+    enemy.deathVisualRemaining = 0;
+    if (enemy.mesh) scene.remove(enemy.mesh);
+    enemy.removed = true;
+    if (enemy.poolAfterFall) enemyPools[enemy.typeName]?.push(enemy);
+    if (enemy.disposeAfterFall) disposeEnemy(enemy);
+    enemy.poolAfterFall = enemy.disposeAfterFall = false;
+  }
+  function clearDeathVisuals() {
+    for (const enemy of enemyRemovalQueue.splice(0)) finishDeathVisual(enemy);
   }
 
 async function spawnEnemies(wave, options: any = {}) {
@@ -11023,6 +10972,7 @@ async function spawnEnemies(wave, options: any = {}) {
   if (smooth && oldEnemies.length) {
     for (let i = 0; i < oldEnemies.length; i++) {
       const enemy = oldEnemies[i];
+      if (keepFalling(enemy)) continue;
       setEnemyAlive(enemy, false);
       hideMegaBlast(enemy);
       resetEnemyAura(enemy);
@@ -11211,6 +11161,7 @@ async function spawnEnemies(wave, options: any = {}) {
       warmed.push(enemy);
     }
     if (warmed.length) {
+      for (const body of siteCrew?.bodies ?? []) warmObjectTextures(body.model); // everyone's clothes, not only these two
       for (const enemy of warmed) enemy.mesh.visible = true;
       warmObjectTextures(scene);
       compileSceneForCurrentRenderer();
@@ -11344,6 +11295,15 @@ async function spawnEnemies(wave, options: any = {}) {
     enemy.hitKnockX = (enemy.hitKnockX || 0) + nx * weaponHit.knock * (0.35 + damageT) * headshotBonus;
     enemy.hitKnockZ = (enemy.hitKnockZ || 0) + nz * weaponHit.knock * (0.35 + damageT) * headshotBonus;
     enemy.hitFlash = Math.max(enemy.hitFlash || 0, headshot ? 1 : 0.62);
+    // What the body answers to: which way it was pushed, how hard, and where on it.
+    enemy.hitSerial = (enemy.hitSerial || 0) + 1;
+    enemy.hitDirX = nx;
+    enemy.hitDirZ = nz;
+    enemy.hitPower = Math.min(2, (0.45 + damageT * 0.9) * (options.melee ? 1.2 : currentGun === GUNS.SNIPER ? 1.5 : currentGun === GUNS.SHOTGUN ? 1.3 : 0.85));
+    enemy.hitHigh = !!headshot;
+    enemy.hitX = options.point ? options.point.x - enemy.mesh.position.x : 0;
+    enemy.hitZ = options.point ? options.point.z - enemy.mesh.position.z : 0;
+    enemy.hitY = options.point ? options.point.y - enemy.mesh.position.y : 1.25;
     if(enemy.mesh.userData.wardenAnim) {
       const contact=options.point ?? getEnemyHitCenter(enemy,celestialContact);
       celestialFX.burst(celestialKind(enemy.typeName),'hit',contact,headshot?.62:.43);
@@ -13173,7 +13133,7 @@ async function spawnEnemies(wave, options: any = {}) {
         : jump
           ? clamp((jump.land - jump.takeoff) / hopAir, 0.4, 3)
           : native > 0.3 && TP_LOCO_SYNC.has(targetAction)
-            ? tpLocoRate(targetAction, enemy.visualSpeed) * tpLocoSign(targetAction, lateralSpeed / Math.max(moveSpeed, 0.01), -forwardSpeed / Math.max(moveSpeed, 0.01))
+            ? tpLocoRate(targetAction, enemy.visualSpeed / ghost.stride) * tpLocoSign(targetAction, lateralSpeed / Math.max(moveSpeed, 0.01), -forwardSpeed / Math.max(moveSpeed, 0.01))
             : sprinting
               ? clamp(aFloor + speedT * (aTop - aFloor), aFloor, aTop)
               : targetAction === "strafe" || targetAction === "strafeAlt" || targetAction === "walkBack"
@@ -15827,7 +15787,7 @@ async function spawnEnemies(wave, options: any = {}) {
         activatePrimedFirstWave();
       } else if (needsFreshMission || game.wave === 1) {
         pendingEnemyDeaths.length = 0;
-        enemyRemovalQueue.length = 0;
+        clearDeathVisuals();
         await spawnEnemies(1, { smooth: true, minDistance: 18, preferVisible: true });
       }
       ensureAllLiveEnemiesVisible();
@@ -17023,20 +16983,17 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function beginEnemyDeathVisual(enemy) {
     if (enemyRemovalQueue.includes(enemy)) return;
-    enemy.deathVisualRemaining = enemy.mesh.userData.wardenAnim ? 2.65 : 1.2;
+    enemy.deathVisualRemaining = enemy.mesh.userData.wardenAnim ? 3.1 : enemy.mesh.userData.zombieAnim ? ZOMBIE_FALL_SECONDS + 1.6 : 3.2;
     sfxEnemyVoice(enemy, "death", 0.95);
     enemy.mesh.visible = true;
     const zombie = enemy.mesh.userData.zombieAnim;
     const warden = enemy.mesh.userData.wardenAnim;
-    if (zombie) {
-      zombie.setDead();
-      const action = zombie.actions.death || zombie.actions.dying;
-      if (action) action.timeScale = action.getClip().duration / 1.1;
-    } else if (warden) warden.setDead();
+    if (zombie) zombie.setDead(true, enemy);
+    else if (warden) warden.setDead();
     else if (enemy.mesh.userData.clonedGhost) {
       setHumanoidEnemyAction(enemy, 'death', 0.08);
       const action = enemy.mesh.userData.clonedGhost.activeAction;
-      if (action) action.timeScale = action.getClip().duration / 1.1;
+      if (action) action.timeScale = Math.max(1.25, action.getClip().duration / 2.2);
     }
     // Bound visual-only skeleton work during explosive multi-kills.
     if (enemyRemovalQueue.length >= 12) {
@@ -17047,6 +17004,7 @@ async function spawnEnemies(wave, options: any = {}) {
     enemyRemovalQueue.push(enemy);
   }
 
+  const SINK_SECONDS = 0.7;
   function processEnemyRemovals(limit = 3, dt = 0) {
     // Process removals up to a small budget (count-based + time-based) to avoid long frame hitches
     const timeBudgetMs = 2; // cap extra work to ~2ms
@@ -17058,14 +17016,15 @@ async function spawnEnemies(wave, options: any = {}) {
         const ghost = enemy.mesh.userData.clonedGhost;
         if (ghost) ghost.mixer?.update(dt);
         else enemy.mesh.userData.mixer?.update(dt);
+        // The last moments: the floor takes it.
+        if (enemy.deathVisualRemaining < SINK_SECONDS) enemy.mesh.position.y -= dt * 0.8;
       }
     }
     while (enemyRemovalQueue.length && processed < limit) {
       const index = enemyRemovalQueue.findIndex(e => !(e.deathVisualRemaining > 0));
       if (index < 0) break;
       const [enemy] = enemyRemovalQueue.splice(index, 1);
-      if (enemy.mesh) scene.remove(enemy.mesh);
-      enemy.removed = true;
+      finishDeathVisual(enemy);
       processed++;
       if (performance.now() - start > timeBudgetMs) break;
     }
@@ -19990,7 +19949,7 @@ async function spawnEnemies(wave, options: any = {}) {
             const leanTarget = clamp(-enemy.visualTurn * 0.012 - lateralSpeed / Math.max(0.001, enemy.speed) * 0.055, -0.12, 0.12);
             enemy.visualLean = dampValue(enemy.visualLean || 0, leanTarget, 4.8, dt);
             rig.position.y = Math.sin(t * 1.18 + enemy.animSeed) * 0.018 + enemy.attackPulse * 0.035 + enemy.verticalLift * 0.22;
-            rig.rotation.x = -speedT * 0.045 + Math.sin(t * 1.05 + enemy.bobSeed) * 0.014 + enemy.attackPulse * 0.028;
+            rig.rotation.x = speedT * 0.03 + Math.sin(t * 1.05 + enemy.bobSeed) * 0.014 + enemy.attackPulse * 0.028;
             rig.rotation.z = enemy.visualLean + Math.sin(t * 0.82 + enemy.animSeed) * 0.01;
             const variantHalo = enemy.mesh.userData.variantHalo;
             if (variantHalo) {
@@ -22799,7 +22758,7 @@ async function spawnEnemies(wave, options: any = {}) {
         hp: Math.max(0, Math.round(e.hp)), mhp: e.maxHp,
         ag: !!e.aggroed,
         ap: +(e.attackPulse || 0).toFixed(2),
-        ia: !!e.isAttacking,
+        ia: !!e.isAttacking || e.meleeWindUp >= 0,
         lb: +(e.lungeBoost || 0).toFixed(2),
         vl: +(e.verticalLift || 0).toFixed(2),
         mb: e.netMegaBlast || null,
@@ -22813,7 +22772,7 @@ async function spawnEnemies(wave, options: any = {}) {
     net.send({ t: "enemies", id: myNetId, seq: enemySnapshotSequence++, sentAt: Math.round(now), wave: game.wave, killed: game.killed, total: game.totalEnemies, score: game.score, speedBonus: sb || undefined, list });
   }
 
-  function removeCoopProxy(id) {
+  function removeCoopProxy(id, fell = false) {
     const proxy = coopProxies.get(id);
     if (!proxy) return;
     setEnemyAlive(proxy, false);
@@ -22821,8 +22780,12 @@ async function spawnEnemies(wave, options: any = {}) {
     if (idx >= 0) { enemies.splice(idx, 1); unregisterEnemy(proxy); }
     scene.remove(proxy.mesh);
     if (proxy.hpBar) scene.remove(proxy.hpBar.mesh);
-    disposeEnemy(proxy);
     coopProxies.delete(id);
+    if (fell) {   // the host only stops sending the dead: let this one fall here too
+      scene.add(proxy.mesh);
+      proxy.disposeAfterFall = true;
+      beginEnemyDeathVisual(proxy);
+    } else disposeEnemy(proxy);
   }
 
   function applyEnemySnapshot(msg) {
@@ -22924,7 +22887,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (proxy.hpBar?.mesh) proxy.hpBar.mesh.visible = true;
     }
     for (const id of [...coopProxies.keys()]) {
-      if (!seen.has(id)) removeCoopProxy(id);
+      if (!seen.has(id)) removeCoopProxy(id, game.wave === prevWave);
     }
   }
 
@@ -22973,6 +22936,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (!proxy.targetPos) continue;
       const prevX = proxy.mesh.position.x;
       const prevZ = proxy.mesh.position.z;
+      const prevYaw = proxy.mesh.rotation.y;
       proxy.mesh.position.lerp(proxy.targetPos, lerp);
       proxy.mesh.rotation.y = proxy.targetYaw || 0;
       proxy.attackPulse = Math.max(0, (proxy.attackPulse || 0) - dt * 2.35);
@@ -22999,6 +22963,14 @@ async function spawnEnemies(wave, options: any = {}) {
         tankFlash.visible = tankFlash.material.opacity > 0.02;
       }
 
+      // The body needs its own speed, turn and target: the snapshot only carries where it is.
+      const turned = Math.atan2(Math.sin(proxy.mesh.rotation.y - prevYaw), Math.cos(proxy.mesh.rotation.y - prevYaw));
+      proxy.visualSpeed = dampValue(proxy.visualSpeed || 0, Math.hypot(proxy.mesh.position.x - prevX, proxy.mesh.position.z - prevZ) / Math.max(0.001, dt), 7.5, dt);
+      proxy.visualTurn = dampValue(proxy.visualTurn || 0, turned / Math.max(0.001, dt), 7.5, dt);
+      proxy.hitFlash = Math.max(0, (proxy.hitFlash || 0) - dt * 5.2);
+      proxy.goalX = yaw.position.x;
+      proxy.goalZ = yaw.position.z;
+      proxy.locoState = null;
       proxy.mesh.userData.mixer?.update?.(dt);
       const ghost = proxy.mesh.userData.clonedGhost;
       if (ghost?.mixer) {
@@ -24144,7 +24116,7 @@ async function spawnEnemies(wave, options: any = {}) {
       for (const effect of lightningEffects) recycleLightningEffect(effect);
       lightningEffects.length = 0;
       pendingEnemyDeaths.length = 0;
-      enemyRemovalQueue.length = 0;
+      clearDeathVisuals();
 
       resetPlayer();
       await spawnEnemies(1, { smooth: true, minDistance: 8, preferVisible: true });
@@ -24335,7 +24307,8 @@ async function spawnEnemies(wave, options: any = {}) {
             Object.assign(player,saved);
           }
         }
-        const enemy = enemies.find(e => e.alive && e.typeName === subject);
+        const [kind, worker] = subject.split(":"); // "Cloned Ghost:welder" picks one of the crew
+        const enemy = enemies.find(e => e.alive && e.typeName === kind && (!worker || e.mesh.userData.clonedGhost?.worker === worker));
         if (!enemy) throw new Error(`Spawn ${subject} before review`);
         const zombie = enemy.mesh.userData.zombieAnim;
         const warden = enemy.mesh.userData.wardenAnim;
@@ -24343,17 +24316,15 @@ async function spawnEnemies(wave, options: any = {}) {
         Object.assign(enemy, { visualSpeed: state === 'run' || state === 'runCrawl' ? 3.5 : state === 'walk' || state === 'crawl' ? 1.2 : 0,
           visualTurn: state === 'turn' ? 2 : 0, aggroed: state === 'alert',
           locoState: state === 'run' ? 'run' : state === 'walk' ? 'walk' : 'idle',
-          crawling: /crawl/i.test(state), isAttacking: state.startsWith('attack'), meleeWindUp: -1,
-          attackVariant: state.startsWith('attack') ? state + 'Upper' : '',
+          crawling: /crawl/i.test(state), isAttacking: state.startsWith('attack'), meleeWindUp: state.startsWith('attack') ? .14 : -1,
           hitFlash: state === 'hit' ? 1 : 0, barrageActive: state === 'barrage',
           phaseOut: state === 'blink' ? 1 : 0, megaBlastTimer: state === 'channel' ? 3 : 0,
           empWindUp: state === 'emp' ? .1 : 0 });
         if (state === 'death') {
           zombie?.setDead(); warden?.setDead();
-          if (zombie) { const a = zombie.actions.death || zombie.actions.dying; if (a) a.timeScale = a.getClip().duration / 1.1; }
           if (enemy.mesh.userData.clonedGhost) {
             setHumanoidEnemyAction(enemy, 'death');
-            const a = enemy.mesh.userData.clonedGhost.activeAction; if (a) a.timeScale = a.getClip().duration / 1.1;
+            const a = enemy.mesh.userData.clonedGhost.activeAction; if (a) a.timeScale = Math.max(1.25, a.getClip().duration / 2.2);
           }
         }
         return captureAnimationReview(enemy.mesh, dt => {

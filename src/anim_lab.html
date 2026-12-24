@@ -1,0 +1,186 @@
+<!doctype html>
+<!-- Animation lab (dev only). Plays any enemy move without booting the game and films it as a strip:
+     animLab.film('zombie', 'charge')  -> PNG data URL. `animLab.moves` lists every move.
+     Serve with src/tests/static-server.cjs and open /src/anim_lab.html?play=zombie:charge to watch one. -->
+<html lang="en"><head><meta charset="utf-8"><title>UNKNW animation lab</title>
+<style>html,body{margin:0;height:100%;background:#30363c;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/":"/node_modules/three/"}}</script>
+</head><body><script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { createZombieCharacter } from './modules/zombie_character.js';
+import { prepareZombieClips } from './modules/zombie_clips.js';
+import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS } from './modules/zombie_assets.js';
+import { createStormWarden } from './modules/storm_warden.js';
+import { celestialPlates } from './modules/celestial_plates.js';
+import { fitModel } from './modules/model_fit.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1;
+renderer.shadowMap.enabled = true;
+document.body.append(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x59646e);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), .04).texture;
+scene.environmentIntensity = .55;
+const sun = new THREE.DirectionalLight(0xffe6c4, 3); sun.position.set(4, 8, 5); sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024); Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6 });
+scene.add(sun, sun.target);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ color: 0x6d7378, roughness: 1 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const grid = new THREE.GridHelper(80, 160, 0x20262b, 0x4a5258); grid.position.y = .003; scene.add(grid);
+const camera = new THREE.PerspectiveCamera(32, 1, .05, 200);
+
+const loader = new GLTFLoader();
+const url = p => new URL(p, location.href).href;
+let zombieKit;
+async function loadZombie() {
+  if (zombieKit) return zombieKit;
+  const model = (await loader.loadAsync(url(ZOMBIE_MODEL_GLB_PATH))).scene, raw = {};
+  await Promise.all(Object.entries(ZOMBIE_ANIMATION_GLTF_PATHS).map(async ([k, p]) => { raw[k] = (await loader.loadAsync(url(p))).animations[0]; }));
+  return zombieKit = { model, ...prepareZombieClips(THREE, model, raw) };
+}
+const NAMES = { warden: 'Siege Drone', seraph: 'Blink Seraph', cherub: 'Null Cherub' };
+const TINT = { warden: [0x77cfff, 0x0a5cff], seraph: [0xb28cff, 0x6e31ff], cherub: [0x62ffd6, 0x00aa88] };
+
+/** One actor on a mesh the scene moves, exactly like the game's enemy.mesh. */
+async function actor(kind) {
+  const mesh = new THREE.Group();
+  if (kind === 'zombie') {
+    const kit = await loadZombie();
+    const body = createZombieCharacter(THREE, kit.model, kit.clips, skeletonClone, { targetHeight: 1.65 * 1.18, onceStates: ZOMBIE_ONCE_ANIMATIONS });
+    mesh.add(body.root);
+    return { kind, mesh, body, name: 'Zombie' };
+  }
+  const rig = new THREE.Group(); mesh.add(rig);
+  const body = createStormWarden(THREE, mergeGeometries, { plates: celestialPlates[NAMES[kind]] ?? celestialPlates['Storm Warden'],
+    palette: { accent: TINT[kind][0], accent2: TINT[kind][1], accent3: 0xb266ff } });
+  const size = new THREE.Box3().setFromObject(body.root).getSize(new THREE.Vector3());
+  body.root.scale.setScalar(1.65 * 2.95 / size.y);
+  rig.add(body.root); rig.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(body.root), c = box.getCenter(new THREE.Vector3());
+  body.root.position.set(-c.x, body.root.position.y - box.min.y, -c.z);
+  mesh.userData.builtHeight = box.max.y - box.min.y;
+  rig.scale.set(...(kind === 'seraph' ? [.9, 1.12, .88] : kind === 'cherub' ? [1.08, .9, 1.04] : [1.02, 1, 1.01]));
+  fitModel(mesh, 'angel');
+  return { kind, mesh, body, name: NAMES[kind] };
+}
+
+// A move is [seconds, (e, t, dt) => void]: it writes the same fields the game's AI writes. e.vx / e.vz are m/s.
+const walk = v => (e) => { e.vz = v; e.locoState = Math.abs(v) > 1.5 ? 'run' : 'walk'; };
+const once = (e, key, t, at, fn) => { if (t >= at && !e['_' + key]) { e['_' + key] = true; fn(); } };
+const hit = (e, x, z, part = 'torso', power = 1) => { e.hitFlash = part === 'head' ? 1 : .62; e.hitDirX = x; e.hitDirZ = z; e.hitHigh = part === 'head'; e.hitX = part === 'leftLeg' ? -.12 : .12; e.hitZ = 0; e.hitY = /Leg/.test(part) ? .5 : 1.3; e.hitPower = power; e.hitSerial = (e.hitSerial || 0) + 1; };
+const cast = (at, wind) => (e, t) => {
+  e.aiPhase = 'anchor';
+  if (t >= at && t < at + wind) { e.lightningWindUpDuration = wind; e.lightningWindUp = at + wind - t; e.attackPulse = Math.max(0, 1.2 - (t - at) * 2.35); }
+  else e.lightningWindUp = 0;
+  once(e, 'fire', t, at + wind, () => { e.isAttacking = true; e.attackPulse = 1.2; });
+};
+const MOVES = {
+  zombie: {
+    idle: [4, () => {}],
+    prowl: [3, walk(1.2)],
+    charge: [1.6, walk(4.1)],
+    startstop: [2.4, (e, t) => { e.vz = t > .4 && t < 1.5 ? 4.1 : 0; e.locoState = e.vz ? 'run' : 'idle'; }],
+    turn: [1.8, (e, t, dt) => { walk(3.6)(e); e.yaw += 2.2 * dt; }],
+    alert: [1.6, (e) => { e.aggroed = true; }],
+    attack: [3.4, (e, t) => { e.aggroed = true; e._seen ??= true; e.targetDist = Math.max(.8, 3.6 - 3.8 * t); e.vz = e.targetDist > .85 ? 3.8 : 0; e.locoState = e.vz ? 'run' : 'idle';
+      const c = t - .75; e.meleeWindUp = c >= 0 && c % .69 < .14 ? .14 - c % .69 : -1; e.attackCooldown = c >= 0 && c % .69 >= .14 ? .69 - c % .69 : 0; e.attackVariant = ['hook', 'rakeLeft', 'grab', 'slam'][Math.max(0, Math.floor(c / .69)) % 4]; }],
+    hit: [1.4, (e, t) => { walk(3.2)(e); once(e, 'h', t, .3, () => hit(e, .5, -.85, 'torso', 1)); }],
+    headshot: [1.4, (e, t) => { walk(3.2)(e); once(e, 'h', t, .3, () => hit(e, .2, -.95, 'head', 1)); }],
+    leghit: [1.4, (e, t) => { walk(3.2)(e); once(e, 'h', t, .3, () => hit(e, 0, -1, 'leftLeg', 1)); }],
+    death: [3.2, (e, t) => { if (t < .3) walk(3.6)(e); else { e.vz = 0; once(e, 'h', t, .3, () => { hit(e, .3, -.95, 'torso', 1.6); e.alive = false; }); } }],
+    deathhead: [3.2, (e, t) => { if (t < .3) walk(3.6)(e); else { e.vz = 0; once(e, 'h', t, .3, () => { hit(e, 0, -1, 'head', 2); e.alive = false; }); } }],
+    deathback: [3.4, (e, t) => { if (t < .3) walk(3.6)(e); else { e.vz = 0; once(e, 'h', t, .3, () => { hit(e, .1, .95, 'torso', 1); e.alive = false; }); } }],
+    crawl: [2, (e) => { e.crawling = true; e.vz = .7; }],
+  },
+  drone: {
+    idle: [5, () => { }],
+    fly: [2.6, (e, t) => { e.aiPhase = 'hunt'; e.vz = t > .4 && t < 1.8 ? 3.6 : 0; }],
+    strafe: [3, (e, t) => { e.aiPhase = 'orbit'; e.vx = t % 3 < 1.5 ? 2.4 : -2.4; }],
+    hit: [1.4, (e, t) => { once(e, 'h', t, .3, () => hit(e, .5, -.85, 'torso', 1)); }],
+    death: [2.6, (e, t) => { once(e, 'd', t, .3, () => { e.alive = false; }); }],
+  },
+  warden: {
+    cast: [2.6, cast(.4, .85)],
+    barrage: [4, (e, t) => { e.barrageActive = t > .4 && t < 2.6; e.barrageSpawned = Math.min(4, Math.max(0, Math.ceil((t - .7) / .45))); e.aiPhase = e.barrageActive ? 'anchor' : 'recover'; }],
+  },
+  seraph: {
+    cast: [2, cast(.4, .45)],
+    blink: [1.8, (e, t) => { e.phaseOut = t > .4 && t < .75 ? 1 : 0; e.blinkHold = .75 - t; }],
+  },
+  cherub: {
+    channel: [5, (e, t) => { e.megaBlastTimer = t > .4 && t < 3.6 ? 3.6 - t : 0; }],
+    emp: [2.2, (e, t) => { e.empWindUp = t > .4 && t < 1 ? 1 - t : 0; }],
+  },
+};
+const movesOf = kind => kind === 'zombie' ? MOVES.zombie : { ...MOVES.drone, ...MOVES[kind] };
+
+function start(a) {
+  a.body.setDead(false);
+  Object.assign(a, { e: { alive: true, typeName: a.name, mesh: a.mesh, aggroed: false, hp: 100, maxHp: 100, meleeWindUp: -1, vx: 0, vz: 0, yaw: 0, visualSpeed: 0, visualTurn: 0,
+    smoothVelX: 0, smoothVelZ: 0, attackPulse: 0, targetHeight: 1.45, targetDist: 9 }, t: 0 });
+  a.mesh.position.set(0, a.kind === 'zombie' ? 0 : .05, 0); a.mesh.rotation.y = a.kind === 'zombie' ? Math.PI : 0;
+}
+// Everyone travels along +z. The drones are built facing it and the zombie facing away, so it is turned.
+function step(a, move, dt) {
+  const e = a.e, was = e.yaw;
+  a.t += dt; e.isAttacking = e.isAttacking && a.t < (e._fireEnd ??= a.t + .4);
+  move(e, a.t, dt);
+  const c = Math.cos(e.yaw), s = Math.sin(e.yaw), k = 1 - Math.exp(-6 * dt);
+  e.smoothVelX += (e.vx * c + e.vz * s - e.smoothVelX) * k; e.smoothVelZ += (e.vz * c - e.vx * s - e.smoothVelZ) * k;
+  if (e.targetDist) { const d = e.targetDist; e.goalX = a.mesh.position.x + d * Math.sin(e.yaw); e.goalZ = a.mesh.position.z + d * Math.cos(e.yaw); }
+  a.mesh.position.x += e.smoothVelX * dt; a.mesh.position.z += e.smoothVelZ * dt;
+  e.visualSpeed += (Math.hypot(e.smoothVelX, e.smoothVelZ) - e.visualSpeed) * (1 - Math.exp(-7.5 * dt));
+  e.visualTurn = (e.yaw - was) / dt; a.mesh.rotation.y = e.yaw + (a.kind === 'zombie' ? Math.PI : 0);
+  a.body.update(dt, e);
+  e.hitFlash = Math.max(0, (e.hitFlash || 0) - dt * 5.2); e.attackPulse = Math.max(0, e.attackPulse - dt * 2.35);
+}
+const VIEWS = { front: [.25, .1, 1], side: [1, .12, .05], three: [.75, .25, .75], back: [-.5, .3, -1], top: [.3, 1.4, .5] };
+function look(a, view, zoom) {
+  const mid = a.kind === 'zombie' ? .95 : 1.7, d = (a.kind === 'zombie' ? 4.6 : 5.4) / zoom;
+  const at = new THREE.Vector3(a.mesh.position.x, mid, a.mesh.position.z), v = new THREE.Vector3(...VIEWS[view]).normalize();
+  camera.position.copy(at).addScaledVector(v, d); camera.lookAt(at);
+  sun.position.set(at.x + 4, 8, at.z + 5); sun.target.position.copy(at);
+}
+/** A strip of `count` pictures evenly spread over the move (or between from/to seconds). */
+async function film(kind, name, { view = 'three', count = 12, cols = 6, w = 260, h = 300, zoom = 1, from = 0, to } = {}) {
+  const a = await actor(kind), [seconds, move] = movesOf(kind)[name];
+  scene.add(a.mesh); start(a);
+  if (kind === 'zombie' && name !== 'alert') { a.e.aggroed = false; }
+  const end = to ?? seconds, sheet = document.createElement('canvas'), rows = Math.ceil(count / cols);
+  sheet.width = cols * w; sheet.height = rows * h;
+  const g = sheet.getContext('2d'); renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  let shot = 0;
+  for (let i = 0; shot < count; i++) {
+    if (a.t >= from + (end - from) * shot / Math.max(1, count - 1) - 1e-6) {
+      look(a, view, zoom); renderer.render(scene, camera);
+      const x = shot % cols * w, y = (shot / cols | 0) * h;
+      g.drawImage(renderer.domElement, x, y); g.fillStyle = '#fff'; g.font = '13px monospace'; g.fillText(a.t.toFixed(2) + 's', x + 6, y + 16); shot++;
+    }
+    step(a, move, 1 / 60);
+  }
+  scene.remove(a.mesh); a.body.dispose();
+  return sheet.toDataURL('image/jpeg', .9);
+}
+/** Numbers instead of pictures: calls probe(actor) after every 60 Hz step. */
+async function measure(kind, name, probe) {
+  const a = await actor(kind), [seconds, move] = movesOf(kind)[name], out = [];
+  scene.add(a.mesh); start(a);
+  while (a.t < seconds) { step(a, move, 1 / 60); a.mesh.updateMatrixWorld(true); out.push(probe(a)); }
+  scene.remove(a.mesh); a.body.dispose(); return out;
+}
+window.animLab = { film, measure, shot(cam, w, h) { renderer.setPixelRatio(1); renderer.setSize(w, h, false); sun.position.set(4, 8, 5); sun.target.position.set(0, 0, 0); renderer.render(scene, cam); }, actor, THREE, scene, moves: { zombie: Object.keys(movesOf('zombie')), warden: Object.keys(movesOf('warden')), seraph: Object.keys(movesOf('seraph')), cherub: Object.keys(movesOf('cherub')) } };
+const play = new URLSearchParams(location.search).get('play');
+if (play) {
+  const [kind, name = 'idle'] = play.split(':'), a = await actor(kind), [seconds, move] = movesOf(kind)[name];
+  scene.add(a.mesh); start(a);
+  const size = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
+  addEventListener('resize', size); size();
+  const clock = new THREE.Clock();
+  renderer.setAnimationLoop(() => { const dt = Math.min(.05, clock.getDelta()); if (a.t > seconds + .6) start(a); if (dt) step(a, move, dt); look(a, 'three', 1); renderer.render(scene, camera); });
+}
+document.body.dataset.ready = '1';
+</script></body></html>

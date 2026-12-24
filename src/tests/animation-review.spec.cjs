@@ -47,7 +47,7 @@ test('capture live animation states from ten views at three phases', async ({ pa
     await page.evaluate(()=>window.__rbTest.reviewAnimation('player','idle'));
   }
   for(const [subject,states] of [
-    ['Zombie',['idle','walk','run','turn','alert','attack','attackBite','attackLunge','attackNeck','crawl','runCrawl','hit','death']],
+    ['Zombie',['idle','walk','run','turn','alert','attack','crawl','runCrawl','hit','death']],
     ['Siege Drone',['idle','walk','turn','attack','hit','barrage','death']],
     ['Blink Seraph',['idle','walk','turn','attack','hit','blink','death']],
     ['Null Cherub',['idle','walk','turn','attack','hit','emp','channel','death']],

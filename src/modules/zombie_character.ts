@@ -1,29 +1,26 @@
 // Zombie enemy character — a skinned Mixamo model driven by an AnimationMixer with
 // smooth cross-faded state transitions and a layer of procedural, non-robotic turning.
 //
-// Mirrors the storm_warden.js contract: createZombieCharacter(...) returns
-// { root, update(dt, enemyRef), playOnce, setDead, dispose }. The game wires the
-// returned root like any character enemy and drives it through update(dt, enemyRef),
-// so it slots into the existing `userData.mixer.update(dt)` call sites unchanged.
+// createZombieCharacter(...) returns { root, update(dt, enemyRef), playOnce, setDead, dispose }, the same contract
+// as storm_warden.ts, and update reads the live enemy directly.
 //
-// Animation states (bites excluded by the asset list): idle, walk, run, attack,
-// scream, crawl, runCrawl, dying, death. Transitions cross-fade (fadeIn/fadeOut) so
-// the mixer interpolates between clips instead of snapping — the requested "lerp".
-//
-// Procedural turning: the spine/chest/neck/head bank and lead INTO the turn (driven
-// by enemyRef.visualTurn) on top of whatever the clip plays, plus a speed-based hunch
-// and an idle weight-shift. Because every Mixamo clip animates these bones every
-// frame, the mixer rewrites them first and we compose a small offset after — no
-// accumulation. This makes turns feel weighty and organic rather than a rigid pivot.
+// Clips (idle, walk, run, scream, crawl, runCrawl, dying, death) carry the gait and cross-fade. Weight, aiming,
+// the blows themselves and the reaction to every hit are solved on top of them in zombie_body.ts.
 
 import { createBlendLayer, measureGait } from "./anim_blend";
+import { createZombieBody } from "./zombie_body";
 
 // Measured clip ground speeds, shared by every zombie built from the same clip set.
 const gaitCache = new WeakMap<object, Record<string, Record<string, number>>>();
 
+/** Both falls are captured a little slow for a game; this is as fast as they go before they look sped up. */
+const DEATH_SPEED = 1.3;
+/** Seconds from the shot until the body lies still. */
+export const ZOMBIE_FALL_SECONDS = 2.5;
+
 export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, skeletonClone: any, options: any = {}) {
   const targetHeight = options.targetHeight || 1.8;
-  const onceStates = options.onceStates || new Set(["attack", "scream", "dying", "death"]);
+  const onceStates = options.onceStates || new Set(["scream", "dying", "death"]);
 
   const root = new THREE.Group();
   root.name = "Zombie";
@@ -57,19 +54,6 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   const mixer = new THREE.AnimationMixer(model);
   const actions: Record<string, any> = {};
 
-  // Upper-body-only variant of a clip: strips hips/leg rotation tracks AND all
-  // position tracks, so it can play LAYERED on top of walk/run — the locomotion
-  // clip keeps full ownership of the legs + hips while this drives spine/arms/head.
-  // (three.js has no skeleton mask; disjoint track sets is the standard approach.
-  // Additive blending is deliberately avoided: Mixamo clips share no rest pose and
-  // additive-ing a full attack onto a run is what deforms the mesh.)
-  const LOWER_BODY_RE = /^(mixamorigHips|mixamorigLeftUpLeg|mixamorigLeftLeg|mixamorigLeftFoot|mixamorigLeftToe|mixamorigRightUpLeg|mixamorigRightLeg|mixamorigRightFoot|mixamorigRightToe)\./;
-  function makeUpperBodyClip(clip) {
-    const tracks = clip.tracks.filter(t => !LOWER_BODY_RE.test(t.name) && !t.name.endsWith(".position"));
-    if (!tracks.length) return null;
-    return new THREE.AnimationClip(clip.name + "_upper", clip.duration, tracks);
-  }
-
   for (const [name, clip] of Object.entries(clips)) {
     if (!clip) continue;
     const action = mixer.clipAction(clip);
@@ -79,48 +63,11 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     action.enabled = true;
     actions[name] = action;
   }
-  // Each attack CLIP (attack / attackBite / attackLunge / attackNeck) swings as an
-  // upper-body layer over the running legs (see playUpper). Building an *_upper
-  // variant for every one lets the melee pick a DIFFERENT swing each hit, so the
-  // horde reads as biting/lunging/clawing instead of the same slap on repeat.
-  const attackUpperNames: string[] = [];
-  for (const [name, clip] of Object.entries(clips)) {
-    if (!clip || !name.startsWith("attack")) continue;
-    const upperClip = makeUpperBodyClip(clip);
-    if (!upperClip) continue;
-    const a = mixer.clipAction(upperClip);
-    a.loop = THREE.LoopOnce;
-    a.clampWhenFinished = false; // must release, or the last frame holds the arms
-    actions[name + "Upper"] = a;
-    attackUpperNames.push(name + "Upper");
-  }
-
-  // ── Procedural turn/lean bones ──────────────────────────────────────────────
-  const bone = (n) => model.getObjectByName(n) || null;
-  const spine  = bone("mixamorigSpine") || bone("mixamorigSpine1");
-  const spine2 = bone("mixamorigSpine2") || bone("mixamorigSpine1");
-  const neck   = bone("mixamorigNeck");
-  const head   = bone("mixamorigHead");
-  const hips     = bone("mixamorigHips");
-  const lShldr   = bone("mixamorigLeftShoulder")  || bone("mixamorigLeftArm");
-  const rShldr   = bone("mixamorigRightShoulder") || bone("mixamorigRightArm");
-  const lFore    = bone("mixamorigLeftForeArm");
-  const rFore    = bone("mixamorigRightForeArm");
-  const baseModelY = model.position.y; // for the reapply-each-frame vertical bob (no accumulation)
-
-  // ── Per-instance "undead" character — makes a horde read as individuals rather
-  // than a marching line. All values are frozen at creation so each zombie keeps a
-  // consistent gait; a group gets desynced footfalls, varied cadence and asymmetry.
-  const gaitPhase   = Math.random() * Math.PI * 2;   // random clip start → footfalls desync
-  const speedJitter = 0.9 + Math.random() * 0.2;     // ±10% personal cadence
-  const limpSide    = Math.random() < 0.5 ? 1 : -1;  // which side the gait favours
-  const limpAmt     = 0.5 + Math.random() * 0.8;     // how pronounced the limp is
-  const lurchFreqA  = 0.7 + Math.random() * 0.5;     // irregular torso lurch, two detuned…
-  const lurchFreqB  = 1.7 + Math.random() * 0.9;     // …sines so it never reads mechanical
-  const lurchPhase  = Math.random() * Math.PI * 2;
-  const armDrift    = Math.random() * Math.PI * 2;   // dangling-arm sway phase
-  let armGain = 1;
-  let gaitClock     = gaitPhase;                     // advances with stride, drives limp/bob
+  const body = createZombieBody(THREE, root, model);
+  const home = model.position.clone();
+  const gaitPhase = Math.random() * Math.PI * 2;   // random clip start, so footfalls never line up in a crowd
+  const speedJitter = 0.9 + Math.random() * 0.2;   // ±10% personal cadence
+  let gaitClock = gaitPhase;                       // radians through the stride
 
   // ── State ───────────────────────────────────────────────────────────────────
   let activeName = null;
@@ -131,21 +78,12 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   let prevAggroed = false;
   let prevAttacking = false;
   let prevHitFlash = 0;
-  let hitFlinch = 0;
-  // Restore mixer poses before composing offsets, even on unkeyed bones.
-  const offsetBones = [...new Set([spine, spine2, neck, head, hips, lShldr, rShldr, lFore, rFore].filter(Boolean))];
-  const mixerPose = offsetBones.map(b => b.quaternion.clone());
-  // smoothed procedural drivers
-  let leanTurn = 0;        // bank into the turn
-  let leadTurn = 0;        // head leads the turn
-  let hunch = 0;           // forward lean with speed
-  let swayPhase = Math.random() * Math.PI * 2;
+  let hitSerial = 0, lastSpeed = 0, accel = 0;
+  // The fall: how fast the body was travelling when it died, and how hard the last shot hit.
+  let deadFor = 0, slideX = 0, slideZ = 0;
 
-  const damp = THREE.MathUtils.damp;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const _e = new THREE.Euler();
-  const _q = new THREE.Quaternion();
-
+  const damp = (from, to, rate, dt) => from + (to - from) * (1 - Math.exp(-rate * dt));
   const LOCO_STATES = new Set(["idle", "walk", "run", "crawl", "runCrawl"]);
   // Weight-normalised base layer (see anim_blend.ts): fadeIn/fadeOut restarted the
   // incoming clip at weight 0, so a quick walk↔run↔idle flip dipped the total
@@ -201,97 +139,99 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     if (!actions[name]) return;
     fadeTo(name, fade);
     const dur = actions[name].getClip().duration;
-    const lock = (name === "death" || name === "dying") ? dur - fade : Math.min(dur, 1.1);
-    actions[name].timeScale = name === "death" || name === "dying" ? 1 : dur / Math.max(0.1, lock);
+    if (name === "scream") {
+      // The clip breathes in and settles for longer than it screams: play only the scream, at its own speed.
+      actions[name].time = dur * .26;
+      actions[name].timeScale = dur * .44 / 1.1;
+      onceLockUntil = elapsed + 1.1;
+      return;
+    }
+    const lock = Math.min(dur, 1.1);
+    actions[name].timeScale = dur / Math.max(0.1, lock);
     onceLockUntil = elapsed + lock;
   }
 
-  // Upper-body one-shot layered OVER the current locomotion action (attack swings).
-  // Does NOT touch activeAction/onceLockUntil, so the legs keep running the walk/run
-  // cycle at full weight — no more frozen-legs glide when attacking mid-chase.
-  let upperAction = null;
-  let upperUntil = 0, swingStart = 0, swingDuration = 1;
-  const UPPER_SWING_WEIGHT = 3;
-  const UPPER_SWING_DUR = 0.5; // compress the (long, slow-windup) Mixamo attack clip
-                               // into a snappy swing matching the 0.55s melee cadence
-  function playUpper(name, fade = 0.08) {
-    const a = actions[name];
-    if (!a) return false;
-    const dur = a.getClip().duration;
-    a.reset();
-    a.timeScale = Math.max(1, dur / UPPER_SWING_DUR);
-    // Overlay on the upper body, whose tracks the locomotion clip also drives at
-    // weight 1. PropertyMixer normalises that sum, so at weight 1 the swing only
-    // ever reached 50% — a half-hearted slap. At 3 it peaks at 75% while the legs
-    // (not in this clip) keep the full run cycle. fadeIn/fadeOut scale this weight.
-    a.setEffectiveWeight(UPPER_SWING_WEIGHT);
-    a.fadeIn(fade);
-    a.play();
-    upperAction = a;
-    swingStart = elapsed;
-    swingDuration = Math.min(dur, UPPER_SWING_DUR);
-    upperUntil = elapsed + swingDuration;
-    return true;
-  }
-
-  function setDead(v = true) {
+  function setDead(v = true, enemyRef: any = null) {
     if (!v) {
       dead = false;
       onceLockUntil = 0;
       elapsed = 0;
       prevAggroed = false;
-      leanTurn = 0;
-      leadTurn = 0;
-      hunch = 0;
-      upperAction = null;
-      upperUntil = 0;
       prevAttacking = false;
       mixer.stopAllAction();
       base.clear();
       activeName = null;
       activeAction = null;
       prevHitFlash = 0;
-      hitFlinch = 0;
+      hitSerial = lastSpeed = accel = deadFor = slideX = slideZ = 0;
+      model.position.copy(home);
+      body.reset();
       if (actions.idle) fadeTo("idle", 0);
       return;
     }
     if (dead) return;
     dead = true;
-    if (upperAction) upperAction.stop();
-    upperAction = null;
-    const d = actions.death ? "death" : (actions.dying ? "dying" : null);
-    if (d) { fadeTo(d, 0.12); onceLockUntil = Infinity; }
+    deadFor = 0;
+    // A head shot or a heavy round in the front throws it on its back. Shot from behind, or simply worn down, it
+    // goes to its knees and pitches forward.
+    const blow = feel(enemyRef);
+    const thrown = blow ? blow.z < .1 && (enemyRef.hitHigh || blow.power > 1.2 || Math.random() < .45) : Math.random() < .5;
+    const name = (thrown ? actions.death : actions.dying) ? (thrown ? "death" : "dying") : actions.death ? "death" : "dying";
+    if (!actions[name]) return;
+    fadeTo(name, 0.2);
+    // Straight into the fall: both clips begin by standing there.
+    actions[name].time = Math.min(.24, actions[name].getClip().duration * .1);
+    actions[name].timeScale = DEATH_SPEED;
+    onceLockUntil = Infinity;
+    // It keeps going the way it was going, and the shot pushes.
+    const run = Math.min(4.5, enemyRef?.visualSpeed || 0) * (name === "dying" ? .62 : .3), push = blow ? blow.power * .9 : 0;
+    slideX = blow ? blow.x * push : 0;
+    slideZ = -run - (blow ? blow.z * push : 0);
+    if (blow) body.hurt(blow.x, blow.z, blow.power * 1.3, blow.atX, blow.atY);
   }
 
-  // Compose a small additive offset onto a bone the mixer just wrote (no accumulation
-  // because the clip rewrites the bone every frame).
-  function addBoneOffset(b, rx, ry, rz) {
-    if (!b) return;
-    _e.set(rx, ry, rz);
-    _q.setFromEuler(_e);
-    b.quaternion.multiply(_q);
+  /** The last shot in the body's own frame: x to its right, z the way it faces. */
+  function feel(e) {
+    if (!e || !(e.hitSerial > 0) || !e.mesh) return null;
+    const c = Math.cos(e.mesh.rotation.y), s = Math.sin(e.mesh.rotation.y), dx = e.hitDirX || 0, dz = e.hitDirZ || 0, ox = e.hitX || 0, oz = e.hitZ || 0;
+    return { x: dx * c - dz * s, z: -(dx * s + dz * c), power: clamp(e.hitPower || 1, .3, 2), atX: clamp(ox * c - oz * s, -.4, .4), atY: e.hitHigh ? 1.75 : e.hitY ?? 1.25 };
   }
 
   function update(dt, enemyRef) {
-    offsetBones.forEach((b, i) => b.quaternion.copy(mixerPose[i]));
+    body.restore();
     if (dt > 0.1) dt = 0.1;
     elapsed += dt;
 
     const alive       = enemyRef ? enemyRef.alive !== false : true;
     const visualSpeed = enemyRef?.visualSpeed || 0;
-    const visualTurn  = enemyRef?.visualTurn  || 0;
-    const isAttacking = !!enemyRef?.isAttacking;
+    const isAttacking = enemyRef ? enemyRef.meleeWindUp >= 0 || (!!enemyRef.isAttacking && !!enemyRef.isProxy) : false;
     const aggroed     = !!enemyRef?.aggroed;
     const crawling    = !!enemyRef?.crawling;
 
     // ── Death ──────────────────────────────────────────────────────────────
-    if (!alive && !dead) setDead();
-    if (dead) { base.update(dt); mixer.update(dt); offsetBones.forEach((b, i) => mixerPose[i].copy(b.quaternion)); model.position.y = baseModelY; return; }
+    if (!alive && !dead) setDead(true, enemyRef);
+    if (dead) {
+      deadFor += dt;
+      base.update(dt); mixer.update(dt); body.save();
+      if (deadFor < 1.2) {
+        const k = Math.exp(-4.6 * dt), travel = (1 - k) / 4.6;
+        model.position.x += slideX * travel; model.position.z += slideZ * travel;
+        slideX *= k; slideZ *= k;
+        body.dying(dt, 1 - deadFor / 1.2);
+      }
+      return;
+    }
 
-    const hitFlash = enemyRef?.hitFlash || 0;
-    if (hitFlash > prevHitFlash + 0.05) hitFlinch = Math.min(0.22, hitFlinch + 0.16);
+    // ── Shots ──────────────────────────────────────────────────────────────
+    const hitFlash = enemyRef?.hitFlash || 0, serial = enemyRef?.hitSerial || 0;
+    if (serial !== hitSerial) {
+      const b = feel(enemyRef);
+      if (b) body.hurt(b.x, b.z, b.power, b.atX, b.atY);
+    } else if (hitFlash > prevHitFlash + 0.05) {
+      body.hurt((Math.random() - .5) * .6, -.8, .7, (Math.random() - .5) * .4, 1.3);   // a guest only knows that it was hit
+    }
+    hitSerial = serial;
     prevHitFlash = hitFlash;
-    hitFlinch = damp(hitFlinch, 0, 12, dt);
 
     // ── Scream on first aggro (full-body one-shot; the AI brain reads the
     // exposed lock below and holds position, so the plant reads as intended) ──
@@ -301,26 +241,12 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     // while the scream (or any full-body one-shot) plays — no more scream-slide.
     if (enemyRef) enemyRef.zombieAnimLocked = elapsed < onceLockUntil;
 
-    // ── Attack: upper-body swing layered over the running legs ──────────────
-    // Edge-triggered on each melee wind-up so EVERY hit gets a visible swing —
-    // this doubles as the "running melee": the legs keep the run cycle while the
-    // arms lash out. (isAttacking pulses per wind-up; see the zref adapter.)
-    if (isAttacking && !prevAttacking) {
-      // Randomise the swing so consecutive hits vary (bite / lunge / neck-bite /
-      // claw) instead of repeating one clip — the main reason the melee read "lame".
-      const pick = attackUpperNames.includes(enemyRef?.attackVariant) ? enemyRef.attackVariant : attackUpperNames.length
-        ? attackUpperNames[(Math.random() * attackUpperNames.length) | 0]
-        : "attackUpper";
-      if (!playUpper(pick, 0.08) && actions.attack && elapsed >= onceLockUntil) {
-        playOnce("attack", 0.14); // fallback if the upper clip failed to build
-      }
+    // ── Blows: one per melee wind-up, landing exactly when the game says so ──
+    if (isAttacking && !prevAttacking && !crawling) {
+      const wanted = body.nameToBlow(enemyRef.attackVariant || "");
+      body.strike(wanted >= 0 ? wanted : undefined);
     }
     prevAttacking = isAttacking;
-    // Release the layer once the swing ends (fade the arms back to locomotion).
-    if (upperAction && elapsed >= upperUntil) {
-      upperAction.fadeOut(0.14);
-      upperAction = null;
-    }
 
     // ── Locomotion state (only when not locked in a one-shot) ───────────────
     if (elapsed >= onceLockUntil) {
@@ -357,54 +283,25 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
 
     base.update(dt);
     mixer.update(dt);
-    offsetBones.forEach((b, i) => mixerPose[i].copy(b.quaternion));
+    body.save();
 
-    // ── Procedural, non-robotic turning (applied AFTER the mixer) ────────────
-    // Bank + lead into the turn, hunch forward with speed, idle weight-shift.
-    const speedN = clamp(visualSpeed / 6.5, 0, 1);
-    leanTurn = damp(leanTurn, clamp(visualTurn * 0.12, -0.45, 0.45), 5, dt);
-    leadTurn = damp(leadTurn, clamp(visualTurn * 0.16, -0.55, 0.55), 7, dt);
-    hunch    = damp(hunch, speedN * 0.18, 3, dt);
-    swayPhase += dt * (0.8 + speedN * 1.6);
-    // Irregular torso lurch: two detuned sines instead of one clean sinusoid so the
-    // shamble never reads mechanical.
-    const lurch = Math.sin(swayPhase * lurchFreqA + lurchPhase) * 0.6
-                + Math.sin(swayPhase * lurchFreqB + lurchPhase * 1.7) * 0.4;
-    const phaseAttack = upperAction && !crawling ? (elapsed-swingStart)/swingDuration : 1;
-    const load = Math.sin(Math.PI * Math.min(1, phaseAttack/.3));
-    const strike = Math.sin(Math.PI * Math.max(0, (phaseAttack-.2)/.8)) ** 2;
-    const drive = .14*strike - .075*load;
-    const sway = lurch * (0.03 + speedN * 0.03) + limpSide * (.12*strike - .08*load);
-
-    // gaitClock advances with actual stride so the limp/bob lock to footfalls.
+    // Where in the stride it is: the hips and shoulders work to the feet, not to a clock.
     const cycle = activeAction?.getClip().duration || 1;
-    if (activeAction && activeName !== "idle" && LOCO_STATES.has(activeName)) {
-      const phase = activeAction.time / cycle * Math.PI * 2;
-      gaitClock += Math.atan2(Math.sin(phase-gaitClock), Math.cos(phase-gaitClock));
-    } else gaitClock += dt * 1.4 * speedJitter;
-    const step  = Math.sin(gaitClock);            // one cycle ≈ one stride pair
-    const limp  = (0.5 - 0.5 * Math.cos(gaitClock * 2)) * speedN * limpAmt; // per-step dip weight
-
-    // spine: bank into turn (roll) + hunch forward (pitch) + lazy sway (yaw)
-    addBoneOffset(spine,  hunch * 0.5, sway * 0.5, leanTurn * 0.5 + limpSide * limp * 0.05);
-    addBoneOffset(spine2, hunch * 0.5 + drive - hitFlinch, sway, leanTurn * 0.6 + limpSide * limp * 0.06);
-    // neck + head: lead the turn (head commits before the body) and counter the hunch,
-    // plus a loose head loll driven by the stride so it bobs organically.
-    addBoneOffset(neck, -drive * .55 - hunch * 0.3, leadTurn * 0.5, leanTurn * 0.25 + step * speedN * 0.03);
-    addBoneOffset(head, -hunch * 0.4 + step * speedN * 0.04, leadTurn * 0.6, -leanTurn * 0.2 + limpSide * limp * 0.04);
-    // hips: asymmetric limp roll — the body drops toward the favoured side each stride.
-    addBoneOffset(hips, 0, 0, limpSide * limp * 0.08);
-    // dangling arms: undead arms hang and swing loosely, damped hard while the attack
-    // layer owns the arms so we never fight the swing.
-    armGain += ((upperAction ? .15 : 1) - armGain) * -Math.expm1(-dt * (upperAction ? 32 : 16));
-    const armSwing = Math.sin(gaitClock + armDrift) * (0.05 + speedN * 0.12) * armGain;
-    const armHang  = (0.15 + speedN * 0.1) * armGain; // shoulders slump forward
-    addBoneOffset(lShldr,  armHang * 0.4, 0,  armSwing);
-    addBoneOffset(rShldr,  armHang * 0.4, 0, -armSwing);
-    addBoneOffset(lFore,   armHang + Math.sin(gaitClock * 1.3 + armDrift) * 0.06 * armGain, 0, 0);
-    addBoneOffset(rFore,   armHang + Math.sin(gaitClock * 1.3 + armDrift + 1.1) * 0.06 * armGain, 0, 0);
-    // subtle per-step vertical bob (reapplied from the captured base → no drift).
-    model.position.y = baseModelY + (step * 0.012 - limp * 0.02) * speedN;
+    if (activeAction && activeName !== "idle" && LOCO_STATES.has(activeName)) gaitClock = activeAction.time / cycle * Math.PI * 2;
+    else gaitClock += dt * 1.4 * speedJitter;
+    accel = damp(accel, dt > 0 ? (visualSpeed - lastSpeed) / dt : 0, 9, dt);
+    lastSpeed = visualSpeed;
+    let distance = 60, bearing = 0;
+    const mesh = enemyRef?.mesh;
+    if (mesh && Number.isFinite(enemyRef.goalX)) {
+      const tx = enemyRef.goalX - mesh.position.x, tz = enemyRef.goalZ - mesh.position.z, c = Math.cos(mesh.rotation.y), s = Math.sin(mesh.rotation.y);
+      distance = Math.hypot(tx, tz);
+      bearing = Math.atan2(-(tx * c - tz * s), -(tx * s + tz * c));
+    }
+    body.update(dt, {
+      distance, bearing, targetHeight: 1.5, hunting: aggroed, speed: visualSpeed, accel, turn: enemyRef?.visualTurn || 0,
+      cooldown: enemyRef?.attackCooldown || 0, stride: clamp(visualSpeed / 4, 0, 1), crawling, busy: elapsed < onceLockUntil,
+    }, gaitClock);
   }
 
   function dispose() {
@@ -424,6 +321,6 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     root, model, mixer, actions, update, playOnce, setDead, dispose,
     visualSize, scale,
     // diagnostics hook
-    _diag: () => ({ activeName, leanTurn, leadTurn, hunch, dead, elapsed, onceLockUntil, nativeSpeed, stack: base.describe() }),
+    _diag: () => ({ activeName, dead, body: body._diag(), elapsed, onceLockUntil, nativeSpeed, stack: base.describe() }),
   };
 }
