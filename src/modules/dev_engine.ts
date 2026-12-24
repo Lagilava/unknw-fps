@@ -307,6 +307,7 @@ export const DEFAULTS = {
     introEnabled: true,       // New-Mission intro (Tron render-in -> teleport -> grab)
     blackoutEnabled: true,    // wave%10 blackout cutscene
     introDurA: 4.6,           // beat A: render-in (Tron grid -> reveal)
+    introDurL: 7.6,           // beat L: landscape pan to the street, the Wardens spawn
     introDurB: 3.4,           // beat B: the Choir, all three in frame
     introDurC: 4.0,           // beat C: Halo-style teleport
     introDurC2: 3.2,          // beat C2: the Choir arrives out of the sun
@@ -533,6 +534,7 @@ export function sanitizeCategory(category, raw) {
         introEnabled: bool(src.introEnabled, def.introEnabled),
         blackoutEnabled: bool(src.blackoutEnabled, def.blackoutEnabled),
         introDurA: Math.max(0.2, num(src.introDurA, def.introDurA)),
+        introDurL: Math.max(0.2, num(src.introDurL, def.introDurL)),
         introDurB: Math.max(0.2, num(src.introDurB, def.introDurB)),
         introDurC: Math.max(0.2, num(src.introDurC, def.introDurC)),
         introDurC2: Math.max(0.2, num(src.introDurC2, def.introDurC2)),

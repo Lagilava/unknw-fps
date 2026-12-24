@@ -58,6 +58,7 @@ import { celestialPlates } from "./modules/celestial_plates.js";
 import { celestialKind, createCelestialFX } from "./modules/celestial_fx.js";
 import { createVestMotion } from "./modules/vest_motion.js";
 import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
+import { createTronSpawn } from "./modules/tron_spawn.js";
 import { createZombieCharacter } from "./modules/zombie_character.js";
 import { createBlendLayer, measureGait } from "./modules/anim_blend";
 import { groundClip, measureFootRest } from "./modules/anim_grounding";
@@ -17774,6 +17775,7 @@ async function spawnEnemies(wave, options: any = {}) {
     return [
       [0.3, "ui_start", 0.35], [0.45, "pw_beamCharge", 0.2],
       [reveal, "cine_boom", 0.7], [reveal, "power_up", 0.35],
+      ...INTRO_REZ.map((at, i) => [INTRO_DUR_A + at * INTRO_DUR_L, "cine_rez", 0.75, i ? -0.12 : 0.1] as CutsceneSpot),
       [INTRO_T_B, "cine_hover", 0.8], [INTRO_T_B + 0.7, "warden_attack", 0.35, 0.2],
       [arrive - 1.15, "cine_teleport", 0.9], // its impact is 1.15 s in
       [arrive + 0.2, "cloth", 0.4], [arrive + 0.55, "gear", 0.3],
@@ -18440,7 +18442,7 @@ async function spawnEnemies(wave, options: any = {}) {
   // tilts up; (D) hard cut into a settle-behind and the player takes over.
   // Piggybacks the blackout cutscene's gating (cutscene.active/phase, letterbox,
   // enemy freeze, invulnerability) via cutscene.introMode.
-  // Timeline (cumulative): A render-in 4.6 | B choir 3.4 | C teleport 4.0 |
+  // Timeline (cumulative): A render-in 4.6 | L landscape and spawn 7.6 | B choir 3.4 | C teleport 4.0 |
   // C2 sun arrival 3.2 | E overhead grab 2.6 + crash zoom 0.5 | D settle 1.2
   // Durations (and the two FOV/height feel params below) are dev-tunable via the
   // "cutscenes" dev-console category — recomputeIntroTimeline() re-reads them
@@ -18458,18 +18460,19 @@ async function spawnEnemies(wave, options: any = {}) {
   // Paced to be watched, not to reach the gun quickly (13 s read as rushed): every shot holds
   // after its event lands, and the handoff eases in. The score is cut to these times: CUTS in
   // scripts/audio/build-score.py.
-  let INTRO_DUR_A = 4.6, INTRO_DUR_B = 3.4, INTRO_DUR_C = 4.0;
+  let INTRO_DUR_A = 4.6, INTRO_DUR_L = 7.6, INTRO_DUR_B = 3.4, INTRO_DUR_C = 4.0;
   let INTRO_DUR_C2 = 3.2, INTRO_DUR_GRAB = 2.6, INTRO_DUR_ZOOM = 0.5, INTRO_DUR_D = 1.2;
-  let INTRO_T_B = INTRO_DUR_A, INTRO_T_C = INTRO_T_B + INTRO_DUR_B, INTRO_T_C2 = INTRO_T_C + INTRO_DUR_C;
+  let INTRO_T_B = INTRO_DUR_A + INTRO_DUR_L, INTRO_T_C = INTRO_T_B + INTRO_DUR_B, INTRO_T_C2 = INTRO_T_C + INTRO_DUR_C;
   let INTRO_T_GRAB = INTRO_T_C2 + INTRO_DUR_C2, INTRO_T_ZOOM = INTRO_T_GRAB + INTRO_DUR_GRAB, INTRO_T_D = INTRO_T_ZOOM + INTRO_DUR_ZOOM;
   function recomputeIntroTimeline() {
     INTRO_DUR_A = devVal("cutscenes", "introDurA", 4.6);
+    INTRO_DUR_L = devVal("cutscenes", "introDurL", 7.6);
     INTRO_DUR_B = devVal("cutscenes", "introDurB", 3.4);
     INTRO_DUR_C = devVal("cutscenes", "introDurC", 4.0);
     INTRO_DUR_C2 = devVal("cutscenes", "introDurC2", 3.2);
     INTRO_DUR_GRAB = devVal("cutscenes", "introDurGrab", 2.6);
     INTRO_DUR_ZOOM = devVal("cutscenes", "introDurZoom", 0.5);
-    INTRO_T_B = INTRO_DUR_A;
+    INTRO_T_B = INTRO_DUR_A + INTRO_DUR_L;
     INTRO_T_C = INTRO_T_B + INTRO_DUR_B;
     INTRO_T_C2 = INTRO_T_C + INTRO_DUR_C;
     INTRO_T_GRAB = INTRO_T_C2 + INTRO_DUR_C2;
@@ -18722,17 +18725,22 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  // Two, matching the two Wardens wave 1 actually spawns: x, z, size.
+  const CHOIR_SPOTS = [[-15.2, 151.6, 0.96], [-11.4, 155.1, 0.9]];
+  // When each is struck into the street, as a part of the landscape shot.
+  const INTRO_REZ = [4.3 / 7.6, 4.9 / 7.6];
   function buildIntroChoir() {
     if (intro.choir) return;
     try {
-      const spots = [[-15.2, 151.6, 0.96], [-11.4, 155.1, 0.9]]; // two, matching the two Wardens wave 1 actually spawns
-      intro.choir = spots.map(([x, z, s]) => {
-        const w = createStormWarden(THREE, mergeGeometries, {plates:celestialPlates["Storm Warden"]});
+      intro.choir = CHOIR_SPOTS.map(([x, z, s]) => {
+        const w: any = createStormWarden(THREE, mergeGeometries, {plates:celestialPlates["Storm Warden"]});
         w.root.position.set(x, 0, z);
         w.root.rotation.y = Math.PI; // face -z (toward the interior/player)
         w.root.scale.setScalar(s);
         w.root.visible = false;
         scene.add(w.root);
+        w.rez = createTronSpawn(THREE, w.root, 3.7);
+        scene.add(w.rez.group);
         return w;
       });
     } catch (e) { console.warn("intro choir:", e); intro.choir = []; }
@@ -18773,6 +18781,9 @@ async function spawnEnemies(wave, options: any = {}) {
     clearOperatorMaterialize();        // start from a clean, fully-solid body
     intro.sweepDone = false;
     intro.beatLatch = 0;
+    intro.landLatch = false;
+    // Drawn unseen under the black cover, so the spawn costs no hitch when it comes.
+    for (const w of intro.choir || []) { w.root.visible = true; w.rez.warm(); }
     intro.gunFloorActive = false;
     intro.yawFlipped = false;
     intro.revealFlash = -1;
@@ -18803,7 +18814,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (intro.wireGroup) intro.wireGroup.visible = false;
     if (intro.frontierSoft) { intro.frontierSoft.visible = false; intro.frontierCore.visible = false; }
     for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool, intro.revealRing, ...(intro.riseRings || [])]) if (m) m.visible = false;
-    if (intro.choir) for (const w of intro.choir) w.root.visible = false;
+    if (intro.choir) for (const w of intro.choir) { w.root.visible = false; w.rez.hide(); }
     if (intro.blackQuad) intro.blackQuad.visible = false;
     intro.gunFloorActive = false;
     // Always hand back a fully solid, unit-scaled operator (a cutscene cut short
@@ -18910,16 +18921,46 @@ async function spawnEnemies(wave, options: any = {}) {
         cutscene.subEl.textContent = a < 0.58 ? "GRID 07 — RENDER IN PROGRESS" : "GRID 07 — RENDER COMPLETE";
         cutscene.subEl.style.opacity = String(Math.max(0, Math.min(1, (t - 0.5) / 0.3)) * (a < 0.93 ? 1 : (1 - (a - 0.93) / 0.07)));
       }
+    } else if (t < INTRO_T_B) {
+      // BEAT L — the place itself, filmed like a landscape documentary: one unbroken take that opens
+      // across the building site, pans to the street as it rises over the south wall, and finds the
+      // crossing on a longer lens just as the grid puts the two Wardens there.
+      const at = t - INTRO_DUR_A, u = at / INTRO_DUR_L;
+      if (!intro.landLatch) {
+        intro.landLatch = true;
+        if (intro.blackQuad) intro.blackQuad.visible = false;
+        intro.wireGroup.visible = false;
+        intro.frontierSoft.visible = false; intro.frontierCore.visible = false;
+        if (cutscene.subEl) cutscene.subEl.style.opacity = "0";
+        (intro.choir || []).forEach((w, i) => {
+          w.root.position.set(CHOIR_SPOTS[i][0], 0, CHOIR_SPOTS[i][1]);
+          w.root.rotation.y = Math.PI;
+          w.root.visible = true;
+        });
+      }
+      poseIntroChoir(dt, at - INTRO_DUR_L);
+      (intro.choir || []).forEach((w, i) => {
+        w.rez.set(at - INTRO_REZ[i] * INTRO_DUR_L);
+      });
+      // Every move eases but never stops dead: a crane always has a little left in it.
+      const glide = 0.86 * THREE.MathUtils.smootherstep(u, 0, 0.68) + 0.14 * u;
+      const pan = 0.95 * THREE.MathUtils.smootherstep(u, 0, 0.6) + 0.05 * u;
+      const heading = THREE.MathUtils.degToRad(-78 + 73 * pan), tilt = THREE.MathUtils.degToRad(2 - 7.6 * glide);
+      cutsceneEyeTmp.set(24 - 34 * glide, 4.2 + 3.8 * glide, 74 + 38 * glide);
+      cutsceneTargetTmp.set(Math.sin(heading) * Math.cos(tilt), Math.sin(tilt), Math.cos(heading) * Math.cos(tilt))
+        .multiplyScalar(20).add(cutsceneEyeTmp);
+      cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
+      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 46 - 22 * THREE.MathUtils.smootherstep(u, 0.105, 0.92));
     } else if (t < INTRO_T_C) {
-      // BEAT B — the Choir, all THREE in frame (they are the three that stand
-      // behind you when wave one begins). Low long-lens frame, camera retreating.
+      // BEAT B — the pair that was just put there, close: the two Wardens you will
+      // meet when wave one begins. Low long-lens frame.
       const b = (t - INTRO_T_B) / INTRO_DUR_B;
       if (intro.beatLatch < 1) {
         intro.beatLatch = 1;
         if (intro.blackQuad) intro.blackQuad.visible = false;
         intro.wireGroup.visible = false;
         intro.frontierSoft.visible = false; intro.frontierCore.visible = false;
-        if (intro.choir) for (const w of intro.choir) w.root.visible = true;
+        for (const w of intro.choir || []) { w.root.visible = true; w.rez.hide(); }
         if (cutscene.subEl) { cutscene.subEl.style.opacity = "0"; cutscene.subEl.style.top = ""; } // no text past beat A
         intro.washT = 0;
       }
@@ -24507,6 +24548,7 @@ async function spawnEnemies(wave, options: any = {}) {
         tpLocalPos: resolveThirdPersonCameraPosition(0, 0, 0).toArray(),
         // Dev-console "cutscenes" tuning as currently resolved (diagnostic).
         introDurA: INTRO_DUR_A,
+        introDurL: INTRO_DUR_L,
         introTeleportFov: intro.teleportFov,
         blackoutDurA: cutscene.durA,
         blackoutSunTiltFov: cutscene.sunTiltFov,

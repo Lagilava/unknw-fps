@@ -725,6 +725,17 @@ def world():
     x = mix((level(hum, -16), 0), (level(np.repeat(engine[:, None], 2, 1).astype(np.float32), -16), -3), (level(wash, -16), -4),
             (level(lp(meta("MACHInd_Hydraulic_OS_01", .3, 2.8), 1200), -16), -9, .5))
     out("cine_hover", fade(convolve(x[:len(near)] * near[:len(x)], room("street"), -14, 0)[:int(4 * SR)], .15, .9), -15, 2)
+    # The grid putting a body on the street, cut to tron_spawn.ts: struck at 0.18 s, drawn upwards until the flash at 1.5 s.
+    t = np.arange(int(1.5 * SR)) / SR
+    drop = np.sign(np.sin(2 * np.pi * np.cumsum(2600 * np.exp(-np.arange(int(.2 * SR)) / SR / .06) + 90) / SR))
+    steps = np.floor(t / .0625)  # the scan line, in sixteenths of a second: a rising row of glassy tones
+    tones = 293.66 * 2 ** (np.array([0, 3, 7, 9, 12, 15, 19, 21])[(steps % 8).astype(int)] / 12 + np.floor(steps / 8) * .5)
+    scan = np.sin(2 * np.pi * np.cumsum(tones) / SR + 1.6 * np.sin(4 * np.pi * np.cumsum(tones) / SR)) * np.exp(-(t % .0625) / .04) * (.3 + .7 * t / 1.5)
+    wide = lambda x: np.repeat(x[:, None], 2, 1).astype(np.float32)
+    x = mix((level(lp(wide(drop * np.linspace(1, .2, len(drop))), 5200), -14), -3), (sweep(120, 40, .7, .2), 0, .17), (level(load(ELECTRIC / "snaploop.wav", 0, .4), -14), -6, .16),
+            (level(wide(scan), -16), -2, .15), (level(hp(noise(1.35, 8, .3), 1200) * env(1.35, (0, .05), (1.35, 1)), -16), -10, .15),
+            (level(load(ELECTRIC / "teleport_1.wav"), -13), -1, 1.42), (sweep(95, 30, 1.6, .45), 2, 1.5))
+    out("cine_rez", fade(convolve(x, room("street"), -8, 0)[:int(4 * SR)], 0, 1.8), -12, 2)
     out("cine_boom", fade(convolve(mix((sweep(88, 24, 2.6, .8), 0), (level(load(ELECTRIC / "deathboom.wav", .2), -12), -3), (level(meta("DSGNImpt_ImpactCreepyReverb_OS_02"), -12), -2)), room("hall"), -10, 0)[:int(4 * SR)], 0, 2.2), -10, 2, window=.2)
     x = mix((reverse(level(load(MAGIC / "Lightning Spell Impact 1_s06.wav", .4, 1.6), -12)), -2), (level(load(ELECTRIC / "teleport_1.wav"), -12), 0, 1.15), (level(load(MAGIC / "Lightning Spell Impact 5_s06.wav"), -12), -1, 1.2), (sweep(100, 27, 1.5, .4), 1, 1.2))
     out("cine_teleport", fade(convolve(x, room("street"), -11, 0)[:int(4 * SR)], 0, 1.8), -10, 2)

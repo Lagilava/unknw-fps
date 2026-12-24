@@ -57,6 +57,7 @@ Room breach fps11/
 │   │   ├── chip_notice.ts                      ← Tells the player when the browser uses the weak chip
 │   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
+│   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
 │   │   ├── burn_marks.ts                      ← Burning fuel, soot and glow drawn on surfaces
@@ -767,8 +768,11 @@ Plain Web Audio, no library. Five files, each with one job:
   voices, read off enemy state so co-op guests hear them too).
 
 Rules:
-- **The intro (19.5 s) and blackout (17.5 s) cutscenes are paced slowly on request**: `INTRO_DUR_*` (also in
+- **The intro (27.1 s) and blackout (17.5 s) cutscenes are paced slowly on request**: `INTRO_DUR_*` (also in
   `dev_engine.ts`) and `BLACKOUT_CUT`. Their look is liked; do not change it.
+- **Intro shot L** (after the grid map, `INTRO_DUR_L`): one documentary-style take over the building site, panning to the
+  street, where `modules/tron_spawn.ts` puts the two Wardens on the crossing (`INTRO_REZ`). Its strike and flash times are
+  shared by three files: `tron_spawn.ts`, `cine_rez` in `build-sfx.py` and `CUTS["intro"]` in `build-score.py`.
 - **The angels have no legs.** Wardens float and glide: no footfalls, no ground shake, no drum on a walking beat, in
   the intro or anywhere else (`poseIntroChoir`, `cine_hover`, the glide in `cue_intro`).
 - **Cutscene cues are cut to the shots.** `cue_intro` / `cue_blackout` are composed against `CUTS` in

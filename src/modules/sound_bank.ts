@@ -57,7 +57,7 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
     city_train: 0, city_dog: 2, city_siren: 0, city_chime: 0, dark_mop: 0, dark_call: 3, door_song: 0, thunder_near: 3,
   },
   cinema: {
-    cine_riser: 0, cine_whoosh: 0, cine_boom: 0, cine_teleport: 0, cine_grab: 0, cine_servo: 0, cine_hover: 0, cine_tinnitus: 0,
+    cine_riser: 0, cine_whoosh: 0, cine_boom: 0, cine_teleport: 0, cine_grab: 0, cine_servo: 0, cine_hover: 0, cine_rez: 0, cine_tinnitus: 0,
   },
   ui: { ui_hover: 0, ui_select: 0, ui_back: 0, ui_open: 0, ui_start: 0, kill_tick: 0, hit_tick: 0, radio: 3, type: 5 },
 };
