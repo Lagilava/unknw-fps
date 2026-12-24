@@ -51,6 +51,8 @@ Room breach fps11/
 │   │   ├── landmarks.ts                        ← GLB landmark manifest (the statue)
 │   │   ├── skyline.ts                          ← Distant city: one mesh, facades drawn in the shader
 │   │   ├── street_light.ts                     ← Loads the street's baked light volumes
+│   │   ├── render_savings.ts                   ← Kept sun shadows, idle-light skip, graphics chip check
+│   │   ├── chip_notice.ts                      ← Tells the player when the browser uses the weak chip
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
@@ -787,6 +789,11 @@ Rules:
   Give a loose mesh a name or userData if code must find or animate it later, and never merge
   transparent meshes (per-object depth sort), except additive no-depth-write ones.
 
+- **`modules/render_savings.ts`** (WebGL) skips work without changing a pixel. `keepStillShadows` draws the
+  shadows of still casters once and redraws only what moves on top; `window.__rbShadows.stats.mode` should
+  read `kept` in play (`all` while the sun moves). Anything that casts and never stops moving costs a redraw,
+  anything that starts moving costs one rebuild. `skipIdleLights` skips the maths of lights at zero.
+
 ## The visible-light count is a shader-cache invariant (read before touching lights)
 
 three bakes the number of **visible** lights into every shader (the light loops are
@@ -900,6 +907,11 @@ Backend is chosen in the renderer-selection block (~line 280) and is **device-aw
   vs smooth). The scene geometry is already well-optimized (InstancedMesh +
   per-material merge via `collapseStaticDrawCalls` / exterior `flushBuckets`); the
   bottleneck was the backend, not the geometry.
+- **A desktop never runs WebGPU**, even with an old saved choice: it ran at ~13 fps on an RTX 3060 and
+  crashed at startup (three r166 shares one shadow material between skinned and plain meshes). Only
+  `?renderer=webgpu` forces it. If WebGPU fails to start on a phone, `bootGame` saves WebGL and reloads once.
+- Laptops often hand the browser the built-in chip. `graphicsChip()` reads the real one (perf overlay,
+  F3, "chip"), and `modules/chip_notice.ts` tells the player how to switch. `powerPreference` is ignored on Windows.
 - Override precedence: `localStorage.rb_renderer` (`webgl|webgpu|auto`) >
   legacy `rb_force_webgl=1` > dev-console `quality.renderer` > `auto`.
 - `maybeAutoFallbackRenderer()` (in `updateAdaptiveQuality`) self-heals a slow
