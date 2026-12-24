@@ -1,10 +1,11 @@
 <!doctype html><meta charset="utf-8"><title>Story lab</title>
 <style>body{margin:0;background:#000;overflow:hidden}.rb-stage{position:fixed;inset:0;width:100%;height:100%}</style>
+<script type="importmap">{ "imports": { "three": "/node_modules/three/build/three.module.js", "three/": "/node_modules/three/" } }</script>
 <script type="module">
 // Dev only: look at one pose of a story scene without booting the game.
 import { createStage } from "./modules/story_stage.ts";
 const stage = createStage(); document.body.append(stage.canvas);
-window.pose = (set, look, pose, smears = 0, time = 1) => { stage.begin(set, look, pose, smears); stage.draw(time, 1); return stage.canvas.toDataURL("image/jpeg", .92); };
+window.pose = async (set, look, pose, smears = 0, time = 1, bare = false) => { stage.bare = bare; stage.begin(set, look, pose, smears, !!pose.child); for (let i = 0; i < 200 && !stage.ready; i++) await new Promise(r => setTimeout(r, 50)); await new Promise(r => setTimeout(r, 300)); stage.draw(time, 1); return stage.canvas.toDataURL("image/jpeg", .92); };
 document.body.dataset.ready = "1";
 </script>
 <script type="module">

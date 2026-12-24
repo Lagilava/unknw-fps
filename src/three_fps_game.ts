@@ -17192,6 +17192,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // She has been waiting. The wave does not start until you have gone back in.
       if (!(await seeJuno(game.wave))) return;
       game.wave++;
+      if (prefs.storyToasts && gameMode !== "pvp") juno.expect(game.wave);
       refuelKeptFlamethrower();
       addKillFeed(`WAVE ${game.wave} INCOMING`);
       // A blackout that opens with its cutscene keeps the world lit until the cutscene
@@ -26215,6 +26216,7 @@ async function spawnEnemies(wave, options: any = {}) {
       getEnemyNav().survey(); // look at the whole map now, not in the middle of the first chase
       bootComplete = true;
       document.body.dataset.rbReady = "1";
+      if (prefs.storyToasts) { juno.expectPrologue(); juno.expect(1); }
       setTimeout(hideLoadingScreen, 180);
       if (chip.weak && !mobileMode && !window.location.search.includes("test=1")) showGraphicsChipNotice(chip.weak, chip.name);
       requestAnimationFrame(animate);

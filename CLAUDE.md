@@ -55,6 +55,7 @@ Room breach fps11/
 │   │   ├── street_light.ts                     ← Loads the street's baked light volumes
 │   │   ├── render_savings.ts                   ← Kept sun shadows, depth-first pass, idle-light skip, graphics chip check
 │   │   ├── chip_notice.ts                      ← Tells the player when the browser uses the weak chip
+│   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
@@ -388,9 +389,16 @@ in the game or menus may tell the player they can stop. No clones backstory, sto
 - She is SEEN, not read about. After a wave, `seeJuno` stops the game for a visit: Juno stands behind
   frosted glass, older each time. E puts your hand on the glass, Space goes back in, and she leaves if
   you wait. The next wave starts only after it. In co-op the visit is timed.
-- `modules/story_stage.ts` draws the figures: its own small WebGL2 canvas, raymarched, blurred by their
+- `modules/story_stage.ts` is the picture: its own small WebGL2 canvas (room, people, glass, film), blurred by
   distance from the glass (the user likes them blurred: keep it). Sets: `visit`, `bus`, `bed`. Pose and look are
-  numbers, so acting is easing. Its last pass, `FILM`, is a harsh worn 16 mm print: 20 pictures a second, gate,
+  numbers, so acting is easing.
+- The people are Blender models, one GLB per age in `assets/models/story`, all built by
+  `src/scripts/build-story-people.py` (`--only juno_44` for one; then `pack-weapons.mjs`; `--blend` saves
+  `art/story-people.blend`). Never hand-edit the GLBs. Only head, neck and hands are skin; there is no body under the clothes.
+  Colours and grey are runtime numbers in `SCENES`. `modules/story_people.ts` poses them (bones bound
+  world-aligned, two-bone reach for the hand on the glass, eyes, blinks, face shapes `smile sad cry angry brows`)
+  and draws them with their own lights. `juno.expect(wave)` fetches the next one during the wave.
+  `storyLab`'s `pose(..., true)` shows them bare, without glass or film. Its last pass, `FILM`, is a harsh worn 16 mm print: 20 pictures a second, gate,
   weave, bleach bypass, halation, grain, scratches, dirt. Title cards and the studio lamps are photographed
   through it (`stage.title`, `stage.lamps`). This look is for the story scenes only, never the game cutscenes.
 - `modules/juno.ts` directs it: `SCENES` (who she is at each age, and an acting cue per phrase),

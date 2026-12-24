@@ -14,7 +14,9 @@ for (const file of process.argv.slice(2)) {
   const before = statSync(file).size;
   const doc = await io.read(file);
   if (doc.getRoot().listExtensionsUsed().some(e => e.extensionName === "EXT_meshopt_compression")) { console.log(file, "already packed"); continue; }
-  await doc.transform(quantize({ quantizePosition: 16 }), meshopt({ encoder: MeshoptEncoder, level: "medium", quantizePosition: 16 }));
+  // Skinned people share one skeleton across meshes, so they must share one grid too.
+  if (doc.getRoot().listSkins().length) await doc.transform(meshopt({ encoder: MeshoptEncoder, level: "medium", quantizePosition: 16, quantizationVolume: "scene" }));
+  else await doc.transform(quantize({ quantizePosition: 16 }), meshopt({ encoder: MeshoptEncoder, level: "medium", quantizePosition: 16 }));
   await io.write(file, doc);
   console.log(file, (before / 1024).toFixed(0), "->", (statSync(file).size / 1024).toFixed(0), "KB");
 }
