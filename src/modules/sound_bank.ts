@@ -4,7 +4,7 @@
 // file is already levelled there, so the volumes in the game code ARE the mix.
 // A sound with n takes is <name>_1.ogg … <name>_n.ogg; 0 takes means a single <name>.ogg.
 
-import STORY_LINES from "./juno_lines.json";
+import STORY_LINES from "./juno_lines";
 import type { GunType } from "./gun_config";
 
 export type SoundBus = "weapons" | "voices" | "world" | "cinema" | "ui" | "music";
@@ -75,7 +75,7 @@ export const VOICE_LINES = {
 } as const;
 export type VoiceLine = keyof typeof VOICE_LINES;
 
-/** Juno, you and Vey: one clip each, named as in juno_lines.json. */
+/** Juno, you and Vey: one clip each, named as in juno_lines.ts. */
 const STORY_URLS = (id: string) => [`${VOICE_URL}${id}.ogg`];
 
 export interface SoundDef { bus: SoundBus; urls: string[] }

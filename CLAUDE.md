@@ -338,7 +338,7 @@ their older inline menu styles.
 
 Every wave survived is three years outside; the operator's sister Juno was 17 and gets older. Nothing
 in the game or menus may tell the player they can stop. No clones backstory, stopped clocks or "depths".
-- `modules/juno_lines.json` is every spoken line (text = subtitle = script). Render with
+- `modules/juno_lines.ts` is every spoken line (text = subtitle = script). Render with
   `python src/scripts/audio/build-juno.py <kokoro dir>`; it writes each clip's length back into the JSON.
 - `modules/juno.ts`: the message card, the prologue (held in `startIntroCutscene` before the intro
   score starts) and the ending. In the game: `hearJuno` (after a wave clears), `showWaveCounter` (the

@@ -2,7 +2,7 @@
 
   python src/scripts/audio/build-juno.py <dir with kokoro-v1.0.onnx and voices-v1.0.bin>
 
-The words live in modules/juno_lines.json, which the game shows as the text; this writes each
+The words live in modules/juno_lines.ts, which the game shows as the text; this writes each
 clip's length back into it. Juno ages: seventeen plus three years for every wave cleared.
 """
 import json
@@ -26,7 +26,7 @@ def note(name):
 
 ROOT = Path(__file__).resolve().parents[3]
 OUT = ROOT / "assets/audio/vo"
-LINES = ROOT / "src/modules/juno_lines.json"
+LINES = ROOT / "src/modules/juno_lines.ts"
 RATE = 24000
 rng = np.random.default_rng(9)
 
@@ -98,7 +98,8 @@ if __name__ == "__main__":
     src = Path(sys.argv[1])
     tts = Kokoro(str(src / "kokoro-v1.0.onnx"), str(src / "voices-v1.0.bin"))
     juno, vey, you = {"af_sky": .5, "af_heart": .5}, {"bm_george": .6, "bm_fable": .4}, {"am_puck": .5, "am_michael": .5}
-    lines = json.loads(LINES.read_text())
+    head, body = LINES.read_text().split("export default ", 1)
+    lines = json.loads(body)
     for name, line in lines.items():
         text = line["text"]
         if name.startswith("juno_"):
@@ -129,4 +130,4 @@ if __name__ == "__main__":
         save(OUT / f"{name}.ogg", x, 1, 4)
         line["seconds"] = round(len(x) / SR, 2)
         print(name, line["seconds"], flush=True)
-    LINES.write_text("{\n" + ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in lines.items()) + "\n}\n")
+    LINES.write_text(head + "export default {\n" + ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in lines.items()) + "\n}\n")

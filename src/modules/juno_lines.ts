@@ -1,4 +1,7 @@
-{
+// Every spoken line of the story: text, subtitle and script in one. The body is plain JSON because
+// scripts/audio/build-juno.py reads it and writes each clip length back. (A .json file cannot be
+// imported by the plain dev server.)
+export default {
   "you_ferry": {"who": "You, on a night bus", "text": "Juno, it's me. I got the ferry job. Night crossings, so the signal's rubbish. Don't laugh. I know I get sick on the number 40. There's money Friday. Pay Mrs. Adeyemi first, all eight months, and don't let her tell you it's nine. And about Sunday. You're not a weight. I don't know why I said it, you came in singing and I", "seconds": 18.03},
   "vey_welcome": {"who": "Lucan Vey", "text": "Good evening, Meridian! All the way from Block 9. Isn't that lovely. Stay in, stay lively.", "seconds": 7.54},
   "vey_stop": {"who": "Lucan Vey", "text": "No. No, you're doing so well. Pick it up. Pick it up, love, think of the family.", "seconds": 4.93},

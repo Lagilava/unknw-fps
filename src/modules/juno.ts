@@ -1,7 +1,7 @@
 // The story as it is heard: Juno's messages between waves, the recording you left her, and the
-// ending you reach by lowering your gun. The words and clip lengths are in juno_lines.json,
+// ending you reach by lowering your gun. The words and clip lengths are in juno_lines.ts,
 // the voices are rendered by scripts/audio/build-juno.py. Built in code for both entry points.
-import LINES from "./juno_lines.json";
+import LINES from "./juno_lines";
 
 export type LineId = keyof typeof LINES;
 export interface Line { who: string; text: string; wave?: number; after?: string; seconds: number }
