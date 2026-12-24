@@ -110,7 +110,7 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
       + punchCard(run.wave, run.wave - 1)
       + `<dl class="mm-facts">${facts([["Health", `${Math.ceil(run.health)} of ${run.maxHealth}`], [run.weapon, run.ammo], ["Score", run.score.toLocaleString()], ["Kills", run.kills], ["Accuracy", run.accuracy + "%"], ["Time", clock(run.seconds)]])}</dl>`
       + `<div class="mm-quick"></div>`
-      + (memory ? `<blockquote><p>${escape(memory.line)}</p><cite>${escape(memory.who)}</cite></blockquote>` : "");
+      + (memory ? `<blockquote><p>${escape(memory.short)}</p><cite>${escape(memory.who)}</cite></blockquote>` : "");
     const quick = pause.querySelector(".mm-quick")!;
     for (const [id, label] of QUICK) {
       const source = document.getElementById(id) as HTMLInputElement | null;

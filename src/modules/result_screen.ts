@@ -42,7 +42,7 @@ export function renderResult(root: HTMLElement | null, run: RunResult) {
     <dl>${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${escape(value)}</dd></div>`).join("")}</dl>
     <h3>${outside}</h3>
     <div class="rs-story">
-      ${memory ? `<p><q>${escape(memory.line)}</q> ${escape(memory.who)}</p>` : ""}
+      ${memory ? `<p><q>${escape(memory.short)}</q> ${escape(memory.who)}</p>` : ""}
       ${chapter ? `<p>Clear wave ${chapter.wave} to recover <b>${escape(chapter.title)}</b>.</p>` : ""}
     </div>`;
 

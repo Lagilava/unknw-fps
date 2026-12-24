@@ -12,6 +12,8 @@ export const LINE = LINES as unknown as Record<LineId, Line>;
 const SUNG = "♪";
 /** The whole message as text, for the archive. */
 export const textOf = (id: LineId) => LINE[id].say.map(([phrase]) => phrase === SUNG ? "(She sings the last line.)" : phrase).join(" ");
+/** The start of it, for the menu and the death screen. */
+export const quoteOf = (id: LineId) => LINE[id].say.slice(0, 3).map(([phrase]) => phrase).join(" ");
 
 /** Seventeen when you left; three years pass outside for every wave you survive. */
 export const junoAge = (cleared: number) => 17 + 3 * cleared;
