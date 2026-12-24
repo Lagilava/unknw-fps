@@ -8,37 +8,41 @@ export function createWeaponHud(doc = document) {
   if (!panel) return () => {};
   const style = doc.createElement('style');
   style.textContent = `
-    /* The magazine is a strip off a roll of tickets: one stub a round, torn off as you fire. */
-    #bottom-hud .weapon-readout { display:grid; grid-template-columns:auto 1fr; align-items:end; width:264px; min-width:0; padding:0; box-sizing:border-box; color:var(--paint,#edf1e8); }
-    #bottom-hud .weapon-readout > * { grid-column:1 / -1; }
-    #bottom-hud .weapon-readout #weapon-val { grid-area:1 / 1; margin:0; padding:9px 0 0 14px; font:700 17px/1.1 var(--grot); letter-spacing:0; text-transform:none; text-align:left; color:var(--paint,#edf1e8); text-shadow:none!important; white-space:nowrap; }
-    .weapon-heading { grid-area:1 / 2!important; justify-self:end; padding-right:14px; font:800 16px/1.1 var(--grot); font-stretch:80%; color:var(--buoy); }
+    /* The magazine is a run of ticket stubs, torn off from the left as you fire. No plate behind it. */
+    #bottom-hud .weapon-readout { display:flex; flex-direction:column; align-items:flex-end; width:auto; padding:0; color:#fff; text-align:right; }
+    #bottom-hud .weapon-readout #weapon-val { order:1; margin:0; font:800 21px/1.1 var(--slab); letter-spacing:-.015em; text-transform:none; color:#fff; text-shadow:var(--lift)!important; white-space:nowrap; }
+    .weapon-heading { order:0; font:800 17px/1.2 var(--grot); font-stretch:80%; color:var(--buoy); }
     .weapon-heading span:first-child,.weapon-labels { display:none; }
-    #bottom-hud .weapon-readout #ammo-val { display:flex; align-items:baseline; gap:10px; margin:0; padding:3px 14px 7px; font:800 74px/.84 var(--grot); font-stretch:68%; font-variant-numeric:tabular-nums; color:var(--paint,#edf1e8); letter-spacing:-.01em; }
-    #bottom-hud .weapon-readout .ammo-reserve { font:600 26px/1 var(--grot); font-stretch:75%; color:var(--shallow); opacity:1; letter-spacing:0; }
-    .weapon-readout .weapon-meter { display:flex; gap:2px; height:20px; margin:0 14px 10px; }
-    .weapon-readout .weapon-meter i { flex:0 1 20px; min-width:0; background:var(--hull-deep); }
-    .weapon-readout .weapon-meter i.filled { background:var(--yellow); }
-    .weapon-readout .weapon-status { padding:5px 14px; font:700 15px/1.25 var(--grot); font-stretch:85%; color:var(--ink); background:var(--shallow); }
-    /* The sight name is only news while aiming from empty hands; ammo trouble always shows. */
-    .weapon-readout[data-ammo-state="ready"]:not([data-flame="true"]) .weapon-status { display:none; }
-    .weapon-readout[data-ammo-state="low"] .weapon-status { background:var(--buoy); }
-    .weapon-readout[data-ammo-state="empty"] .weapon-status { color:#fff; background:var(--lead); }
-    #bottom-hud .weapon-readout[data-ammo-state="low"] #ammo-val,#bottom-hud .weapon-readout[data-ammo-state="empty"] #ammo-val { color:var(--buoy); }
-    #bottom-hud .weapon-readout #reload-bar-wrap { width:auto; height:5px; margin:0; border:0; display:none; background:var(--hull-deep); }
-    #bottom-hud .weapon-readout[data-ammo-state="reloading"] #reload-bar-wrap { display:block; opacity:1; }
+    .weapon-readout .weapon-meter { order:2; display:flex; justify-content:flex-end; gap:3px; height:19px; margin:9px 0 15px; }
+    .weapon-readout .weapon-meter i { width:7px; background:rgba(5,18,15,.4); }
+    .weapon-readout .weapon-meter i.filled { background:var(--yellow); box-shadow:0 0 0 1px rgba(5,18,15,.75); }
+    .weapon-readout .weapon-meter i:nth-child(3n+1) { transform:rotate(3deg); }
+    .weapon-readout .weapon-meter i:nth-child(4n+2) { transform:translateY(-1px) rotate(-3deg); }
+    #bottom-hud .weapon-readout #ammo-val { order:3; display:flex; align-items:baseline; gap:12px; margin:0; font:800 88px/.74 var(--grot); font-stretch:64%; font-variant-numeric:tabular-nums; letter-spacing:-.015em; color:#fff; text-shadow:var(--lift)!important; }
+    #bottom-hud .weapon-readout .ammo-reserve { font:700 32px/1 var(--grot); font-stretch:70%; color:#fff; opacity:.8; letter-spacing:0; font-size:0; }
+    #bottom-hud .weapon-readout .ammo-reserve span { font-size:32px; }
+    .weapon-readout .weapon-status { display:none; }
+    /* Ammo trouble is said where you are looking. */
+    .weapon-readout:is([data-ammo-state="empty"],[data-ammo-state="low"]) .weapon-status { display:block; position:fixed; left:50%; top:57%; transform:translateX(-50%); font:800 20px/1.2 var(--slab); letter-spacing:-.015em; white-space:nowrap; color:#fff; text-shadow:var(--lift); }
+    .weapon-readout[data-ammo-state="empty"] .weapon-status { color:var(--buoy); }
+    #bottom-hud .weapon-readout:is([data-ammo-state="low"],[data-ammo-state="empty"]) #ammo-mag { color:var(--buoy); }
+    #bottom-hud .weapon-readout #reload-bar-wrap { order:4; width:100%; min-width:120px; height:3px; margin:9px 0 0; border:0; visibility:hidden; background:rgba(255,255,255,.35); }
+    #bottom-hud .weapon-readout[data-ammo-state="reloading"] #reload-bar-wrap { visibility:visible; opacity:1; }
     .weapon-readout #reload-bar { background:var(--yellow); }
     .weapon-readout[data-flame="true"] .weapon-meter i.filled { background:var(--orange); }
-    .weapon-readout[data-unlimited="true"] .ammo-reserve,.weapon-readout[data-unlimited="true"] .weapon-meter { display:none!important; }
-    .weapon-readout[data-flame="true"] .ammo-reserve { display:none!important; }
-    #weapon-slots { display:flex; flex-wrap:wrap; gap:1px; pointer-events:none; background:var(--hull-deep); }
-    #weapon-slots span { flex:1; display:inline-flex; align-items:center; justify-content:center; min-width:34px; height:26px; padding:0 7px; font:700 14px/1 var(--grot); font-stretch:80%; color:var(--paint,#edf1e8); background:var(--hull-seam); }
-    #weapon-slots span[aria-current="true"] { color:var(--ink); background:var(--yellow); }
-    @media(max-width:600px) {
-      #bottom-hud .weapon-readout #ammo-val { font-size:46px; }
-      #bottom-hud .weapon-readout .ammo-reserve { font-size:20px; }
-      #bottom-hud .weapon-readout #weapon-val { font-size:14px; white-space:normal; }
-      .weapon-readout .weapon-status { font-size:13px; }
+    .weapon-readout[data-unlimited="true"] .ammo-reserve,.weapon-readout[data-unlimited="true"] .weapon-meter,.weapon-readout[data-flame="true"] .ammo-reserve { display:none!important; }
+    /* What you carry shows for a moment when it changes, then gets out of the way. */
+    #weapon-slots { position:absolute; right:var(--x); bottom:calc(var(--y) + 154px); display:flex; gap:16px; pointer-events:none; opacity:0; }
+    #weapon-slots.changed { animation:slotsShow 2.8s linear; }
+    @keyframes slotsShow { 0%,80% { opacity:1; } }
+    #weapon-slots span { font:700 17px/1 var(--grot); font-stretch:82%; color:#fff; opacity:.8; }
+    #weapon-slots span[aria-current="true"] { color:var(--buoy); opacity:1; }
+    @media(max-width:600px),(max-height:500px) {
+      #bottom-hud .weapon-readout #ammo-val { font-size:58px; }
+      #bottom-hud .weapon-readout .ammo-reserve span { font-size:22px; }
+      #bottom-hud .weapon-readout #weapon-val { font-size:16px; }
+      .weapon-readout .weapon-meter { height:13px; gap:2px; margin:6px 0 11px; } .weapon-readout .weapon-meter i { width:4px; }
+      #weapon-slots { bottom:calc(var(--y) + 112px); }
     }
   `;
   doc.head.appendChild(style);

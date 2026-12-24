@@ -415,7 +415,7 @@ declare module "three" {
   const mmCanvas = document.getElementById("minimap-canvas");
   // Higher backing resolution keeps the enlarged tactical map and its labels
   // crisp on desktop and high-DPI mobile displays.
-  if (mmCanvas) { mmCanvas.width = 280; mmCanvas.height = 280; }
+  if (mmCanvas) { mmCanvas.width = 336; mmCanvas.height = 300; }
   const mmCtx = mmCanvas?.getContext("2d") ?? null;
   const ovScanCanvas = document.getElementById("ov-scan-canvas");
   const ovScanCtx = ovScanCanvas?.getContext("2d") ?? null;
@@ -15091,11 +15091,9 @@ async function spawnEnemies(wave, options: any = {}) {
       sy = cy + dy * (Number.isFinite(scale) ? scale : 0);
     }
 
-    // Keep the marker off the mission line (top centre) and the radar (top right).
-    if (sy < 150) {
-      if (Math.abs(sx - width * 0.5) < 250) sy = 150;
-      else if (sx > width - 250) sy = Math.min(maxY, 250);
-    } else if (sy < 250 && sx > width - 250) sy = 250;
+    // Keep the marker off the mission lines (top left) and the chart (top right).
+    if (sy < 170 && sx < 380) sy = 170;
+    else if (sy < 240 && sx > width - 260) sy = 240;
     return { sx, sy, offScreen, angle };
   }
 
@@ -20885,6 +20883,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const sig = currentGun + "|" + flameOut + darkWaveActive + keptFlame.owned + "|" + [...player.ownedWeapons].sort().join(",");
     if (sig === weaponSlotsSig) return;
     weaponSlotsSig = sig;
+    // Restart the brief reveal (weapon_hud.ts).
+    row.classList.remove("changed"); void row.offsetWidth; row.classList.add("changed");
     const flameBtn = document.getElementById("tc-flame");
     if (flameBtn) flameBtn.style.display = keptFlame.owned ? "" : "none";
     for (const chip of row.children) {
@@ -21131,8 +21131,9 @@ async function spawnEnemies(wave, options: any = {}) {
     minimapBaseCanvas.height = H;
     const ctx = minimapBaseCtx;
 
-    // Drawn like a sea chart: pale water where you can go, buff land where you cannot.
-    const LAND = "#dcc88a", COAST = "#3a4d43", SHOAL = "#cbb574";
+    // A sea chart in the hull's own paint, so it never outshines the view: green water where
+    // you can go, dark land with a pale coastline where you cannot.
+    const LAND = "#0b2d27", COAST = "#b9cfc0", SHOAL = "#0b2d27";
     ctx.fillStyle = LAND;
     ctx.fillRect(0, 0, W, H);
 
@@ -21146,24 +21147,24 @@ async function spawnEnemies(wave, options: any = {}) {
     const eb  = lay?.bounds || window.__extBounds;
     if (eb) {
       // Play-area ground
-      rect(eb.xMin, eb.zNear, eb.xMax, eb.zFar, "#bcdce0");
+      rect(eb.xMin, eb.zNear, eb.xMax, eb.zFar, "#1d6153");
       // Sidewalks
       for (const sw of (lay?.sidewalks || [])) {
-        rect(sw.x - sw.w / 2, eb.zNear, sw.x + sw.w / 2, eb.zFar, "#a5ced6");
+        rect(sw.x - sw.w / 2, eb.zNear, sw.x + sw.w / 2, eb.zFar, "#19564a");
       }
       // Road asphalt
       const rh = lay?.roadHalfW ?? 19;
-      rect(-rh, eb.zNear, rh, eb.zFar, "#d9ebe9");
+      rect(-rh, eb.zNear, rh, eb.zFar, "#277264");
       // Lane markings — centre dashed line + edge lines
-      ctx.fillStyle = "#7fa9b3";
+      ctx.fillStyle = "#5f9a8a";
       for (let z = eb.zNear + 5; z < eb.zFar; z += 10) {
         ctx.fillRect((0 - MM_WX0) * MM_S - 1, (z - MM_WZ0) * MM_S, 2, 4.2 * MM_S);
       }
-      ctx.fillStyle = "#7fa9b3";
+      ctx.fillStyle = "#5f9a8a";
       ctx.fillRect((-rh + 0.1 - MM_WX0) * MM_S, (eb.zNear - MM_WZ0) * MM_S, 1.5, (eb.zFar - eb.zNear) * MM_S);
       ctx.fillRect(( rh - 0.1 - MM_WX0) * MM_S - 1.5, (eb.zNear - MM_WZ0) * MM_S, 1.5, (eb.zFar - eb.zNear) * MM_S);
       // Crosswalk band
-      if (lay?.crosswalkZ) rect(-16, lay.crosswalkZ - 6, 16, lay.crosswalkZ + 6, "#c6e0e2");
+      if (lay?.crosswalkZ) rect(-16, lay.crosswalkZ - 6, 16, lay.crosswalkZ + 6, "#2f7e6e");
 
       // Building / prop footprints (AABB colliders). Skip the thin boundary
       // walls (half-extent > 25 u) and dust off tiny prop colliders.
@@ -21188,7 +21189,7 @@ async function spawnEnemies(wave, options: any = {}) {
         const px = (wc.x - CELL * 0.5 - MM_WX0) * MM_S;
         const py = (wc.z - CELL * 0.5 - MM_WZ0) * MM_S;
         const land = at(mx, my) === "#";
-        ctx.fillStyle = land ? LAND : at(mx, my) === "+" ? "#d9ebe9" : "#bcdce0";
+        ctx.fillStyle = land ? LAND : at(mx, my) === "+" ? "#277264" : "#1d6153";
         ctx.fillRect(px, py, sz, sz);
         if (!land) continue;
         ctx.fillStyle = COAST;
@@ -21199,7 +21200,7 @@ async function spawnEnemies(wave, options: any = {}) {
       }
     }
     // Interior cover, columns and plant (tall enough to hide behind)
-    ctx.fillStyle = "#8d9a78";
+    ctx.fillStyle = "#7fa393";
     for (const c of scene.userData.propColliders || []) {
       if (c.maxZ > 120 || c.maxY < 0.9 || c.minY > 0.5 || c.maxX - c.minX < 0.3) continue;
       ctx.fillRect((c.minX - MM_WX0) * MM_S, (c.minZ - MM_WZ0) * MM_S, (c.maxX - c.minX) * MM_S, (c.maxZ - c.minZ) * MM_S);
@@ -21216,9 +21217,17 @@ async function spawnEnemies(wave, options: any = {}) {
     buildMinimapWorldTexture();
 
     const w = mmCanvas.width, h = mmCanvas.height;
-    const cx = w * 0.5, cy = h * 0.5;
-    const R  = Math.min(w, h) * 0.5 - 9;   // half the chart, inside its graduated border
-    const pcx = cx, pcy = cy + R * 0.20;   // player anchor, GTA-style below centre
+    // The chart fills the top-right corner of the screen and is cut on the left to the
+    // rake of the ship's bow, like the menu. FOOT is where that edge meets the bottom.
+    const FOOT = w * 0.3, EDGE = 5, floor = h - EDGE;
+    const cx = w * 0.57, cy = h * 0.46;
+    const R  = h * 0.46;
+    const pcx = cx, pcy = cy + R * 0.20;   // the player, a little below centre
+    const rake = Math.hypot(h, FOOT);
+    /** How far (0..1, >1 = off) an offset from the centre is towards the chart's edge, less a margin. */
+    const outward = (ox, oy, pad) => Math.max(
+      ox / (w - cx - pad), oy / (floor - cy - pad), -oy / (cy - pad),
+      (-ox * h + oy * FOOT) / rake / ((cx * h - cy * FOOT) / rake - EDGE - pad));
     const ctx = mmCtx;
     const nowSec = now / 1000;
 
@@ -21254,7 +21263,7 @@ async function spawnEnemies(wave, options: any = {}) {
       let sy = pcy + dx * sinA + dy * cosA;
       // Off the chart: slide in along the bearing until it sits on the border.
       const ox = sx - cx, oy = sy - cy;
-      const k = Math.max(Math.abs(ox), Math.abs(oy)) / (R - 9);
+      const k = outward(ox, oy, 13);
       if (k > 1) return { sx: cx + ox / k, sy: cy + oy / k, clamped: true };
       return { sx, sy, clamped: false };
     };
@@ -21263,9 +21272,9 @@ async function spawnEnemies(wave, options: any = {}) {
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(cx - R, cy - R, R * 2, R * 2);
+    ctx.moveTo(0, 0); ctx.lineTo(w, 0); ctx.lineTo(w, floor); ctx.lineTo(FOOT, floor); ctx.closePath();
     ctx.clip();
-    ctx.fillStyle = "#dcc88a";
+    ctx.fillStyle = "#0b2d27";
     ctx.fillRect(0, 0, w, h);
     if (minimapBaseCanvas && mmBaseBuilt) {
       ctx.save();
@@ -21280,7 +21289,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     if (darkWaveActive) { // the chart by night
       ctx.globalCompositeOperation = "multiply";
-      ctx.fillStyle = "#3d6470";
+      ctx.fillStyle = "#7f8f96";
       ctx.fillRect(0, 0, w, h);
       ctx.globalCompositeOperation = "source-over";
     }
@@ -21299,11 +21308,11 @@ async function spawnEnemies(wave, options: any = {}) {
       ctx.fill();
     };
     const boat = () => { ctx.moveTo(0, -13); ctx.quadraticCurveTo(7, -5, 6, 9); ctx.lineTo(-6, 9); ctx.quadraticCurveTo(-7, -5, 0, -13); };
-    // ── Things to buy: Pack-a-Punch (yellow diamond), statue (orange disc), box (white square) ──
+    // ── Things to buy: Pack-a-Punch (pink diamond), statue (orange disc), box (white square) ──
     if (!pvpLayoutOnly && packState.station) {
       const { sx, sy, clamped } = projectBlip(packState.station.position.x, packState.station.position.z);
       const r = clamped ? 5 : 8;
-      mark("#f5bc1e", () => { ctx.moveTo(sx, sy - r); ctx.lineTo(sx + r, sy); ctx.lineTo(sx, sy + r); ctx.lineTo(sx - r, sy); });
+      mark("#f0b1ad", () => { ctx.moveTo(sx, sy - r); ctx.lineTo(sx + r, sy); ctx.lineTo(sx, sy + r); ctx.lineTo(sx - r, sy); });
     }
     if (!pvpLayoutOnly && perkMachineState.station) {
       const { sx, sy, clamped } = projectBlip(perkMachineState.station.position.x, perkMachineState.station.position.z);
@@ -21332,7 +21341,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const beacon = activeRelay();
     if (beacon) {
       const { sx, sy, clamped } = projectBlip(beacon.x, beacon.z);
-      const color = beacon.contested ? "#c43f22" : "#4fae5a";
+      const color = beacon.contested ? "#f0603f" : "#f5bc1e";
       ctx.save();
       ctx.translate(sx, sy);
       if (clamped) {
@@ -21347,8 +21356,8 @@ async function spawnEnemies(wave, options: any = {}) {
       ctx.restore();
     }
 
-    // ── Enemies in chart magenta: triangles fly, discs walk, solid means it has seen you ──
-    const hostile = darkWaveActive ? "#ff5fb0" : "#b01e72";
+    // ── Enemies in red: triangles fly, discs walk, solid means it has seen you ──
+    const hostile = "#ff5533";
     for (const enemy of minimapEnemies) {
       if (!enemy.alive) continue;
       const exW = enemy.mesh?.position?.x ?? enemy.x;
@@ -21358,7 +21367,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (!darkWaveActive && !net?.active && game.totalEnemies - game.killed > 2 && Math.hypot(exW - yaw.position.x, ezW - yaw.position.z) > 22) continue;
       const { sx, sy, clamped } = projectBlip(exW, ezW);
       const r = clamped && !darkWaveActive ? 4 : 6;
-      mark(enemy.aggroed ? hostile : "#f0b6d3", enemy.type?.angelModel
+      mark(enemy.aggroed ? hostile : "#ffc2ae", enemy.type?.angelModel
         ? () => { ctx.moveTo(sx, sy - r * 1.2); ctx.lineTo(sx + r * 1.1, sy + r * 0.9); ctx.lineTo(sx - r * 1.1, sy + r * 0.9); }
         : () => ctx.arc(sx, sy, r, 0, Math.PI * 2));
     }
@@ -21387,21 +21396,15 @@ async function spawnEnemies(wave, options: any = {}) {
     ctx.restore();
     ctx.restore(); // end chart clip
 
-    // ── Border, graduated in ink and white like a chart's edge, and north ──
-    const band = 7, step = (R * 2 + band * 2) / 10, x0 = cx - R - band, y0 = cy - R - band;
-    ctx.fillStyle = "#edf1e8";
-    ctx.fillRect(x0, y0, step * 10, band); ctx.fillRect(x0, cy + R, step * 10, band);
-    ctx.fillRect(x0, y0, band, step * 10); ctx.fillRect(cx + R, y0, band, step * 10);
-    ctx.fillStyle = INK;
-    for (let n = 0; n < 10; n += 2) {
-      ctx.fillRect(x0 + n * step, y0 + 2, step, band - 4); ctx.fillRect(x0 + (n + 1) * step, cy + R + 2, step, band - 4);
-      ctx.fillRect(x0 + 2, y0 + (n + 1) * step, band - 4, step); ctx.fillRect(cx + R + 2, y0 + n * step, band - 4, step);
-    }
-    // World −z, turned with the chart and pushed out to the border.
-    const reach = (R - 13) / Math.max(Math.abs(sinA), Math.abs(cosA));
+    // ── The cut edge, painted like the boot-top, and north on the border ──
+    ctx.strokeStyle = "#edf1e8";
+    ctx.lineWidth = EDGE;
+    ctx.beginPath(); ctx.moveTo(EDGE * 0.5, 0); ctx.lineTo(FOOT, floor); ctx.lineTo(w, floor); ctx.stroke();
+    const reach = 1 / outward(sinA, -cosA, 15); // world −z, turned with the chart
     const nx = cx + sinA * reach, ny = cy - cosA * reach;
+    ctx.beginPath(); ctx.arc(nx, ny, 12, 0, Math.PI * 2);
     ctx.fillStyle = "#edf1e8";
-    ctx.fillRect(nx - 11, ny - 11, 22, 22);
+    ctx.fill();
     ctx.font = "900 19px 'UNKNW Clarendon', Georgia, serif";
     ctx.fillStyle = INK;
     ctx.textAlign = "center";

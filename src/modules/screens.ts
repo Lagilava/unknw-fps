@@ -122,13 +122,15 @@ export function installBriefing(panel: HTMLElement | null, bindings: () => Recor
 }
 
 // ── First-run coach card ────────────────────────────────────────────────────
+/** Left off the first-run card, which has to be read mid-fight. The Briefing lists them all. */
+const OBVIOUS = new Set(["Jump", "Fire / aim", "Pause"]);
 export function showCoach(bindings: Record<string, string>, relaySeconds: number) {
   document.getElementById("mission-help")?.remove(); // the cutscene may have left an empty one
   const el = document.createElement("div");
   el.id = "mission-help";
   el.className = "coach";
   el.setAttribute("role", "status");
-  el.innerHTML = `<b>Hold the relay</b><small>Stand on the marker for ${relaySeconds} seconds and keep it clear.</small><ul>${KEYS.map(([label, codes]) =>
+  el.innerHTML = `<b>Hold the relay</b><small>Stand on the marker for ${relaySeconds} seconds and keep it clear.</small><ul>${KEYS.filter(([label]) => !OBVIOUS.has(label)).map(([label, codes]) =>
     `<li>${codes.map(code => `<kbd>${keyName(bindings, code)}</kbd>`).join("")}<span>${label}</span></li>`).join("")}</ul>`;
   document.body.append(el);
   setTimeout(() => { el.hidden = true; }, 10000);

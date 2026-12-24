@@ -311,8 +311,8 @@ Earned the hard way on the flamethrower:
   emissive flash, 30 s per-car cooldown, host-only in coop; enemies steer to the
   global `soundLure` while ringing). Wall-buy crates + horde beacon were removed.
   Currency = `player.xp`. Owned perks show on a JS-created `#perk-row` HUD strip.
-- **Radar**: a square sea chart (`buildMinimapWorldTexture`, `renderMinimap`): pale water is floor, buff land is
-  wall, enemies are chart magenta, you are the white boat. Waypoints are buoys (`.waypoint` in `game_hud.ts`).
+- **Radar**: a sea chart in hull green, run off the top-right corner and cut on the left to the bow's rake
+  (`buildMinimapWorldTexture`, `renderMinimap`; `outward()` is its outline). Enemies are red, you are the white boat.
 - **Rebrand**: user-facing name is UNKNW; `window.RoomBreachEnvironment` and internal
   names deliberately unchanged (API contract across classic scripts).
 
@@ -327,7 +327,10 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
   colour (`data-stock`), and the screen it opens is printed on the same colour.
 - Two faces, in `assets/fonts/` (OFL): `--slab` (Besley) for names and speech, `--grot` (Archivo, width axis
   62 to 125) for numbers and labels. Sentence case, nothing under 13px.
-- Water means harm: it fills the hull gauge as you lose health, rises on the loading screen, closes over the
+- **The in-game HUD has no panels** (`game_hud.ts`, `weapon_hud.ts`): the user liked tickets in the menu and called
+  the same cards in play "utterly trash". Lettering sits straight on the view with `--lift` for contrast, at the
+  edges; ammo trouble is said by the crosshair; the carried guns show only when they change.
+- Water means harm: `#waterline` climbs the bottom of the screen as you lose health, rises on the loading screen, closes over the
   death screen. The ten-wave punch card (`punchCard`) is the run, on pause and death.
 - It must stay cheap: static SVG and CSS, and only `transform` animates.
 - The stylesheet is linked **last** in both HTML entry points and overrides their older inline styles, which
