@@ -742,6 +742,10 @@ Rules:
   breaks off before its last bar everywhere except wave 9 and `sting_grid`. The number: eleven eighths to the
   bar, 3+3+3+2, everywhere but cutscenes and stingers. Around them: struck and bowed scaffolding, site
   percussion, Tron synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
+- **The melody must keep changing.** Each chapter's song and drive are four 8-bar sections (stated, answered,
+  taken apart, brought home) and each wave treats Juno's tune differently (riff, jig, canon, half speed...). Lines are
+  phrased by `phrased()`, never flat on the grid; backing stems step aside in the middle (`carve`). Keep the song
+  stem louder than any one backing stem.
 - **Enemies must be heard from across the building**: pass `carry: true` for anything an enemy does.
   `updateEnemySounds` / `updateDroneSounds` read the enemy's own state (wind-up, phase-out, channel,
   barrage, lift), so add new ability sounds there, not at the host-only attack code. Strikes on the

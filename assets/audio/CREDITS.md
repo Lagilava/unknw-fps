@@ -30,7 +30,7 @@ compressed-gas-leak-sfx, 100-cc0-sfx (water), 100-cc0-metal-and-wood-sfx (splint
 
 ## Made for this game
 
-- **Score** (`music/`): composed in `build-score.py`; orchestra samples from VSCO 2 CE, site percussion from the
+- **Score** (`music/`): composed in `build-score.py`; orchestra and piano samples from VSCO 2 CE, site percussion from the
   libraries above, synths generated. The singing voice is Kokoro-82M (Apache-2.0) speaking single syllables,
   held and tuned with the [WORLD](https://github.com/mmorise/World) vocoder in `singer.py`.
 - **Announcer** (`vo/`): spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), then processed in `build-voice.py`.
