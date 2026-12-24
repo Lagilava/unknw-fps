@@ -4,6 +4,7 @@ import { readPlayerAnimationBank } from "./modules/player_animation_bank";
 import { acceptPosition } from "./modules/network_position";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
+import { loadStreetLight } from "./modules/street_light";
 import { createStoryBeats } from "./modules/story_beats";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { createArenaWeather, installArenaFog, type ArenaWeather } from "./modules/arena_weather";
@@ -682,6 +683,7 @@ declare module "three" {
         lowEnd: lowEndMode,
         onLight: ([r, g, b], day) => { particleFX?.setAmbient(r, g, b); strikeFX?.setDaylight(day); },
       });
+      if (!lowEndMode) loadStreetLight(THREE, window.RoomBreachEnvironment.atmo).then((light) => arenaWeather?.setStreet(light));
       return;
     }
     let dome = scene.getObjectByName("DaySkyDome");

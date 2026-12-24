@@ -256,6 +256,9 @@
     lines: { value: { x: .34, y: .86, z: 1, w: 0 } }, // light-line colour, strength
     pulse: { value: { x: 0, y: 0, z: 0, w: 0 } },  // ring through the lines when the wave turns: x, z, radius, strength
     siteMap: { value: null }, siteSky: { value: null }, siteBox: { value: { x: 0, y: 0, z: 1, w: 1 } },
+    // Baked light of the street (modules/street_light.ts fills these in): three volumes,
+    // x = strength (0 until loaded) and y = lamp glow, and the colour of sunlight coming off the walls.
+    street: { sky: { value: null }, lamp: { value: null }, sun: { value: null }, amount: { value: { x: 0, y: 0, z: 0, w: 0 } }, sunColor: { value: { x: 0, y: 0, z: 0 } } },
   };
   function useAtmo(shader) {
     shader.uniforms.rbState = atmo.state; shader.uniforms.rbLines = atmo.lines; shader.uniforms.rbPulse = atmo.pulse;
@@ -312,6 +315,10 @@
     siteSky.value = new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
     siteSky.value.needsUpdate = true;
     atmo.siteSky = siteSky;
+    for (const slot of [atmo.street.sky, atmo.street.lamp, atmo.street.sun]) {
+      if (slot.value) continue;
+      slot.value = new THREE.Data3DTexture(new Uint8Array(8), 1, 1, 2); slot.value.needsUpdate = true;
+    }
     atmo.siteBox.value = { x: -MAP_W * CELL / 2, y: MAP_WORLD_CENTER_Z - MAP_H * CELL / 2, z: MAP_W * CELL, w: MAP_H * CELL };
     siteSkyOrigin.value = new THREE.Vector2(-MAP_W * CELL / 2, MAP_WORLD_CENTER_Z - MAP_H * CELL / 2);
     siteSkySize.value = new THREE.Vector2(MAP_W * CELL, MAP_H * CELL);
@@ -340,6 +347,64 @@
       shader.fragmentShader.replace("#include <aomap_fragment>", RB_SKY_FRAGMENT);
   }
 
+  // The street's baked light. `sky` holds an average (alpha) and a direction (rgb) per spot; `lamp`
+  // and `sun` hold a colour in their lower half and its direction in the upper half. The numbers
+  // are the grid of src/scripts/bake-street-light.py. Sampling happens a little off the surface.
+  const RB_STREET_UNIFORMS = `
+    varying vec3 vRbStreet;
+    uniform highp sampler3D rbStreetSky, rbStreetLamp, rbStreetSun;
+    uniform vec4 rbStreetAmount; uniform vec3 rbStreetSunColor;
+    vec3 rbStreetPair(highp sampler3D vol, vec3 at, vec3 n) {
+      float d = float(textureSize(vol, 0).z), w = clamp(at.z * .5, .5 / d, .5 - .5 / d);
+      vec3 c = max((texture(vol, vec3(at.xy, w)).rgb * 255. - 2.) / 252., 0.), way = (texture(vol, vec3(at.xy, w + .5)).rgb * 255. - 2.) / 252. * 4. - 2.;
+      return c * c * max(1. + dot(way, n), 0.);
+    }
+  `;
+  const streetFragment = (floor, lift) => `
+    if (rbStreetAmount.x > 0. && vRbStreet.z > 119.) {
+      vec3 sN = inverseTransformDirection(normal, viewMatrix), sP = vRbStreet + sN * .32;
+      float sIn = smoothstep(119., 124., vRbStreet.z) * (1. - smoothstep(231., 234., vRbStreet.z)) * (1. - smoothstep(73.5, 76., abs(vRbStreet.x))) * (1. - smoothstep(30., 38., vRbStreet.y));
+      vec3 sAt = vec3((sP.x + 76.) / 152., (sP.z - 118.) / 116., (log(max(sP.y - .12, 0.) / 3.16 + 1.) / .105 + .5) / 26.);
+      vec4 sSky = (texture(rbStreetSky, sAt) * 255. - 2.) / 252.;
+      float sSeen = max(sSky.a + dot(sSky.rgb * 2. - 1., sN), 0.) / (.5 + .5 * sN.y + .175 * (1. - sN.y));
+      sSeen = mix(1., ${floor.toFixed(2)} + ${(1 - floor).toFixed(2)} * pow(min(sSeen, 1.1), 1.6) * ${lift.toFixed(2)}, sIn * rbStreetAmount.x);
+      reflectedLight.indirectDiffuse *= sSeen; reflectedLight.indirectSpecular *= sSeen;
+      vec3 sExtra = rbStreetPair(rbStreetSun, sAt, sN) * rbStreetSunColor;
+      if (rbStreetAmount.y > 0.) sExtra += rbStreetPair(rbStreetLamp, sAt, sN) * rbStreetAmount.y;
+      reflectedLight.indirectDiffuse += material.diffuseColor * sExtra * sIn;
+    }
+  `;
+  // `floor` = the least sky anything keeps, `lift` = open spots gain what the corners lose, so the
+  // street keeps its overall brightness and gains depth instead of just going dark.
+  function useStreet(shader, floor, lift) {
+    const s = atmo.street;
+    shader.uniforms.rbStreetSky = s.sky; shader.uniforms.rbStreetLamp = s.lamp; shader.uniforms.rbStreetSun = s.sun;
+    shader.uniforms.rbStreetAmount = s.amount; shader.uniforms.rbStreetSunColor = s.sunColor;
+    shader.vertexShader = "varying vec3 vRbStreet;\n" + shader.vertexShader.replace("#include <worldpos_vertex>", `#include <worldpos_vertex>
+      { vec4 rbSp = vec4(transformed, 1.);
+      #ifdef USE_INSTANCING
+        rbSp = instanceMatrix * rbSp;
+      #endif
+      vRbStreet = (modelMatrix * rbSp).xyz; }`);
+    shader.fragmentShader = RB_STREET_UNIFORMS + shader.fragmentShader.replace("#include <aomap_fragment>", "#include <aomap_fragment>\n" + streetFragment(floor, lift));
+  }
+  const streetMaterials = new WeakSet();
+  /** Give everything under `root` that stands on the street its baked light. Call when it is built. */
+  function lightStreet(THREE, root) {
+    useSiteSky(THREE);
+    root.traverse((o) => {
+      if (!o.isMesh || o.userData.rbActor) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (!m?.isMeshStandardMaterial || streetMaterials.has(m) || actorMaterials.has(m)) continue;
+        streetMaterials.add(m);
+        const prev = m.onBeforeCompile, key = `${m.customProgramCacheKey()}|rb-street`;
+        m.customProgramCacheKey = () => key;
+        m.onBeforeCompile = function (shader, renderer) { prev.call(this, shader, renderer); useStreet(shader, .17, 2.1); };
+        m.needsUpdate = true;
+      }
+    });
+  }
+
   // Characters and guns: they take the sun's shadow map like the world does, and the
   // same baked sky visibility as the slab, so they darken under the deck and against
   // walls instead of staying lit by the whole sky.
@@ -362,7 +427,7 @@
     actorMaterials.add(material);
     const prev = material.onBeforeCompile;
     // Read the key before replacing the hook: three's default key is the hook's source.
-    const key = `${material.customProgramCacheKey()}|rb-actor2`;
+    const key = `${material.customProgramCacheKey()}|rb-actor3`;
     material.customProgramCacheKey = () => key;
     material.onBeforeCompile = function (shader, renderer) {
       prev.call(this, shader, renderer);
@@ -379,6 +444,7 @@
             outgoingLight += (rbEdge.rgb * .7 + .15) * rbRim * rbRim * rbRim * smoothstep(.35, 1., rbNight.w) * .55;
           }
           #include <opaque_fragment>`);
+      useStreet(shader, .35, 1.4); // a higher floor, for the same reason as above
     };
     material.needsUpdate = true;
   }
@@ -2543,6 +2609,7 @@
     installInteriorSet,
     roofedAt,
     shadeActor,
+    lightStreet,
     wetnessAt,
     atmo,
     atmoGLSL: { lines: RB_ATMO_GLSL, use: useAtmo },

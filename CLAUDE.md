@@ -50,6 +50,7 @@ Room breach fps11/
 │   │   ├── dev_presets.ts                      ← Built-in preset library for the dev console
 │   │   ├── landmarks.ts                        ← GLB landmark manifest (the statue)
 │   │   ├── skyline.ts                          ← Distant city: one mesh, facades drawn in the shader
+│   │   ├── street_light.ts                     ← Loads the street's baked light volumes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
@@ -108,6 +109,16 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     with the night. Never real lights.
   - `modules/skyline.ts` is everything past the playable street: one mesh, windows and night offices
     in the shader, near detail fading in by `fwidth`. WebGPU gets a small printed bay (`plain`).
+- **The street's baked light** (`modules/street_light.ts`, `assets/world/street-light.bin`): three volumes
+  over the street hold open sky per spot, shop-window glow, and sunlight coming back off the walls (one per
+  wave, blended on a wave change). `useStreet` in `environment.js` reads them, for the world
+  (`lightStreet`, called at the end of `buildExteriorPlayArea`) and for characters (`shadeActor`). No
+  lights and no draws. Off on low-end devices and WebGPU; a missing file just leaves the plain light.
+  - **Move a building, awning or lit window and it must be baked again** (~3 min):
+    `node src/scripts/export-street.cjs /tmp/street`, then `python3 src/scripts/bake-street-light.py /tmp/street`.
+  - The grid numbers live in the bake script and in `RB_STREET_UNIFORMS` / `streetFragment`: change both.
+  - Strength: `floor` / `lift` in the `useStreet(...)` calls, sun and window gains in `street_light.ts`.
+    Compare with `map_photo.html?bake=0`.
 - **Bodies at night** get a thin rim in the arena line colour (`patchActorMaterial`), so dark drones
   never melt into the background. **ArenaPost** runs at half resolution: read depth at texel centres
   (`texel()`), or flat walls grow vertical stripes.

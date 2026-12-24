@@ -29,6 +29,9 @@ const hdr=await new RGBELoader().loadAsync('../assets/hdri/kloppenheim_06_puresk
 hdr.mapping=THREE.UVMapping;hdr.generateMipmaps=false;hdr.minFilter=hdr.magFilter=THREE.LinearFilter;hdr.wrapS=THREE.RepeatWrapping;
 const { createArenaWeather } = await import('./modules/arena_weather.ts');
 const weather=createArenaWeather(THREE,scene,renderer,hdr,{lowEnd:false});
+const { loadStreetLight } = await import('./modules/street_light.ts');
+// ?bake=0 leaves out the street's baked light, to compare.
+const street=new URLSearchParams(location.search).get('bake')==='0'?null:await loadStreetLight(THREE,env.atmo);weather.setStreet(street);
 // The game's own passes in Cinematic Mode, so what you judge here is what ships.
 const { EffectComposer } = await import('three/examples/jsm/postprocessing/EffectComposer.js');
 const { RenderPass } = await import('three/examples/jsm/postprocessing/RenderPass.js');
@@ -71,7 +74,7 @@ function view(name){const v=views[name]||views.Street;camera.position.fromArray(
 for(const name of Object.keys(views)){const b=document.createElement('button');b.textContent=name;b.onclick=()=>view(name);document.getElementById('views').append(b);}
 document.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='h')document.body.classList.toggle('clean');});
 addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();});
-window.mapPhoto={scene,camera,renderer,view,views,wave,weather,composer,arena,draw};
+window.mapPhoto={street,scene,camera,renderer,view,views,wave,weather,composer,arena,draw};
 wave(Number(new URLSearchParams(location.search).get('wave')??1));
 view(new URLSearchParams(location.search).get('view')||'Street');
 if(!new URLSearchParams(location.search).has('still'))renderer.setAnimationLoop(()=>{weather.update(1/60,camera.position);composer.render();});

@@ -945,7 +945,7 @@
       // Service parking lies between the avenue and continuous pedestrian walks.
       for (const side of [-1, 1]) {
         queueBox(13, 0.08, depth, side * 25.5, 0, cz, M.asphalt);
-        queueBox(10, 0.16, depth, side * 37, 0.04, cz, M.sidewalk);
+        queueBox(12.5, 0.16, depth, side * 38.25, 0.04, cz, M.sidewalk); // runs in under the fronts, so no road shows at their foot
         queueBox(0.22, 0.22, depth, side * 32, 0.05, cz, M.concrete);
         // Parking bays frame the existing cars, without moving any of them.
         for (let z = 130; z <= 210; z += 8) {
@@ -1299,7 +1299,7 @@
       const mid = f.len / 2, half = (f.len - 3) / 2, B = .35, wall = shop.wall, H = 3.3; // the wall face the story props hang on
       let last = -half;
       const plan = [...shop.plan].sort((a, b) => a[1] - b[1]);
-      on(f, M.metalBase, 0, mid - half, 0, 3.9, -REVEAL, .02); on(f, M.metalBase, mid + half, f.len, 0, 3.9, -REVEAL, .02);
+      on(f, spec.body, 0, mid - half, 0, 3.9, -REVEAL, .02); on(f, spec.body, mid + half, f.len, 0, 3.9, -REVEAL, .02);
       for (const [kind, a, b] of [...plan, ['end', half, half]]) {
         on(f, wall, mid + last, mid + a, 0, H + .15, -REVEAL, B); on(f, M.stone, mid + last - .02, mid + a + .02, 0, .32, B - .02, B + .05);
         if (kind === 'end') break;
@@ -2229,6 +2229,7 @@
       placeParkedCars();
       if (!leafTrees) await loadAndPlaceTrees();
     }
+    window.RoomBreachEnvironment.lightStreet(THREE, scene);
     console.info("[Exterior] Built — tier=%s, %d colliders, %d wall meshes",
       profile.tier, colliders.length, extWallMeshes.length);
   };

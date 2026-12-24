@@ -8,6 +8,7 @@
 //
 // WebGL only. WebGPU keeps the plain HDR sky (createArenaWeather returns null there).
 import type * as ThreeTypes from "three";
+import type { StreetLight } from "./street_light";
 
 type Vec4 = { x: number; y: number; z: number; w: number };
 type RGB = [number, number, number];
@@ -381,6 +382,8 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   const from = make(current), to = make(current), now = make(current);
   const CHANGE_SECONDS = 6;
   let progress = 1, dark = false, time = 0, sweep = 9;
+  let street: StreetLight | null = null, previous = current;
+  const lightStreet = () => street?.set(WEATHER.indexOf(previous), WEATHER.indexOf(current), progress, now.sunColor as any, now.sun, now.night, dark);
   const sunDir = new THREE.Vector3();
 
   // ── Sky ──
@@ -551,6 +554,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     skyU.uTurn.value = turnFor(s.sunAz);
     skyU.uClouds.value = s.clouds; skyU.uOvercast.value = s.overcast; skyU.uStars.value = s.stars; skyU.uGlowPower.value = s.glowPower; skyU.uLattice.value = s.lattice;
     skyU.uDisc.value = 2 + s.sun * 1.6;
+    lightStreet();
     set4(atmo.lines.value, s.lineColor.r, s.lineColor.g, s.lineColor.b, s.lines);
     atmo.state.value.x = s.wet; atmo.state.value.y = s.rain; atmo.state.value.w = s.night;
     lineU.uGain.value = .25 + .4 * s.lines;
@@ -643,14 +647,16 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
         const old = envA;
         envA = envB; envB = bake(next);
         if (old !== envA) old.dispose();
-        current = next; weather.name = next.name;
+        previous = current; current = next; weather.name = next.name;
         progress = 0;
       }
       if (instant) { progress = 1; copy(now, to, to, 0); mixEnvironment(1); apply(); }
     },
+    /** Baked light for the street (street_light.ts), once it has loaded. */
+    setStreet(light: StreetLight | null) { street = light; lightStreet(); },
     /** Blackout on or off. The game owns the lights while it is on. */
     setDark(on: boolean) {
-      dark = on;
+      dark = on; lightStreet();
       if (on) {
         set4(fogMist, .02, .5, .45, 0); fogSun.w = 0;
         atmo.lines.value.w = 0; atmo.state.value.w = 0; atmo.state.value.y = 0;
