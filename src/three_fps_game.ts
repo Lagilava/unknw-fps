@@ -18491,7 +18491,7 @@ async function spawnEnemies(wave, options: any = {}) {
     grabFrom: new THREE.Vector3(), grabTo: new THREE.Vector3(), yawFlipped: false,
     revealFlash: -1,
     faceDir: new THREE.Vector3(0, 0, -1),
-    beatLatch: 0, sunH: new THREE.Vector3(1, 0, 0), zoomFrom: new THREE.Vector3(), zoomFromQuat: new THREE.Quaternion(), zoomFov: 50,
+    beatLatch: 0, zoomFrom: new THREE.Vector3(), zoomFromQuat: new THREE.Quaternion(), zoomFov: 50,
   };
 
   function buildIntroFx() {
@@ -18934,6 +18934,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (cutscene.subEl) cutscene.subEl.style.opacity = "0";
         (intro.choir || []).forEach((w, i) => {
           w.root.position.set(CHOIR_SPOTS[i][0], 0, CHOIR_SPOTS[i][1]);
+          w.root.scale.setScalar(CHOIR_SPOTS[i][2]);
           w.root.rotation.y = Math.PI;
           w.root.visible = true;
         });
@@ -19101,58 +19102,48 @@ async function spawnEnemies(wave, options: any = {}) {
       const tiltUpAmt = Math.max(0, Math.min(1, (tgtY - FLOOR_LOOK_Y) / (COLUMN_TOP_Y - FLOOR_LOOK_Y)));
       applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, teleFov + tiltUpAmt * 8);
     } else if (t < INTRO_T_GRAB) {
-      // BEAT C2 — THE CHOIR ARRIVES, sun at their backs: three silhouettes
-      // floating toward the operator out of the light.
+      // BEAT C2 — THE CHOIR ARRIVES behind the Pack-a-Punch, gliding in from the far side and
+      // stopping on the exact spots where wave one is waiting, hidden, for the handoff.
       const c2 = (t - INTRO_T_C2) / INTRO_DUR_C2;
       if (intro.beatLatch < 3) {
         intro.beatLatch = 3;
-            for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool, ...(intro.riseRings || [])]) if (m) m.visible = false;
-        const sun = (window as any).__extSun;
-        const aim = sun?.target?.position; // the light's direction, not its position
-        intro.sunH.set((sun?.position?.x ?? 1) - (aim?.x ?? 0), 0, (sun?.position?.z ?? 0.4) - (aim?.z ?? 0));
-        if (intro.sunH.lengthSq() < 0.01) intro.sunH.set(1, 0, 0.4);
-        intro.sunH.normalize();
+        for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool, ...(intro.riseRings || [])]) if (m) m.visible = false;
         thirdPerson.cutsceneAction = null; // on their feet again, off camera, before the overhead
-        // Stage the pair off-sun from the player, lateral spread, and show them.
-        const latX = intro.sunH.z, latZ = -intro.sunH.x;
-        if (intro.choir) intro.choir.forEach((w, i) => {
-          const lat = (i - 0.5) * 2.6 + 0.6;
-          w.root.position.set(
-            yaw.position.x + intro.sunH.x * (12.1 + (i === 0 ? 0 : 1.6)) + latX * lat,
-            0,
-            yaw.position.z + intro.sunH.z * (12.1 + (i === 0 ? 0 : 1.6)) + latZ * lat
-          );
-          w.root.rotation.y = Math.atan2(-intro.sunH.x, -intro.sunH.z); // face the operator
+        const real = [...liveEnemies].filter(e => e.mesh);
+        const ahead = { x: -Math.sin(yaw.rotation.y), z: -Math.cos(yaw.rotation.y) };
+        intro.arrival = (intro.choir || []).map((w, i) => {
+          const lat = (i - 0.5) * 4.6, at = real[i]?.mesh.position;
+          const x = at?.x ?? yaw.position.x + ahead.x * 18 - ahead.z * lat, z = at?.z ?? yaw.position.z + ahead.z * 18 + ahead.x * lat;
+          const facing = Math.atan2(yaw.position.x - x, yaw.position.z - z); // the operator
+          w.root.scale.setScalar(1);
+          w.root.rotation.y = facing;
           w.root.visible = true;
+          return { x, z, facing };
         });
       }
-      // Gliding out of the sun, one even speed.
-      for (const w of intro.choir || []) w.root.position.addScaledVector(intro.sunH, -dt * 1.35);
+      // One even glide that slows into place.
+      const short = 4.3 * Math.pow(1 - Math.min(1, c2 / 0.94), 1.4);
+      (intro.choir || []).forEach((w, i) => {
+        const { x, z, facing } = intro.arrival[i];
+        w.root.position.set(x - Math.sin(facing) * short, 0, z - Math.cos(facing) * short);
+      });
       poseIntroChoir(dt, t - INTRO_T_C2);
-      // Low camera near the operator, looking INTO the sun — silhouette grammar.
-      const push2 = 2.2 - c2 * 0.9; // dolly into the light
-      cutsceneEyeTmp.set(
-        yaw.position.x + intro.sunH.x * push2 + breatheHelperX(now) * 0.25,
-        0.55,
-        yaw.position.z + intro.sunH.z * push2
-      );
-      cutsceneTargetTmp.set(
-        yaw.position.x + intro.sunH.x * 9,
-        2.05 + c2 * 0.3, // rises with them, so the halo stays in frame
-        yaw.position.z + intro.sunH.z * 9
-      );
+      // Low, past the edge of the machine: it stands between them and the operator, in the shot as in the game.
+      let midX = 0, midZ = 0;
+      for (const at of intro.arrival) { midX += at.x / intro.arrival.length; midZ += at.z / intro.arrival.length; }
+      cutsceneEyeTmp.set(-1.75 - c2 * 0.25 + breatheHelperX(now) * 0.25, 0.6, 28.1 - c2 * 0.8);
+      cutsceneTargetTmp.set(midX + 1, 2.5 + c2 * 0.1, midZ);
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
-      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 40);
+      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 36 - c2 * 3);
     } else if (t < INTRO_T_D) {
-      // BEAT E — OVERHEAD: the operator and the three arrived Choir, top-down;
+      // BEAT E — OVERHEAD: the operator alone, top-down (the Wardens hold their places behind the machine);
       // the operator takes the pistol from the floor (Grabbing Pistol clip);
       // then a CRASH ZOOM dives from overhead toward the shoulder camera.
       const e = (t - INTRO_T_GRAB) / (INTRO_DUR_GRAB + INTRO_DUR_ZOOM);
       const grabFrac = Math.min(1, (t - INTRO_T_GRAB) / INTRO_DUR_GRAB);
       if (intro.beatLatch < 4) {
         intro.beatLatch = 4;
-    // Choir takes station where the REAL wave stands (enemy centroid — hidden
-        // until the handoff), so facing them at the end faces the actual fight.
+        // Facing the real wave at the end means facing the Wardens where they just stopped.
         const fx = -Math.sin(yaw.rotation.y), fz = -Math.cos(yaw.rotation.y);
         let ecx = 0, ecz = 0, en = 0;
         for (const e of liveEnemies) { if (e.mesh) { ecx += e.mesh.position.x; ecz += e.mesh.position.z; en++; } }
@@ -19160,18 +19151,6 @@ async function spawnEnemies(wave, options: any = {}) {
         else intro.faceDir.set(-fx, 0, -fz);
         if (intro.faceDir.lengthSq() < 0.01) intro.faceDir.set(-fx, 0, -fz);
         intro.faceDir.normalize();
-        const cx2 = intro.faceDir.x, cz2 = intro.faceDir.z;
-        const px2 = cz2, pz2 = -cx2; // perpendicular
-        if (intro.choir) intro.choir.forEach((w, i) => {
-          const lat = (i - 0.5) * 2.3;
-          w.root.position.set(
-            yaw.position.x + cx2 * (3.3 + (i === 0 ? 0.7 : 0)) + px2 * lat,
-            0,
-            yaw.position.z + cz2 * (3.3 + (i === 0 ? 0.7 : 0)) + pz2 * lat
-          );
-          w.root.rotation.y = Math.atan2(-cx2, -cz2); // face the operator
-          w.root.visible = true;
-        });
         // Pistol on the floor a short RUN ahead (wall-clamped) — the operator
         // crosses to it during the grab instead of scooping at their feet.
         cutsceneTargetTmp.set(yaw.position.x, 1.0, yaw.position.z);
@@ -19213,6 +19192,11 @@ async function spawnEnemies(wave, options: any = {}) {
         intro.yawFlipped = true;
         // Face the wave — but never a wall: scan azimuths and score each by
         // clearance + alignment with the enemy centroid; take the best.
+        // From here on it is the real wave standing there, so the handoff changes nothing on screen.
+        for (const w of intro.choir || []) w.root.visible = false;
+        let seenX = 0, seenZ = 0, seen = 0;
+        for (const e of liveEnemies) if (e.mesh) { e.mesh.visible = true; seenX += e.mesh.position.x; seenZ += e.mesh.position.z; seen++; }
+        if (seen) intro.faceDir.set(seenX / seen - yaw.position.x, 0, seenZ / seen - yaw.position.z).normalize();
         cutsceneTargetTmp.set(yaw.position.x, 1.4, yaw.position.z);
         let bestScore = -Infinity, bestAz2 = Math.atan2(-intro.faceDir.x, -intro.faceDir.z);
         for (let i = 0; i < 16; i++) {
@@ -19226,7 +19210,8 @@ async function spawnEnemies(wave, options: any = {}) {
           const score = Math.min(clear, 10) * 1.4 + align * 2.5;
           if (score > bestScore) { bestScore = score; bestAz2 = Math.atan2(-cutsceneSunDirTmp.x, -cutsceneSunDirTmp.z); }
         }
-        yaw.rotation.y = bestAz2;
+        const straight = firstWallHitDistance(cutsceneTargetTmp, intro.faceDir, 10);
+        yaw.rotation.y = !Number.isFinite(straight) || straight > 8 ? Math.atan2(-intro.faceDir.x, -intro.faceDir.z) : bestAz2;
       }
       const zoomK = t < INTRO_T_ZOOM ? 0 : cutsceneEase((t - INTRO_T_ZOOM) / INTRO_DUR_ZOOM);
       // Framed on where the run ends, so the operator crosses the frame instead of the ground sliding under them.
@@ -19250,12 +19235,7 @@ async function spawnEnemies(wave, options: any = {}) {
         cutscene.phase = 2;
         thirdPerson.cutsceneAction = null;
         intro.gunFloorActive = false;
-        // The two actors break up into the grid as the real wave takes their place.
-        for (const w of intro.choir || []) {
-          introFxTmp.copy(w.root.position); introFxTmp.y = 1.5;
-          particleFX?.emit("energy", introFxTmp, introFxUp, { color: INTRO_FX_CYAN, intensity: 3, scale: 1.2 });
-          w.root.visible = false;
-        }
+        for (const w of intro.choir || []) w.root.visible = false;
         ensureAllLiveEnemiesVisible();
         if (intro.revealRing) intro.revealRing.visible = false;
         for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool]) if (m) m.visible = false;

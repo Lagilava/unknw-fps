@@ -773,13 +773,17 @@ Rules:
 - **Intro shot L** (after the grid map, `INTRO_DUR_L`): one documentary-style take over the building site, panning to the
   street, where `modules/tron_spawn.ts` puts the two Wardens on the crossing (`INTRO_REZ`). Its strike and flash times are
   shared by three files: `tron_spawn.ts`, `cine_rez` in `build-sfx.py` and `CUTS["intro"]` in `build-score.py`.
+- **The intro ends on the real wave.** Shot C2 stops the two actors on the live wave-one enemies' spots behind the
+  Pack-a-Punch, and the real ones are swapped in off camera at `INTRO_T_ZOOM`. Never stage them anywhere else after that.
 - **The angels have no legs.** Wardens float and glide: no footfalls, no ground shake, no drum on a walking beat, in
   the intro or anywhere else (`poseIntroChoir`, `cine_hover`, the glide in `cue_intro`).
 - **Cutscene cues are cut to the shots.** `cue_intro` / `cue_blackout` are composed against `CUTS` in
   `src/scripts/audio/build-score.py`. Move a cut in the game and you must move it there and rebuild.
   `introSpots()` / `blackoutSpots()` hold the sound effects, on the cutscene clock.
 - **The score has two signatures; keep both in anything new.** The song: Juno's wordless tune (`JUNO` in
-  `build-score.py`, first notes D F A B), sung by `singer.py` (Kokoro syllables through the WORLD vocoder). It
+  `build-score.py`, first notes D F A B), sung by a singing model in her own story voice (see `singer.py` for
+  the three commands; `sing-takes.py` records). Never stretch spoken syllables onto notes again. Her tune has words in
+  the story, but the soundtrack stays wordless and never uses its last line. It
   breaks off before its last bar everywhere except wave 9 and `sting_grid`. The number: eleven eighths to the
   bar, 3+3+3+2, everywhere but cutscenes and stingers. Around them: struck and bowed scaffolding, site
   percussion, Tron synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
