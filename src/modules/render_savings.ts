@@ -12,6 +12,40 @@ export function skipIdleLights(THREE: typeof ThreeTypes) {
   chunks.lights_fragment_begin = chunks.lights_fragment_begin.replace(/RE_Direct\( directLight/g, "if ( directLight.visible ) RE_Direct( directLight");
 }
 
+/**
+ * Lets the graphics chip filter the sun's shadows itself. three reads 16 packed depths per pixel and compares
+ * them one by one. Four hardware compares, placed and weighted between the texels, add up to the very same soft
+ * edge. Call before any compile; keepStillShadows then hands the shaders the map's depth.
+ */
+export function hardwareShadows(THREE: typeof ThreeTypes) {
+  const chunks = THREE.ShaderChunk as any, old = chunks.shadowmap_pars_fragment as string;
+  const sampler = "uniform sampler2D directionalShadowMap[", hook = "\tvec2 cubeToUV(";
+  if (old.includes("uniform sampler2DShadow directionalShadowMap[")) return true;
+  if (!old.includes(sampler) || !old.includes(hook)) return false;
+  chunks.shadowmap_pars_fragment = old.replace(sampler, "uniform sampler2DShadow directionalShadowMap[").replace(hook, /* glsl */`
+	float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+		vec3 p = shadowCoord.xyz / shadowCoord.w;
+		p.z += shadowBias;
+		if ( p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0 ) return 1.0;
+		#ifdef SHADOWMAP_TYPE_BASIC
+			float lit = textureLod( shadowMap, p, 0.0 );
+		#else
+			// Weights 1-f, 1, 1, f on each axis, as two bilinear reads: one between the first two texels, one between the last two.
+			vec2 f = fract( p.xy * shadowMapSize + 0.5 ), base = p.xy * shadowMapSize - f;
+			vec2 wa = 2.0 - f, wb = 1.0 + f;
+			vec2 a = ( base - 1.0 + 1.0 / wa ) / shadowMapSize, b = ( base + 1.0 + f / wb ) / shadowMapSize;
+			float lit = ( wa.x * wa.y * textureLod( shadowMap, vec3( a, p.z ), 0.0 )
+				+ wb.x * wa.y * textureLod( shadowMap, vec3( b.x, a.y, p.z ), 0.0 )
+				+ wa.x * wb.y * textureLod( shadowMap, vec3( a.x, b.y, p.z ), 0.0 )
+				+ wb.x * wb.y * textureLod( shadowMap, vec3( b, p.z ), 0.0 ) ) / 9.0;
+		#endif
+		return mix( 1.0, lit, shadowIntensity );
+	}
+
+${hook}`);
+  return true;
+}
+
 /** Frames a caster must hold still before it joins the kept part of the shadow map: a few for
  *  the world, longer for something that has already been seen moving. */
 const SETTLE_FRAMES = 10, SETTLE_AFTER_MOVING = 150;
@@ -39,6 +73,35 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
   let dirty: Box[] | null = null; // where bodies were drawn last frame; null = everywhere
   const stats = { still: 0, moving: 0, rebuilds: 0, mode: "off" };
 
+  // With hardwareShadows() the shaders read the map's depth, not its packed colours.
+  const byDepth = (THREE.ShaderChunk as any).shadowmap_pars_fragment.includes("uniform sampler2DShadow directionalShadowMap[");
+  const faces = new WeakMap<object, any>(), DEPTH = byDepth ? gl.DEPTH_BUFFER_BIT : gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT;
+  function newMap(w: number, h: number) {
+    const map: any = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    if (byDepth) {
+      const depth: any = map.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
+      depth.compareFunction = THREE.LessEqualCompare;
+      depth.minFilter = depth.magFilter = THREE.LinearFilter;
+    }
+    return map;
+  }
+  /** Draw into the real map, then show the shaders its depth in place of its colours. */
+  function draw(lights: any[], work: () => void) {
+    if (!byDepth) return work();
+    for (const { shadow } of lights) {
+      shadow.map = shadow.map?.real ?? shadow.map;
+      if (!shadow.map) { shadow.map = newMap(shadow.mapSize.x, shadow.mapSize.y); shadow.camera.updateProjectionMatrix(); }
+    }
+    try { work(); } finally {
+      for (const { shadow } of lights) {
+        const real = shadow.map;
+        let face = faces.get(real);
+        if (!face) faces.set(real, face = { real, texture: real.depthTexture, width: real.width, height: real.height, dispose: () => { real.depthTexture.dispose(); real.dispose(); } });
+        shadow.map = face;
+      }
+    }
+  }
+
   const forget = () => { valid = false; };
   renderer.domElement.addEventListener("webglcontextrestored", () => { kept?.dispose(); kept = null; valid = false; });
 
@@ -47,7 +110,7 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     renderer.setRenderTarget(to);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, handle(from));
     for (const [x0, y0, x1, y1] of boxes ?? [[0, 0, w, h] as Box]) {
-      gl.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+      gl.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, DEPTH, gl.NEAREST);
     }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, handle(to)); // what three believes is bound
   }
@@ -118,7 +181,9 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
   }
 
   shadowMap.render = function (lights: any[], scene: any, camera: any) {
-    if (!lights.length) return; // full-screen passes and previews: nothing to draw, nothing to forget
+    if (lights.length) draw(lights, () => render(lights, scene, camera)); // none: full-screen passes and previews
+  };
+  function render(lights: any[], scene: any, camera: any) {
     const light = lights[0], shadow = light.shadow;
     frame++;
     collect(scene, camera.layers); // always: skipHiddenSurfaces works from this list too
@@ -141,7 +206,7 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     const map = shadow.map, before = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
     if (!kept || kept.width !== map.width || kept.height !== map.height || keptFor !== map) {
       kept?.dispose();
-      kept = new THREE.WebGLRenderTarget(map.width, map.height, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      kept = newMap(map.width, map.height);
       renderer.initRenderTarget(kept);
       keptFor = map; valid = false;
     }
@@ -160,8 +225,8 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
       try { drawWithout(still, lights, scene, camera); } finally { renderer.clear = clear; }
     }
     renderer.setRenderTarget(before, face, mip);
-  };
-  return { stats, still: still as readonly any[], forget, drawAll: (lights: any[], scene: any, camera: any) => { forget(); dirty = null; drawAll.call(shadowMap, lights, scene, camera); } };
+  }
+  return { stats, still: still as readonly any[], forget, drawAll: (lights: any[], scene: any, camera: any) => { forget(); dirty = null; draw(lights, () => drawAll.call(shadowMap, lights, scene, camera)); } };
 }
 
 /**

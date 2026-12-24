@@ -72,6 +72,7 @@ body.gameplay-view::after { display: none; }
 
 /* ═══════════════ MAIN MENU ═══════════════════════════════════════════════ */
 /* Transparent: the live game scene renders behind it (menu backdrop camera). */
+#overlay.hidden, #overlay.hidden * { animation-play-state: paused !important; }
 #overlay { background: transparent !important; display: block !important; font-family: var(--grot); }
 /* The engine puts `gameplay-view` on <body> only while the HUD should be up. */
 body:not(.gameplay-view) :is(#hud, #crosshair, #damage-vignette, #touch-controls) { opacity: 0 !important; pointer-events: none !important; }

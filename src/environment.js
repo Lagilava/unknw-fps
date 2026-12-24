@@ -579,8 +579,11 @@
           #ifdef USE_MAP
             // Second read of the same slab texture, rotated ~38 deg and rescaled,
             // blended in by a world-space mask: the 6 m repeat stops lining up.
-            vec4 sampledDiffuseColor = texture2D(map, vMapUv);
-            vec4 rbAlt = texture2D(map, mat2(.788, -.616, .616, .788) * vMapUv * .73 + vec2(.31, .57));
+            #ifndef RB_MIP
+              #define rbMip vec2(0.)  // set by modules/upscale.ts while the 3D is drawn smaller
+            #endif
+            vec4 sampledDiffuseColor = texture2D(map, vMapUv, rbMip.x);
+            vec4 rbAlt = texture2D(map, mat2(.788, -.616, .616, .788) * vMapUv * .73 + vec2(.31, .57), rbMip.x);
             sampledDiffuseColor = mix(sampledDiffuseColor, rbAlt, smoothstep(.36, .64, rbFbm(vRbWorld.xz * .045)));
             diffuseColor *= sampledDiffuseColor;
           #endif

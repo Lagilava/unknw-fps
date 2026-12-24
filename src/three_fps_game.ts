@@ -6,7 +6,8 @@ import { acceptPosition } from "./modules/network_position";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
 import { loadStreetLight } from "./modules/street_light";
-import { graphicsChip, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
+import { createGpuClock, createSmartResolution, createUpscalePass, installTextureDetail, setTextureDetail } from "./modules/upscale";
+import { graphicsChip, hardwareShadows, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
@@ -558,7 +559,7 @@ declare module "three" {
     if ('toneMapping' in renderer) {
       // WebGL: the game's own look (modules/color_grade.ts). WebGPU can't take a custom tone map.
       const ownLook = rendererBackend === "webgl" && installStandardToneMapping(THREE);
-      if (rendererBackend === "webgl") { installArenaFog(THREE); skipIdleLights(THREE); } // before any material compiles
+      if (rendererBackend === "webgl") { installArenaFog(THREE); skipIdleLights(THREE); hardwareShadows(THREE); installTextureDetail(THREE); } // before any material compiles
       renderer.toneMapping = ownLook ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
     }
     if ('toneMappingExposure' in renderer) renderer.toneMappingExposure = baseToneMappingExposure;
@@ -2114,6 +2115,9 @@ declare module "three" {
   let arenaPass = null;
   let bloomPass = null;
   let fxaaPass = null;
+  let upscalePass = null; // rebuilds full size from a smaller 3D picture (modules/upscale.ts)
+  const gpuClock = rendererBackend === "webgl" ? createGpuClock(renderer.getContext()) : null;
+  const smartRes = createSmartResolution();
   let darkWaveActive = false;
   // Bloom is inherently a blurred, additive glow composited over the sharp base
   // image — running its internal downsample/blur chain at a lower resolution
@@ -2194,10 +2198,18 @@ declare module "three" {
       composer.addPass(bloomPass);
       composer.addPass(cinematicPass);
       composer.addPass(fxaaPass);
-      composer.setPixelRatio(basePixelRatio * quality.scale);
-      composer.setSize(window.innerWidth, window.innerHeight);
-      applyBloomResolution();
-      applyFxaaResolution();
+      if (!mobileMode) {
+        upscalePass = createUpscalePass(THREE);
+        upscalePass.enabled = false;
+        upscalePass.warm(renderer);
+        composer.addPass(upscalePass);
+        // While it runs, the passes before it end in a buffer instead of the canvas: link that variant now too.
+        for (const pass of [cinematicPass, fxaaPass]) {
+          pass.renderToScreen = false;
+          pass.render(renderer, composer.writeBuffer, composer.readBuffer);
+        }
+      }
+      applyRenderScale();
       applyDevCinematic(); // seed grade/bloom/chroma uniforms from the dev-console category
       applyAntialiasSettings();
     } catch (e) {
@@ -2207,6 +2219,7 @@ declare module "three" {
       arenaPass = null;
       bloomPass = null;
       fxaaPass = null;
+      upscalePass = null;
       cinematicState.enabled = false;
       antialiasState.enabled = false;
     }
@@ -2217,6 +2230,7 @@ declare module "three" {
     if (cinematicState.enabled) ensureCinematicComposer();
     // Uniform values only: no recompile when the mode is toggled or a blackout starts.
     if (cinematicPass) applyLook(cinematicPass.uniforms, activeLook());
+    applyGrain();
     if (bloomPass) {
       bloomPass.enabled = cinematicState.enabled;
       bloomPass.strength = cinematicState.enabled ? cinematicCfg.bloomStrength : 0.0;
@@ -2237,6 +2251,14 @@ declare module "three" {
     cinematicOverlay.style.opacity = cinematicState.enabled && rendererBackend === "webgpu" ? "1" : "0";
     for (const toggle of cinematicControls.toggles) toggle.checked = cinematicState.enabled;
     for (const value of cinematicControls.values) value.textContent = cinematicState.enabled ? "ON" : "OFF";
+  }
+
+  // Grain goes on last, so it keeps its size: on the enlarged picture when there is one.
+  function applyGrain() {
+    if (!cinematicPass) return;
+    const grain = activeLook().grain, late = !!upscalePass?.enabled;
+    cinematicPass.uniforms.uGrain.value = late ? 0 : grain;
+    if (upscalePass) upscalePass.uniforms.uGrain.value = late ? grain : 0;
   }
 
   // The look the grade pass should show right now.
@@ -2323,6 +2345,10 @@ declare module "three" {
     if (cinematicPass) {
       cinematicPass.uniforms.uExposure.value = renderer.toneMappingExposure;
       cinematicPass.uniforms.time.value = performance.now() * 0.001;
+      if (upscalePass) {
+        upscalePass.uniforms.uTime.value = cinematicPass.uniforms.time.value;
+        if (upscalePass.enabled !== wantsUpscale()) applyRenderScale(); // post effects were just switched on or off
+      }
     }
     if (debugOrbit.active) {
       // Position the debug cam on a sphere around the player torso and look at it.
@@ -2364,9 +2390,18 @@ declare module "three" {
     else renderer.render(scene, camera);
   }
 
+  /** Is the 3D drawn smaller than the canvas and enlarged by the upscaler? Needs the composer. */
+  function wantsUpscale() {
+    return !!upscalePass && quality.scale < 0.995 && (cinematicState.enabled || antialiasState.enabled);
+  }
+
   function applyRenderScale() {
     const renderPixelRatio = basePixelRatio * quality.scale;
-    renderer.setPixelRatio(renderPixelRatio);
+    const upscale = wantsUpscale();
+    if (upscalePass) upscalePass.enabled = upscale;
+    setTextureDetail(upscale ? quality.scale : 1);
+    applyGrain();
+    renderer.setPixelRatio(upscale ? basePixelRatio : renderPixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     if (composer) {
       // Cinematic used to force an extra -12% cut here on low-end tier — beta
@@ -2446,7 +2481,21 @@ declare module "three" {
     maybeAutoFallbackRenderer();
     maybePerfGovernor();
 
-    // Beta feedback: players don't want render resolution silently cut for
+    // With the upscaler the 3D can be drawn smaller without the picture going soft, so it follows
+    // the graphics chip (modules/upscale.ts). Settings > Video > Smart Upscaling turns that off.
+    if (upscalePass && prefs.smartRes !== false && (cinematicState.enabled || antialiasState.enabled)) {
+      if (game.state !== "playing" || !bootComplete || !overlay?.classList.contains("hidden")) return;
+      const scale = smartRes.next(quality.scale, quality.maxScale, {
+        seconds: sampleWindow, fps: quality.lastFps, targetFps: 60, gpuMs: gpuClock.ms, cpuMs: quality.jsFrameMs });
+      if (Math.abs(scale - quality.scale) > 0.005) {
+        quality.scale = scale;
+        gpuClock.forget();
+        applyRenderScale();
+      }
+      return;
+    }
+
+    // Without it, beta feedback: players don't want render resolution silently cut for
     // performance — a scale drop should only ever come from an explicit choice
     // in Settings (setUserRenderScaleCap). This governor is therefore recovery-only:
     // it can raise scale back toward the user's cap as fps improves, but it must
@@ -2634,7 +2683,8 @@ declare module "three" {
         `${fps.toFixed(0)} fps   ${avgMs.toFixed(1)} ms\n` +
         `backend  ${rendererBackend}\n` +
         `chip     ${chip.name}\n` +
-        `scale    ${(quality.scale * 100).toFixed(0)}%   hitch ${quality.hitchCount}\n` +
+        `gpu      ${gpuClock?.ms ? gpuClock.ms.toFixed(1) + " ms" : "?"}\n` +
+        `scale    ${(quality.scale * 100).toFixed(0)}%${upscalePass?.enabled ? " upscaled" : ""}   hitch ${quality.hitchCount}\n` +
         `draws    ${info.calls ?? "?"}   tris ${info.triangles ? (info.triangles / 1000).toFixed(0) + "k" : "?"}\n` +
         `geo ${mem.geometries ?? "?"}  tex ${mem.textures ?? "?"}\n` +
         `enemies ${enemies.length}  ptcl ${particleFX?.count() ?? 0}  lit ${lightningEffects.length}` +
@@ -4321,7 +4371,7 @@ function createLightningEffect() {
       lowEnd: lowEndMode,
       viewerPosition: () => yaw.position,
       eyePosition: () => camera.getWorldPosition(particleEyeTmp),
-      viewportHeight: () => renderer.getDrawingBufferSize(particleViewportTmp).y || 1080,
+      viewportHeight: () => renderer.getDrawingBufferSize(particleViewportTmp).y * (upscalePass?.enabled ? quality.scale : 1) || 1080,
     });
     defineBlastDebris(particleFX);
     defineSurfaceHits(particleFX);
@@ -11375,6 +11425,11 @@ async function spawnEnemies(wave, options: any = {}) {
   function applyDevicePrefs() {
     audio.setMono(!!prefs.mono);
     if (arenaPass) arenaPass.enabled = prefs.advancedLight !== false;
+    if (upscalePass && prefs.smartRes === false && quality.scale < Math.min(1, quality.maxScale)) {
+      quality.scale = Math.min(1, quality.maxScale); // off means full size, always
+      smartRes.reset();
+      applyRenderScale();
+    }
   }
 
   // ── Where sounds are ───────────────────────────────────────────────────────
@@ -24087,7 +24142,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (bloomPass) bloomPass.strength = cinematicState.enabled
         ? (flameState.lightActive && flameFrame.surface && flameFrame.reach < 5 ? Math.min(.12, cinematicCfg.bloomStrength) : cinematicCfg.bloomStrength)
         : 0;
-      if (!juno.coversGame()) renderScene();
+      if (!juno.coversGame()) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
       // CPU-side timing: total JS work (update + render-command issue) this frame.
       // If jsMs is small but the frame is long, the frame is GPU-bound; if jsMs is
       // large, it's CPU/draw-issue bound. Read via __rbTest.getFrameStats().

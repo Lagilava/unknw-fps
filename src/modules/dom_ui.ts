@@ -112,6 +112,8 @@ export function createLoadingController(doc = document) {
     if (!screen) return;
     screen.dataset.ready = "true";
     screen.classList.add("hidden");
+    // Faded out is not gone: its film loops would keep the browser busy for the whole game.
+    window.setTimeout(() => { screen.style.display = "none"; }, 900);
   }
 
   return { screen, status, setProgress, hide };

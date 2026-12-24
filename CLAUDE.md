@@ -53,6 +53,7 @@ Room breach fps11/
 │   │   ├── landmarks.ts                        ← GLB landmark manifest (the statue)
 │   │   ├── skyline.ts                          ← Distant city: one mesh, facades drawn in the shader
 │   │   ├── street_light.ts                     ← Loads the street's baked light volumes
+│   │   ├── upscale.ts                         ← Smart upscaling: FSR 1 passes, GPU timer, resolution picker
 │   │   ├── render_savings.ts                   ← Kept sun shadows, depth-first pass, idle-light skip, graphics chip check
 │   │   ├── chip_notice.ts                      ← Tells the player when the browser uses the weak chip
 │   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
@@ -843,6 +844,13 @@ Rules:
   `skipHiddenSurfaces` draws the depth of still casters before the scene, so covered walls are never shaded
   (street scene pass: 821 -> 452 ms in the software renderer, picture identical). A material whose shader
   MOVES vertices must stay out of `solid()` there, or it gets holes. Compare with `__rbDepthFirst.stats.enabled = false`.
+  `hardwareShadows` patches three's shadow chunk to four `sampler2DShadow` reads that give the exact result of its 16
+  (`light.shadow.map` is then a stand-in whose `.texture` is the depth; the real target is `.real`).
+- **Smart upscaling** (`modules/upscale.ts`, desktop WebGL): `quality.scale` below 1 shrinks only the composer; FSR 1 (EASU +
+  RCAS) rebuilds canvas size as the last pass, grain goes on after it, and `rbMip` keeps full-size texture detail.
+  `createSmartResolution` moves between `SMART_STEPS` once a second, only when frames are late AND the chip (timer query)
+  is why. At 100% the pass is off and nothing changes. Never go below 0.67 by itself, and never use past frames:
+  ghosting was removed on request. Off switch: Settings → Video → Smart Upscaling. Test: `src/tests/smart-resolution.test.cjs`.
 
 ## The visible-light count is a shader-cache invariant (read before touching lights)
 
@@ -975,9 +983,9 @@ Backend is chosen in the renderer-selection block (~line 280) and is **device-aw
 - The WebGL canvas is created with `antialias: false` **on purpose**: post FX render
   the scene into the composer's offscreen targets, so canvas MSAA only ever saw the
   final full-screen triangle (cost, no smoothing).
-- FXAA smooths the final image and must stay the **last** pass: it needs the tone-mapped sRGB
+- FXAA smooths the final image and must stay the **last** pass (only the upscaler may follow): it needs the tone-mapped sRGB
   luma the grade pass writes. On linear HDR it missed dark edges and smeared bright ones.
-- Pass order: Render → ArenaPost → Bloom → Grade (tone map + colour, display-referred out) → FXAA.
+- Pass order: Render → ArenaPost → Bloom → Grade (tone map + colour, display-referred out) → FXAA → (upscaler).
 - `ArenaPost` (`modules/arena_post.ts`) reads the scene depth: half-res contact shade and wet-ground
   reflections, quarter-res light shafts. Off on low-end devices or with Settings → Video →
   Reflections & Shading (`advancedLight`). Keep its NaN guard: bloom spreads one bad pixel to the frame.
