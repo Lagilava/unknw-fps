@@ -31,18 +31,11 @@ export function createWeaponHud(doc = document) {
     .weapon-readout #reload-bar { background:var(--yellow); }
     .weapon-readout[data-flame="true"] .weapon-meter i.filled { background:var(--orange); }
     .weapon-readout[data-unlimited="true"] .ammo-reserve,.weapon-readout[data-unlimited="true"] .weapon-meter,.weapon-readout[data-flame="true"] .ammo-reserve { display:none!important; }
-    /* What you carry shows for a moment when it changes, then gets out of the way. */
-    #weapon-slots { position:absolute; right:var(--x); bottom:calc(var(--y) + 154px); display:flex; gap:16px; pointer-events:none; opacity:0; }
-    #weapon-slots.changed { animation:slotsShow 2.8s linear; }
-    @keyframes slotsShow { 0%,80% { opacity:1; } }
-    #weapon-slots span { font:700 17px/1 var(--grot); font-stretch:82%; color:#fff; opacity:.8; }
-    #weapon-slots span[aria-current="true"] { color:var(--buoy); opacity:1; }
     @media(max-width:600px),(max-height:500px) {
       #bottom-hud .weapon-readout #ammo-val { font-size:58px; }
       #bottom-hud .weapon-readout .ammo-reserve span { font-size:22px; }
       #bottom-hud .weapon-readout #weapon-val { font-size:16px; }
       .weapon-readout .weapon-meter { height:13px; gap:2px; margin:6px 0 11px; } .weapon-readout .weapon-meter i { width:4px; }
-      #weapon-slots { bottom:calc(var(--y) + 112px); }
     }
   `;
   doc.head.appendChild(style);

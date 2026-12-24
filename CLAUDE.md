@@ -43,6 +43,7 @@ Room breach fps11/
 │   │   ├── asset_paths.ts                      ← Texture/model URL constants
 │   │   ├── sound_bank.ts                       ← What sounds exist: takes, buses, announcer lines, per-gun voices
 │   │   ├── audio_engine.ts                     ← `audio`: Web Audio graph, 3D voices, rooms, ducking
+│   │   ├── hud_icons.ts                       ← HUD heart, perk flags and gun rack (+ relay upload glitch)
 │   │   ├── ferry_ui.ts                        ← Shared UI drawings: ship's bow, boat, ten-wave punch card
 │   │   ├── music_director.ts                   ← Reactive score: layers, stingers, cutscene cues
 │   │   ├── ambience.ts                         ← Weather, wind and things that happen by themselves
@@ -329,9 +330,13 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
   62 to 125) for numbers and labels. Sentence case, nothing under 13px.
 - **The in-game HUD has no panels** (`game_hud.ts`, `weapon_hud.ts`): the user liked tickets in the menu and called
   the same cards in play "utterly trash". Lettering sits straight on the view with `--lift` for contrast, at the
-  edges; ammo trouble is said by the crosshair; the carried guns show only when they change.
-- Water means harm: `#waterline` climbs the bottom of the screen as you lose health, rises on the loading screen, closes over the
-  death screen. The ten-wave punch card (`punchCard`) is the run, on pause and death.
+  edges; ammo trouble is said by the crosshair.
+- `modules/hud_icons.ts` draws the HUD's pictures: the heart by the health number, perks as signal flags on a
+  halyard (a new perk needs a `PERK_FLAGS` entry), and every carried gun on a rack up the right edge, the one in
+  hand painted yellow. The guns are drawn from the weapon models: rerun `src/scripts/render-weapon-icons.cjs`, then
+  `ink-weapon-icons.py`, when a gun changes. While a relay uploads, `#hud[data-uploading]` glitches the lettering.
+- Water belongs to the loading and death screens only. A waterline over the game for health was tried and removed
+  on request. The ten-wave punch card (`punchCard`) is the run, on pause and death.
 - It must stay cheap: static SVG and CSS, and only `transform` animates.
 - The stylesheet is linked **last** in both HTML entry points and overrides their older inline styles, which
   is what the `!important`s are for. The file name is historical.

@@ -2,6 +2,9 @@ import { setTextIfChanged } from './dom_ui';
 
 import { RELAY_UPLOAD_SECONDS } from './gameplay_pacing';
 import { BOAT } from './ferry_ui';
+import { HEART, HUD_ICON_CSS } from './hud_icons';
+
+const RELAY_RADIUS = 3.5; // metres; the same circle the upload itself uses
 
 export interface GameHudState {
   hp: number; maxHp: number; unlimitedHealth: boolean;
@@ -36,6 +39,7 @@ export function createGameHud(doc = document) {
   health?.classList.add('health-readout');
   const healthLabel = health?.querySelector('.hud-label'); if (healthLabel) healthLabel.textContent = 'HEALTH';
   const condition = make('health-condition'); doc.getElementById('hp-val')?.after(condition);
+  doc.getElementById('hp-val')?.insertAdjacentHTML('beforebegin', HEART);
   const equipment = make('equipment-readout'); health?.append(equipment);
   const wallet = make('wallet-readout', 'XP');
   const xp = doc.getElementById('xp-val'); if (xp) wallet.append(xp);
@@ -44,28 +48,16 @@ export function createGameHud(doc = document) {
   const pack = doc.getElementById('pack-val'); if (pack) { pack.hidden = true; health?.append(pack); }
   doc.querySelector('#bottom-hud .hud-block.center')?.remove();
   const tracker = make('tracker-caption', 'RADAR'); root.append(tracker);
-  // Health is the waterline: it climbs up the bottom of the screen as you are hurt, so you
-  // feel it at the edge of your eye. Only its transform moves.
-  const water = make('waterline'); water.setAttribute('aria-hidden', 'true');
-  const swell = (cls: string) => `<svg class="${cls}" viewBox="0 0 1600 20" preserveAspectRatio="none"><path d="M0 20V10${'q50 -14 100 0t100 0'.repeat(8)}V20Z"/><path class="crest" d="M0 10${'q50 -14 100 0t100 0'.repeat(8)}"/></svg>`;
-  water.innerHTML = swell('far') + swell('near');
-  root.prepend(water);
   // The wave's progress is a crossing: the boat reaches the far pier when it is done.
   progress.insertAdjacentHTML('beforeend', BOAT);
   const boat = progress.querySelector<SVGElement>('.boat')!;
   const style = doc.createElement('style');
   style.textContent = `
     /* No plates, no cards: everything is lettered straight onto the view and kept to the edges.
-       Shapes that stay: the waterline, the sea chart cut to the ship's bow, the ticket stubs. */
+       Shapes that stay: the sea chart cut to the ship's bow, the ticket stubs, and what hud_icons.ts draws. */
     #hud.combat-hud { --x:max(30px,env(safe-area-inset-left)); --y:max(24px,env(safe-area-inset-bottom)); --lift:0 0 2px rgba(5,18,15,.95),0 1px 3px rgba(5,18,15,.85),0 0 14px rgba(5,18,15,.45);
       font-family:var(--grot); font-variant-numeric:tabular-nums; color:#fff; text-shadow:var(--lift); }
     #hud.combat-hud::before { display:none; }
-
-    #waterline { position:fixed; left:0; right:0; bottom:0; height:25vh; z-index:0; pointer-events:none; background:linear-gradient(rgba(33,120,140,.36),rgba(8,58,74,.66)); transform:translateY(calc((1 - var(--flood,0)) * 100% + 24px * (1 - min(1,var(--flood,0) * 40)))); transition:transform .7s cubic-bezier(.3,.1,.2,1); }
-    #waterline svg { position:absolute; left:0; bottom:calc(100% - 1px); width:calc(100% + 200px); height:16px; fill:rgba(33,120,140,.36); animation:swell 6s linear infinite; }
-    #waterline .far { height:26px; opacity:.55; animation-duration:11s; animation-direction:reverse; }
-    #waterline .crest { fill:none; stroke:#e4f4f3; stroke-width:2; vector-effect:non-scaling-stroke; }
-    @keyframes swell { to { transform:translateX(-200px); } }
 
     /* Top left: where you are in the run and what to do. */
     #hud.combat-hud #center-hud { position:absolute; left:var(--x); right:auto; top:max(22px,env(safe-area-inset-top)); transform:none; width:min(320px,calc(100vw - 230px)); min-width:0; display:block; padding:0; margin:0; color:#fff; background:none; border:0; filter:none; box-shadow:none; }
@@ -113,21 +105,21 @@ export function createGameHud(doc = document) {
     #hud.combat-hud .hud-block::before,#hud.combat-hud .hud-block::after { display:none; }
 
     /* Bottom left: health, then the two things you can spend. */
-    #hud.combat-hud .health-readout { width:auto; display:grid; grid-template-columns:auto auto; justify-content:start; align-items:end; column-gap:16px; text-align:left; }
+    #hud.combat-hud .health-readout { width:auto; display:grid; grid-template-columns:auto auto auto; justify-content:start; align-items:end; column-gap:12px; text-align:left; }
     #hud.combat-hud .health-readout .hud-label,#hud.combat-hud #sprint-status,#hud.combat-hud #hp-bar-wrap { display:none; }
-    #hud.combat-hud #hp-val { grid-area:3 / 1 / 5 / 2; font:800 88px/.74 var(--grot); font-stretch:64%; color:#fff; letter-spacing:-.015em; text-shadow:var(--lift)!important; }
-    #health-condition { grid-area:2 / 1 / 3 / 3; margin-bottom:12px; font:700 18px/1.2 var(--grot); white-space:nowrap; }
+    #hud.combat-hud #hp-val { grid-area:3 / 2 / 5 / 3; font:800 88px/.74 var(--grot); font-stretch:64%; color:#fff; letter-spacing:-.015em; text-shadow:var(--lift)!important; }
+    #hp-heart { grid-area:3 / 1 / 5 / 2; align-self:center; }
+    #health-condition { grid-area:2 / 1 / 3 / 4; margin-bottom:12px; font:700 18px/1.2 var(--grot); white-space:nowrap; }
     #hud.combat-hud:is([data-health="stable"],[data-health="wounded"]) #health-condition { display:none; }
     #hud.combat-hud[data-health="critical"] :is(#hp-val,#health-condition) { color:var(--buoy); }
-    #hud.combat-hud #stamina-bar-wrap { grid-area:5 / 1; width:100%; height:3px; margin:9px 0 0; border:0; transform:none; background:rgba(255,255,255,.35); }
+    #hud.combat-hud #stamina-bar-wrap { grid-area:5 / 1 / 6 / 3; width:100%; height:3px; margin:9px 0 0; border:0; transform:none; background:rgba(255,255,255,.35); }
     #hud.combat-hud #stamina-bar { background:#fff; box-shadow:none; }
     #hud.combat-hud #stamina-bar-wrap:has(> [style*="width: 100%"]),#hud.combat-hud #stamina-bar-wrap:has(> :not([style*="width"])) { visibility:hidden; }
-    #wallet-readout { grid-area:3 / 2; display:flex; flex-direction:row-reverse; justify-content:flex-end; align-items:baseline; gap:5px; font:700 17px/1 var(--grot); font-stretch:80%; color:var(--buoy); }
+    #wallet-readout { grid-area:3 / 3; display:flex; flex-direction:row-reverse; justify-content:flex-end; align-items:baseline; gap:5px; font:700 17px/1 var(--grot); font-stretch:80%; color:var(--buoy); }
     #hud.combat-hud #xp-val { font:800 24px/1 var(--grot); font-stretch:72%; color:inherit; letter-spacing:0; text-shadow:inherit; }
-    #equipment-readout { grid-area:4 / 2; margin-top:7px; font:600 17px/1 var(--grot); font-stretch:85%; white-space:pre; }
+    #equipment-readout { grid-area:4 / 3; margin-top:7px; font:600 17px/1 var(--grot); font-stretch:85%; white-space:pre; }
     #equipment-readout[data-ready="false"] { opacity:.6; }
-    #hud.combat-hud #perk-row { grid-area:1 / 1 / 2 / 3; display:flex; flex-wrap:wrap; gap:4px 14px; margin:0 0 12px; padding:0; border:0; }
-    #perk-row > div { font:700 16px/1.1 var(--grot); font-stretch:85%; border-bottom:3px solid var(--perk,var(--lead)); padding-bottom:2px; }
+    #hud.combat-hud #perk-row { grid-area:1 / 1 / 2 / 4; }
 
     #hud.combat-hud #streak-block { position:fixed; top:25%; left:50%; transform:translateX(-50%) rotate(-3deg); margin:0; padding:0; font:900 40px/1 var(--slab); letter-spacing:-.035em; text-transform:lowercase; color:var(--buoy); background:none; border:0; border-radius:0; text-shadow:var(--lift); }
     #hud.combat-hud #streak-val { display:inline-block; }
@@ -167,13 +159,11 @@ export function createGameHud(doc = document) {
       #hud.combat-hud #hp-val { font-size:52px; }
       body.touch-device #hud.combat-hud #bottom-hud { bottom:0; left:100px; right:100px; }
     }
-  `;
+  ` + HUD_ICON_CSS;
   doc.head.append(style);
   return (state: GameHudState) => {
     const pvp = String(state.pvp); if (root.dataset.pvp !== pvp) root.dataset.pvp = pvp;
     const ratio = state.hp / Math.max(1, state.maxHp);
-    const flood = String(state.unlimitedHealth ? 0 : Math.round((1 - Math.max(0, Math.min(1, ratio))) * 100) / 100);
-    if (water.dataset.flood !== flood) { water.dataset.flood = flood; water.style.setProperty('--flood', flood); }
     const conditionName = state.unlimitedHealth || (state.spawnShieldSeconds || 0) > 0 ? 'protected' : state.hp <= 0 ? 'down' : ratio <= .3 ? 'critical' : ratio <= .6 ? 'wounded' : 'stable';
     if (root.dataset.health !== conditionName) root.dataset.health = conditionName;
     setTextIfChanged(condition, conditionName === 'protected' && (state.spawnShieldSeconds || 0) > 0
@@ -187,6 +177,8 @@ export function createGameHud(doc = document) {
       ? `Objective ${Math.round(state.objectiveDistance!)} m`
       : state.nearestHostile !== undefined ? `Nearest ${Math.round(state.nearestHostile)} m` : 'Chart');
     root.dataset.relay = String(relay);
+    const uploading = String(relay && !state.contested && state.hp > 0 && (state.objectiveDistance ?? Infinity) <= RELAY_RADIUS);
+    if (root.dataset.uploading !== uploading) root.dataset.uploading = uploading;
     root.dataset.blackout = String(!!state.blackout);
     setTextIfChanged(eyebrow, state.pvp ? 'MULTIPLAYER' : relay ? state.contested ? 'RELAY CONTESTED' : 'SECURE THE RELAY' : state.blackout ? 'BLACKOUT' : 'SITE STATUS');
     setTextIfChanged(remaining, relay ? `${Math.floor(state.relayProgress!)} of ${RELAY_UPLOAD_SECONDS} s` : `${Math.max(0, state.total - state.killed)} left`);

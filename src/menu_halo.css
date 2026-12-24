@@ -495,9 +495,9 @@ kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; 
 /* ═══════════════ PREFERENCES ═════════════════════════════════════════════ */
 .rb-large-text :is(.set-label, .ar-doc, .br-shell p, .arm-detail p, .ar-dossier p, .ar-timeline p) { font-size: 21px !important; }
 .rb-large-text :is(.set-hint, .ov-nav-sub, .ar-found p, .br-threats p) { font-size: 18px !important; }
-.rb-reduce-motion #state-overlay::before, .rb-reduce-motion #state-overlay > *, .rb-reduce-motion .punch li::after, .rb-reduce-motion [class^="la-"], .rb-reduce-motion .coach, .rb-reduce-motion #waterline svg { animation: none !important; }
+.rb-reduce-motion #state-overlay::before, .rb-reduce-motion #state-overlay > *, .rb-reduce-motion .punch li::after, .rb-reduce-motion [class^="la-"], .rb-reduce-motion .coach { animation: none !important; }
 .rb-reduce-motion :is(.ov-nav-item, .ov-panel, .mm-bow) { transition: none !important; }
-@media (prefers-reduced-motion: reduce) { #state-overlay::before, #state-overlay > *, .punch li::after, [class^="la-"], #waterline svg { animation: none !important; } .ov-panel, .ov-nav-item, .mm-bow { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { #state-overlay::before, #state-overlay > *, .punch li::after, [class^="la-"] { animation: none !important; } .ov-panel, .ov-nav-item, .mm-bow { transition: none !important; } }
 
 /* Illustration motion (lore_art.ts). */
 .la-spin { animation: laSpin 26s linear infinite; }

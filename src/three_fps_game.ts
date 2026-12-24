@@ -71,6 +71,7 @@ import { sampleAuthoredSkin, compareSolvedSkin } from "./modules/pose_skin_diagn
 import { limitWeaponElevation } from "./modules/weapon_pose_limits";
 import { composeArmedLocomotion } from "./modules/weapon_locomotion";
 import { createWeaponHandFitter, WEAPON_HAND_FITS, supportContact, RELOAD_PITCH_RELIEF } from "./modules/weapon_hand_fit";
+import { gunSlot, perkFlag } from "./modules/hud_icons";
 import { audio, type Voice, type VolumeCategory } from "./modules/audio_engine";
 import { createAmbience } from "./modules/ambience";
 import { GUN_VOICES, VOICE_LINES, type StepSurface, type VoiceLine } from "./modules/sound_bank";
@@ -20845,14 +20846,8 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   // ── Weapon-slot indicator ────────────────────────────────────────────────────
-  // Compact row in the weapon (end) hud-block showing every gun in the roster; the
-  // slots you OWN light up (current = accent-filled), un-owned read as dim/locked.
-  // Ties directly into the mystery-box progression. JS-created so both html entry
-  // points get it without markup edits. Rebuilt only on ownership/switch change.
-  const WEAPON_SLOT_CODES = {
-    pistol: "P", rifle: "AR", shotgun: "SG", sniper: "SR", smg: "SMG",
-    lmg: "LMG", dmr: "DMR", akimbo: "MP", flak: "FK",
-  };
+  // Every gun you carry, drawn on a rack above the ammo (hud_icons.ts); the one in your
+  // hands is painted. JS-created so both html entry points get it. Rebuilt only on change.
   let weaponSlotsRow = null;
   let weaponSlotsSig = "";
   function ensureWeaponSlots() {
@@ -20861,17 +20856,8 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!endBlock) return null;
     weaponSlotsRow = document.createElement("div");
     weaponSlotsRow.id = "weapon-slots";
-    for (const gunType of Object.values(GUNS)) {
-      const chip = document.createElement("span");
-      chip.dataset.slot = gunType;
-      chip.textContent = `${Object.values(GUNS).indexOf(gunType) + 1} ${WEAPON_SLOT_CODES[gunType] || gunType.slice(0, 2).toUpperCase()}`;
-      chip.title = GUN_SPECS[gunType]?.name || gunType;
-      weaponSlotsRow.appendChild(chip);
-    }
-    const flameChip = weaponSlotsRow.lastElementChild!.cloneNode() as HTMLElement;
-    flameChip.dataset.slot = "flame";
-    flameChip.title = "Flamethrower";
-    weaponSlotsRow.appendChild(flameChip);
+    for (const gunType of Object.values(GUNS)) weaponSlotsRow.append(gunSlot(gunType, GUN_SPECS[gunType].name));
+    weaponSlotsRow.append(gunSlot("flame", "Flamethrower"));
     endBlock.appendChild(weaponSlotsRow);
     return weaponSlotsRow;
   }
@@ -20883,8 +20869,6 @@ async function spawnEnemies(wave, options: any = {}) {
     const sig = currentGun + "|" + flameOut + darkWaveActive + keptFlame.owned + "|" + [...player.ownedWeapons].sort().join(",");
     if (sig === weaponSlotsSig) return;
     weaponSlotsSig = sig;
-    // Restart the brief reveal (weapon_hud.ts).
-    row.classList.remove("changed"); void row.offsetWidth; row.classList.add("changed");
     const flameBtn = document.getElementById("tc-flame");
     if (flameBtn) flameBtn.style.display = keptFlame.owned ? "" : "none";
     for (const chip of row.children) {
@@ -20892,7 +20876,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const isFlame = g === "flame";
       const slot = isFlame ? "Digit0" : `Digit${Object.values(GUNS).indexOf(g) + 1}`;
       const key = (inputBindings[slot] || slot).replace("Digit", "").replace("Key", "");
-      chip.textContent = isFlame ? (darkWaveActive ? "FT" : `${key} FT`) : `${key} ${WEAPON_SLOT_CODES[g] || g.slice(0, 2).toUpperCase()}`;
+      chip.lastElementChild.textContent = isFlame && darkWaveActive ? "" : key;
       // A blackout locks every gun away, so only the flamethrower is listed.
       const owned = isFlame ? flameOut || keptFlame.owned : ownsWeapon(g) && !darkWaveActive;
       const equipped = isFlame ? flameOut : g === currentGun && !flameOut;
@@ -20902,9 +20886,8 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   // ── Perk HUD row ─────────────────────────────────────────────────────────────
-  // Small icon row showing owned perks (Overcharge/Vitality/Aegis). Created from JS
+  // The perks you own, as signal flags above the health (hud_icons.ts). Created from JS
   // and appended to #hud so it works in BOTH html entry points without markup edits.
-  // Styled to match the HUD's cyan/steel aesthetic; each perk keeps its accent color.
   let perkHudRow = null;
   function ensurePerkHudRow() {
     if (perkHudRow) return perkHudRow;
@@ -20923,8 +20906,7 @@ async function spawnEnemies(wave, options: any = {}) {
       chip.dataset.perk = def.id;
       chip.title = `${def.name} — ${def.desc}`;
       chip.style.display = "none";
-      chip.style.setProperty("--perk", def.color);
-      chip.textContent = def.name;
+      chip.innerHTML = perkFlag(def.id, def.name);
       perkHudRow.appendChild(chip);
     }
     healthBlock.appendChild(perkHudRow);
