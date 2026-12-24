@@ -4,10 +4,10 @@ const SEEN_KEY = "rb-chip-notice-v1";
 
 const STYLE = `
   #rb-chip-notice { position:fixed; left:50%; top:22px; transform:translateX(-50%); z-index:9000; width:min(560px,92vw); box-sizing:border-box; padding:16px 18px;
-    font:500 14px/1.5 system-ui,sans-serif; color:#e6f1f7; background:rgba(5,12,20,.95); border:1px solid rgba(255,196,90,.55); }
-  #rb-chip-notice h3 { margin:0 0 6px; font:700 16px/1.3 system-ui,sans-serif; color:#ffcf7a; }
+    font:500 16px/1.5 var(--grot); color:var(--ink); background:var(--white); box-shadow:0 4px 0 rgba(19,38,33,.6); }
+  #rb-chip-notice h3 { margin:0 0 6px; font:800 24px/1.1 var(--slab); letter-spacing:-.02em; }
   #rb-chip-notice ol { margin:8px 0 12px; padding-left:20px; }
-  #rb-chip-notice button { padding:7px 16px; font:600 13px system-ui,sans-serif; color:#0a1118; background:#ffcf7a; border:0; cursor:pointer; }
+  #rb-chip-notice button { padding:9px 18px; font:700 16px/1.1 var(--grot); color:#fff; background:var(--ink); border:0; cursor:pointer; }
 `;
 
 export function showGraphicsChipNotice(weak: "built-in" | "software", chip: string) {

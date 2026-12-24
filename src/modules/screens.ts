@@ -128,7 +128,7 @@ export function showCoach(bindings: Record<string, string>, relaySeconds: number
   el.id = "mission-help";
   el.className = "coach";
   el.setAttribute("role", "status");
-  el.innerHTML = `<b>Hold the relay for ${relaySeconds} seconds</b><small>Stand on the marker and keep it clear.</small><ul>${KEYS.map(([label, codes]) =>
+  el.innerHTML = `<b>Hold the relay</b><small>Stand on the marker for ${relaySeconds} seconds and keep it clear.</small><ul>${KEYS.map(([label, codes]) =>
     `<li>${codes.map(code => `<kbd>${keyName(bindings, code)}</kbd>`).join("")}<span>${label}</span></li>`).join("")}</ul>`;
   document.body.append(el);
   setTimeout(() => { el.hidden = true; }, 10000);

@@ -600,12 +600,10 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   function drawHolo(wave: number, name: string) {
     const c = holoCanvas.getContext("2d")!;
     c.fillStyle = "#000"; c.fillRect(0, 0, 1024, 416);
-    c.fillStyle = "#fff"; c.strokeStyle = "#fff"; c.textAlign = "center";
-    c.font = "700 250px 'Arial Narrow', Arial, sans-serif"; c.fillText(String(wave).padStart(2, "0"), 512, 225);
-    c.font = "600 62px 'Arial Narrow', Arial, sans-serif"; (c as any).letterSpacing = "18px";
-    c.fillText(name, 520, 340);
-    c.lineWidth = 4;
-    for (const side of [-1, 1]) { c.beginPath(); c.moveTo(512 + side * 190, 140); c.lineTo(512 + side * 440, 140); c.lineTo(512 + side * 470, 170); c.lineTo(512 + side * 470, 262); c.stroke(); }
+    c.fillStyle = "#fff"; c.textAlign = "center";
+    // Set like the tickets (menu_halo.css): a slab numeral and the sky's name in plain sentence case.
+    c.font = "900 250px 'UNKNW Clarendon', Georgia, serif"; c.fillText(String(wave), 512, 225);
+    c.font = "800 84px 'UNKNW Clarendon', Georgia, serif"; c.fillText(name[0] + name.slice(1).toLowerCase(), 512, 350);
     holo.needsUpdate = true;
   }
 
