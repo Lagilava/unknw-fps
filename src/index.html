@@ -534,137 +534,13 @@
     visibility: hidden;
     pointer-events: none;
   }
-
-  .ls-content {
-    position: relative;
-    z-index: 2;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 0;
-  }
-
-  .ls-eyebrow {
-    font-size: 10px;
-    letter-spacing: 0.4em;
-    color: var(--accent-dim);
-    text-transform: uppercase;
-    margin-bottom: 20px;
-    animation: lsFadeIn 0.8s ease both;
-    opacity: 0.85;
-  }
-
-  .ls-title {
-    font-family: 'Orbitron', sans-serif;
-    font-weight: 900;
-    font-size: clamp(56px, 11vw, 96px);
-    text-transform: uppercase;
-    line-height: 0.88;
-    animation: lsFadeIn 0.8s ease 0.15s both;
-    text-shadow: 0 4px 20px rgba(0,0,0,0.5);
-  }
-  .ls-title-room {
-    display: block;
-    color: var(--text-hi);
-    letter-spacing: 0.06em;
-  }
-  .ls-title-breach {
-    display: block;
-    color: var(--accent);
-    letter-spacing: 0.14em;
-    margin-top: 4px;
-    text-shadow: 0 0 40px rgba(45,212,191,0.35), 0 0 80px rgba(45,212,191,0.15);
-    animation: titleGlow 3s ease-in-out infinite;
-  }
   @keyframes titleGlow {
     0%, 100% { text-shadow: 0 0 40px rgba(45,212,191,0.35), 0 0 80px rgba(45,212,191,0.15); }
     50%      { text-shadow: 0 0 60px rgba(45,212,191,0.5), 0 0 100px rgba(45,212,191,0.25); }
   }
-
-  .ls-divider {
-    width: 220px;
-    height: 1px;
-    margin: 32px auto 28px;
-    background: linear-gradient(90deg, transparent, var(--line-strong), transparent);
-    position: relative;
-    animation: lsFadeIn 0.6s ease 0.3s both;
-  }
-  .ls-divider::after {
-    content: '';
-    position: absolute;
-    left: 50%; top: 50%;
-    transform: translate(-50%, -50%);
-    width: 6px; height: 6px;
-    background: var(--accent);
-    border-radius: 50%;
-    box-shadow: 0 0 12px rgba(45,212,191,0.6);
-  }
-
-  .ls-progress-wrap {
-    width: min(400px, 88vw);
-    animation: lsFadeIn 0.6s ease 0.45s both;
-  }
-
-  .ls-progress-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 10px;
-  }
-
-  .ls-status-text {
-    font-size: 10px;
-    letter-spacing: 0.24em;
-    color: var(--accent-dim);
-    text-transform: uppercase;
-  }
-
-  .ls-pct {
-    font-family: 'Orbitron', sans-serif;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--accent);
-    letter-spacing: 0.05em;
-  }
-
-  .ls-track {
-    width: 100%;
-    height: 3px;
-    background: rgba(255,255,255,0.06);
-    border-radius: 2px;
-    overflow: visible;
-    position: relative;
-  }
-
-  #loading-fill {
-    height: 100%;
-    width: 8%;
-    background: linear-gradient(90deg, #155e75, var(--accent));
-    border-radius: 2px;
-    position: relative;
-    transition: width 0.2s cubic-bezier(0.22,1,0.36,1);
-    box-shadow: 0 0 12px rgba(45,212,191,0.4);
-  }
-  #loading-fill::after {
-    content: '';
-    position: absolute;
-    right: 0; top: 50%;
-    transform: translateY(-50%);
-    width: 8px; height: 8px;
-    background: var(--accent-hot);
-    border-radius: 50%;
-    box-shadow: 0 0 12px rgba(45,212,191,0.8);
-    animation: loadPulse 1.5s ease-in-out infinite;
-  }
   @keyframes loadPulse {
     0%, 100% { box-shadow: 0 0 8px rgba(45,212,191,0.6); }
     50%      { box-shadow: 0 0 18px rgba(45,212,191,1); }
-  }
-
-  @keyframes lsFadeIn {
-    from { opacity: 0; transform: translateY(12px); }
-    to   { opacity: 1; transform: translateY(0); }
   }
 
   #state-overlay {
@@ -2036,6 +1912,7 @@
 </style>
 <!-- Halo-CE style menu + loading shell. Loaded LAST so it overrides the block
      above; shared verbatim with the legacy entry point. -->
+<link rel="preload" as="image" href="../assets/textures/loading/shaft.webp">
 <link rel="stylesheet" href="./menu_halo.css">
 <base target="_blank">
 </head>
@@ -2136,20 +2013,13 @@
 
 <!-- ════════════════ LOADING SCREEN ════════════════ -->
 <div id="loading-screen">
-  <div class="ls-content">
-    <div class="ls-eyebrow">Unknown Containment Protocol</div>
-    <div class="ls-title"><span class="ls-title-room">UN</span><span class="ls-title-breach">KNW</span></div>
-    <div class="ls-divider"></div>
-    <div class="ls-progress-wrap">
-      <div class="ls-progress-header">
-        <div class="ls-status-text" id="loading-status">Initializing renderer</div>
-        <div class="ls-pct" id="loading-pct">0%</div>
-      </div>
-      <div class="ls-track">
-        <div id="loading-fill"></div>
-      </div>
-    </div>
+  <div class="load-film" aria-hidden="true">
+    <i class="load-shot" data-shot="shaft"></i><i class="load-shot" data-shot="kitchen"></i><i class="load-shot" data-shot="lamps"></i><i class="load-shot" data-shot="grid"></i>
+    <i class="load-scratch"></i><i class="load-grain"></i>
   </div>
+  <div class="load-count" aria-hidden="true"><span>On air in</span><b id="loading-count">60</b></div>
+  <p class="load-line" id="loading-line">You are 21, and eight months behind with the rent.</p>
+  <div class="load-foot"><strong>UNKNW</strong><span><span id="loading-status" role="status">Loading</span> <span id="loading-pct">0%</span></span></div>
 </div>
 
 <!-- ════════════════ WIN/DEATH OVERLAY ════════════════ -->

@@ -544,12 +544,6 @@ declare module "three" {
   const chip = rendererBackend === "webgl" ? graphicsChip(renderer) : { name: "WebGPU", weak: "" as const };
   console.info("Graphics chip:", chip.name);
 
-  // Reflect the real backend on the loading screen (was hard-coded "WebGL 2.0").
-  {
-    const platformEl = document.querySelector(".ls-bottom .ls-sys");
-    if (platformEl) platformEl.textContent = `Platform: ${rendererBackend === "webgpu" ? "WebGPU" : "WebGL 2.0"} · Three.js r166`;
-  }
-
   // Ensure a minimal capabilities shim so other modules can query anisotropy.
   if (!renderer.capabilities) {
     renderer.capabilities = { getMaxAnisotropy: () => 1 };

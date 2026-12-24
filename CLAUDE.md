@@ -336,14 +336,18 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
   halyard (a new perk needs a `PERK_FLAGS` entry), and every carried gun on a rack up the right edge, the one in
   hand painted yellow. The guns are drawn from the weapon models: rerun `src/scripts/render-weapon-icons.cjs`, then
   `ink-weapon-icons.py`, when a gun changes. While a relay uploads, `#hud[data-uploading]` glitches the lettering.
-- Water belongs to the loading and death screens only. A waterline over the game for health was tried and removed
+- Water belongs to the death screen only. A waterline over the game for health was tried and removed
   on request. The ten-wave punch card (`punchCard`) is the run, on pause and death.
 - It must stay cheap: static SVG and CSS, and only `transform` animates.
 - The stylesheet is linked **last** in both HTML entry points and overrides their older inline styles, which
   is what the `!important`s are for. The file name is historical.
 
-- **Loading screen**: UNKNW painted on the plating, and the waterline (`--p`, set by `dom_ui.ts`) climbs with
-  the percentage. The legacy chrome is hidden.
+- **Loading screen**: the night you go on air, in four shots on the story scenes' film look: the hoist, Juno at the
+  window, the studio lamps, the gate opening on the Wardens. A count runs from 60 to 0 with the loading
+  (`LOADING_SHOTS`, `createLoadingController` in `dom_ui.ts`; the look is in `menu_halo.css`). The game drops frames while it loads,
+  so only transforms and opacity may move there, never a canvas. The pictures are Blender renders of the game's
+  own models: `src/scripts/build-loading-shots.py` (~12 min), then `print-loading-shots.py`; keep the subject in the
+  middle (phones crop the sides) and the space above the head clear. Markup is in both HTML files.
 - **Main menu**: `#overlay` is transparent and the **live game scene renders behind
   it** — `menuCam` (a second camera, so the player rig is never touched) drifts slowly over
   the yard north of the spawn, crane behind (`updateMenuBackdropCamera`).
