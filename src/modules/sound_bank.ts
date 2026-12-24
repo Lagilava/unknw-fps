@@ -91,7 +91,7 @@ function buildBank(): Map<string, SoundDef> {
   for (const [name, lines] of Object.entries(VOICE_LINES)) {
     bank.set(name, { bus: "ui", urls: lines.map((_, i) => `${VOICE_URL}${name}_${i + 1}.ogg`) });
   }
-  for (const id of Object.keys(STORY_LINES)) bank.set(id, { bus: "ui", urls: STORY_URLS(id) });
+  for (const id of [...Object.keys(STORY_LINES), "visit_room", "visit_bus", "visit_touch"]) bank.set(id, { bus: "ui", urls: STORY_URLS(id) });
   return bank;
 }
 export const SOUND_BANK = buildBank();

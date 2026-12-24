@@ -353,12 +353,21 @@ their older inline menu styles.
 
 Every wave survived is three years outside; the operator's sister Juno was 17 and gets older. Nothing
 in the game or menus may tell the player they can stop. No clones backstory, stopped clocks or "depths".
-- `modules/juno_lines.ts` is every spoken line (text = subtitle = script). Render with
-  `python src/scripts/audio/build-juno.py <kokoro dir>`; it writes each clip's length back into the JSON.
-- `modules/juno.ts`: the message card, the prologue (held in `startIntroCutscene` before the intro
-  score starts) and the ending. In the game: `hearJuno` (after a wave clears), `showWaveCounter` (the
-  corner reads `JUNO, <age>` from wave 3), `updateStory` / `loweredGun` (solo: hold fire and stand
-  still until you go down and the ending plays instead of the death screen; Vey pleads first).
+- She is SEEN, not read about. After a wave, `seeJuno` stops the game for a visit: Juno stands behind
+  frosted glass, older each time. E puts your hand on the glass, Space goes back in, and she leaves if
+  you wait. The next wave starts only after it. In co-op the visit is timed.
+- `modules/story_stage.ts` draws the figures: its own small WebGL2 canvas, raymarched, blurred by their
+  distance from the glass. Sets: `visit`, `bus`, `bed`. Pose and look are numbers, so acting is easing.
+- `modules/juno.ts` directs it: `SCENES` (who she is at each age, and an acting cue per phrase),
+  `visit`, `prologue` (the night bus, before the arrival cutscene), `playEnding`, and `speak` (Vey's plea
+  over the action). While `coversGame()` is true the main scene is not rendered.
+- `modules/juno_lines.ts` is every spoken line, phrase by phrase with its pauses (text = subtitle =
+  script). Render with `python src/scripts/audio/build-juno.py <kokoro dir>`; it writes the cue times
+  back. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
+- The corner reads `JUNO, <age>` from wave 3 (`showWaveCounter`). The ending: solo, from wave 2, hold
+  fire and touch no movement key until you go down (`updateStory` / `loweredGun`); Vey pleads first.
+- `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_3')`,
+  `storyLab.prologue()`, `storyLab.ending(20)`. In game, the backquote prompt `wave 4` jumps through a visit.
 - Not built: the city ageing between waves.
 
 ### Story beats in the world
