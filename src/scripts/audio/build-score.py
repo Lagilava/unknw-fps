@@ -315,7 +315,7 @@ def lead(notes, bpm_beat, seconds, glide=.06, bright=2600):
 # the menu and when the run is lost, until wave 9, where she finishes it. In wave 10 the things in
 # the dark sing it instead.
 #
-# The number is eleven: eleven minutes, eleven seconds in here to one outside. Every bar has eleven
+# The number is eleven, and it is only a rhythm (the story no longer uses it). Every bar has eleven
 # eighths, 3+3+3+2, so the pulse always trips just before it comes round. No wave is in four.
 #
 # What plays it is the place itself: scaffold tubes, bowed crane steel, buckets, plates, chains and
