@@ -2067,6 +2067,7 @@ declare module "three" {
 
   let lookSens = { x: 0.0022, y: 0.0020 };
   let lookSensMul = 1.0;
+  let lastMouseJump = 0;
   let adsLookScale = 1.0; // <1 while zoomed; set each frame from the FOV blend
   if (typeof savedSettings?.sensitivity === "number") {
     lookSensMul = Math.max(0.3, Math.min(3.0, savedSettings.sensitivity));
@@ -11235,17 +11236,20 @@ async function spawnEnemies(wave, options: any = {}) {
     shakeRoll: 0.016,       // rad of roll wobble at full trauma
     damageWeight: 1.3,      // how much damage trauma counts versus fire/blast trauma
     adsShakeCut: 0.6,       // fraction of shake removed while fully aimed
-    bobAmp: 0.011,          // sprint/run figure-8 sway, metres at full speed
-    bobBounce: 0.008,       // vertical footfall bounce at full speed
-    bobRot: 0.004,          // rad of run nod
-    strafeRoll: 0.04,       // rad of lean into a full-speed strafe
-    strafeLag: 0.025,       // m the camera trails a strafe
-    speedPull: 0.03,        // m of pull-back at full speed
-    landKick: 2.4,          // landing dip impulse (m/s at full-height landing)
+    bobRun: 0.014,          // m of footfall rise and fall (half travel) at a sprint
+    bobWalk: 0.006,         // same at a jog
+    bobSide: 0.006,         // m of side-to-side weight shift at a sprint
+    strafeRoll: 0.012,      // rad of lean into a full-speed strafe
+    strafeLag: 0.04,        // m the camera trails a strafe
+    speedPull: 0.04,        // m of pull-back at full speed
+    stepSmooth: 14,         // how fast the view catches up after stepping onto a prop
+    boomOut: 5,             // how fast the camera eases back out after a wall or prop
+    recoilPitch: 0.05,      // rad of upward view kick per unit of recoil
+    landKick: 1.6,          // landing dip impulse (m/s at full-height landing)
     landStiffness: 150,     // landing spring stiffness
-    landDamping: 15,        // landing spring damping (higher = no bounce)
-    landPitch: 0.5,         // rad of nod per metre of landing dip
-    landFov: 18,            // deg of FOV pop per metre of landing dip
+    landDamping: 22,        // landing spring damping (higher = no bounce)
+    landPitch: 0.25,         // rad of nod per metre of landing dip
+    landFov: 10,            // deg of FOV pop per metre of landing dip
     sprintFovLag: 4,        // how quickly the sprint FOV widen eases in/out
     recoilFov: 0.35         // deg of FOV punch per unit of recoil
   };
@@ -11266,15 +11270,13 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   const cameraFX: any = { shake: 0, damageShake: 0, recoil: 0, recoilVel: 0, roll: 0, rollVel: 0, targetFov: 74,
-    // ── Cinematic locomotion camera (Steadicam feel) ─────────────────────────
-    // Persistent state for the subtle "movie" motion added while moving/running:
-    // a speed-scaled figure-8 float, a lateral lag that trails strafes, a Dutch
-    // tilt into the strafe, and a gentle run cadence. All spring/smoothed so it
-    // eases in and out instead of snapping. Damped to ~0 during ADS.
-    cinePhase: 0,        // gait phase accumulator (advances faster with speed)
-    cineSpeed: 0,        // smoothed movement speed (0..1 of sprint speed)
-    cineLatLag: 0,       // smoothed lateral lag/whip (trails strafe input)
-    cineLean: 0,         // smoothed Dutch-tilt roll into the strafe
+    // ── Locomotion camera ────────────────────────────────────────────────────
+    speed: 0,            // smoothed ground speed (0..1 of sprint speed)
+    lateral: 0,          // smoothed sideways speed (-1 left .. 1 right)
+    bobPhase: 0,         // footfall phase, 0..1 per two steps
+    bobAmp: 0,           // eased bob height
+    stepY: 0,            // camera-only offset that absorbs step-ups
+    boom: 1,             // third-person boom length, 1 = unobstructed
   };
   const viewState: any = { ads: 0, lookBack: 0 };
 
@@ -13381,6 +13383,9 @@ async function spawnEnemies(wave, options: any = {}) {
     cameraFX.recoilVel = 0;
     cameraFX.roll = 0;
     cameraFX.rollVel = 0;
+    cameraFX.speed = cameraFX.lateral = cameraFX.bobAmp = cameraFX.stepY = cameraFX.landY = cameraFX.landVel = 0;
+    cameraFX.boom = 1;
+    cameraFX.groundY = undefined;
     if (hud.damageVig) hud.damageVig.style.setProperty("opacity", "0", "important");
     if (hud.damageVig) hud.damageVig.style.setProperty("visibility", "hidden", "important");
     if (hud.adsVig) hud.adsVig.style.opacity = "0";
@@ -17488,14 +17493,17 @@ async function spawnEnemies(wave, options: any = {}) {
     return tMin >= 0 && tMin <= maxDist ? tMin : Infinity;
   }
 
-  function nearestPropDistanceAhead(origin, dir, maxDist, expand = 0.1) {
+  function nearestPropDistanceAhead(origin, dir, maxDist, expand = 0.1, checkHeight = false) {
     const colliders = scene.userData.propColliders;
     if (!colliders || !colliders.length) return Infinity;
 
     let best = Infinity;
     for (const c of colliders) {
       const d = rayAabb2DDistance(origin, dir, c, maxDist, expand);
-      if (d < best) best = d;
+      if (d >= best) continue;
+      // The ray from here on stays above this prop: it is not in the way.
+      if (checkHeight && Math.min(origin.y + dir.y * d, origin.y + dir.y * maxDist) > c.maxY + 0.1) continue;
+      best = d;
     }
     return best;
   }
@@ -17513,12 +17521,18 @@ async function spawnEnemies(wave, options: any = {}) {
     const uz = dir.z / horizLen;
     const maxHoriz = maxDist * horizLen; // dir is unit, so t along the ray covers t*horizLen in XZ
     for (let d = THIRD_PERSON_WALL_STEP; d <= maxHoriz; d += THIRD_PERSON_WALL_STEP) {
-      if (wallAtWorldRadius(origin.x + ux * d, origin.z + uz * d, 0.05)) return d / horizLen;
+      if (!wallAtWorldRadius(origin.x + ux * d, origin.z + uz * d, 0.05)) continue;
+      let clear = d - THIRD_PERSON_WALL_STEP, hit = d;
+      for (let i = 0; i < 5; i++) {
+        const mid = (clear + hit) / 2;
+        if (wallAtWorldRadius(origin.x + ux * mid, origin.z + uz * mid, 0.05)) hit = mid; else clear = mid;
+      }
+      return hit / horizLen;
     }
     return Infinity;
   }
 
-  function resolveThirdPersonCameraPosition(shakeX, shakeY, shakeZ) {
+  function resolveThirdPersonCameraPosition(shakeX, shakeY, shakeZ, dt = 0) {
     const origin = yaw.position;
     const forward = thirdPersonForwardTmp.set(-Math.sin(yaw.rotation.y), 0, -Math.cos(yaw.rotation.y));
     const right = thirdPersonRightTmp.set(Math.cos(yaw.rotation.y), 0, -Math.sin(yaw.rotation.y));
@@ -17560,12 +17574,15 @@ async function spawnEnemies(wave, options: any = {}) {
       dir.multiplyScalar(1 / worldDist);
 
       const wallDist = firstWallHitDistance(origin, dir, worldDist);
-      const propHit = nearestPropDistanceAhead(origin, dir, worldDist, 0.16);
+      const propHit = nearestPropDistanceAhead(origin, dir, worldDist, 0.16, true);
       const blockDist = Math.min(wallDist, propHit);
       const availableDist = Number.isFinite(blockDist)
         ? Math.max(0.42, blockDist - THIRD_PERSON_CAMERA_CLEARANCE)
         : worldDist;
-      const ratio = Math.max(0.2, Math.min(1, availableDist / worldDist));
+      let ratio = Math.max(0.2, Math.min(1, availableDist / worldDist));
+      // Pull in at once (never clip a wall), ease back out so the view does not snap.
+      // Only the per-frame camera passes dt; other callers get the solved pose.
+      if (dt > 0) ratio = cameraFX.boom = Math.min(ratio, dampValue(cameraFX.boom, 1, CAMERA_FEEL.boomOut, dt));
       const score = ratio * 12 + candidate.weight - Math.abs(candidate.x) * 0.1 + candidate.y * 0.08;
 
       if (score > bestScore) {
@@ -19335,25 +19352,9 @@ async function spawnEnemies(wave, options: any = {}) {
       if (_now - (player.lowHpVoAt || -999) > 12) { player.lowHpVoAt = _now; announce('vo_low_health'); }
     }
 
-    // Head bob on the body's own footfalls: the phase is the locomotion clip's
-    // stride (thirdPerson.strideCycle, 0..1 per loop = two steps), so the camera
-    // dips on the beat the feet land instead of on a wall-clock sine. Amplitude
-    // follows real ground speed and eases in and out — no pop when starting or
-    // stopping, and frame-rate independent (the old settle was a per-frame lerp).
-    const groundSpeed = Math.hypot(player.velX || 0, player.velZ || 0);
-    const bobTarget = player.grounded && groundSpeed > 0.4
-      ? (sprinting ? 0.048 : 0.026) * clamp01(groundSpeed / Math.max(0.1, player.speed))
-      : 0;
-    player.bobAmp = dampValue(player.bobAmp || 0, bobTarget, 9, dt);
-    let stride = thirdPerson.strideCycle;
-    if (!Number.isFinite(stride)) {
-      player.bobClock = ((player.bobClock || 0) + dt * groundSpeed * 0.16) % 1; // before the rig loads
-      stride = player.bobClock;
-    }
-    const stepWave = Math.abs(Math.sin(stride * Math.PI * 2)); // 0 at each footfall
-    const bobOffset = (stepWave - 0.5) * player.bobAmp * 1.6;
-    player.bobLateral = Math.sin(stride * Math.PI * 2) * player.bobAmp * 0.55;
-    yaw.position.y = PLAYER_H + player.jumpOffset + bobOffset;
+    // Head bob lives on the camera alone (updateCameraFX): the player root also carries
+    // the aim origin, which should not rise and fall with every step.
+    yaw.position.y = PLAYER_H + player.jumpOffset;
 
     return { f, s, sprinting, jumping: !player.grounded };
   }
@@ -20604,7 +20605,8 @@ async function spawnEnemies(wave, options: any = {}) {
     // as ADS blends in — scope magnification is a weapon stat, not a preference.
     const hipFov = baseFov + cinFovOffset + userFovOffset;
     const aimFov = Math.min(hipFov, getWeaponAdsFov(gunSpec.adsFov, inTP));
-    cameraFX.targetFov = hipFov + (aimFov - hipFov) * viewState.ads;
+    cameraFX.hipFov = dampValue(cameraFX.hipFov ?? hipFov, hipFov, sprinting ? CAMERA_FEEL.sprintFovLag : 6, dt);
+    cameraFX.targetFov = cameraFX.hipFov + (aimFov - cameraFX.hipFov) * viewState.ads;
     {
       // Subtle FOV punch: recoil and landing widen the view for a few frames, scaled
       // down while aiming so scopes stay true. Sprint widen already rides baseFov.
@@ -20615,7 +20617,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const rad = Math.PI / 360;
     adsLookScale = Math.max(0.2, Math.tan(cameraFX.targetFov * rad) / Math.tan(hipFov * rad));
     const prevFov = camera.fov;
-    camera.fov += (cameraFX.targetFov - camera.fov) * Math.min(1, dt * (sprinting ? CAMERA_FEEL.sprintFovLag : 6));
+    // No second smoothing here: it made the scope zoom trail the gun coming up.
+    camera.fov = cameraFX.targetFov;
     if (Math.abs(camera.fov - prevFov) > 0.01) camera.updateProjectionMatrix();
 
     // Near clip: FP needs small near for weapon; TP needs larger to avoid wall clipping.
@@ -20651,7 +20654,7 @@ async function spawnEnemies(wave, options: any = {}) {
     cameraFX.shakeAmt = shakeAmt;
     let shakeX = camNoise(shakeClock, 1) * shakeAmt * CF.shakePos;
     let shakeY = camNoise(shakeClock, 2) * shakeAmt * CF.shakePos * 0.8;
-    let shakeZ = -Math.max(0, cameraFX.recoil) * 0.008 + camNoise(shakeClock, 3) * shakeAmt * CF.shakePos * 0.35;
+    let shakeZ = Math.max(0, cameraFX.recoil) * 0.03 + camNoise(shakeClock, 3) * shakeAmt * CF.shakePos * 0.35;
     // Landing: the body drops and the camera follows through a damped spring.
     if ((player.landSerial || 0) !== (cameraFX.landSerialSeen || 0)) {
       cameraFX.landSerialSeen = player.landSerial || 0;
@@ -20659,39 +20662,43 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     cameraFX.landVel = (cameraFX.landVel || 0) + (-(cameraFX.landY || 0) * CF.landStiffness - (cameraFX.landVel || 0) * CF.landDamping) * dt;
     cameraFX.landY = Math.max(-0.35, Math.min(0.1, (cameraFX.landY || 0) + cameraFX.landVel * dt));
-    shakeY += cameraFX.landY * (1 - viewState.ads * 0.5);
 
-    // ── Cinematic locomotion camera (Steadicam feel) ─────────────────────────────
-    // Movie-like motion while moving/running: a speed-scaled figure-8 float (X at the
-    // gait frequency, Y at double → a lazy ∞), a lateral lag that trails hard strafes,
-    // a subtle pull-back at speed, and a run cadence bob. Everything springs in/out so
-    // it never snaps, and it damps toward ~0 while aiming so ADS stays rock-steady.
-    // Driven off the player's actual world velocity, so it reacts to real acceleration.
+    // ── Locomotion camera ────────────────────────────────────────────────────────
+    // One bob, on the body's footfalls, plus a slight lean and trail into strafes.
+    // It only moves the camera; it never turns it, so the crosshair stays put.
     {
-      const cRgtX = Math.cos(yaw.rotation.y), cRgtZ = -Math.sin(yaw.rotation.y); // right (x,z)
+      const playing = game.state === "playing" ? 1 : 0;
       const vx = player.velX || 0, vz = player.velZ || 0;
+      const groundSpeed = Math.hypot(vx, vz) * playing;
       const maxSpd = Math.max(1, player.sprintSpeed || player.speed || 6);
-      const speedNorm = Math.min(1, Math.hypot(vx, vz) / maxSpd);
-      const latNorm = clamp((vx * cRgtX + vz * cRgtZ) / maxSpd, -1, 1);
-      // Smooth the drivers (spring toward the live values).
-      cameraFX.cineSpeed  = dampValue(cameraFX.cineSpeed,  speedNorm, 6, dt);
-      cameraFX.cineLatLag = dampValue(cameraFX.cineLatLag, latNorm,   7, dt);
-      cameraFX.cineLean   = dampValue(cameraFX.cineLean,   latNorm,   5, dt);
-      // Gait phase advances faster the quicker you move (footfall cadence).
-      cameraFX.cinePhase += dt * Math.PI * Math.hypot(vx,vz) / (sprinting ? 1.7 : 1.25);
-      const ph = cameraFX.cinePhase;
-      const atten = (1 - viewState.ads * 0.85) * (game.state === "playing" ? 1 : 0);
-      const sp = cameraFX.cineSpeed;
-      // Figure-8 float (camera-local: +x right, +y up, +z back).
-      shakeX += Math.sin(ph)     * (sp * CF.bobAmp) * atten;
-      shakeY += (Math.sin(ph * 2) * 0.5 - Math.abs(Math.sin(ph)) * 0.5) * (sp * CF.bobBounce * 2) * atten;
-      // Lateral whip: the camera trails the strafe, then catches up (spring lag).
-      shakeX += -cameraFX.cineLatLag * CF.strafeLag * atten;
-      // Slight pull-back at speed — reads as urgency without touching FOV.
-      shakeZ += sp * CF.speedPull * atten;
-      // Rotation cadence (roll into the strafe + a gentle run nod), applied below.
-      cameraFX.cineRoll  = (cameraFX.cineLean * CF.strafeRoll + Math.sin(ph) * sp * 0.005) * atten;
-      cameraFX.cinePitch = Math.sin(ph * 2) * sp * CF.bobRot * atten;
+      const lateral = (vx * Math.cos(yaw.rotation.y) - vz * Math.sin(yaw.rotation.y)) / maxSpd * playing;
+      cameraFX.speed = dampValue(cameraFX.speed, Math.min(1, groundSpeed / maxSpd), 6, dt);
+      cameraFX.lateral = dampValue(cameraFX.lateral, clamp(lateral, -1, 1), 7, dt);
+
+      // Free-running phase pulled gently toward the animation's stride, so a clip
+      // change (which jumps strideCycle) cannot jolt the view.
+      cameraFX.bobPhase += dt * groundSpeed / (2 * (sprinting ? 1.7 : 1.25));
+      const stride = thirdPerson.strideCycle;
+      if (groundSpeed > 0.4 && Number.isFinite(stride)) {
+        const off = ((stride - cameraFX.bobPhase) % 1 + 1.5) % 1 - 0.5;
+        cameraFX.bobPhase += off * Math.min(1, dt * 6);
+      }
+      cameraFX.bobPhase = (cameraFX.bobPhase % 1 + 1) % 1;
+      const bobTarget = player.grounded && groundSpeed > 0.4
+        ? (sprinting ? CF.bobRun : CF.bobWalk) * clamp01(groundSpeed / Math.max(0.1, player.speed)) : 0;
+      cameraFX.bobAmp = dampValue(cameraFX.bobAmp, bobTarget, 8, dt);
+
+      // Stepping onto or off a low prop moves the body in one frame; ease the view.
+      const groundY = player.jumpOffset || 0;
+      if (player.grounded && cameraFX.wasGrounded && cameraFX.groundY !== undefined) {
+        cameraFX.stepY = clamp(cameraFX.stepY + cameraFX.groundY - groundY, -0.6, 0.6);
+      }
+      cameraFX.groundY = groundY;
+      cameraFX.wasGrounded = player.grounded;
+      cameraFX.stepY = dampValue(cameraFX.stepY, 0, CF.stepSmooth, dt);
+
+      shakeX -= cameraFX.lateral * CF.strafeLag * (1 - viewState.ads * 0.85);
+      shakeZ += cameraFX.speed * CF.speedPull * (1 - viewState.ads);
     }
     const useThirdPersonCamera = thirdPerson.enabled && thirdPerson.ready && !shouldUseFirstPersonAdsView();
     thirdPerson.viewBlend = useThirdPersonCamera ? 1 : 0;
@@ -20699,13 +20706,23 @@ async function spawnEnemies(wave, options: any = {}) {
     thirdPerson.adsSwapProgress = thirdPerson.switchPulse * 0.32;
 
     if (useThirdPersonCamera) {
-      camera.position.copy(resolveThirdPersonCameraPosition(shakeX * cameraMotionScale, shakeY * cameraMotionScale, shakeZ * cameraMotionScale));
+      camera.position.copy(resolveThirdPersonCameraPosition(shakeX * cameraMotionScale, shakeY * cameraMotionScale, shakeZ * cameraMotionScale, dt));
     } else if (unifiedFirstPersonBodyActive()) {
       // Sit at the EYES: forward of the body centre-line (past the shoulders) so the
       // view looks out from the face and the arms read from below, not from behind.
       camera.position.set(shakeX * cameraMotionScale + FP_CAM_OFF_X, shakeY * cameraMotionScale + UNIFIED_FP_EYE_UP + FP_CAM_OFF_Y, shakeZ * cameraMotionScale - UNIFIED_FP_EYE_FORWARD + FP_CAM_OFF_Z);
     } else {
       camera.position.set(shakeX * cameraMotionScale + FP_CAM_OFF_X, shakeY * cameraMotionScale + FP_CAM_OFF_Y, shakeZ * cameraMotionScale + FP_CAM_OFF_Z);
+    }
+    // Added after the boom is solved: these are exact heights, not shake.
+    {
+      const bobCut = (1 - viewState.ads * 0.85) * cameraMotionScale;
+      const wave = cameraFX.bobPhase * Math.PI * 2;
+      // Two smooth dips per stride, one per footfall; one sway, one per stride.
+      camera.position.y += -Math.cos(wave * 2) * cameraFX.bobAmp * bobCut
+        + (cameraFX.landY || 0) * (1 - viewState.ads * 0.5) * cameraMotionScale
+        + cameraFX.stepY;
+      camera.position.x += Math.sin(wave) * CF.bobSide * (cameraFX.bobAmp / CF.bobRun) * bobCut;
     }
     applyViewModeVisibility();
 
@@ -20715,19 +20732,16 @@ async function spawnEnemies(wave, options: any = {}) {
     const scopeSwayX = aimGun === GUNS.SNIPER ? Math.sin(noiseT * 0.34) * sniperAds * 0.00045 : 0;
     const scopeSwayY = aimGun === GUNS.SNIPER ? Math.cos(noiseT * 0.28) * sniperAds * 0.00038 : 0;
 
-    const bobLat = (player.bobLateral || 0) * (1 - viewState.ads * 0.7);
-    const strafeLean = (weaponAnim?.strafeTilt || 0) * 0.32 * (1 - viewState.ads * 0.6);
-    const landJoltPitch = (weaponAnim?.landJolt || 0) * 0.018 * (1 - viewState.ads * 0.5);
-
+    const strafeLean = -cameraFX.lateral * CF.strafeRoll * (1 - viewState.ads * 0.85);
     const shakeAmtNow = cameraFX.shakeAmt || 0;
     const shakePitch = camNoise(shakeClock, 4) * shakeAmtNow * CF.shakeRot;
     const shakeYaw = camNoise(shakeClock, 5) * shakeAmtNow * CF.shakeRot;
     const shakeRollNow = camNoise(shakeClock, 6) * shakeAmtNow * CF.shakeRoll;
     const landNod = (cameraFX.landY || 0) * CF.landPitch;   // dip = nod down
 
-    camera.rotation.x = scopeSwayX - Math.max(0, cameraFX.recoil) * 0.012 - landJoltPitch + landNod + cameraMotionScale * shakePitch + (cameraFX.cinePitch || 0);
-    camera.rotation.y = Math.PI * viewState.lookBack + scopeSwayY + bobLat * 0.012 + cameraMotionScale * shakeYaw;
-    camera.rotation.z = cameraMotionScale * (cameraFX.roll * 0.035 + shakeRollNow + viewState.lookBack * 0.045 + strafeLean + (cameraFX.cineRoll || 0));
+    camera.rotation.x = scopeSwayX + Math.max(0, cameraFX.recoil) * CF.recoilPitch + cameraMotionScale * (landNod + shakePitch);
+    camera.rotation.y = Math.PI * viewState.lookBack + scopeSwayY + cameraMotionScale * shakeYaw;
+    camera.rotation.z = cameraMotionScale * (cameraFX.roll * 0.035 + shakeRollNow + viewState.lookBack * 0.045 + strafeLean);
   }
 
   // ── Interact prompt pill ─────────────────────────────────────────────────────
@@ -25253,6 +25267,12 @@ async function spawnEnemies(wave, options: any = {}) {
 
   window.addEventListener("mousemove", e => {
     if (!mouse.locked || game.state !== "playing") return;
+    // Browsers sometimes report one huge jump (on lock, or a raw-input glitch), which
+    // whips the view round. A real flick builds up over several events.
+    const jump = Math.hypot(e.movementX, e.movementY);
+    const spike = jump > 500 && jump > lastMouseJump * 8;
+    lastMouseJump = jump;
+    if (spike) return;
     const aimScale = adsLookScale * (1 + (prefs.adsSens / 100 - 1) * (viewState.ads || 0));
     yaw.rotation.y -= e.movementX * lookSens.x * aimScale * (prefs.invertX ? -1 : 1);
     pitch.rotation.x -= e.movementY * lookSens.y * aimScale * (prefs.vertSens / 100) * (invertY ? -1 : 1);

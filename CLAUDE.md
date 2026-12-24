@@ -595,8 +595,10 @@ model finishes loading (~3 s) — it's absent very early in a session.
 - `airborne` is `!player.grounded` — standing on a crate is grounded.
 - A blocked axis zeroes that velocity component (no running in place against
   walls, no stored knockback). pvpDead / cutscene zero the momentum.
-- Head bob is phased on the body's measured footfalls (`thirdPerson.strideCycle`)
-  with a speed-scaled, eased amplitude; landings add a speed-scaled absorb.
+- **All camera motion is in `updateCameraFX`**, tuned by `CAMERA_FEEL` (`__rbCamera()`).
+  One head bob, phased on the body's footfalls (`thirdPerson.strideCycle`), moves the camera only:
+  never add a second bob, and never rotate the view for locomotion (the crosshair must stay put).
+  Step-ups and landings are eased there; the third-person boom pulls in at once and eases out.
 - Clones hop on a real parabola under the same gravity (`CLONE_HOP_HEIGHT`).
 
 ## View Mode (third-person only)
