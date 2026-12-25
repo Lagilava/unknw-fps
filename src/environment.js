@@ -450,8 +450,34 @@
   }
 
   /** Light a character or gun like the world. `cast`: skinned bodies also throw a sun shadow. */
+  // Pete shares one Phong-derived texture set from his boots to his hard hat.
+  // Separate surface response without duplicating the source maps.
+  function workwear(THREE, root) {
+    const vest = root.getObjectByName("Ch17_Vest");
+    if (!vest?.isSkinnedMesh || vest.userData.siteFabric) return;
+    const finishes = {
+      Vest: [0xfff5c7, .56, .72], Shirt: [0xadc5ce, .94, .58],
+      Pants: [0xbac8c8, .91, .64], Boots: [0xab9480, .73, .79],
+      Helmet: [0xffc151, .41, .45]
+    };
+    for (const [part, [tint, rough, normal]] of Object.entries(finishes)) {
+      const mesh = root.getObjectByName("Ch17_" + part);
+      if (!mesh?.material?.isMeshStandardMaterial) continue;
+      const m = mesh.material.clone();
+      m.color.multiply(new THREE.Color(tint));
+      m.roughnessMap = null;
+      m.metalnessMap = null;
+      m.roughness = rough;
+      m.metalness = 0;
+      m.normalScale.multiplyScalar(normal);
+      mesh.material = m;
+    }
+    vest.userData.siteFabric = true;
+  }
+
   function shadeActor(THREE, root, cast = false) {
     useSiteSky(THREE);
+    workwear(THREE, root);
     root.traverse((o) => {
       o.userData.rbActor = true; // parts that load later (weapon models) check this
       if (!o.isMesh) return;
@@ -531,9 +557,31 @@
                           * (1. - smoothstep(.01, .09 + .78 * rbLeak, rbDrop));
             float rbOxide = rbSide * smoothstep(.49, .89, rbLeak) * rbTrail;
             rbC = mix(rbC, rbC * vec3(.73,.35,.15), rbOxide * .86);
+            // Recessed tie sockets, with a chipped lower lip. Fade the fine
+            // edge as soon as its projected width drops below one pixel.
+            vec2 rbSocket = (fract(rbTieGrid + vec2(0., .5)) - .5) * vec2(.5, 1.);
+            float rbDist = length(rbSocket) + (rbFine - .5) * .006;
+            float rbAA = max(.001, fwidth(rbDist));
+            float rbDetail = rbSide * (1. - smoothstep(.008, .034, rbAA));
+            float rbRecess = 1. - smoothstep(.014 - rbAA, .014 + rbAA, rbDist);
+            float rbLip = 1. - smoothstep(.022 - rbAA, .022 + rbAA, rbDist);
+            rbC *= 1. + rbDetail * ((rbLip - rbRecess) * clamp(-rbSocket.y * 22., -.36, .36) - .68 * rbRecess);
             // Uneven curing bands within each two-metre concrete lift.
             float rbPour = fract((vRbWorld.y + .044 * rbFine + .023 * rbMott) * .5);
             rbC *= 1. - rbSide * (.09 + .12 * rbMott) * (1. - smoothstep(.002,.044,rbPour));
+          #endif
+          #if RB_KIND == 1
+            // Match the half-block offset above. Irregular mortar and a
+            // narrow abrasion line on the raised edges disappear at distance.
+            vec2 rbBrick = vec2(rbU - mod(rbRow + 1., 2.) * .2, vRbWorld.y);
+            vec2 rbUnits = vec2(.4, .25);
+            vec2 rbEdgeDist = (.5 - abs(fract(rbBrick / rbUnits) - .5)) * rbUnits;
+            float rbJoint = min(rbEdgeDist.x, rbEdgeDist.y) + .005 * (rbFine - .5);
+            float rbPixel = max(.001, fwidth(rbJoint));
+            float rbClose = rbSide * (1. - smoothstep(.004, .024, rbPixel));
+            float rbGap = 1. - smoothstep(.003 - rbPixel, .006 + rbPixel, rbJoint);
+            float rbWear = 1. - smoothstep(.006, .012 + rbPixel, rbJoint);
+            rbC *= 1. + rbClose * (.27 * (rbWear - rbGap) - .55 * rbGap);
           #endif
           // Weather: running water darkens the face, most of all where it already streaks.
           float rbWetWall = rbState.x * rbSide * (.35 + .65 * max(rbStreakN, rbFoot));
