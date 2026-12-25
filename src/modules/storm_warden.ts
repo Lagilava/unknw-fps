@@ -246,6 +246,17 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   // gives the imposing asymmetric silhouette without a jumble of loose cones.
   const pauldron = (sx, big) => {
     const r = big ? 0.27 : 0.22;
+    // Raised ribs follow the dome instead of intersecting the rotating arm.
+    for (const angle of [-.67, 0, .67]) {
+      const arc = new THREE.TorusGeometry(r+.003, .009, 5, 10, 1.44);
+      arc.rotateZ(.04);
+      arc.rotateY(angle - Math.PI/2);
+      addMesh(chest, arc, matMetalGold, [sx*.5,.42,0]);
+    }
+    addMesh(chest, new THREE.TorusGeometry(r*.972,.014,5,16),matMetalScorch,[sx*.5,.42-r*.22,0],[Math.PI/2,0,0]);
+    for (const a of [-.87,-.31,.31,.87]) {
+      addMesh(chest,new THREE.SphereGeometry(.019,6,4),matMetalGold,[sx*.5+Math.sin(a)*r*.98,.42-r*.18,Math.cos(a)*r*.98]);
+    }
     addMesh(chest, new THREE.SphereGeometry(r, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62), matMetalSteel, [sx * 0.5, 0.42, 0]);
     addMesh(chest, new THREE.TorusGeometry(r * 0.92, 0.028, 8, 16, Math.PI), matMetalGold, [sx * 0.5, 0.42, 0], [Math.PI / 2, 0, 0]);
     addMesh(chest, new THREE.SphereGeometry(r * 0.6, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), matMetalDark, [sx * 0.5, 0.5, 0]);
@@ -294,6 +305,19 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   // Gold brow crest sweeping back over the crown.
   addMesh(head, new THREE.BoxGeometry(0.05, 0.05, 0.24), matMetalGold, [0, 0.24, -0.01], [-0.2, 0, 0]);
   addMesh(head, new THREE.ConeGeometry(0.045, 0.16, 4), matMetalGold, [0, 0.26, -0.14], [-1.35, 0, 0]);
+  // Temple pivots, swept cheek guards and an inset respirator. These join
+  // the existing rigid skin batches so they follow the head through a hit.
+  for (const side of [-1, 1]) {
+    addMesh(head, new THREE.CylinderGeometry(.078,.078,.043,10),matMetalScorch,[side*.147,.1,0],[0,0,Math.PI/2]);
+    addMesh(head, new THREE.CylinderGeometry(.057,.057,.017,10),matMetalGold,[side*.171,.1,0],[0,0,Math.PI/2]);
+    addMesh(head, new THREE.CylinderGeometry(.036,.036,.02,8),matVeinGlow,[side*.176,.1,0],[0,0,Math.PI/2]);
+    addMesh(head, new THREE.BoxGeometry(.044,.176,.072),matMetalGold,[side*.102,.053,.123],[.23,side*.19,-side*.34]);
+    addMesh(head, new THREE.BoxGeometry(.035,.135,.05),matMetalScorch,[side*.101,.048,.14],[.23,side*.19,-side*.34]);
+    addMesh(head, new THREE.BoxGeometry(.148,.027,.05),matMetalGold,[side*.068,.147,.148],[0,side*.28,side*.28]);
+    addMesh(head, new THREE.ConeGeometry(.031,.19,4),matMetalGold,[side*.162,.233,-.037],[-.5,0,-side*.23]);
+  }
+  addMesh(head,new THREE.BoxGeometry(.115,.075,.04),matMetalScorch,[0,.029,.141],[.2,0,0]);
+  for(let i=-2;i<=2;i++) addMesh(head,new THREE.BoxGeometry(.011,.04,.009),matMetalSteel,[i*.02,.03,.163],[.2,0,0]);
   // Cheek fins framing the face.
   addMesh(head, new THREE.ConeGeometry(0.03, 0.17, 4), matMetalScorch, [0.11, 0.05, 0.02], [0, 0, -0.5]);
   addMesh(head, new THREE.ConeGeometry(0.03, 0.17, 4), matMetalScorch, [-0.11, 0.05, 0.02], [0, 0, 0.5]);
@@ -348,6 +372,11 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     addMesh(forearm, new THREE.CylinderGeometry(0.085 * scale, 0.075 * scale, 0.4 * length, 8), matMetalSteel, [0, -0.2 * length, 0]);
     // Armored vambrace plate with a gold cuff.
     addMesh(forearm, new THREE.BoxGeometry(0.16 * scale, 0.3 * length, 0.14 * scale), matMetalDark, [0, -0.2 * length, 0.012]);
+    for (let j=0;j<3;j++) {
+      const y = (-.107-j*.076)*length;
+      addMesh(forearm,new THREE.BoxGeometry(.182*scale,.054*length,.046*scale),matMetalSteel,[0,y,.092*scale],[-.24,0,0]);
+      addMesh(forearm,new THREE.BoxGeometry(.112*scale,.009,.012*scale),matMetalGold,[0,y-.016*length,.12*scale]);
+    }
     addMesh(forearm, new THREE.BoxGeometry(0.17 * scale, 0.035, 0.15 * scale), matMetalGold, [0, -0.34 * length, 0.012]);
     addMesh(forearm, new THREE.CylinderGeometry(0.02, 0.02, 0.38 * length, 6), matVeinGlow, [0.065 * scale, -0.2 * length, 0.05]);
 

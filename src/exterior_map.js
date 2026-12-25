@@ -1704,11 +1704,10 @@
 
     // Keep the alarm lenses and damage surfaces on the original car. The trim
     // is instanced per material so all seven vehicles share the fittings.
-    function fitFleet(template, spots) {
+    function fitDetails(template, groups) {
       template.updateMatrixWorld(true);
-      const matrix = new THREE.Matrix4();
-      for (const name of ["SaloonTrim", "CrewRack"]) {
-        const locations = name === "CrewRack" ? spots.filter(s => s.rack) : spots;
+      const matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
+      for (const [name, locations] of Object.entries(groups)) {
         if (!locations.length) continue;
         template.getObjectByName(name)?.traverse(part => {
           if (!part.isMesh) return;
@@ -1716,8 +1715,8 @@
           batch.name = "Exterior / " + name;
           batch.receiveShadow = true;
           batch.userData.noInstancing = true;
-          locations.forEach(({ cx, cz, ry }, index) => {
-            matrix.makeRotationY(ry).setPosition(cx, 0, cz).multiply(part.matrixWorld);
+          locations.forEach(({ cx, cz, ry, y = 0, size = 1 }, index) => {
+            matrix.makeRotationY(ry).scale(scale.setScalar(size)).setPosition(cx, y, cz).multiply(part.matrixWorld);
             batch.setMatrixAt(index, matrix);
           });
           batch.computeBoundingSphere();
@@ -1752,7 +1751,7 @@
         try {
           const loader = await createExteriorGLTFLoader();
           const fleet = await loader.loadAsync("../assets/world/fleet.glb");
-          fitFleet(fleet.scene, CAR_SPOTS);
+          fitDetails(fleet.scene, { SaloonTrim: CAR_SPOTS, CrewRack: CAR_SPOTS.filter(s => s.rack) });
         } catch (err) {
           console.warn("[Exterior] Using standard parked cars", err);
         }
@@ -1909,11 +1908,23 @@
     }
 
     // Works, crates, bins, a cafe: each has a collider if you could walk into it.
+    const fittings = { Freight: [], Refuse: [], Barricade: [], Post: [], Garden: [] };
+    async function finishStreet() {
+      if (window.__mobileMode || profile.tier === "low") return;
+      try {
+        const loader = await createExteriorGLTFLoader();
+        const kit = await loader.loadAsync("../assets/world/street.glb");
+        fitDetails(kit.scene, fittings);
+      } catch (err) {
+        console.warn("[Exterior] Using basic street furniture", err);
+      }
+    }
     function buildStreetLife() {
       const rng = seededRandom('street-life');
-      const crate = (x, y, z, s, mat = M.wood, ry = 0) => { queueBox(s, s * .8, s, x, y + s * .4, z, mat, ry); };
-      const barrier = (x, z, ry = 0) => { const c = Math.cos(ry), s = -Math.sin(ry); for (const [y, m] of [[.95, M.white], [.62, PAINT.rust]]) queueBox(2, .22, .05, x, y, z, m, ry); for (const k of [-.85, .85]) { queueBox(.07, 1.05, .07, x + c * k, .55, z + s * k, M.metalDark, ry); queueBox(.1, .06, .6, x + c * k, .08, z + s * k, M.metalDark, ry); } put(redLamp, x + c * .85 - .07, 1.08, z + s * .85 - .07, x + c * .85 + .07, 1.24, z + s * .85 + .07); };
+      const crate = (x, y, z, s, mat = M.wood, ry = 0) => { fittings.Freight.push({ cx:x, y, cz:z, ry, size:s }); queueBox(s, s * .8, s, x, y + s * .4, z, mat, ry); };
+      const barrier = (x, z, ry = 0) => { fittings.Barricade.push({ cx:x, cz:z, ry }); const c = Math.cos(ry), s = -Math.sin(ry); for (const [y, m] of [[.95, M.white], [.62, PAINT.rust]]) queueBox(2, .22, .05, x, y, z, m, ry); for (const k of [-.85, .85]) { queueBox(.07, 1.05, .07, x + c * k, .55, z + s * k, M.metalDark, ry); queueBox(.1, .06, .6, x + c * k, .08, z + s * k, M.metalDark, ry); } put(redLamp, x + c * .85 - .07, 1.08, z + s * .85 - .07, x + c * .85 + .07, 1.24, z + s * .85 + .07); };
       const bin = (x, z, mat, ry = 0) => { // four-wheeled street bin
+        fittings.Refuse.push({ cx:x, cz:z, ry });
         const g = new THREE.CylinderGeometry(1.0, .82, 1.05, 4, 1); g.rotateY(Math.PI / 4); g.scale(1.35, 1, .82); queueGeo(g, mat, x, .72, z, 0, ry);
         queueTilt(1.98, .08, 1.24, x, 1.28, z, PAINT.black, .05, ry, 0); const c = Math.abs(Math.cos(ry)) > .5; addCollider(x, z, c ? 2 : 1.3, c ? 1.3 : 2);
       };
@@ -1952,12 +1963,13 @@
 
       // Kerbside: post box, news boxes, meters, bollards, planters.
       for (const s of [-1, 1]) {
+        fittings.Post.push({ cx:s * 33.5, cz:146, ry:-s * Math.PI / 2 });
         queueCyl(.26, .28, 1.3, s * 33.5, .8, 146, PAINT.rust, 16); queueCyl(.05, .3, .16, s * 33.5, 1.53, 146, PAINT.rust, 16); addCollider(s * 33.5, 146, .6, .6);
         for (const [i, m] of [PAINT.navy, PAINT.ochre, PAINT.green].entries()) { const z = 161.5 + i * .62; put(m, s * 33.6 - .25, .4, z - .25, s * 33.6 + .25, 1.25, z + .25); put(M.winOff, s * 33.6 - .26, .8, z - .18, s * 33.6 + .26, 1.18, z + .18); put(M.metalDark, s * 33.6 - .2, .12, z - .2, s * 33.6 + .2, .4, z + .2); }
         addCollider(s * 33.6, 162.1, .6, 1.8);
         for (let z = 132; z <= 208; z += 8) { put(M.metalDark, s * 32.6 - .03, .12, z - .03, s * 32.6 + .03, 1.2, z + .03); queueGeo(new THREE.CapsuleGeometry(.1, .16, 3, 8), M.metal, s * 32.6, 1.32, z); }
         for (let z = 162; z <= 188; z += 3.7) { queueCyl(.11, .13, .8, s * 12.4, .45, z, M.metalBase, 10); queueCyl(.115, .115, .06, s * 12.4, .72, z, M.white, 10); }
-        for (const z of [163.5, 186.5]) { put(M.concrete, s * 8 - 1.6, 0, z - .55, s * 8 + 1.6, .62, z + .55); put(M.stone, s * 8 - 1.7, .62, z - .65, s * 8 + 1.7, .7, z + .65); for (let i = 0; i < 9; i++) queueGeo(new THREE.IcosahedronGeometry(.28 + rng() * .2, 1), PAINT.green, s * 8 - 1.3 + i * .33, .86 + rng() * .15, z + (rng() - .5) * .5, rng() * 3, rng() * 3); addCollider(s * 8, z, 3.4, 1.3); }
+        for (const z of [163.5, 186.5]) { fittings.Garden.push({ cx:s * 8, cz:z, ry:0 }); put(M.concrete, s * 8 - 1.6, 0, z - .55, s * 8 + 1.6, .62, z + .55); put(M.stone, s * 8 - 1.7, .62, z - .65, s * 8 + 1.7, .7, z + .65); for (let i = 0; i < 9; i++) queueGeo(new THREE.IcosahedronGeometry(.28 + rng() * .2, 1), PAINT.green, s * 8 - 1.3 + i * .33, .86 + rng() * .15, z + (rng() - .5) * .5, rng() * 3, rng() * 3); addCollider(s * 8, z, 3.4, 1.3); }
         // Alleys between the fronts: bins, pallets, washing overhead.
         for (const [z0, z1] of [[152, 163], [191, 200]]) {
           bin(s * 49, z0 + 1.1, s > 0 ? PAINT.green : PAINT.navy); bin(s * 52, z0 + 1.1, PAINT.rust); bags(s * 54.4, z0 + 1, 5); bags(s * 47, z0 + .9, 3);
@@ -2256,7 +2268,7 @@
     flushBuckets(false);
     // Preserve the cars used by the HTTP game on every platform. The unused Ferrari
     // file requires Draco and previously fell back silently. Only trees need streaming.
-    await placeParkedCars();
+    await Promise.all([placeParkedCars(), finishStreet()]);
     if (window.__mobileMode) {
       buildTrees(TREE_SPOTS);
     } else {
