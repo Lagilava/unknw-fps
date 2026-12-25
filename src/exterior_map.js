@@ -1912,11 +1912,26 @@
     }
     const queuePlan = (shape, h, x, y, z, mat, bevel = 0) => queueGeo(new THREE.ExtrudeGeometry(shape, { depth: h, curveSegments: 6, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelOffset: -bevel, bevelSegments: 2 }), mat, x, y, z, -Math.PI / 2);
     const carGlass = std({ color: 0x10181d, roughness: .06, metalness: .35 });
+    coachFinish(carGlass, true);
     carGlass.name = 'Exterior / vehicle glass'; carGlass.userData.impactSurface = 'glass';
     const redLamp = std({ color: 0x300406, roughness: .3, emissive: 0xff2430, emissiveIntensity: 1.2 });
     redLamp.name = 'Exterior / red lamp'; redLamp.userData.impactSurface = 'glass';
 
+    const transit = { Tram: [], Broadcast: [] };
+    async function finishTransit() {
+      if (window.__mobileMode || profile.tier === "low") return;
+      try {
+        const loader = await createExteriorGLTFLoader();
+        const kit = await loader.loadAsync("../assets/world/transit.glb");
+        fitDetails(kit.scene, transit);
+      } catch (err) {
+        console.warn("[Exterior] Using basic transit bodies", err);
+      }
+    }
+
     function buildTram(x, z, solid) {
+      transit.Tram.push({ cx: x, cz: z, ry: 0 });
+      if (solid) contact(x, .04, z, 3.5, 15);
       const L = 13.4, W = 2.5, R = .8;
       queuePlan(plan(W - .1, L - .1, R), .5, x, .26, z, PAINT.black);
       queuePlan(plan(W, L, R), .95, x, .72, z, PAINT.green, .03);
@@ -1926,16 +1941,27 @@
       queuePlan(plan(W - .16, L - .3, R), .16, x, 3.17, z, PAINT.cream, .07);
       for (const s of [-1, 1]) {
         const px = x + s * W / 2;
-        for (let k = -4; k <= 4; k++) put(PAINT.cream, px - .05, 1.68, z + k * 1.22 - .06, px + .012, 2.78, z + k * 1.22 + .06);
-        put(PAINT.cream, px - .05, 2.42, z - 5.5, px + .012, 2.47, z + 5.5);
-        for (const dz of [-3.66, 3.66]) { // folding doors
-          put(PAINT.black, px - .03, .5, z + dz - .62, px + .02, 2.72, z + dz + .62);
-          for (const q of [-.31, .31]) { put(PAINT.cream, px - .02, .56, z + dz + q - .27, px + .035, 1.15, z + dz + q + .27); put(carGlass, px - .02, 1.2, z + dz + q - .23, px + .034, 2.62, z + dz + q + .23); }
+        function panel(mat, a, b, center, half, bottom, top) {
+          put(mat, px + (s > 0 ? a : -b), bottom, z + center - half,
+            px + (s > 0 ? b : -a), top, z + center + half);
         }
-        for (const e of [-1, 1]) { put(M.white, x + s * .72 - .13, .98, z + e * (L / 2 - .1) - .12, x + s * .72 + .13, 1.2, z + e * (L / 2 - .04) + .1); put(e < 0 ? lampLens : redLamp, x + s * .72 - .09, 1.02, z + e * (L / 2 + .02) - .06, x + s * .72 + .09, 1.16, z + e * (L / 2 + .02) + .06); }
+        for (let k = -4; k <= 4; k++) panel(PAINT.cream, -.05, .012, k * 1.22, .06, 1.68, 2.78);
+        for (const edge of [-5.86, 5.86]) panel(PAINT.cream, -.065, .012, edge, .055, 1.68, 2.78);
+        panel(PAINT.cream, -.05, .012, 0, 5.86, 2.42, 2.47);
+        for (const dz of [-3.66, 3.66]) {
+          panel(PAINT.black, -.03, .022, dz, .62, .5, 2.72);
+          for (const q of [-.31, .31]) {
+            panel(PAINT.cream, .023, .04, dz + q, .275, .56, 2.65);
+            panel(carGlass, .041, .046, dz + q, .23, 1.2, 2.59);
+          }
+        }
+        for (const e of [-1, 1]) {
+          queueGeo(new THREE.CylinderGeometry(.105, .105, .19, 16), e < 0 ? lampLens : redLamp,
+            x + s * .67, 1.1, z + e * 6.716, Math.PI / 2);
+        }
         for (const w of [-4.1, -2.4, 2.4, 4.1]) queueGeo(new THREE.CylinderGeometry(.33, .33, .12, 18), M.metalDark, x + s * .72, .36, z + w, 0, 0, Math.PI / 2);
-        for (const e of [-1, 1]) sign('dest', x, 2.98, z + e * (L / 2 + .035), 1.5, e > 0 ? 0 : Math.PI, signGlow);
       }
+      for (const e of [-1, 1]) sign('dest', x, 2.98, z + e * (L / 2 + .035), 1.5, e > 0 ? 0 : Math.PI, signGlow);
       put(M.metal, x - .6, 3.36, z - 4.4, x + .6, 3.66, z - 2.2); put(M.metal, x - .5, 3.36, z + 2.6, x + .5, 3.58, z + 4.2);
       for (const s of [-.5, .5]) { queueBar(x + s, 3.5, z, x + s * .6, 4.9, z + 1.1, .045, M.metalDark); queueBar(x + s * .6, 4.9, z + 1.1, x + s * .8, 6.32, z + .1, .04, M.metalDark); }
       put(M.metalDark, x - .75, 6.3, z + .02, x + .75, 6.36, z + .2);
@@ -1943,13 +1969,24 @@
     }
 
     function buildBroadcastTruck(x, z) {
+      transit.Broadcast.push({ cx: x, cz: z, ry: 0 });
+      contact(x, .04, z, 3.6, 10.6);
+      for (const s of [-1, 1]) {
+        contact(x + s * .98, .04, z - 3.1, .86, 1.18);
+        contact(x + s * .98, .04, z + 2.55, .86, 2.45);
+      }
       // Cab at the north end, a tall control room behind it, a dish on the roof.
       const side = new THREE.Shape();
       side.moveTo(0, .5); side.lineTo(2.05, .5); side.lineTo(2.05, 1.35); side.lineTo(1.75, 2.45); side.lineTo(0, 2.55); side.lineTo(0, .5);
       const cab = new THREE.ExtrudeGeometry(side, { depth: 2.2, bevelEnabled: true, bevelSize: .06, bevelThickness: .06, bevelOffset: -.06, bevelSegments: 2 });
       queueGeo(cab, PAINT.navy, x - 1.1, 0, z - 2.1, 0, Math.PI / 2);
-      queueTilt(1.95, 1.02, .04, x, 1.9, z - 4.03, carGlass, .27, 0, 0);
-      for (const s of [-1, 1]) { put(carGlass, x + s * 1.115 - .02, 1.5, z - 3.6, x + s * 1.115 + .02, 2.25, z - 2.5); put(lampLens, x + s * .8 - .16, .85, z - 4.2, x + s * .8 + .16, 1.05, z - 4.12); put(M.metalDark, x + s * 1.3 - .12, 1.5, z - 3.75, x + s * 1.3 + .12, 2.05, z - 3.68); }
+      queueTilt(1.95, 1.02, .04, x, 1.9, z - 4.045, carGlass, .27, 0, 0);
+      for (const s of [-1, 1]) {
+        const wx = x + s * 1.164;
+        put(carGlass, wx - .012, 1.47, z - 3.75, wx + .012, 2.31, z - 2.39);
+        put(lampLens, x + s * .8 - .16, .85, z - 4.2, x + s * .8 + .16, 1.05, z - 4.12);
+        put(M.metalDark, x + s * 1.3 - .12, 1.5, z - 3.75, x + s * 1.3 + .12, 2.05, z - 3.68);
+      }
       put(M.metalDark, x - 1.1, .42, z - 4.24, x + 1.1, .72, z - 4.05);
       put(PAINT.navy, x - 1.25, .85, z - 2.05, x + 1.25, 3.55, z + 4.1); put(PAINT.cream, x - 1.27, 1.25, z - 2.0, x + 1.27, 1.38, z + 4.0);
       put(M.metalBase, x - .95, .5, z - 2.2, x + .95, .85, z + 4.0);
@@ -1957,8 +1994,13 @@
       for (const s of [-1, 1]) for (const w of [-3.1, 2.1, 3.0]) { queueGeo(new THREE.CylinderGeometry(.44, .44, .28, 22), PAINT.black, x + s * .98, .46, z + w, 0, 0, Math.PI / 2); queueGeo(new THREE.CylinderGeometry(.24, .24, .3, 14), M.metal, x + s * .985, .46, z + w, 0, 0, Math.PI / 2); }
       for (const s of [-1, 1]) put(redLamp, x + s * 1.0 - .1, 1.0, z + 4.1, x + s * 1.0 + .1, 1.2, z + 4.13);
       queueCyl(.1, .14, .8, x, 3.95, z + 2.4, M.metalDark, 10);
-      queueGeo(new THREE.SphereGeometry(1.25, 22, 8, 0, Math.PI * 2, 0, .95), M.white, x, 4.95, z + 3.2, -2.0, 0);
-      queueBar(x, 4.4, z + 2.4, x, 5.6, z + 1.5, .05, M.metalDark);
+      const dish = M.white.clone();
+      dish.side = THREE.DoubleSide;
+      queueGeo(new THREE.SphereGeometry(1.25, 22, 8, 0, Math.PI * 2, 0, .95), dish, x, 4.95, z + 3.2, -2.0, 0);
+      // Feed at the dish focus, held by three stays from the rim.
+      for (const dx of [-.88, .88]) queueBar(x + dx, 4.18, z + 2.75, x, 5.2, z + 3.75, .022, M.metalDark);
+      queueBar(x, 5.57, z + 2.12, x, 5.2, z + 3.75, .022, M.metalDark);
+      put(M.metalDark, x - .11, 5.1, z + 3.64, x + .11, 5.3, z + 3.88);
       addCollider(x, z - .05, 2.6, 8.5);
     }
 
@@ -2495,7 +2537,7 @@
     flushBuckets(false);
     // Preserve the cars used by the HTTP game on every platform. The unused Ferrari
     // file requires Draco and previously fell back silently. Only trees need streaming.
-    await Promise.all([placeParkedCars(), finishStreet()]);
+    await Promise.all([placeParkedCars(), finishStreet(), finishTransit()]);
     finishContacts();
     if (window.__mobileMode) {
       buildTrees(TREE_SPOTS);
