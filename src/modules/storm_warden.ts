@@ -33,6 +33,8 @@ import type { DroneKind } from './celestial_performance.js';
 let _sharedWardenTex = null;
 function getSharedWardenTextures(THREE) {
   if (_sharedWardenTex) return _sharedWardenTex;
+  let state=7331;
+  const rand=()=>((state=Math.imul(1664525,state)+1013904223>>>0)/4294967296);
   const size = 512; // higher-res so panel seams/rivets read cleanly up close
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
@@ -45,13 +47,13 @@ function getSharedWardenTextures(THREE) {
   ctx.fillRect(0, 0, size, size);
   // Brushed metal grain (long, low, near-horizontal streaks — machined plate look)
   for (let i = 0; i < 5200; i++) {
-    const v = Math.random() * 255;
-    ctx.fillStyle = `rgba(${v},${v},${v},${0.03 + Math.random() * 0.11})`;
-    const x = Math.random() * size, y = Math.random() * size;
-    const w = 6 + Math.random() * 46, h = 1 + Math.random() * 1.8;
+    const v = rand() * 255;
+    ctx.fillStyle = `rgba(${v},${v},${v},${0.03 + rand() * 0.11})`;
+    const x = rand() * size, y = rand() * size;
+    const w = 6 + rand() * 46, h = 1 + rand() * 1.8;
     ctx.save();
     ctx.translate(x, y);
-    ctx.rotate((Math.random() - 0.5) * 0.22);
+    ctx.rotate((rand() - 0.5) * 0.22);
     ctx.fillRect(-w / 2, -h / 2, w, h);
     ctx.restore();
   }
@@ -75,17 +77,40 @@ function getSharedWardenTextures(THREE) {
   }
   // Soft wear/soot blotches (breaks up uniform flatness at a larger scale)
   for (let i = 0; i < 46; i++) {
-    const x = Math.random() * size, y = Math.random() * size, r = 14 + Math.random() * 68;
-    const dark = Math.random() > 0.42;
+    const x = rand() * size, y = rand() * size, r = 14 + rand() * 68;
+    const dark = rand() > 0.42;
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, dark ? "rgba(12,12,12,0.34)" : "rgba(240,240,240,0.20)");
     g.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
   }
+  // Derive oxide, panel shadows and burnished edges from the same relief
+  // that drives roughness. Shared by every suit, never rebuilt per spawn.
+  const enamel=document.createElement("canvas");
+  enamel.width=enamel.height=size;
+  const paint=enamel.getContext("2d"), pixels=ctx.getImageData(0,0,size,size);
+  for(let i=0;i<pixels.data.length;i+=4){
+    const h=pixels.data[i], patina=Math.max(0,144-h);
+    const value=224+(h-143)*.56+rand()*13;
+    pixels.data[i]=value+patina*.22;
+    pixels.data[i+1]=value;
+    pixels.data[i+2]=value-patina*.21;
+  }
+  paint.putImageData(pixels,0,0);
+  for(let i=0;i<370;i++){
+    const x=rand()*size,y=rand()*size;
+    paint.strokeStyle=i%3?"rgba(50,42,33,.42)":"rgba(255,250,225,.8)";
+    paint.lineWidth=.55+rand()*1.3;
+    paint.beginPath();paint.moveTo(x,y);paint.lineTo(x+4+rand()*16,y+rand()*6-3);paint.stroke();
+  }
+  const coatMap=new THREE.CanvasTexture(enamel);
+  coatMap.colorSpace=THREE.SRGBColorSpace;
+  coatMap.wrapS=coatMap.wrapT=THREE.RepeatWrapping;
+  coatMap.anisotropy=4;
   const detailMap = new THREE.CanvasTexture(canvas);
   detailMap.wrapS = detailMap.wrapT = THREE.RepeatWrapping;
-  detailMap.repeat.set(2, 2);
+  detailMap.repeat.set(1, 1);
   detailMap.anisotropy = 4;
   detailMap.needsUpdate = true;
   const haze=document.createElement("canvas");
@@ -98,7 +123,7 @@ function getSharedWardenTextures(THREE) {
   light.addColorStop(1,"rgba(255,255,255,0)");
   brush.fillStyle=light;
   brush.fillRect(0,0,96,96);
-  _sharedWardenTex = { detailMap, hazeMap:new THREE.CanvasTexture(haze) };
+  _sharedWardenTex = { detailMap, coatMap, hazeMap:new THREE.CanvasTexture(haze) };
   return _sharedWardenTex;
 }
 
@@ -118,7 +143,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   const accent = new THREE.Color(palette.accent ?? 0x4fc3ff);
   const accent2 = new THREE.Color(palette.accent2 ?? 0x66d4ff);
   const accent3 = new THREE.Color(palette.accent3 ?? 0xb266ff);
-  const { detailMap,hazeMap } = getSharedWardenTextures(THREE);
+  const { detailMap,coatMap,hazeMap } = getSharedWardenTextures(THREE);
 
   // ── Materials (per instance) ────────────────────────────────────────────────
   // roughnessMap + bumpMap add scratch/wear micro-detail on top of the flat
@@ -128,7 +153,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   const metal = (color, rough = 0.5, metalness = 0.95, envMul = 1.0) =>
     new THREE.MeshStandardMaterial({
       color, roughness: rough, metalness,
-      roughnessMap: detailMap, bumpMap: detailMap, bumpScale: 0.006,
+      map: coatMap, roughnessMap: detailMap, bumpMap: detailMap, bumpScale: 0.012,
       envMapIntensity: 1.25 * envMul,
     });
 
@@ -152,10 +177,10 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   // secondary plates, scorched under-armor, and a rich ceremonial gold for trim.
   // Painted armor needs diffuse response too: nearly black, fully metallic
   // plates lost their face-to-face shading and read as a single cutout silhouette.
-  const matMetalDark = metal(0x465366, 0.56, 0.5, 1.05);
-  const matMetalSteel = metal(0x8a9aac, 0.44, 0.7, 1.15);
+  const matMetalDark = metal(0x52606b, 0.72, 0.44, 1.05);
+  const matMetalSteel = metal(0xa8b6c1, 0.66, 0.54, 1.15);
   const matMetalScorch = metal(0x303640, 0.7, 0.3, 0.9);
-  const matMetalGold = metal(0xb98a3c, 0.34, 0.82, 1.15);
+  const matMetalGold = metal(0xd8a657, 0.58, 0.68, 1.15);
   const matCoreGlow = energy(accent);
   const matVeinGlow = energy(accent2);
   const matCrownGlow = energy(accent3);

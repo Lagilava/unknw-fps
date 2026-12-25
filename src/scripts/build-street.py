@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 from math import sin,cos,tau
-import random
+
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from yard_kit import *
 
@@ -34,7 +34,17 @@ for s in (-1,1):
     box(0,.837,s*.55,.58,.29,.023,ivory,.008)
     for i in range(5):
         box((i-2)*.095,.837,s*.566,.046,.219,.009,teal,0,.39)
-    box(s*.27,1.326,0,.046,.06,1.09,ink,.008)
+    for i in range(6):
+        x=s*(.084+i*.151)
+        box(x,1.332,0,.083,.055,1.072,ink,.019)
+    for x in (-.7,.7):
+        box(x,1.254,s*.617,.277,.083,.048,steel,.009)
+        for dx in (-.097,.097):
+            rod((x+dx,1.255,s*.627),(x+dx,1.255,s*.655),.017,ink,8)
+    box(0,.275,s*.482,1.61,.069,.032,ink,.006)
+    box(.512,.594,s*.532,.196,.102,.021,ivory,.003)
+    for i in range(12):
+        box(.434+.014*i,.594,s*.545,.005 if i%3 else .011,.071,.006,ink)
     rod((s*.976,.99,-.32),(s*.976,.99,.32),.028,steel)
     for z in (-.3,.3):
         rod((s*.88,.99,z),(s*.976,.99,z),.028,ink)
@@ -69,30 +79,6 @@ for s in (-1,1):
 rod((0,1.586,0),(0,1.641,0),.061,brass)
 export('Post',False)
 
-for s in (-1,1):
-    box(0,.342,s*.56,3.22,.429,.026,teal,.006)
-    for j in range(24):
-        box(-1.529+j*.133,.342,s*.585,.081,.426,.031,mint if j%4 else teal)
-    box(s*1.608,.34,0,.037,.43,1.11,teal)
-    for x in (-1.35,1.35):
-        box(x,.12,s*.565,.162,.08,.052,ink)
-rng=random.Random(524)
-palette.extend([0x344d26,0x627d38,0x94a848,0x245838])
-for i in range(82):
-    x,z=rng.uniform(-1.5,1.5),rng.choice([-1,1])*rng.uniform(.08,.53)
-    for j in range(7):
-        a=tau*j/7+rng.random()
-        h=rng.uniform(.3,.76)
-        def v(t,w,y):
-            return bm.verts.new(pos(x+t*cos(a)-w*sin(a),y,z+t*sin(a)+w*cos(a)))
-        base=v(0,0,.68)
-        tip=v(.25,0,.68+h)
-        mid=v(.08,0,.68+h*.83)
-        for k in [-1,1]:
-            edge=v(.103,k*.063,.68+h*.65)
-            for tri in [(base,edge,mid),(mid,edge,tip)]:
-                bm.faces.new(tri if k>0 else tri[::-1]).material_index=rng.choice([8,9,10,11])
-export('Garden',False)
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.export_scene.gltf(filepath=str(ROOT/'assets/world/street.glb'),use_selection=True,export_animations=False,export_vertex_color='MATERIAL',export_texcoords=False)
 for i,obj in enumerate(bpy.context.selected_objects):

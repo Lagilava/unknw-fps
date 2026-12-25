@@ -12,10 +12,21 @@ for j in range(5):
 for s in (-1,1):
     box(2.189,.439,s*.656,.077,.15,.192,ink,.019)
     box(2.231,.455,s*.656,.014,.021,.129,ivory)
-    box(2.177,.596,s*.58,.044,.143,.464,teal,.018,yaw=s*.22)
-    for i in range(3):
-        dz=(i-1)*.135
-        box(2.194-s*.22*dz,.611,s*.58+dz,.027,.073,.009,ink,yaw=s*.22)
+    # Twin projector wells follow the swept nose. The game keeps a thin
+    # separate emissive strip per side so alarm pulses remain independent.
+    box(2.179,.592,s*.58,.106,.149,.462,ink,.024,yaw=s*.22)
+    for z in (.478,.636):
+        x=2.222-.22*(z-.58)
+        for start,end,radius,finish in ((-.025,.022,.061,steel),(.021,.028,.048,ink),(.027,.033,.032,ivory)):
+            rod((x+start,.588,s*(z+start*.22)),(x+end,.588,s*(z+end*.22)),radius,finish,16)
+    box(2.195,.586,s*.768,.023,.085,.042,brass,.009,yaw=s*.22)
+    box(2.16,.295,s*.595,.129,.076,.447,teal,.019,yaw=s*.17)
+    box(2.203,.314,0,.102,.059,1.03,teal,.012)
+    # Recessed fog light and wing mirror cap.
+    rod((2.194,.398,s*.694),(2.24,.398,s*.694),.042,steel,14)
+    rod((2.238,.398,s*.694),(2.245,.398,s*.694),.029,ink,14)
+    box(.78,.988,s*.974,.181,.119,.232,teal,.046)
+    box(.847,.993,s*1.019,.026,.016,.113,ivory,.004)
     box(-2.203,.714,s*.367,.026,.109,.69,ink,.009)
     box(-2.228,.718,s*.384,.014,.04,.586,red)
     rod((-2.12,.298,s*.55),(-2.236,.298,s*.55),.048,steel,12)
