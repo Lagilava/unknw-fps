@@ -1192,3 +1192,9 @@ unchanged. Electron bundles the same Chromium the game is tuned on, so WebGL, po
 - **Gotcha:** if `ELECTRON_RUN_AS_NODE` is set in the shell (VS Code hosts set it) Electron runs as plain Node and `require("electron")` APIs are undefined — unset it.
 - Mobile is not covered here (plan: Capacitor wrapping the same `dist/`). The LAN/internet `server.js` is still launched separately by the root .bat/.ps1 scripts.
 - **Android (Capacitor 8)**: `capacitor.config.json` (webDir `dist`, served as `https://localhost`), project in `android/`. `npm run mobile:sync` = build + copy `dist/` in; open in Android Studio with `npm run mobile:open`, or CLI: `cd android && gradlew assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk` (~500 MB). **Needs JDK 21** (17–21 only: JDK 20 fails "invalid source release: 21", JDK 26 breaks AGP's jlink) and `android/local.properties` with `sdk.dir`. Built but **not yet run on a device/emulator**. Play Store's base-size limit means the ~515 MB `assets/` must move to Play Asset Delivery packs before a store release; sideload/internal testing works as-is. iOS needs a Mac (`npx cap add ios`).
+
+## Asset handoff — c50411e
+
+The street fittings in `assets/world/street.glb` are instanced over the existing props in `src/exterior_map.js`. Mobile and low settings keep the basic geometry. Blender source is `art/street.blend`. Regenerate with `src/scripts/build-street.py` in Blender, then run `node src/scripts/pack-weapons.mjs assets/world/street.glb`.
+
+Pete's workwear and the concrete and block shaders are in `src/environment.js`. The three drones share new head, shoulder and forearm details in `src/modules/storm_warden.ts`. Pages deployed c50411e successfully. Its weapon handling workflow failed, as it did on the preceding revision. Full gameplay performance remains unverified.
