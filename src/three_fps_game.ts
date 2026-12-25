@@ -7660,10 +7660,9 @@ function createLightningEffect() {
     thirdPerson.root.position.y += Math.min(0.055, bodyRecoilBack * 0.35);
     thirdPerson.root.rotation.y = yaw.rotation.y + bodyRecoilYaw;
     if (thirdPerson.model) {
-      // Whole-model pitch bend — the clone's technique (ghost.model.rotation.x =
-      // -aimPitch*0.18): with the procedural spine-pitch removed for two-handed guns,
-      // this is what leans the operator's torso into the aim. Matches the clone's 0.18.
-      thirdPerson.model.rotation.x = -limitWeaponElevation(pitch.rotation.x) * 0.18 - bodyRecoilPitch;
+      // Recoil rocks the whole body. The aim lean does not belong here: it tilted the
+      // feet through the floor, so it bends the spine instead (see the aim lean below).
+      thirdPerson.model.rotation.x = -bodyRecoilPitch;
       thirdPerson.model.rotation.z = bodyRecoilRoll;
     }
     thirdPerson.lastMove = moveState || thirdPerson.lastMove;
@@ -7866,6 +7865,9 @@ function createLightningEffect() {
     if(animationLabMode) thirdPerson.authoredLegQuats=Object.fromEntries(
       ['leftUpLeg','leftLeg','leftFoot','rightUpLeg','rightLeg','rightFoot'].map(name=>
         [name,thirdPerson.aimBones[name]?.quaternion.toArray()]));
+    // Aim lean: the torso follows the aim from the waist up, by the clone's 0.18.
+    // The hips and legs stay exactly as the clip left them, so the feet stay planted.
+    applyWorldPitchToBone(thirdPerson.aimBones?.spine, -limitWeaponElevation(pitch.rotation.x) * 0.18);
     // Apply procedural arm raise/lower on top of whatever the clip set.
     // Must run after mixer.update so we layer on top of the animation frame,
     // and before updateThirdPersonWeaponPose so hand bone world-positions are correct.

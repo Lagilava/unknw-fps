@@ -55,6 +55,10 @@ function closestOnSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, 
 // Torso as a capsule (hips -> top of chest). Vest and shirt put the surface
 // about this far from the spine line.
 const TORSO_RADIUS = .17, ARM_CLEARANCE = .02, HAND_CLEARANCE = .12;
+// The most a sidearm's wrist may fold back from the forearm (a real one stops near 80 degrees).
+const WRIST_MAX = 76 * Math.PI / 180;
+// Metres of support-arm reach kept back so a sidearm is never held on a locked elbow.
+const ELBOW_SLACK = .025;
 // The head (helmet) as a sphere above the head bone. Guns are pushed forward, i.e. the arms extend, until clear of it.
 const HEAD_RADIUS = .12, HEAD_RISE = .07, HEAD_MARGIN = .03, HEAD_MAX_PUSH = .3, COLLAR_SHARE = .25, COLLAR_MAX = .12;
 
@@ -156,6 +160,40 @@ export function createWeaponHandFitter() {
     point('Thumb1','Thumb2',.44,.37,-1);
     point('Thumb2','Thumb3',.94,.28,-.32);
     point('Thumb3','Thumb4',1,.1,.08);
+  }
+  // How far the hand folds back from the line of the forearm, radians.
+  function wristFlex(fore, hand) {
+    const middle = palmPoint(hand,actual) && middleBones.get(hand);
+    if (!middle) return 0;
+    hand.getWorldPosition(c);
+    return from.subVectors(c,fore.getWorldPosition(b)).angleTo(to.subVectors(middle.getWorldPosition(a),c));
+  }
+  // holdGrip turns a sidearm hand to the grip whatever the clip's arm was doing, which can fold the
+  // wrist past what a wrist can do. Swing the elbow around the shoulder-hand line by the smallest
+  // turn that brings it back to WRIST_MAX. Neither the hand nor the gun moves.
+  function relieveWrist(upper, fore, hand, weight, applyRotation) {
+    if (weight <= 0 || wristFlex(fore,hand) <= WRIST_MAX) return;
+    const middle = middleBones.get(hand);
+    upper.getWorldPosition(a); fore.getWorldPosition(b); hand.getWorldPosition(c);
+    direction.subVectors(c,a).normalize();
+    from.subVectors(c,b).normalize();
+    to.subVectors(middle.getWorldPosition(offset),c).normalize();
+    const along = from.dot(direction) * to.dot(direction);
+    from.projectOnPlane(direction); to.projectOnPlane(direction);
+    const across = from.length() * to.length();
+    if (across < 1e-3) return;
+    const turn = Math.atan2(axis.crossVectors(from,to).dot(direction),from.dot(to));
+    const keep = Math.acos(THREE.MathUtils.clamp((Math.cos(WRIST_MAX)-along)/across,-1,1));
+    if (Math.abs(turn) <= keep) return;
+    // An elbow opposite the straight line can swing either way round. Aim for the middle there, so
+    // both ways end in the same place and the arm cannot flip between two frames.
+    const stop = keep * (1 - THREE.MathUtils.smootherstep(Math.abs(turn),Math.max(1.7,keep),Math.PI));
+    hand.getWorldQuaternion(carryQ);
+    applyRotation(upper,rotation.setFromAxisAngle(direction,Math.sign(turn)*(Math.abs(turn)-stop)*weight));
+    upper.updateMatrixWorld(true);
+    hand.getWorldQuaternion(currentQ);
+    applyRotation(hand,rotation.copy(carryQ).multiply(currentQ.invert()));
+    hand.updateMatrixWorld(true);
   }
   function palmPoint(hand, out) {
     hand.getWorldPosition(out);
@@ -486,15 +524,20 @@ export function createWeaponHandFitter() {
             gun.updateMatrixWorld(true);
           }
         }
-        if (solveCarry && reload > 0 && bones.rightUpperArm && bones.rightForeArm) {
+        // Sidearms have no fore-end for the support hand to slide along. When a sprint swings that
+        // shoulder back, bring the gun into its reach at all times, or the hand floats off the grip.
+        const compact = dual || sidearm;
+        if (solveCarry && (reload > 0 || compact) && bones.rightUpperArm && bones.rightForeArm) {
           // Short insertions still need the whole correction before the shell reaches the gate.
-          const blend = THREE.MathUtils.smootherstep(reload,0,gunType === 'shotgun' || gunType === 'dmr' ? .115 : .35);
+          const blend = compact ? 1 : THREE.MathUtils.smootherstep(reload,0,gunType === 'shotgun' || gunType === 'dmr' ? .115 : .35);
+          // Out of a reload, stop short of a straight arm: a locked elbow cannot swing to ease the wrist.
+          const comfort = compact ? reach - ELBOW_SLACK * (1-reload) : reach;
           for (let pass = 0; pass < 3; pass++) {
             const span = direction.length();
-            if (span <= reach + .0001) break;
+            if (span <= comfort + .0001) break;
             rightHand.getWorldPosition(carryWrist);
             rightHand.getWorldQuaternion(carryQ);
-            carryGoal.copy(carryWrist).addScaledVector(direction,(reach/span-1)*blend);
+            carryGoal.copy(carryWrist).addScaledVector(direction,(comfort/span-1)*blend);
             solveCarry(bones.rightUpperArm,bones.rightForeArm,rightHand,carryGoal,1);
             rightHand.getWorldQuaternion(currentQ);
             applyRotation(rightHand,rotation.copy(carryQ).multiply(currentQ.invert()));
@@ -634,6 +677,13 @@ export function createWeaponHandFitter() {
           rightHand.updateMatrixWorld(true);
         }
       }
+      if ((dual || sidearm) && bones?.rightUpperArm && bones.rightForeArm && bones.leftUpperArm && bones.leftForeArm) {
+        // A reload poses its own elbows; swinging them too flips the support arm mid-exchange.
+        const ease = 1 - THREE.MathUtils.smoothstep(reload,0,.95);
+        relieveWrist(bones.rightUpperArm,bones.rightForeArm,rightHand,ease,applyRotation);
+        if (support) relieveWrist(bones.leftUpperArm,bones.leftForeArm,leftHand,ease,applyRotation);
+        diag.wristFlex = Math.max(wristFlex(bones.rightForeArm,rightHand),wristFlex(bones.leftForeArm,leftHand));
+      } else diag.wristFlex = 0;
       palmPoint(rightHand,actual); rightGrip.applyMatrix4(gun.matrixWorld);
       diag.rightError = actual.distanceTo(rightGrip);
       palmPoint(leftHand,actual); leftGrip.applyMatrix4(gun.matrixWorld);

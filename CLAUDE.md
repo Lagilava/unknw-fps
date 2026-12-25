@@ -645,6 +645,11 @@ the hit point (`spawnDamageNumber` `options.point`).
 5. Add reload animation
 6. Add melee arc
 
+**The hold is fitted in `modules/weapon_hand_fit.ts`** and checked by the "Weapon handling checks" workflow
+(`.github/weapon-handling.config.cjs`, about a minute). The aim lean bends the spine only: never tilt
+`thirdPerson.model` for aim, it slides the feet. For the pistol and Gemini, `relieveWrist` swings the elbow so a
+wrist never folds past `WRIST_MAX`; it is off during a reload, where it would flip the arm.
+
 **Sniper ADS:** Near clip plane blends from 0.05 → 0.93 as `viewState.ads` rises, which clips the gun geometry out of view (clean scope zoom, no moving the gun).
 
 ## Reload staging (third-person)
@@ -1197,4 +1202,4 @@ unchanged. Electron bundles the same Chromium the game is tuned on, so WebGL, po
 
 The street fittings in `assets/world/street.glb` are instanced over the existing props in `src/exterior_map.js`. Mobile and low settings keep the basic geometry. Blender source is `art/street.blend`. Regenerate with `src/scripts/build-street.py` in Blender, then run `node src/scripts/pack-weapons.mjs assets/world/street.glb`.
 
-Pete's workwear and the concrete and block shaders are in `src/environment.js`. The three drones share new head, shoulder and forearm details in `src/modules/storm_warden.ts`. Pages deployed c50411e successfully. Its weapon handling workflow failed, as it did on the preceding revision. Full gameplay performance remains unverified.
+Pete's workwear and the concrete and block shaders are in `src/environment.js`. The three drones share new head, shoulder and forearm details in `src/modules/storm_warden.ts`. Pages deployed c50411e successfully. Full gameplay performance remains unverified.

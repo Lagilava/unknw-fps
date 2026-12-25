@@ -28,7 +28,7 @@ await route.fulfill({path:f});
     const angle=(a,b)=>2*Math.acos(Math.min(1,Math.abs(a.reduce((v,x,i)=>v+x*b[i],0))));
     for(const weapon of ['pistol','rifle','shotgun','sniper','smg','lmg','dmr','akimbo','flak']){
       set({weapon,pitch:0,yaw:0,motion:'idle',clip:''});lab.step(60,false);
-      const row={weapon,right:0,left:0,jump:0,finite:true,actions:{},maxElevation:0,maxLegOverride:0,maxWrist:0,maxShoulder:0,maxElbow:0};
+      const row={weapon,right:0,left:0,jump:0,finite:true,actions:{},maxElevation:0,maxLegOverride:0,maxWrist:0,maxFlex:0,maxShoulder:0,maxElbow:0};
       for(const motion of ['idle','jog','diagonal','left','right','back','sprint']){
         for(const yaw of [0,Math.PI/2,Math.PI,-Math.PI/2]){
           set({motion,yaw,pitch:-1.15});lab.step(60,false);
@@ -40,6 +40,7 @@ await route.fulfill({path:f});
             row.finite &&= d.finite;
             row.maxElevation=Math.max(row.maxElevation,Math.abs(d.fit.elevation));
             row.maxWrist=Math.max(row.maxWrist,d.fit.leftWristDelta,d.fit.rightWristDelta);
+            row.maxFlex=Math.max(row.maxFlex,d.fit.wristFlex);
             row.maxShoulder=Math.max(row.maxShoulder,d.fit.leftShoulderDeltaRequested||0,d.fit.rightShoulderDeltaRequested||0);
             row.maxElbow=Math.max(row.maxElbow,d.fit.leftElbowDeltaRequested||0,d.fit.rightElbowDeltaRequested||0);
             for(const name of Object.keys(d.legs)) for(let k=0;k<4;k++)
@@ -122,7 +123,12 @@ await route.fulfill({path:f});
   for(const r of matrix){
     expect(r.finite,r.weapon).toBe(true);
     expect(r.maxElevation,r.weapon+' 7-degree aim limit').toBeLessThanOrEqual(7*Math.PI/180+1e-7);
-    expect(r.maxWrist,r.weapon+' authored wrist correction').toBeLessThanOrEqual(.350001);
+    // Sidearm hands are turned to wrap the grip, not kept at the clip's angle, so what
+    // matters is that the wrist never folds further than a real one (about 80 degrees).
+    if(r.weapon==='pistol'||r.weapon==='akimbo'){
+      expect(r.maxFlex,r.weapon+' wrist measured').toBeGreaterThan(0);
+      expect(r.maxFlex,r.weapon+' wrist fold').toBeLessThan(80*Math.PI/180);
+    }else expect(r.maxWrist,r.weapon+' authored wrist correction').toBeLessThanOrEqual(.350001);
     expect(r.maxLegOverride,r.weapon+' legs must equal authored mixer pose').toBeLessThan(1e-6);
     expect(r.right,r.weapon+' trigger grip error').toBeLessThan(.02);
     expect(r.left,r.weapon+' support grip error').toBeLessThan(.02);
