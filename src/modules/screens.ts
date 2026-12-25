@@ -68,6 +68,7 @@ const STEPS = [
   ["Clear the wave", "Destroy every machine. Playing alone, you also have to stand on the relay marker until its upload finishes."],
   ["Spend your XP", "Every kill earns XP. Spend it on a new gun at the mystery box, on a stronger one at Pack-a-Punch, or on perks at the statue in the square."],
   ["Survive the blackout", "On every tenth wave the lights go out and you are given a flamethrower. Nothing can hurt you until the lights are back."],
+  ["Slow down time", "Time already runs slower in here than it does outside. Clear wave 7 and you can do it yourself: press G, and for three seconds everything slows down except you. Kills charge it faster."],
   ["Use the street", "The exits lead outside. Set off a parked car's alarm and the machines walk to the noise instead of to you."],
 ];
 const THREATS = [
@@ -84,7 +85,7 @@ const PLACES = [
 ];
 const KEYS: [string, string[]][] = [
   ["Move", ["KeyW", "KeyA", "KeyS", "KeyD"]], ["Sprint", ["ShiftLeft"]], ["Jump", ["Space"]], ["Fire / aim", ["Left click", "Right click"]],
-  ["Reload", ["KeyR"]], ["Use", ["KeyE"]], ["Grenade", ["KeyG"]], ["Melee", ["KeyV"]], ["Pause", ["Esc"]],
+  ["Reload", ["KeyR"]], ["Use", ["KeyE"]], ["Slow time", ["KeyG"]], ["Melee", ["KeyV"]], ["Pause", ["Esc"]],
 ];
 
 export const keyName = (bindings: Record<string, string>, code: string) =>
@@ -113,8 +114,8 @@ export function installBriefing(panel: HTMLElement | null, bindings: () => Recor
 }
 
 // ── First-run coach card ────────────────────────────────────────────────────
-/** Left off the first-run card, which has to be read mid-fight. The Briefing lists them all. */
-const OBVIOUS = new Set(["Jump", "Fire / aim", "Pause"]);
+/** Left off the first-run card, which has to be read mid-fight (slow time is not earned yet). The Briefing lists them all. */
+const OBVIOUS = new Set(["Jump", "Fire / aim", "Pause", "Slow time"]);
 export function showCoach(bindings: Record<string, string>, relaySeconds: number) {
   document.getElementById("mission-help")?.remove(); // the cutscene may have left an empty one
   const el = document.createElement("div");

@@ -60,6 +60,7 @@ export function createMusicDirector(host: Host) {
   let playing: Playing[] = [], leaving: Playing[] = []; // leaving: a chapter playing out its last phrase
   let wanted = "", startedAt = 0; // the stem files asked for; when the current loops began
   let intensity = 0, lastUpdate = 0;
+  let rate = 1, rateFrom = 1, rateAt = 0, rateGlide = .1; // slow time bends the score like a tape
   let sting: Shot | null = null;
   let cue: (Shot & { corrected: number }) | null = null;
   let cueWanted = false;
@@ -114,6 +115,7 @@ export function createMusicDirector(host: Host) {
       if (wanted !== key) return;
       const soon = ctx.currentTime + .1;
       const phrase = playing.length ? playing[0].source.buffer!.duration / PHRASES : 0;
+      catchUp(ctx.currentTime);
       const at = phrase ? startedAt + Math.ceil((soon - startedAt) / phrase) * phrase : soon;
       const crossing = playing.length > 0;
       stopScene(at, .3);
@@ -147,12 +149,33 @@ export function createMusicDirector(host: Host) {
       if (!buffer) continue;
       const source = ctx.createBufferSource(), gain = ctx.createGain();
       source.buffer = buffer; source.loop = true;
+      source.playbackRate.value = rate;
       gain.gain.value = 0;
       gain.gain.setTargetAtTime(opened(stem), at, glide);
       source.connect(gain).connect(out);
       source.start(at);
       playing.push({ source, gain, stem });
     }
+  }
+
+  /** Every loop bends together, so they stay in step. */
+  function setRate(next: number, glide: number) {
+    const ctx = host.context();
+    if (!ctx || next === rate) return;
+    const now = ctx.currentTime;
+    catchUp(now);
+    rateFrom = rateFrom + (rate - rateFrom) * (1 - Math.exp(-(now - rateAt) / rateGlide));
+    rate = next; rateAt = now; rateGlide = glide;
+    for (const p of [...leaving, ...playing]) p.source.playbackRate.setTargetAtTime(rate, now, glide);
+    counted = 0;
+  }
+  /** Music time lost while slowed moves `startedAt`, or the next chapter would enter off the bar. */
+  let counted = 0;
+  function catchUp(now: number) {
+    const t = Math.max(0, now - rateAt);
+    const lost = (1 - rate) * t - (rateFrom - rate) * rateGlide * (1 - Math.exp(-t / rateGlide));
+    startedAt += lost - counted;
+    counted = lost;
   }
 
   function shoot(name: string, offset: number, fadeIn: number): Shot | null {
@@ -227,7 +250,7 @@ export function createMusicDirector(host: Host) {
   }
 
   return {
-    preload, preloadBlackout, setScene, update, stinger, syncCue, releaseCue,
+    preload, preloadBlackout, setRate, setScene, update, stinger, syncCue, releaseCue,
     stats: () => ({ scene, intensity: +intensity.toFixed(2), stems: playing.map(p => `${p.stem.file} ${p.gain.gain.value.toFixed(2)}`), sting: sting?.name ?? null, cue: cue?.name ?? null, loaded: [...ready.keys()] }),
   };
 }

@@ -1,5 +1,6 @@
 import { setTextIfChanged } from './dom_ui';
 
+import { SLOW_SECONDS } from './slow_time';
 import { RELAY_UPLOAD_SECONDS } from './gameplay_pacing';
 import { BOAT } from './ferry_ui';
 import { HEART, HUD_ICON_CSS } from './hud_icons';
@@ -8,8 +9,9 @@ const RELAY_RADIUS = 3.5; // metres; the same circle the upload itself uses
 
 export interface GameHudState {
   hp: number; maxHp: number; unlimitedHealth: boolean;
-  killed: number; total: number; grenadeCooldown: number;
-  grenadeKey?: string;
+  killed: number; total: number;
+  /** The ability on G; absent until it is earned. Seconds. */
+  slow?: { left: number; recharge: number }; slowKey?: string;
   relayProgress?: number; contested?: boolean; blackout?: boolean; objectiveDistance?: number; nearestHostile?: number; spawnShieldSeconds?: number; pvp: boolean;
 }
 
@@ -41,6 +43,7 @@ export function createGameHud(doc = document) {
   const condition = make('health-condition'); doc.getElementById('hp-val')?.after(condition);
   doc.getElementById('hp-val')?.insertAdjacentHTML('beforebegin', HEART);
   const equipment = make('equipment-readout'); health?.append(equipment);
+  const slowLine = make('slow-line'); slowLine.hidden = true; root.append(slowLine);
   const wallet = make('wallet-readout', 'XP');
   const xp = doc.getElementById('xp-val'); if (xp) wallet.append(xp);
   health?.append(wallet);
@@ -118,7 +121,10 @@ export function createGameHud(doc = document) {
     #wallet-readout { grid-area:3 / 3; display:flex; flex-direction:row-reverse; justify-content:flex-end; align-items:baseline; gap:5px; font:700 17px/1 var(--grot); font-stretch:80%; color:var(--buoy); }
     #hud.combat-hud #xp-val { font:800 24px/1 var(--grot); font-stretch:72%; color:inherit; letter-spacing:0; text-shadow:inherit; }
     #equipment-readout { grid-area:4 / 3; margin-top:7px; font:600 17px/1 var(--grot); font-stretch:85%; white-space:pre; }
-    #equipment-readout[data-ready="false"] { opacity:.6; }
+    #equipment-readout[data-slow="charging"] { opacity:.6; }
+    #equipment-readout[data-slow="on"] { color:var(--buoy); }
+    #slow-line { position:fixed; left:50%; top:calc(50% + 46px); width:120px; height:3px; margin-left:-60px; background:#fff; box-shadow:0 0 0 1px rgba(5,18,15,.6); }
+    #slow-line[hidden] { display:none; }
     #hud.combat-hud #perk-row { grid-area:1 / 1 / 2 / 4; }
 
     #hud.combat-hud #streak-block { position:fixed; top:25%; left:50%; transform:translateX(-50%) rotate(-3deg); margin:0; padding:0; font:900 40px/1 var(--slab); letter-spacing:-.035em; text-transform:lowercase; color:var(--buoy); background:none; border:0; border-radius:0; text-shadow:var(--lift); }
@@ -128,7 +134,7 @@ export function createGameHud(doc = document) {
     #hud.combat-hud #pack-prompt-key { width:34px; height:34px; font:800 20px/1 var(--grot); color:var(--ink); background:#fff; border:0; border-radius:0; box-shadow:0 1px 4px rgba(5,18,15,.7); text-shadow:none; }
     #pack-prompt-action { display:inline-block; font:800 21px/1.1 var(--slab); letter-spacing:-.015em; text-transform:lowercase; color:#fff; }
     #pack-prompt-action::first-letter { text-transform:uppercase; }
-    #hud.combat-hud #pack-prompt-cost { font:600 17px/1.25 var(--grot); letter-spacing:0; color:var(--buoy); opacity:1; }
+    #hud.combat-hud #pack-prompt-cost { font:600 17px/1.25 var(--grot); letter-spacing:0; text-transform:none; color:var(--buoy); opacity:1; }
     #hud.combat-hud #pack-prompt-key,#hud.combat-hud #pack-prompt.pop,#hud.combat-hud #streak-block.active { animation:none; }
 
     /* Channel buoys for the relay and the mystery box. */
@@ -169,9 +175,14 @@ export function createGameHud(doc = document) {
     setTextIfChanged(condition, conditionName === 'protected' && (state.spawnShieldSeconds || 0) > 0
       ? `Wave shield ${Math.ceil(state.spawnShieldSeconds!)}s`
       : { protected:'Invulnerable', down:'Downed', critical:'Find cover', wounded:'Hurt', stable:'Steady' }[conditionName]);
-    const grenadeKey = doc.body.classList.contains('touch-device') ? '' : `${state.grenadeKey || 'G'}  `;
-    const ready = String(state.grenadeCooldown <= 0); if (equipment.dataset.ready !== ready) equipment.dataset.ready = ready;
-    setTextIfChanged(equipment, state.grenadeCooldown > 0 ? `Grenade in ${Math.ceil(state.grenadeCooldown)}s` : `${grenadeKey}Grenade`);
+    const slow = state.slow, slowing = !!slow && slow.left > 0;
+    const slowState = !slow ? 'none' : slowing ? 'on' : slow.recharge > 0 ? 'charging' : 'ready';
+    if (equipment.dataset.slow !== slowState) equipment.dataset.slow = slowState;
+    const slowKey = doc.body.classList.contains('touch-device') ? '' : `${state.slowKey || 'G'}  `;
+    setTextIfChanged(equipment, slowState === 'charging' ? `Slow time in ${Math.ceil(slow!.recharge)}s` : slowState === 'none' ? '' : `${slowKey}Slow time`);
+    // What is left of it: a line under the crosshair, closing in from both ends.
+    if (slowing) slowLine.style.transform = `scaleX(${(slow!.left / SLOW_SECONDS).toFixed(3)})`;
+    if (slowLine.hidden === slowing) slowLine.hidden = !slowing;
     const relay = state.relayProgress !== undefined;
     setTextIfChanged(tracker, relay && Number.isFinite(state.objectiveDistance)
       ? `Objective ${Math.round(state.objectiveDistance!)} m`

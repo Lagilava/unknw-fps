@@ -58,6 +58,7 @@ Room breach fps11/
 │   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
+│   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
 │   │   ├── burn_marks.ts                      ← Burning fuel, soot and glow drawn on surfaces
@@ -315,6 +316,15 @@ Earned the hard way on the flamethrower:
   emissive flash, 30 s per-car cooldown, host-only in coop; enemies steer to the
   global `soundLure` while ringing). Wall-buy crates + horde beacon were removed.
   Currency = `player.xp`. Owned perks show on a JS-created `#perk-row` HUD strip.
+- **Slow time (G)** replaced grenades (there are none; do not bring them back). `modules/slow_time.ts` holds the numbers
+  and the clock: 3 s at 0.16 speed, 30 s recharge, each kill takes 2 s off, refilled each wave, off in PvP. Earned by
+  clearing wave 7, so it works from wave 8 (`slowUnlocked`). In co-op one use slows the arena for everyone.
+  - `animate()` gives **`worldDt`** to everything that belongs to the arena and `dt` to the player. New arena things
+    (enemies, projectiles, warnings, weather) must take `worldDt`, and timers read `slowTime.clock`, not wall time.
+  - The picture is uniforms in passes that already run: `ArenaPost` sends a line front out from the player and drains the
+    colour behind it (`uDrain` in the grade when ArenaPost is off). The player keeps full colour. No lights, no recompiles.
+  - `audio.setTime(rate, glide)` slows the arena's voices and the score, never the player's own sounds. Juno's hum
+    comes through at normal speed: she is outside. Test: `npm run test:slow-time`; in-game `__rbTest.slowTime()`.
 - **Radar**: a sea chart in hull green, run off the top-right corner and cut on the left to the bow's rake
   (`buildMinimapWorldTexture`, `renderMinimap`; `outward()` is its outline). Enemies are red, you are the white boat.
 - **Rebrand**: user-facing name is UNKNW; `window.RoomBreachEnvironment` and internal

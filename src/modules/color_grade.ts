@@ -142,6 +142,7 @@ export function createGradeShader(THREE: any) {
       uShadowTint: { value: new THREE.Vector3() }, uHighTint: { value: new THREE.Vector3() },
       uHalation: { value: 0 }, uVignette: { value: 0 }, uGrain: { value: 0 },
       uChroma: { value: 0 }, uChromaOffset: { value: 0.0016 },
+      uDrain: { value: 0 }, // slow time, where arena_post.ts is not there to draw it
     },
     vertexShader: /* glsl */`
       varying vec2 vUv;
@@ -152,7 +153,7 @@ export function createGradeShader(THREE: any) {
     fragmentShader: /* glsl */`
       uniform sampler2D tDiffuse;
       uniform float time, uExposure, uBlackPoint, uWhitePoint, uGamma, uCurve, uSaturation, uVibrance, uDensity, uTeal;
-      uniform float uHalation, uVignette, uGrain, uChroma, uChromaOffset;
+      uniform float uHalation, uVignette, uGrain, uChroma, uChromaOffset, uDrain;
       uniform vec3 uBalance, uShadowTint, uHighTint;
       varying vec2 vUv;
       ${lookGLSL("rbGrade", {
@@ -183,6 +184,7 @@ export function createGradeShader(THREE: any) {
           c += vec3(1.0, 0.32, 0.10) * (hot / 6.0) * uHalation;
         }
         c = rbGrade(c);
+        if (uDrain > 0.0) c = mix(c, dot(c, ${LUMA}) * vec3(0.84, 0.97, 0.95), 0.75 * uDrain);
         c *= 1.0 - uVignette * smoothstep(0.15, 1.0, dot(fromCentre, fromCentre) * 2.0);
         if (uGrain > 0.0) {
           float l = dot(c, ${LUMA});

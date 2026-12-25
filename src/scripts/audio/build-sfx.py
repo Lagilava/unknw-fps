@@ -895,6 +895,29 @@ def place():
 
 
 @group
+def slow_time():
+    """The ability on G: the song's first four notes struck together on scaffold tube and dragged
+    down like a tape under a thumb; then the same chord let go of. All synthesised."""
+    chord = mix(*[(tuned_tube(m, .8), -2 * k, .012 * k) for k, m in enumerate((62, 65, 69, 71))])
+
+    def tape(x, rate):  # play x at a changing speed
+        pos = np.cumsum(rate)
+        pos = pos[pos < len(x) - 1]
+        return np.stack([np.interp(pos, np.arange(len(x)), x[:, c]) for c in range(2)], 1).astype(np.float32)
+
+    t = np.arange(int(1.7 * SR)) / SR
+    down = tape(chord, .16 + .84 * np.exp(-t / .22))
+    air = lp(noise(1.7, 41, .5), 900) * env(1.7, (0, 0), (.05, 1), (.5, .25), (1.7, 0))
+    x = mix((level(down, -14), 0), (level(air, -16), -7), (sweep(130, 32, 1.4, .4, .16), 0))
+    out("slow_in", fade(convolve(fx(x, pb.LowpassFilter(5200)), room("hall"), -10, 0)[:int(2.4 * SR)], 0, 1.2), -14, 2)
+    t = np.arange(int(.62 * SR)) / SR
+    up = tape(chord, .16 + .84 * (t / .62) ** 2) * env(.62, (0, 0), (.62, 1))[:, :1]
+    rush = hp(noise(.62, 42, .4), 500) * env(.62, (0, 0), (.5, 1), (.62, 0))
+    x = mix((level(up, -14), 0), (level(rush, -16), -8), (level(tuned_tube(74, .5), -14), -4, .58), (sweep(95, 48, .4, .1), -3, .58))
+    out("slow_out", fade(convolve(x, room("hall"), -9, 0)[:int(1.9 * SR)], 0, 1.0), -15, 2)
+
+
+@group
 def impulse_responses():
     for kind in ("hall", "street"):
         save(OUT / f"ir_{kind}.ogg", room(kind) / np.abs(room(kind)).max() * .9, 2, 5)

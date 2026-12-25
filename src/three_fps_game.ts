@@ -49,8 +49,7 @@ import {
 import { createGunState, GUNS, GUN_SPECS, type GunType } from "./modules/gun_config";
 import { registerEnemy, unregisterEnemy, setEnemyAlive, enemies as ecsEnemies, liveEnemies } from "./modules/ecs";
 import { initPhysics, buildStaticWallColliders, buildExteriorColliders, physicsBlocksAt,
-         initDebrisPool, spawnDebrisBurst, spawnCasing, updateDebris, forEachDebris, DEBRIS_POOL_SIZE,
-         initGrenadePool, throwGrenade, grenadeTranslation, grenadeRotation, despawnGrenade, GRENADE_POOL_SIZE } from "./modules/physics";
+         initDebrisPool, spawnDebrisBurst, spawnCasing, updateDebris, forEachDebris, DEBRIS_POOL_SIZE } from "./modules/physics";
 import { createParticleFX, type ParticleFX } from "./modules/particle_fx";
 import { createStrikeFX, type StrikeFX, type ZoneKind } from "./modules/strike_fx";
 import { createBulletMarks, defineSurfaceHits, emitSurfaceHit } from "./modules/surface_hits";
@@ -69,6 +68,7 @@ import { inPlaceClip, trackNode } from "./modules/anim_inplace";
 import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS } from "./modules/zombie_assets.js";
 import { LANDMARKS } from "./modules/landmarks.js";
 import { buildSkyline } from "./modules/skyline.js";
+import { createSlowTime, SLOW_AFTER_WAVE, SLOW_SECONDS } from "./modules/slow_time";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
 import { createEnemyNav } from "./modules/enemy_nav";
 import { installIntelGallery } from "./modules/intel_gallery";
@@ -1723,6 +1723,8 @@ declare module "three" {
   let shownWave = 0;
   let storyPrologue: (() => boolean) | null = null;
   const surrender = { idle: 0, still: 0, pleaded: 0, shots: 0 };
+  // The player's ability on G. Declared early for the same reason. See "Slow time" further down.
+  const slowTime = createSlowTime();
   let hostCoopPaused = false;
   let footstepDistance = 0;
   let footstepSide = false;
@@ -11460,13 +11462,15 @@ async function spawnEnemies(wave, options: any = {}) {
     if (player.hp > 0) audio.play("player_hurt", { volume: .6, gap: .45, priority: .9 });
     audio.duck(["music", "world"], .3, .1, .4);
   }
-  function sfxExplosion(x, y, z) {
-    const distance = Math.hypot(x - yaw.position.x, z - yaw.position.z);
-    const far = clamp01((distance - 14) / 26);
-    if (far < 1) audio.play("explosion", { at: pointAt(x, y, z), volume: 1 - far * .6, near: 8, priority: 1, room: .6 });
-    if (far > 0) audio.play("explosion_far", { at: pointAt(x, y, z), volume: far, near: 20, priority: .9, room: .6 });
-    audio.duck(["music", "voices", "world"], .5 * (1 - far * .7), .15, .7);
-    audio.concuss(clamp01(1 - distance / 9));
+  /** The arena winding down, and catching up again. While it is slow you can hear Juno humming:
+   *  she is outside, so her time runs as it always did. */
+  let slowHum = null;
+  function sfxSlowTime(on) {
+    audio.setTime(on ? .5 : 1, on ? .12 : .16);
+    audio.play(on ? "slow_in" : "slow_out", { volume: on ? .7 : .55, bus: "ui", jitter: 0, priority: 1 });
+    slowHum?.stop(.5);
+    slowHum = on ? audio.play("door_song", { loop: true, volume: .9, bus: "ui", priority: .9 }) : null;
+    if (on) audio.duck(["music", "world"], .45, SLOW_SECONDS - .4, .3);
   }
 
   // ── Moving about ───────────────────────────────────────────────────────────
@@ -13165,7 +13169,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (aura.auraRing)  aura.auraRing.material.opacity = Math.max(0, aura.auraRing.material.opacity - dt * 3.0);
         if (aura.auraLight) aura.auraLight.intensity = Math.max(0, aura.auraLight.intensity - dt * 5.0);
       } else {
-        const t = performance.now() * 0.001;
+        const t = slowTime.clock;
         const pulse = 0.65 + Math.sin(t * 1.7 + enemy.animSeed) * 0.28 + enemy.attackPulse * 0.35;
 
         // Emissive on model's own materials — glow follows model shape exactly
@@ -14759,6 +14763,9 @@ async function spawnEnemies(wave, options: any = {}) {
     player.meleeCooldown = 0;
     player.meleeTimer = 0; // knife hides next updateKnifeVisual tick
     resetStory();
+    if (slowTime.active) sfxSlowTime(false);
+    slowTime.reset();
+    slowCoached = false;
     player.totalKills = 0;
     player.shotsFired = 0;
     player.shotsHit = 0;
@@ -15610,7 +15617,7 @@ async function spawnEnemies(wave, options: any = {}) {
     syncs.push(bindSettingChoice("opt-inverty", () => invertY ? "on" : "off", value => { invertY = value === "on"; saveSettings({ invertY }); }));
     syncs.push(bindSettingChoice("opt-toggleads", () => toggleAds ? "on" : "off", value => { toggleAds = value === "on"; saveSettings({ toggleAds }); mouse.aiming = false; }));
     syncs.push(bindSettingSlider("opt-motion", () => Math.round(cameraMotionScale * 100), pct => { cameraMotionScale = pct / 100; saveSettings({ cameraMotionScale }); }, pct => pct + "%"));
-    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Grenade", KeyV: "Melee", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Look back", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
+    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Slow time", KeyV: "Melee", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Look back", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
     const bindingList = document.getElementById("keybinding-list");
     let awaitingBinding: string | null = null;
     const formatKey = code => code.replace("Key", "").replace("Digit", "");
@@ -16917,6 +16924,7 @@ async function spawnEnemies(wave, options: any = {}) {
       player.totalKills++;
       player.killStreak++;
       player.streakTimer = 4;
+      slowTime.onKill();
       addPlayerXp(xpReward);
       for (const gun of Object.values(allGuns)) gun.ammo = Math.min(gun.ammo + ammoGain, 240);
     } else if (isCoopHost()) {
@@ -17204,6 +17212,7 @@ async function spawnEnemies(wave, options: any = {}) {
       game.wave++;
       if (prefs.storyToasts && gameMode !== "pvp") juno.expect(game.wave);
       refuelKeptFlamethrower();
+      slowTime.refill();
       addKillFeed(`WAVE ${game.wave} INCOMING`);
       // A blackout that opens with its cutscene keeps the world lit until the cutscene
       // turns the power off on camera; only fall back to an instant switch without one.
@@ -19452,12 +19461,13 @@ async function spawnEnemies(wave, options: any = {}) {
       ai.playerPrevZ = localPz;
       ai.initialized = true;
     }
-    const invDt = dt > 0 ? 1 / dt : 0;
+    // `dt` is the arena's time; the player covered this ground in their own.
+    const invDt = dt > 0 ? slowTime.scale / dt : 0;
     ai.playerVelX = (localPx - ai.playerPrevX) * invDt;
     ai.playerVelZ = (localPz - ai.playerPrevZ) * invDt;
     ai.playerPrevX = localPx;
     ai.playerPrevZ = localPz;
-    const t = performance.now() * 0.003;
+    const t = slowTime.clock * 3;
     let droneGlowAccum = 0;
     let auraSpeedMul = 1;
     let auraShake = 0;
@@ -19612,7 +19622,8 @@ async function spawnEnemies(wave, options: any = {}) {
 
       enemy.visualDt = (enemy.visualDt || 0) + dt;
       const poseInterval = isCharacterEnemy && lod === 2 ? (lowEndMode ? 1/15 : 1/24) : performanceModeEnabled ? (lod === 0 ? 1 / 30 : lod === 1 ? 1 / 15 : 1 / 8) : 1 / 60;
-      const updatePose = enemy.visualDt >= poseInterval;
+      // In slow time a pose is due as often on screen, or the slowest motion would be the choppiest.
+      const updatePose = enemy.visualDt >= poseInterval * slowTime.scale;
       const poseDt = updatePose ? enemy.visualDt : 0;
       const poseMovedX = enemy.poseMovedX, poseMovedZ = enemy.poseMovedZ;
       if (updatePose) {
@@ -20841,6 +20852,12 @@ async function spawnEnemies(wave, options: any = {}) {
     textWrap.append(action, cost);
     el.append(key, textWrap);
   }
+  /** Introduces the ability on the first wave it works, until it has been used once. */
+  function slowTimePrompt() {
+    if (slowCoached || !slowUnlocked() || game.wave !== SLOW_AFTER_WAVE + 1 || cutscene.active) return "";
+    return "NEW: SLOW TIME";
+  }
+
   function updateInteractPrompt(raw) {
     const el = hud.packPrompt;
     if (!el || raw === lastInteractPrompt) return;
@@ -20862,6 +20879,12 @@ async function spawnEnemies(wave, options: any = {}) {
       action.textContent = m[1];
       cost.textContent = m[2] ? `${m[2]} XP` : "";
       cost.style.display = m[2] ? "" : "none";
+      el.classList.add("has-key");
+    } else if (raw === "NEW: SLOW TIME") {
+      el.querySelector("#pack-prompt-key").textContent = (inputBindings.KeyG || "KeyG").replace("Key", "");
+      action.textContent = "Slow down time";
+      cost.textContent = `Everything but you, for ${SLOW_SECONDS} seconds`;
+      cost.style.display = "";
       el.classList.add("has-key");
     } else {
       action.textContent = raw;
@@ -21028,7 +21051,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Combined interaction prompt: pack station + the exterior stations all
       // share this one HUD line (they're spaced apart, so at most one is ever
       // active at a time). Priority order matches tryInteract().
-      const combinedPrompt = packState.prompt || perkMachineState.prompt || mysteryBoxState.prompt || carAlarmState.prompt || storyBeats?.prompt || "";
+      const combinedPrompt = packState.prompt || perkMachineState.prompt || mysteryBoxState.prompt || carAlarmState.prompt || storyBeats?.prompt || slowTimePrompt();
       updateInteractPrompt(combinedPrompt);
     }
     if (hud.ammoVal && !flameHud) {
@@ -21055,8 +21078,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const relayHud = activeRelay();
     if (hud.ammoVal && flameHud) setClassIfChanged(hud.ammoVal, "hud-value");
     updateGameReadout({ hp: player.hp, maxHp: player.maxHp, unlimitedHealth: player.unlimitedHealth,
-      killed: game.killed, total: game.totalEnemies, grenadeCooldown: player.grenadeCooldown || 0,
-      grenadeKey: (inputBindings.KeyG || "KeyG").replace("Key", ""),
+      killed: game.killed, total: game.totalEnemies, slow: slowUnlocked() ? { left: slowTime.left, recharge: slowTime.recharge } : undefined,
+      slowKey: (inputBindings.KeyG || "KeyG").replace("Key", ""),
       relayProgress: relayHud?.progress, contested: relayHud?.contested, blackout: darkWaveActive,
       nearestHostile: darkWaveActive ? minimapNearestHostile : undefined,
       objectiveDistance: relayHud ? Math.hypot(yaw.position.x - relayHud.x, yaw.position.z - relayHud.z) : undefined,
@@ -21917,6 +21940,8 @@ async function spawnEnemies(wave, options: any = {}) {
       if (msg.impact === true) emitSurfaceImpact(netTmpA, netTmpB, surface, gun, msg.sound === true);
     } else if (msg.fx === "pack") {
       applyCoopPackFx(msg, sourceId);
+    } else if (msg.fx === "slowtime") {
+      shareSlowTime();
     } else if (msg.fx === "carAlarm") {
       // Host-triggered car alarm: play the sound + emissive flash locally. The
       // lure only drives locally-simulated enemies, so on guests (host-simulated
@@ -22929,7 +22954,8 @@ async function spawnEnemies(wave, options: any = {}) {
     enemySnapshotSequence = Math.max(enemySnapshotSequence, lastEnemySnapshotSeq + 1);
   }
 
-  function updateCoopProxies(dt) {
+  /** `worldDt` runs the bodies; where they are comes from the host, already slowed. */
+  function updateCoopProxies(dt, worldDt = dt) {
     const lerpSpeed = 26;
     const lerp = Math.min(1, dt * lerpSpeed);
     for (const proxy of coopProxies.values()) {
@@ -22971,7 +22997,7 @@ async function spawnEnemies(wave, options: any = {}) {
       proxy.goalX = yaw.position.x;
       proxy.goalZ = yaw.position.z;
       proxy.locoState = null;
-      proxy.mesh.userData.mixer?.update?.(dt);
+      proxy.mesh.userData.mixer?.update?.(worldDt);
       const ghost = proxy.mesh.userData.clonedGhost;
       if (ghost?.mixer) {
         const movedX = proxy.mesh.position.x - prevX;
@@ -22979,8 +23005,8 @@ async function spawnEnemies(wave, options: any = {}) {
         const moving = Math.hypot(movedX, movedZ) > 0.003;
         const desired = (ghost.muzzleTimer || 0) > 0.02 ? "fire" : moving ? "walk" : "idle";
         if (ghost.activeActionName !== desired) setHumanoidEnemyAction(proxy, desired, desired === "fire" ? 0.05 : 0.14);
-        ghost.mixer.update(dt);
-        updateClonedGhostWeaponPose(proxy, dt, 24, false);
+        ghost.mixer.update(worldDt);
+        updateClonedGhostWeaponPose(proxy, worldDt, 24, false);
       }
     }
   }
@@ -23690,186 +23716,47 @@ async function spawnEnemies(wave, options: any = {}) {
     if (colorDirty && physicsDebrisMesh.instanceColor) physicsDebrisMesh.instanceColor.needsUpdate = true;
   }
 
-  // ── Grenades (physics projectiles) ─────────────────────────────────────────
-  const GRENADE_FUSE = 1.6;      // s from throw to detonation
-  const GRENADE_RADIUS = 7.5;    // world units
-  const GRENADE_DAMAGE = 800;    // at the centre, linear falloff to the edge
-  const GRENADE_KNOCKBACK = 22;  // blast impulse at the centre (enemies + player)
-  const GRENADE_PLAYER_DAMAGE = 85; // self-damage at the centre (realistic)
-  const GRENADE_THROW_SPEED = 15;
-  const GRENADE_COOLDOWN = 1.1;  // s between throws
-  let grenadeMesh = null;
-  const activeGrenades = [];      // { index, fuse }
-  const _grP = new THREE.Vector3(), _grM = new THREE.Matrix4(), _grQ = new THREE.Quaternion();
-  const _grScaleOn = new THREE.Vector3(1, 1, 1), _grScaleOff = new THREE.Vector3(0, 0, 0);
-  const _grHidden = new THREE.Vector3(0, -1000, 0);
-  const _grThrowDir = new THREE.Vector3();
+  // ── Slow time (the ability on G) ───────────────────────────────────────────
+  // For three seconds everything but the player runs slowly: the frame loop hands `worldDt`
+  // to whatever belongs to the arena and `dt` to whatever belongs to you. In co-op whoever
+  // presses G slows the wave for the whole team.
+  let slowCoached = false; // the prompt that introduces it has done its job this run
+  const slowUnlocked = () => gameMode !== "pvp" && game.wave > SLOW_AFTER_WAVE;
 
-  function buildGrenadeGeometry() {
-    // Hand-sized frag: an ovoid body (~0.05 r, ~0.12 tall), a fuse cap on top, and
-    // a safety spoon down the side. Merged into ONE geometry so the InstancedMesh
-    // stays a single draw call. Falls back to a small sphere if merge is missing.
-    const body = new THREE.SphereGeometry(0.05, 14, 12); body.scale(1, 1.22, 1);
-    const cap = new THREE.CylinderGeometry(0.02, 0.026, 0.03, 12); cap.translate(0, 0.066, 0);
-    const neck = new THREE.CylinderGeometry(0.015, 0.015, 0.012, 10); neck.translate(0, 0.05, 0);
-    const spoon = new THREE.BoxGeometry(0.009, 0.055, 0.016); spoon.translate(0.031, 0.05, 0);
-    try {
-      const merged = mergeGeometries([body, cap, neck, spoon], false);
-      if (merged) { [cap, neck, spoon].forEach(g => g.dispose()); return merged; }
-    } catch (e) { /* fall through */ }
-    return body;
-  }
-
-  function initGrenadeSystem() {
-    if (grenadeMesh) return;
-    initGrenadePool();
-    initExplosionPool();
-    const geo = buildGrenadeGeometry();
-    const mat = new THREE.MeshStandardMaterial({ color: 0x37432a, roughness: 0.82, metalness: 0.28, emissive: 0x0e160c, emissiveIntensity: 0.25 });
-    grenadeMesh = new THREE.InstancedMesh(geo, mat, GRENADE_POOL_SIZE);
-    grenadeMesh.frustumCulled = false;
-    grenadeMesh.castShadow = false;
-    grenadeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < GRENADE_POOL_SIZE; i++) { _grM.compose(_grHidden, _grQ.identity(), _grScaleOff); grenadeMesh.setMatrixAt(i, _grM); }
-    grenadeMesh.instanceMatrix.needsUpdate = true;
-    scene.add(grenadeMesh);
-  }
-
-  function throwGrenadeAction() {
+  function useSlowTime() {
     surrender.idle = 0;
-    if (!grenadeMesh || game.state !== "playing" || player.pvpDead || hostCoopPaused) return;
-    if ((player.grenadeCooldown || 0) > 0) return;
-    camera.getWorldPosition(_grP);
-    camera.getWorldDirection(_grThrowDir); // look direction (unit)
-    const ox = _grP.x + _grThrowDir.x * 0.6, oy = _grP.y + _grThrowDir.y * 0.6, oz = _grP.z + _grThrowDir.z * 0.6;
-    const idx = throwGrenade(ox, oy, oz,
-      _grThrowDir.x * GRENADE_THROW_SPEED,
-      _grThrowDir.y * GRENADE_THROW_SPEED + 2.6, // slight lob
-      _grThrowDir.z * GRENADE_THROW_SPEED);
-    if (idx < 0) return;
-    activeGrenades.push({ index: idx, fuse: GRENADE_FUSE });
-    player.grenadeCooldown = GRENADE_COOLDOWN;
-    audio.play("cloth", { volume: 0.5 });
-    audio.play("swing", { volume: 0.35, rate: 0.8 });
+    if (!slowUnlocked() || game.state !== "playing" || cutscene.active || player.pvpDead || hostCoopPaused) return;
+    if (slowTime.active) return;
+    if (!slowTime.start()) { audio.play("denied", { volume: .5, bus: "ui", gap: .4 }); return; }
+    slowCoached = true;
+    sfxSlowTime(true);
+    if (net?.active) broadcastVisualFx("slowtime");
   }
 
-  // Explosion flash pool: additive fireball + ground shockwave ring. Reads as a
-  // bright light burst but uses NO real lights (which would relink every shader —
-  // see the light-count invariant), just transparent additive meshes that only
-  // draw while visible. Each has its own material so opacities are independent.
-  const EXPLOSION_POOL = 5;
-  const explosionFlashes = []; // { ball, ring, life, maxLife }
-  function initExplosionPool() {
-    if (explosionFlashes.length) return;
-    const ballGeo = new THREE.SphereGeometry(1, 16, 12);
-    const ringGeo = new THREE.RingGeometry(0.82, 1, 40);
-    for (let i = 0; i < EXPLOSION_POOL; i++) {
-      const ball = new THREE.Mesh(ballGeo, new THREE.MeshBasicMaterial({ color: 0xffb552, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-      const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
-      ring.rotation.x = -Math.PI / 2; // lay flat
-      ball.visible = false; ring.visible = false;
-      ball.frustumCulled = false; ring.frustumCulled = false;
-      scene.add(ball); scene.add(ring);
-      explosionFlashes.push({ ball, ring, life: 0, maxLife: 0.42 });
-    }
-  }
-  function spawnExplosionFlash(x, y, z) {
-    for (const fx of explosionFlashes) {
-      if (fx.life > 0) continue;
-      fx.life = fx.maxLife;
-      fx.ball.position.set(x, y, z); fx.ball.visible = true;
-      fx.ring.position.set(x, 0.12, z); fx.ring.visible = true;
-      return;
-    }
-  }
-  function updateExplosionFlashes(dt) {
-    for (const fx of explosionFlashes) {
-      if (fx.life <= 0) continue;
-      fx.life -= dt;
-      if (fx.life <= 0) { fx.ball.visible = false; fx.ring.visible = false; continue; }
-      const t = 1 - fx.life / fx.maxLife;              // 0 -> 1
-      const eo = 1 - (1 - t) * (1 - t);                 // ease-out
-      const ballS = 0.8 + eo * GRENADE_RADIUS * 0.85;
-      fx.ball.scale.setScalar(ballS);
-      fx.ball.material.opacity = (1 - t) * 0.9;
-      const ringS = 0.8 + eo * GRENADE_RADIUS * 1.15;
-      fx.ring.scale.set(ringS, ringS, ringS);
-      fx.ring.material.opacity = (1 - t) * 0.7;
-    }
+  /** A teammate pressed G. */
+  function shareSlowTime() {
+    if (slowUnlocked() && game.state === "playing" && slowTime.start(true)) sfxSlowTime(true);
   }
 
-  function explodeGrenade(x, y, z) {
-    // Radius damage + knockback via the ECS live-enemy archetype. Snapshot first:
-    // killEnemy removes entities from the archetype, so we must not mutate it
-    // mid-iteration.
-    const targets = [];
-    for (const enemy of liveEnemies) {
-      if (!enemy.mesh) continue;
-      const dx = enemy.mesh.position.x - x, dz = enemy.mesh.position.z - z;
-      const dist = Math.hypot(dx, dz);
-      if (dist <= GRENADE_RADIUS) targets.push({ enemy, dist, dx, dz });
+  /** Once per frame, before anything moves. */
+  function updateSlowTime(dt) {
+    slowHum?.setVolume(game.state === "paused" ? 0 : .9);
+    if (game.state === "paused") return;
+    if (isTouchDevice) {
+      const button = document.getElementById("tc-slow"), shown = slowUnlocked() ? "" : "none";
+      if (button && button.style.display !== shown) button.style.display = shown;
     }
-    for (const { enemy, dist, dx, dz } of targets) {
-      const falloff = 1 - dist / GRENADE_RADIUS;
-      // Blast knockback away from the centre (reuses the hit-knock system).
-      const inv = dist > 0.001 ? 1 / dist : 0;
-      const nx = inv ? dx * inv : (Math.random() - 0.5);
-      const nz = inv ? dz * inv : (Math.random() - 0.5);
-      const push = GRENADE_KNOCKBACK * falloff;
-      enemy.hitKnockX = (enemy.hitKnockX || 0) + nx * push;
-      enemy.hitKnockZ = (enemy.hitKnockZ || 0) + nz * push;
-      enemy.hitStagger = Math.max(enemy.hitStagger || 0, 0.55 * falloff);
-      enemy.hp -= GRENADE_DAMAGE * falloff;
-      enemy.aggroed = true;
-      if (enemy.hp <= 0 && enemy.alive) killEnemy(enemy);
+    if (slowTime.active && (game.state !== "playing" || player.pvpDead || cutscene.active)) {
+      slowTime.stop();
+      sfxSlowTime(false);
+    } else if (slowTime.update(dt)) sfxSlowTime(false);
+    if (arenaPass) {
+      arenaPass.slow.strength = slowTime.strength;
+      arenaPass.slow.reach = slowTime.reach;
+      arenaPass.slow.centre.set(yaw.position.x, yaw.position.y - PLAYER_H * .4, yaw.position.z);
     }
-    // Self-damage + knockback: a grenade hurts YOU too (realistic). The upward pop
-    // + airborne flag mean the movement damping doesn't immediately eat the shove.
-    const pdx = yaw.position.x - x, pdz = yaw.position.z - z;
-    const pdist = Math.hypot(pdx, pdz);
-    if (pdist <= GRENADE_RADIUS) {
-      const falloff = 1 - pdist / GRENADE_RADIUS;
-      const inv = pdist > 0.001 ? 1 / pdist : 0;
-      const nx = inv ? pdx * inv : 0, nz = inv ? pdz * inv : 0;
-      const push = GRENADE_KNOCKBACK * 0.7 * falloff;
-      player.velX = (player.velX || 0) + nx * push;
-      player.velZ = (player.velZ || 0) + nz * push;
-      player.jumpVel = Math.max(player.jumpVel || 0, 3.6 * falloff);
-      player.grounded = false;
-      const died = damagePlayer(GRENADE_PLAYER_DAMAGE * falloff, { sx: x, sz: z });
-      cameraFX.damageShake = Math.min(1, cameraFX.damageShake + 0.7 * falloff);
-      showDamageFlash({ dir: computeDamageDir(x, z) });
-      sfxDamage();
-      if (died) endGame("dead");
-    }
-    // Feel: fireball flash + shockwave ring + strong shake + boom.
-    spawnExplosionFlash(x, y, z);
-    cameraFX.shake = Math.min(1.5, cameraFX.shake + 1.25);
-    sfxExplosion(x, y, z);
-  }
-
-  function updateGrenades(dt) {
-    if (!grenadeMesh) return;
-    if (player.grenadeCooldown > 0) player.grenadeCooldown = Math.max(0, player.grenadeCooldown - dt);
-    for (let i = activeGrenades.length - 1; i >= 0; i--) {
-      const g = activeGrenades[i];
-      g.fuse -= dt;
-      const t = grenadeTranslation(g.index);
-      if (g.fuse <= 0 || !t) {
-        if (t) explodeGrenade(t.x, t.y, t.z);
-        despawnGrenade(g.index);
-        _grM.compose(_grHidden, _grQ.identity(), _grScaleOff);
-        grenadeMesh.setMatrixAt(g.index, _grM);
-        activeGrenades.splice(i, 1);
-      } else {
-        _grP.set(t.x, t.y, t.z);
-        const r = grenadeRotation(g.index);
-        if (r) _grQ.set(r.x, r.y, r.z, r.w); else _grQ.identity();
-        _grM.compose(_grP, _grQ, _grScaleOn);
-        grenadeMesh.setMatrixAt(g.index, _grM);
-      }
-    }
-    grenadeMesh.instanceMatrix.needsUpdate = true;
+    // Without that pass (weak devices, or the setting off) the grade alone drains the colour.
+    if (cinematicPass) cinematicPass.uniforms.uDrain.value = arenaPass?.enabled ? 0 : slowTime.strength;
   }
 
   const animationLabMode = new URLSearchParams(window.location.search).has("animationLab");
@@ -23898,7 +23785,9 @@ async function spawnEnemies(wave, options: any = {}) {
       const { dt, steps } = simulationFrame(rawDt);
       lastSimSteps = steps;
       game.lastTime = now;
-      updateArenaWeather(Math.min(rawDt, 0.1));
+      updateSlowTime(Math.min(rawDt, 0.1));
+      const worldScale = slowTime.scale, worldDt = dt * worldScale; // `dt` is the player's own time
+      updateArenaWeather(Math.min(rawDt, 0.1) * worldScale);
       updateStory(Math.min(rawDt, 0.1));
       updateSoundscape(Math.min(rawDt, 0.1));
       recoverFromFrameHitch(rawDt);
@@ -23913,12 +23802,10 @@ async function spawnEnemies(wave, options: any = {}) {
         updateRelay(dt);
         updateCrosshair(dt);
         updateBulletHoles(dt);
-        updateLightningEffects(dt);
-        updateTelegraphRings(dt);
+        updateLightningEffects(worldDt);
+        updateTelegraphRings(worldDt);
         updatePackUpgradeEffects(dt);
-        updatePhysicsDebris(dt);
-        updateGrenades(dt);
-        updateExplosionFlashes(dt);
+        updatePhysicsDebris(worldDt);
         updateWeaponSkinShader(dt);
         damageIndicators.update(dt, yaw.position.x, yaw.position.z, yaw.rotation.y, game.state === "playing" && !cutscene.active && !player.pvpDead);
 
@@ -23949,7 +23836,7 @@ async function spawnEnemies(wave, options: any = {}) {
           if (net?.active && gameMode === "pvp") {
             updatePvpScoreboard();
           } else if (isCoopGuest()) {
-            updateCoopProxies(dt);
+            updateCoopProxies(dt, worldDt);
             // Host-down detection: if co-op snapshots stop arriving, surface an error.
             // Suppressed while a P2P host migration is in flight — the netcode layer
             // is electing a successor and will emit "fatal" only if that fails.
@@ -23979,7 +23866,7 @@ async function spawnEnemies(wave, options: any = {}) {
             }
           } else {
             const _aiT0 = performance.now();
-            updateEnemies(dt);
+            updateEnemies(worldDt);
             _aiMs = performance.now() - _aiT0;
             if (isCoopHost()) {
               broadcastEnemies(now);
@@ -24000,7 +23887,9 @@ async function spawnEnemies(wave, options: any = {}) {
           // stream left from where the gun was last frame), and right before
           // updateParticles, which is the order its sub-frame spawns expect.
           updateFlamethrower(dt);
-          updateParticles(dt);
+          // Sparks and dust hang in the air, but not so long that gun smoke piles up in your face.
+          // The flamethrower is yours: its stream keeps its own speed.
+          updateParticles(flameEquipped() ? dt : Math.max(worldDt, dt * .35));
           const _pf4 = performance.now(); frameProfileAccum.particles += _pf4 - _pf3;
           updateDamageNumbers(dt);
           updatePackStation(dt);
@@ -24011,8 +23900,8 @@ async function spawnEnemies(wave, options: any = {}) {
           updateKnifeVisual();
           updateCarAlarms(dt);
           // Allow larger removal budgets when wave is clearing; internal function also respects a small time budget
-          processEnemyRemovals(game.killed >= game.totalEnemies ? 4 : 1, dt);
-          updateTracers(dt);
+          processEnemyRemovals(game.killed >= game.totalEnemies ? 4 : 1, worldDt);
+          updateTracers(worldDt);
           const _pf5 = performance.now();
           frameProfileAccum.fx += _pf5 - _pf4;
           updateWeapon(dt);
@@ -24813,10 +24702,13 @@ async function spawnEnemies(wave, options: any = {}) {
         setUnlimitedHealth(!!enabled);
         return player.unlimitedHealth;
       },
-      // Grenade test hooks.
-      throwGrenade: () => { player.grenadeCooldown = 0; throwGrenadeAction(); return activeGrenades.length; },
-      grenadeCount: () => activeGrenades.length,
-      detonateGrenadeAt: (x, y, z) => explodeGrenade(x, y, z),
+      // Slow time, charged and unlocked whatever the wave.
+      slowTime: () => {
+        slowTime.refill();
+        if (game.wave <= SLOW_AFTER_WAVE) game.wave = SLOW_AFTER_WAVE + 1;
+        useSlowTime();
+        return { active: slowTime.active, scale: slowTime.scale, left: slowTime.left };
+      },
       restart: async () => {
         await restartGame();
         return { state: game.state, wave: game.wave, enemies: enemies.filter(e => e.alive).length };
@@ -25102,7 +24994,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (code === "KeyR") tryReload();
     if (code === "KeyG") {
       if (e.repeat) return;
-      throwGrenadeAction();
+      useSlowTime();
     }
     if (code === "KeyV") {
       if (e.repeat) return;
@@ -25357,6 +25249,16 @@ async function spawnEnemies(wave, options: any = {}) {
       sniperBtn.after(flameBtn);
     }
     tapBtn("tc-flame",  () => equipFlamethrower());
+    // Slow time gets its button when it is earned (updateSlowTime).
+    const knifeBtn = document.getElementById("tc-melee");
+    if (knifeBtn && !document.getElementById("tc-slow")) {
+      const slowBtn = knifeBtn.cloneNode() as HTMLElement;
+      slowBtn.id = "tc-slow";
+      slowBtn.textContent = "SLOW";
+      slowBtn.style.cssText = "display:none;right:36px;bottom:214px;width:66px;height:66px";
+      knifeBtn.after(slowBtn);
+    }
+    tapBtn("tc-slow",   () => useSlowTime());
     tapBtn("tc-pack",   () => { if (game.state === "playing") tryInteract(); });
     tapBtn("tc-view",   () => toggleThirdPersonView());
     tapBtn("tc-pause",  () => {
@@ -26178,7 +26080,6 @@ async function spawnEnemies(wave, options: any = {}) {
       // Build the physics-debris InstancedMesh now so its shader warms during
       // compileStartupScene (avoids a first-kill hitch).
       try { initPhysicsDebrisMesh(); } catch (e) { console.warn("physics debris mesh:", e); }
-      try { initGrenadeSystem(); } catch (e) { console.warn("grenade system:", e); }
       warmObjectTextures(scene);
       // Bake the static sun shadow map now that the level, buildings and cover all exist.
       if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;

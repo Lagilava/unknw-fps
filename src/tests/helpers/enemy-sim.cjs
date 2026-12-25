@@ -119,7 +119,7 @@ async function createSim({ seed = 1 } = {}) {
   const scope = Object.assign(Object.create(null), {
     ...loadModule("modules/enemy_nav.ts"),
     THREE, Math: math, Number, Object, Array, Map, Set, Infinity, NaN, undefined, Float32Array, Int16Array, console,
-    performance: { now: () => clock * 1000 },
+    performance: { now: () => clock * 1000 }, slowTime: { get clock() { return clock; }, scale: 1 },
     window: world.window, scene: { userData: { propColliders: world.props } },
     ...env, PLAYER_H: 1.65, lowEndMode: false, performanceModeEnabled: false,
     DRONE_LOD_NEAR: 14, DRONE_LOD_FAR: 28, ENEMY_PHYSICS_COLLISION: true, devFreezeEnemies: false,

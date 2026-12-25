@@ -24,6 +24,7 @@
     "test:startup": "playwright test --config playwright.startup.config.cjs",
     "test:network-limits": "node --test src/tests/network/limits.test.cjs",
     "test:source-modules": "node --test src/tests/startup/source-modules.test.cjs",
+    "test:slow-time": "node --test src/tests/slow-time.test.cjs",
     "test:sound": "node --test src/tests/audio/sound-bank.test.cjs",
     "test:smart-resolution": "node --test src/tests/smart-resolution.test.cjs",
     "test:enemies": "node --test src/tests/ai/enemy-navigation.test.cjs",

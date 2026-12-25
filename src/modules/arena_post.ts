@@ -153,6 +153,33 @@ const JOIN = /* glsl */`
   varying vec2 vUv;
   uniform sampler2D tColor, tRefl, tOcc, tShaft;
   uniform vec3 uGlow;
+  // Slow time: where the player stands and how far the front has got, how far in we are, the arena's line colour.
+  uniform sampler2D tDepth;
+  uniform mat4 uInvProj, uCam;
+  uniform vec4 uFront;
+  uniform float uHeld;
+  uniform vec3 uLine;
+  vec3 slowTime(vec3 c) {
+    float d = textureLod(tDepth, vUv, 0.).r;
+    vec4 v = uInvProj * vec4(vec3(vUv, d) * 2. - 1., 1.);
+    vec3 w = (uCam * vec4(v.xyz / v.w, 1.)).xyz;
+    bool sky = d >= .999999;
+    float away = sky ? 170. : min(distance(w, uFront.xyz), 170.), behind = uFront.w - away;
+    // Colour drains from everything but the player, who is still in their own time. What gives off
+    // coloured light keeps it: cores, warnings on the ground and gunfire have to be readable.
+    float held = smoothstep(0., 3., behind) * smoothstep(1.15, 1.9, away) * uHeld;
+    float l = dot(c, vec3(.2126, .7152, .0722)), hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
+    float lit = smoothstep(.5, .8, (hi - lo) / max(hi, 1e-4)) * smoothstep(.2, .8, hi);
+    c = mix(c, l * vec3(.74, .93, .90), held * (.88 - .75 * lit));
+    // The front: the grid shows through for a moment as it passes, the way it draws a body in.
+    if (!sky && behind > -1. && away > 1.) {
+      vec3 cell = w * .5 + .19, wide = max(fwidth(cell), vec3(1e-4));
+      vec3 ink = (1. - min(abs(fract(cell) - .5) / wide, 1.)) * (1. - smoothstep(.12, .4, wide));
+      float line = max(ink.x, max(ink.y, ink.z));
+      c += uLine * uHeld * (line * 1.1 * exp(-max(behind, 0.) / (2. + away * .12)) * step(0., behind) + .22 * exp(-abs(behind) * 2.5));
+    }
+    return c;
+  }
   void main() {
     vec4 c = texture2D(tColor, vUv);
     if (any(isnan(c)) || any(isinf(c))) c = vec4(0., 0., 0., 1.); // bloom would spread one bad pixel over the frame
@@ -163,6 +190,7 @@ const JOIN = /* glsl */`
     c.rgb *= mix(mix(vec3(occ), vec3(pow(occ, .8), occ, pow(occ, .92)), .3), vec3(1.), smoothstep(1.2, 2.6, l));
     c.rgb = c.rgb * (1. - re.a * .75) + re.rgb;
     c.rgb += uGlow * texture2D(tShaft, vUv).r;
+    if (uHeld > 0.) c.rgb = slowTime(c.rgb);
     gl_FragColor = c;
   }`;
 
@@ -190,11 +218,14 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
   const blur = new THREE.ShaderMaterial({ ...twoOut, fragmentShader: SMOOTH,
     uniforms: { tRefl: { value: half.textures[0] }, tOcc: { value: half.textures[1] }, uHalf: { value: new THREE.Vector2(4, 4) } } });
   const join = new THREE.ShaderMaterial({ ...base, fragmentShader: JOIN,
-    uniforms: { tColor: tex(), tRefl: { value: smooth.textures[0] }, tOcc: { value: smooth.textures[1] }, tShaft: tex(), uGlow: { value: new THREE.Color() } } });
+    uniforms: { tColor: tex(), tRefl: { value: smooth.textures[0] }, tOcc: { value: smooth.textures[1] }, tShaft: tex(), uGlow: { value: new THREE.Color() },
+      tDepth: tex(), uInvProj: mat4(), uCam: mat4(), uFront: { value: new THREE.Vector4() }, uHeld: { value: 0 }, uLine: { value: new THREE.Color() } } });
   const sun = new THREE.Vector3(), forward = new THREE.Vector3();
 
   class ArenaPost extends Pass {
     quad = new FullScreenQuad(gather);
+    /** Slow time, written every frame by the game (see slow_time.ts). */
+    slow = { strength: 0, reach: 0, centre: new THREE.Vector3() };
     setSize(w: number, h: number) {
       size.set(w, h);
       const hw = Math.max(1, Math.round(w / 2)), hh = Math.max(1, Math.round(h / 2));
@@ -228,6 +259,15 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
       j.tShaft.value = quarter.texture;
       j.uGlow.value.setRGB(0, 0, 0);
       if (strength > 0 && source.glow()) j.uGlow.value.copy(source.glow()!);
+      const slow = this.slow;
+      j.uHeld.value = slow.strength;
+      j.tDepth.value = readBuffer.depthTexture;
+      if (slow.strength > 0) {
+        j.uInvProj.value.copy(cam.projectionMatrixInverse); j.uCam.value.copy(cam.matrixWorld);
+        j.uFront.value.set(slow.centre.x, slow.centre.y, slow.centre.z, slow.reach);
+        const line = atmo.lines.value;
+        j.uLine.value.setRGB(line.x, line.y, line.z);
+      }
       draw(join, this.renderToScreen ? null : writeBuffer);
     }
   }

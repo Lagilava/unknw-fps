@@ -70,6 +70,9 @@ export function createAudioEngine() {
   const live = new Set<LiveVoice>();
   const listener: Point = { x: 0, y: 0, z: 0 };
   let occlusion: ((at: Point) => number) | null = null;
+  // Slow time: sounds that belong to the arena play at this speed, pitch and all. Yours do not.
+  let tempo = 1;
+  const slowed = new Set<() => void>(); // the arena's live voices, each re-reading `tempo`
   let loading: Promise<void> | null = null;
 
   function context(): AudioContext | null {
@@ -237,12 +240,24 @@ export function createAudioEngine() {
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.loop = loop;
-    source.playbackRate.value = (options.rate ?? 1) * (1 + (Math.random() * 2 - 1) * jitter);
+    source.playbackRate.value = (options.rate ?? 1) * (1 + (Math.random() * 2 - 1) * jitter) * (ofTheArena(options, options.bus ?? def.bus) ? tempo : 1);
     const level = ctx.createGain();
     level.gain.value = volume * (jitter ? .94 + Math.random() * .12 : 1);
     source.connect(level);
     return connectVoice(name, source, level, options, options.bus ?? def.bus, heard, now + delay);
   }
+
+  /** Anything with a place in the world, and the ambience beds. The rest is in the player's hands or head. */
+  const ofTheArena = (options: PlayOptions, bus: SoundBus) => bus !== "ui" && (!!options.at || (!!options.loop && bus === "world"));
+
+  /** The arena's speed as heard, 1 = normal; `glide` seconds to get there, like a tape machine. */
+  function setTime(rate: number, glide = .12) {
+    tempo = rate;
+    tempoGlide = glide;
+    for (const follow of slowed) follow();
+    music.setRate(rate, glide);
+  }
+  let tempoGlide = .12;
 
   /** Route any source through the same chain the bank uses (the car alarm is an oscillator). */
   function playSource(name: string, source: AudioScheduledSourceNode, options: PlayOptions & { duration: number }): Voice | null {
@@ -290,6 +305,11 @@ export function createAudioEngine() {
     }
 
     let ended = false;
+    const speed = "playbackRate" in source ? (source as AudioBufferSourceNode).playbackRate : null;
+    const arena = !!speed && ofTheArena(options, bus);
+    let ownRate = speed ? speed.value / (arena ? tempo : 1) : 1;
+    const follow = () => speed!.setTargetAtTime(ownRate * tempo, ac.currentTime, tempoGlide);
+    if (arena) slowed.add(follow);
     const voice: LiveVoice = {
       name, bus, priority: options.priority ?? .5, startedAt: ac.currentTime,
       get ended() { return ended; },
@@ -300,10 +320,13 @@ export function createAudioEngine() {
         level.gain.setTargetAtTime(0, t, Math.max(.002, fade / 3));
         try { source.stop(t + fade + .02); } catch { /* already stopped */ }
         live.delete(voice);
+        slowed.delete(follow);
       },
       setVolume(volume, glide = .05) { if (!ended) level.gain.setTargetAtTime(volume, ac.currentTime, glide); },
       setRate(rate, glide = .05) {
-        if (!ended && "playbackRate" in source) (source as AudioBufferSourceNode).playbackRate.setTargetAtTime(rate, ac.currentTime, glide);
+        if (ended || !speed) return;
+        ownRate = rate;
+        speed.setTargetAtTime(rate * (arena ? tempo : 1), ac.currentTime, glide);
       },
       move(at) {
         if (ended || !panner || !air) return;
@@ -317,6 +340,7 @@ export function createAudioEngine() {
     source.onended = () => {
       ended = true;
       live.delete(voice);
+      slowed.delete(follow);
       source.disconnect(); level.disconnect(); air?.disconnect(); panner?.disconnect(); send?.disconnect();
       if (out !== level && out !== panner) out.disconnect();
     };
@@ -396,7 +420,7 @@ export function createAudioEngine() {
   });
 
   return {
-    load, play, playSource, sequence, duck, concuss, update, fadeBus, music,
+    load, play, playSource, sequence, duck, concuss, setTime, update, fadeBus, music,
     get context() { return context(); },
     get running() { return ctx?.state === "running"; },
     has: (name: string) => !!buffers.get(name)?.length,
