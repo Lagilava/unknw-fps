@@ -1674,6 +1674,9 @@ declare module "three" {
   // While it screams every enemy brain steers toward the global soundLure instead
   // of the player. Cars register themselves via window.__extCarAlarms (exterior_map.js).
   const CAR_ALARM_DURATION = 10;
+  const HORN_PERIOD = .8;
+  let alarmVoice: Voice | null = null;
+  let alarmBuffer: AudioBuffer | null = null;
   const CAR_ALARM_COOLDOWN = 30;
   let storyBeats: ReturnType<typeof createStoryBeats> | null = null;
   const carAlarmState = { nearCar: null, active: false, prompt: "", ringing: null, ringUntil: 0 };
@@ -14535,15 +14538,13 @@ async function spawnEnemies(wave, options: any = {}) {
         : cooling
           ? `CAR ALARM RESETTING (${Math.ceil(near.cooldownUntil - nowSec)}s)`
           : "";
-    // Flash the ringing car's emissive window/light-housing materials in sync with
-    // the two-tone (0.4 s per tone). Emissive-only — NO real lights.
+    // Keep hazard lamps in phase with each horn burst.
     const ringing = carAlarmState.ringing;
     if (ringing) {
       if (nowSec >= carAlarmState.ringUntil) {
-        for (const rec of ringing.mats) rec.mat.emissiveIntensity = rec.base;
-        carAlarmState.ringing = null;
+        clearCarAlarm();
       } else {
-        const phase = Math.floor((carAlarmState.ringUntil - nowSec) / 0.4) % 2;
+        const phase = Math.floor((CAR_ALARM_DURATION + nowSec - carAlarmState.ringUntil) / (HORN_PERIOD / 2)) % 2;
         const hot = phase === 0 ? 2.6 : 0.15;
         for (const rec of ringing.mats) rec.mat.emissiveIntensity = hot * (rec.scale || 1);
       }
@@ -14551,25 +14552,60 @@ async function spawnEnemies(wave, options: any = {}) {
     if (soundLure.until > 0 && nowSec >= soundLure.until) soundLure.until = 0;
   }
 
-  // Two-tone car alarm, 700/950 Hz every 0.4 s, heard from the car.
-  function playCarAlarmSound(car, seconds) {
-    const ctx = audio.context;
-    if (!ctx || !audio.running) return;
-    const siren = ctx.createOscillator();
-    siren.type = "square";
-    for (let t = 0; t < seconds; t += 0.4) siren.frequency.setValueAtTime(Math.floor(t / 0.4) % 2 === 0 ? 950 : 700, ctx.currentTime + t);
-    siren.start();
-    audio.playSource("car_alarm", siren, { at: pointAt(car.x, 1, car.z), volume: 0.16, near: 8, duration: seconds, priority: 0.8 });
+  function silenceCarAlarm() {
+    alarmVoice?.stop(.035);
+    alarmVoice = null;
   }
+
+  function clearCarAlarm() {
+    silenceCarAlarm();
+    const car = carAlarmState.ringing;
+    if (car) for (const rec of car.mats) rec.mat.emissiveIntensity = rec.base;
+    carAlarmState.ringing = null;
+    carAlarmState.ringUntil = 0;
+    soundLure.until = 0;
+  }
+
+  // Two detuned automotive horns with a short mechanical attack and ring-down.
+  // Cache a finite, non-looping sample so it ends even if the frame loop stalls.
+  function makeCarHorn(ctx: AudioContext) {
+    const rate = 24000;
+    const buffer = ctx.createBuffer(1, rate * CAR_ALARM_DURATION, rate);
+    const data = buffer.getChannelData(0);
+    const stride = Math.round(HORN_PERIOD * rate);
+    const reed = (p: number) => .5 * Math.sin(p) + .31 * Math.sin(2*p + .4)
+      + .14 * Math.sin(3*p) + .05 * Math.sin(5*p);
+    for (let i = 0; i < .39 * rate; i++) {
+      const t = i / rate;
+      const attack = 1 - Math.exp(-t / .009);
+      const release = Math.exp(-Math.max(0, t - .268) / .021);
+      const phase = 2 * Math.PI * (t - .0014 * (1 - Math.exp(-t / .018)) - .023 * Math.max(0, t - .268));
+      data[i] = attack * release * (.54 * reed(403 * phase) + .46 * reed(506 * phase));
+    }
+    for (let i = stride; i < data.length; i += stride) data.copyWithin(i, 0, stride);
+    return buffer;
+  }
+
+  function playCarAlarmSound(car) {
+    if (game.state !== "playing" || hostCoopPaused || document.hidden || !audio.running) return;
+    const ctx = audio.context;
+    if (!ctx) return;
+    const horn = ctx.createBufferSource();
+    horn.buffer = alarmBuffer ??= makeCarHorn(ctx);
+    // playSource owns both start and stop. Starting here would throw on its second start.
+    alarmVoice = audio.playSource("car_alarm", horn, {
+      at: pointAt(car.x, 1, car.z), volume: .22, near: 4, room: .07,
+      duration: CAR_ALARM_DURATION, priority: .8
+    });
+  }
+
+  document.addEventListener("visibilitychange", () => { if (document.hidden) silenceCarAlarm(); });
 
   // Shared local FX (sound + emissive flash + lure) — used by the local trigger
   // and by the network "carAlarm" vfx handler.
   function startCarAlarmFx(car, { lure = true } = {}) {
     const nowSec = performance.now() / 1000;
-    // Restore the previous car's emissives if a second alarm starts mid-ring.
-    if (carAlarmState.ringing && carAlarmState.ringing !== car) {
-      for (const rec of carAlarmState.ringing.mats) rec.mat.emissiveIntensity = rec.base;
-    }
+    clearCarAlarm();
     carAlarmState.ringing = car;
     carAlarmState.ringUntil = nowSec + CAR_ALARM_DURATION;
     car.cooldownUntil = nowSec + CAR_ALARM_COOLDOWN;
@@ -14578,7 +14614,7 @@ async function spawnEnemies(wave, options: any = {}) {
       soundLure.z = car.z;
       soundLure.until = nowSec + CAR_ALARM_DURATION;
     }
-    playCarAlarmSound(car, CAR_ALARM_DURATION);
+    playCarAlarmSound(car);
   }
 
   function tryTriggerCarAlarm() {
@@ -14789,11 +14825,7 @@ async function spawnEnemies(wave, options: any = {}) {
     updatePerkHud();
     // Kill any live car alarm/lure + restore flashed emissives, and clear the
     // death fade so a restart never starts black.
-    if (carAlarmState.ringing) {
-      for (const rec of carAlarmState.ringing.mats) rec.mat.emissiveIntensity = rec.base;
-      carAlarmState.ringing = null;
-    }
-    soundLure.until = 0;
+    clearCarAlarm();
     resetMysteryBox(); // idempotent with restart — cancel any in-flight roll
     resetDeathFade();
     mouse.down = false;
@@ -15694,6 +15726,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function syncGameplayBodyClass() {
+    if (game.state !== "playing") silenceCarAlarm();
     document.body?.classList.toggle("gameplay-view", game.state === "playing" || game.state === "transition");
   }
 
@@ -22378,6 +22411,7 @@ async function spawnEnemies(wave, options: any = {}) {
       syncCinematicControlLock();
       lastEnemySnapshotTime = performance.now();
       hostCoopPaused = gameMode === "coop" && msg.paused === true;
+      if (hostCoopPaused) silenceCarAlarm();
       betaNotice("host-paused-notice", hostCoopPaused ? "HOST PAUSED — waiting for the host to resume" : "");
       if (msg.active && game.state === "menu") enterHostLaunchedGame(msg);
     } else if (msg.t === "hazard") {
