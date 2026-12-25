@@ -8,6 +8,9 @@ const mod = { exports: {} };
 new Function("module", "exports", code)(mod, mod.exports);
 const { createSlowTime, SLOW_SECONDS, SLOW_SCALE, SLOW_RECHARGE_SECONDS, SLOW_KILL_REFUND } = mod.exports;
 
+const pack = { exports: {} };
+new Function("module", "exports", buildSync({ entryPoints: ["src/modules/time_pack.ts"], bundle: true, format: "cjs", write: false }).outputFiles[0].text)(pack, pack.exports);
+
 const run = (slow, seconds, fps) => { let ended = 0; for (let i = 0; i < Math.round(seconds * fps); i++) if (slow.update(1 / fps)) ended++; return ended; };
 
 test("it lasts three real seconds, ends once and eases back, at any frame rate", () => {
@@ -58,4 +61,29 @@ test("a teammate's costs nothing, and ending early never jumps", () => {
   assert.ok(Math.abs(slow.scale - scale) < 1e-6);
   run(slow, .5, 60);
   assert.ok(slow.ready);
+});
+
+test("the device on the back: dark, lit when earned, drains, dies, restarts and fills again", () => {
+  const { createPackGauge, PACK_BARS } = pack.exports;
+  const slow = createSlowTime(), gauge = createPackGauge(), events = [], fps = 60;
+  let on = false;
+  const go = seconds => { for (let i = 0; i < seconds * fps; i++) { slow.update(1 / fps); const e = gauge.update(1 / fps, { on, running: slow.running, charge: slow.charge }); if (e) events.push(e); } };
+  const lit = () => gauge.bars.filter(b => b > .6).length;
+  go(1);
+  assert.equal(lit(), 0);
+  on = true; go(3);
+  assert.equal(lit(), PACK_BARS);
+  assert.deepEqual(events.splice(0), ["light", "full"]);
+  slow.start(); go(1.5);
+  assert.ok(Math.abs(lit() - PACK_BARS / 2) <= 1, `half drained shows ${lit()}`);
+  go(1.6);
+  assert.equal(gauge.mode, "dead"); assert.equal(lit(), 0);
+  go(SLOW_RECHARGE_SECONDS / 2);
+  assert.ok(Math.abs(gauge.level - .5) < .03);
+  go(SLOW_RECHARGE_SECONDS / 2 + 1);
+  assert.equal(lit(), PACK_BARS);
+  assert.deepEqual(events.splice(0), ["dead", "wake", "full"]);
+  // A teammate's press slows the arena but leaves this device charged.
+  slow.start(true); go(1);
+  assert.equal(gauge.mode, "full");
 });
