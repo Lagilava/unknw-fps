@@ -470,6 +470,32 @@
       m.roughness = rough;
       m.metalness = 0;
       m.normalScale.multiplyScalar(normal);
+      // Evaluate dust in bind space so the marks travel with the limbs.
+      // The vest tape is picked by its yellow pigment, never a screen mask.
+      if (!m.map) { mesh.material=m; continue; }
+      m.customProgramCacheKey=()=>"yard-fabric-"+part;
+      m.onBeforeCompile=shader=>{
+        shader.vertexShader="varying vec3 clothPos;\n"+shader.vertexShader.replace("#include <begin_vertex>",
+          "#include <begin_vertex>\n clothPos=position;");
+        shader.fragmentShader="varying vec3 clothPos;\n"+shader.fragmentShader.replace("#include <color_fragment>",`
+          #include <color_fragment>
+          vec2 weave=vMapUv*vec2(384.,452.);
+          vec2 stitch=fract(weave);
+          float thread=abs(stitch.x-.5)+abs(stitch.y-.5);
+          float nearCloth=1.-smoothstep(.24,.88,length(fwidth(weave)));
+          float grain=fract(52.982*fract(dot(floor(weave),vec2(.06711,.00584))));
+          float wear=.5+.25*sin(clothPos.x*36.+sin(clothPos.y*74.))+.25*sin(clothPos.z*67.+clothPos.y*14.);
+          float soil=1.-smoothstep(.08,.65,clothPos.y+.12*wear);
+          float grit=smoothstep(.82,.97,grain*.43+wear*.57)*nearCloth;
+          float tape=${part==='Vest'?'smoothstep(.19,.46,diffuseColor.g-diffuseColor.b)':'0.'};
+          diffuseColor.rgb*=1.+nearCloth*(thread-.5)*.22-.13*wear;
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.165,.117,.079),(.46*soil+.6*grit)*(1.-tape));
+          diffuseColor.rgb*=1.+.21*tape;
+        `).replace("#include <roughnessmap_fragment>",`
+          #include <roughnessmap_fragment>
+          roughnessFactor=clamp(roughnessFactor+.15*soil+.12*wear-.35*tape,.23,1.);
+        `);
+      };
       mesh.material = m;
     }
     vest.userData.siteFabric = true;
