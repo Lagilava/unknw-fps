@@ -3,18 +3,16 @@ import type * as Three from "three";
 export const RELAY_RADIUS = 3.5;
 const TAU = Math.PI * 2;
 const ROOTS = 10;
-const STEPS = 20;
-const ROWS = 10;
+const STEPS = 10;
 
-// Two atlas batches + one ground ribbon. No transparent sorting per fork,
-// shader patches, scene lights, reflection buffers or runtime texture work.
+// Two reusable meshes, one for the discharges and one for the boundary.
 export function createRelayGrove(T: typeof Three, lite: boolean) {
   const root = new T.Group();
   root.name = "Relay lightning";
   const eye = new T.Vector3();
   const right = new T.Vector3();
-  const loader = new T.TextureLoader();
-  function batch(name: string, count: number, indices: number[], map: Three.Texture | null) {
+
+  function batch(name: string, count: number, indices: number[]) {
     const geometry = new T.BufferGeometry();
     const position = new T.BufferAttribute(new Float32Array(count * 3), 3).setUsage(T.DynamicDrawUsage);
     const color = new T.BufferAttribute(new Float32Array(count * 3), 3).setUsage(T.DynamicDrawUsage);
@@ -23,7 +21,7 @@ export function createRelayGrove(T: typeof Three, lite: boolean) {
     geometry.setAttribute("color", color);
     geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 3, 0), 9);
     const material = new T.MeshBasicMaterial({
-      map, vertexColors: true, transparent: true, depthWrite: false, side: T.DoubleSide,
+      vertexColors: true, transparent: true, depthWrite: false, side: T.DoubleSide,
       blending: T.AdditiveBlending, toneMapped: false, fog: false,
     });
     material.forceSinglePass = true;
@@ -37,39 +35,78 @@ export function createRelayGrove(T: typeof Three, lite: boolean) {
   const anchors = Array.from({length: ROOTS}, (_, i) => {
     const angle = i * TAU / ROOTS;
     return { x: Math.cos(angle) * RELAY_RADIUS, z: Math.sin(angle) * RELAY_RADIUS,
-      height: [3.7, 1.45, 2.8, 1.9, 4.2, 2.3, 1.5, 3.6, 1.75, 2.85][i], phase: i * 2.39996, cycle: -1, period: 1.55 + .19 * (i % 6) };
+      phase: i * 2.39996, cycle: -1, period: .41 + .047 * (i % 6), heat: 0 };
   });
-  const stride = (ROWS + 1) * 2;
-  const sheets = [0, 1].map(sheet => {
-    const texture = loader.load(`../assets/textures/relay-arc-${sheet}.webp`);
-    texture.colorSpace = T.SRGBColorSpace;
-    const indices: number[] = [];
-    const uv = new T.BufferAttribute(new Float32Array(ROOTS / 2 * stride * 2), 2);
-    // Retile only the fork that restrikes, while its brightness dips.
-    uv.setUsage(T.DynamicDrawUsage);
-    function retile(slot: number, cycle: number) {
-      const tile = (slot + sheet + cycle * (slot % 2 ? 3 : 1)) % 4;
-      const flip = ((cycle >> 1) + (slot === 4 ? 1 : 0)) % 2 ? -1 : 1;
-      for (let row = 0; row <= ROWS; row++) {
-        const h = row / ROWS;
-        const half = .15 + .345 * Math.min(1, h * 1.95);
-        const v = ((tile < 2 ? 1 : 0) + .032 + .96 * h) * .5;
-        const j = slot * stride + 2 * row;
-        uv.setXY(j, ((tile & 1) + .5 - flip * half) * .5, v);
-        uv.setXY(j + 1, ((tile & 1) + .5 + flip * half) * .5, v);
-      }
-      uv.needsUpdate = true;
+
+  // Each sector conducts between adjacent contacts. Subdivide the channel
+  // only on a restrike, so it holds its shape during the return stroke.
+  const steps = lite ? 16 : 32;
+  const split = steps / 2;
+  const twig = steps / 4;
+  const stride = steps + split + twig + 3;
+  const points = Array.from({length: ROOTS * stride}, () => new T.Vector3());
+  const profile = [-1, -.13, 0, .13, 1];
+  const arcIndices: number[] = [];
+  for (let i = 0; i < points.length; i++) {
+    if (i % stride === steps || i % stride === steps + split + 1 || i % stride === stride - 1) continue;
+    for (let j = 0; j < profile.length - 1; j++) {
+      const v = i * profile.length + j, w = v + profile.length;
+      arcIndices.push(v,w,v+1,w,w+1,v+1);
     }
-    for (let slot = 0; slot < ROOTS / 2; slot++) {
-      for (let row = 0; row < ROWS; row++) {
-        const j = slot * stride + 2 * row;
-        indices.push(j,j+1,j+2, j+2,j+1,j+3);
+  }
+  // A second index range reuses every other channel point at distance.
+  const fullCount = arcIndices.length;
+  for (let i = 0; i < ROOTS; i++) {
+    for (let j = 0; j < steps; j += 2) {
+      for (let k = 0; k < profile.length-1; k++) {
+        const v = (i*stride+j)*profile.length+k, w = v+2*profile.length;
+        arcIndices.push(v,w,v+1,w,w+1,v+1);
       }
     }
-    const b = batch("Relay forks " + sheet, uv.count, indices, texture);
-    b.geometry.setAttribute("uv", uv);
-    return { ...b, retile };
-  });
+  }
+  const arcs = batch("Relay discharges", points.length * profile.length, arcIndices);
+  const tangent = new T.Vector3(), normal = new T.Vector3(), view = new T.Vector3();
+  let seed = 1;
+  function noise() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296 - .5;
+  }
+  function fracture(start: number, count: number, amplitude: number) {
+    for (let half = count >> 1; half; half >>= 1) {
+      for (let i = start + half; i < start + count; i += half * 2) {
+        const p = points[i].lerpVectors(points[i-half], points[i+half], .5);
+        p.x += noise() * amplitude;
+        p.y = Math.max(.035, p.y + noise() * amplitude);
+        p.z += noise() * amplitude;
+      }
+      amplitude *= .65;
+    }
+  }
+  function strike(i: number, cycle: number) {
+    seed = Math.imul(i + 1, 73856093) ^ Math.imul(cycle + 1, 19349663);
+    const a = anchors[i], b = anchors[(i+1) % ROOTS];
+    const start = i * stride, mid = start + split, fork = start + steps + 1;
+    const peak = .63 + (noise() + .5) ** 1.6 * 1.85;
+    points[start].set(a.x, 0, a.z);
+    points[start + steps].set(b.x, 0, b.z);
+    points[mid].lerpVectors(points[start], points[start+steps], .5 + noise() * .55)
+      .multiplyScalar(1.06 + noise() * .11).y = peak;
+    fracture(start, split, .87);
+    fracture(mid, split, .87);
+    points[fork].copy(points[mid + Math.round(noise() * split)]);
+    const tip = points[fork+split].copy(points[fork]);
+    tip.x += noise() * 1.65 + .08 * a.x;
+    tip.y += .89 + noise() * 1.1;
+    tip.z += noise() * 1.65 + .08 * a.z;
+    fracture(fork, split, .48);
+    const spur = fork + split + 1;
+    points[spur].copy(points[start + (noise() < 0 ? twig : steps-twig)]);
+    const end = points[spur+twig].copy(points[spur]);
+    end.x += noise() * 1.3;
+    end.z += noise() * 1.3;
+    end.y += .34 + noise() * .58;
+    fracture(spur, twig, .32);
+  }
 
   // Thin jagged conductor, a soft spill on either side and hotter footpoints.
   const segments = ROOTS * STEPS;
@@ -99,7 +136,8 @@ export function createRelayGrove(T: typeof Three, lite: boolean) {
     }
     for (let j = v + 17; j < v + perRoot; j += 3) indices.push(j,j+1,j+2);
   }
-  const ring = batch("Relay ground arcs", base + ROOTS * perRoot, indices, null);
+  const ring = batch("Relay ground arcs", base + ROOTS * perRoot, indices);
+  let lastContested = false;
   let time = 0, nextTick = 0, lastCharge = 0, lingering = 0;
 
   function update(dt: number, camera: Three.Camera, charge: number, contested: boolean) {
@@ -107,10 +145,7 @@ export function createRelayGrove(T: typeof Three, lite: boolean) {
     camera.getWorldPosition(eye);
     eye.sub(root.position);
     const dist = Math.hypot(eye.x, eye.z);
-    // Half the uprights at long range; the capture boundary stays complete.
     const far = dist > (lite ? 22 : 38);
-    sheets[1].mesh.visible = !far && !!sheets[1].mesh.material.map?.image;
-    sheets[0].mesh.visible = !!sheets[0].mesh.material.map?.image;
     right.setFromMatrixColumn(camera.matrixWorld, 0);
     right.y = 0; right.normalize();
     const rx = right.x, rz = right.z;
@@ -120,51 +155,54 @@ export function createRelayGrove(T: typeof Three, lite: boolean) {
     lingering = charge > lastCharge ? .09 : Math.max(0, lingering - dt);
     lastCharge = charge;
     const surge = contested ? 0 : Math.max(0, (charge - .95) * 20) * Math.min(1, lingering / .075);
+    if (time < nextTick && !surge && lastContested === contested) return;
+    lastContested = contested;
     const gain = 1 + charge * .48 + .35 * surge;
     const detail = dist < (lite ? 12 : 20);
+    arcs.geometry.setDrawRange(far ? fullCount : 0, far ? arcIndices.length-fullCount : fullCount);
     ring.geometry.setDrawRange(0, detail ? indices.length : stripCount);
     const r = contested ? 2.5 : .19, g = contested ? 1.04 : .94, b = contested ? .115 : 3.4;
     for (let i = 0; i < ROOTS; i++) {
-      if (far && i % 2) continue;
-      const a = anchors[i], sheet = sheets[i % 2];
-      const j = (i >> 1) * stride;
-      const age = time + (a.phase % a.period);
-      const cycle = Math.floor(age / a.period);
-      if (cycle !== a.cycle) {
-        sheet.retile(i >> 1, cycle);
+      const a = anchors[i], bNext = anchors[(i+1) % ROOTS];
+      const age = time / a.period + i * .618034;
+      const cycle = Math.floor(age), t = age - cycle;
+      if (a.cycle !== cycle) {
+        strike(i, cycle);
         a.cycle = cycle;
       }
-      const since = age - cycle * a.period;
-      const restrike = Math.min(1, .24 + 12 * Math.min(since, a.period - since));
-      const range = Math.hypot(eye.x - a.x, eye.z - a.z);
-      const fade = Math.min(1, Math.max(0, (range - 1.15) / 2.6));
-      const wave = time * 7 + a.phase;
-      const pulse = .84 + .11 * Math.sin(wave) + .05 * Math.sin(wave * 2.41);
-      // Let the back of the circle read through the foreground forks.
-      const nearSide = Math.max(0, (eye.x*a.x + eye.z*a.z) / (RELAY_RADIUS * Math.max(1, dist)));
-      const power = gain * pulse * restrike * fade * (.65 + .35 * Math.min(1, dist / 6))
-        * (1 - .73 * nearSide ** 4) * (i % 2 ? 1.23 : .92);
-      const height = a.height * (.97 + .03 * Math.sin(wave * .38) + .09 * charge + .47 * surge);
-      for (let row = 0; row <= ROWS; row++) {
-        const h = row / ROWS;
-        const width = height / (1 + .62 * surge) * (.15 + .345 * Math.min(1, h * 1.95)) * .67;
-        const spread = 1 + h * h * height * (.052 + .032 * Math.sin(a.phase)) * (1 - surge);
-        const sway = h * (.04 * Math.sin(wave + h * 5) + .035 * Math.sin(3 * wave - h * 13));
-        const y = height * h - .029;
-        const k = j + 2 * row;
-        sheet.position.setXYZ(k, a.x * spread + rx * (sway - width), y, a.z * spread + rz * (sway - width));
-        sheet.position.setXYZ(k+1, a.x * spread + rx * (sway + width), y, a.z * spread + rz * (sway + width));
-        const front = Math.max(0, 1 - Math.abs(h - surge * 1.25) * 4);
-        const intensity = power * (1 - .9 * h ** 4) * (1 + 2.1 * front * Math.min(1, surge * 8)) * (1 + .18 * Math.sin(wave * 2 - h * 9));
-        sheet.color.setXYZ(k, r * intensity, g * intensity, b * intensity);
-        sheet.color.setXYZ(k+1, r * intensity, g * intensity, b * intensity);
+      // A brief strike, secondary pulse, then a dim thread that dies
+      // before the next path forms. Adjacent sectors fire out of phase.
+      const pulse = Math.min(1, t * 27, (1-t)*9) *
+        (.065 + 1.3 * Math.exp(-6*t) + .46 * Math.max(0, 1-Math.abs(t-.34)*13));
+      a.heat = pulse;
+      const start = i * stride;
+      const nearSide = Math.max(0, (eye.x*(a.x+bNext.x) + eye.z*(a.z+bNext.z)) /
+        (2 * RELAY_RADIUS * Math.max(1, dist)));
+      const power = gain * pulse * (1 - .75 * nearSide ** 4);
+      for (let j = 0; j < (far ? steps+1 : stride); j += far ? 2 : 1) {
+        const n = start + j, p = points[n];
+        const branch = j > steps;
+        const spur = j > steps + split + 1;
+        const u = spur ? (j-steps-split-2)/twig : branch ? (j-steps-1)/split : j/steps;
+        const taper = branch ? .85 * (1-u) : 1;
+        tangent.subVectors(points[u === 1 ? n : n+1], points[u === 0 ? n : n-1]);
+        view.subVectors(eye, p);
+        normal.crossVectors(tangent, view).normalize();
+        const fade = Math.min(1, Math.max(0, (view.length() - .85) / 2));
+        const front = Math.max(0, 1 - Math.abs(p.y - surge * 2.9) * 2);
+        const light = power * fade * taper * (1 + 2 * front * Math.min(1, surge * 8));
+        const width = (.085 + .045*pulse) * (branch ? .65 : 1) * Math.max(1, dist / 17);
+        for (let k = 0; k < profile.length; k++) {
+          const v = n * profile.length + k, offset = profile[k] * width;
+          arcs.position.setXYZ(v, p.x + normal.x*offset, p.y*(1 + surge*.85) + normal.y*offset, p.z + normal.z*offset);
+          const core = k === 2;
+          const intensity = light * (core ? 2.05 : k === 1 || k === 3 ? .15 : 0);
+          arcs.color.setXYZ(v, intensity * (core ? r + .51 : r*.32), intensity * (core ? g + .45 : g*.56), intensity * b * 1.4);
+        }
       }
     }
-    for (const sheet of sheets) if (sheet.mesh.visible) {
-      sheet.position.needsUpdate = sheet.color.needsUpdate = true;
-    }
-    if (time < nextTick && !surge) return;
-    nextTick = time + (far ? .125 : lite ? .067 : .042);
+    arcs.position.needsUpdate = arcs.color.needsUpdate = true;
+    nextTick = time + (far ? .08 : lite ? .04 : .022);
     for (let i = 0; i < segments; i++) {
       const a = samples[i];
       const jitter = (1 - a.foot) * (.036 * Math.sin(i * 13.97 + time * 28) + .026 * Math.sin(i * 9.7 - time * 17));
@@ -182,7 +220,7 @@ export function createRelayGrove(T: typeof Three, lite: boolean) {
       const a = anchors[i], start = base + i * perRoot;
       const dx = eye.x - a.x, dz = eye.z - a.z;
       const range = Math.max(.01, Math.hypot(dx, dz));
-      const hot = gain * Math.min(1, range * .65) * (.8 + .2 * Math.sin(time * 17 + a.phase));
+      const hot = gain * Math.min(1, range * .65) * (.35 + a.heat + anchors[(i+ROOTS-1) % ROOTS].heat * .5);
       ring.position.setXYZ(start, a.x, 0, a.z);
       ring.color.setXYZ(start, hot*r, hot*g, hot*b);
       for (let j = 0; j < 8; j++) {
