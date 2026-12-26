@@ -10310,8 +10310,10 @@ function createLightningEffect() {
         boneVolume("torso", wardenRig.chest, [0, -0.04, 0.03], [0, 0.2, 0.02], 0.31), // dome tops out at the collar (0.51)
         // Pauldrons are half-domes topping out ~0.66: keep the capsules under
         // that, or side-on the near shoulder shadows a clearly visible head.
-        boneVolume("torso", wardenRig.chest, [-0.6, 0.43, 0], [-0.42, 0.43, 0], 0.2), // pauldron
-        boneVolume("torso", wardenRig.chest, [0.42, 0.43, 0], [0.6, 0.43, 0], 0.21),  // spiked pauldron
+        // They ride on their own joint, so a shrug or a raised arm takes them along.
+        boneVolume("torso", wardenRig.padR, [-0.3, 0.01, 0], [-0.12, 0.01, 0], 0.2), // pauldron
+        boneVolume("torso", wardenRig.padL, [0.12, 0.01, 0], [0.3, 0.01, 0], 0.21),  // spiked pauldron
+        boneVolume("torso", wardenRig.waist2, [-0.05, 0, 0.02], [0.05, 0, 0.02], 0.17), // the waist, which bends
         // Horizontal across the hips so it reaches the tassets without hanging
         // below the lowest plate (-0.31).
         boneVolume("pelvis", wardenRig.pelvis, [-0.11, -0.07, 0.02], [0.11, -0.07, 0.02], 0.24),
