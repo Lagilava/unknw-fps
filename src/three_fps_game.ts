@@ -2256,8 +2256,8 @@ declare module "three" {
     // WebGL grades in the composer or in the materials' tone map. WebGPU has neither, so
     // CSS stands in for both looks.
     canvas.style.filter = rendererBackend !== "webgpu" ? "none"
-      : cinematicState.enabled && !darkWaveActive ? "contrast(1.14) saturate(0.92) sepia(0.10)"
-      : "contrast(1.05) saturate(1.08)";
+      : cinematicState.enabled && !darkWaveActive ? "contrast(1.14) saturate(0.83) sepia(0.10)"
+      : "contrast(1.05) saturate(0.97)";
     // Player contrast/saturation stack as additional chained filter functions;
     // 1/1 is a no-op so this never changes the default look above.
     if (userContrast !== 1 || userSaturation !== 1) {

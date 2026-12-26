@@ -1234,6 +1234,8 @@ and density → split tone) with two settings, both working on display-referred 
   on, locked off in PvP): darker, deep curve, teal shadows, amber highlights, halation, vignette,
   grain, plus bloom. Dev-console category `cinematic` overrides it; its
   `DEFAULTS` in `dev_engine.ts` must match `CINEMATIC_LOOK`.
+- **`COLOUR`** is the last step of both looks: about 10% less colour, most off the strongest (asked for: too much "looks cartoony").
+  The player's saturation slider is separate and stays at 100% by default. Compare over all waves in `map_photo.html`.
 - The composer's last colour pass (`cinematicPass`, always enabled) takes every number as a
   uniform, so switching looks never recompiles. With anti-aliasing AND Cinematic Mode off there
   is no composer: `installStandardToneMapping` puts the standard look in three's
