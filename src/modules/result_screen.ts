@@ -14,6 +14,8 @@ export interface RunResult {
   accuracy: number;
   shots: number;
   time: string;
+  /** The wave the last save goes back to, if there is one. */
+  retryWave?: number;
 }
 
 const VEY = [
@@ -46,14 +48,26 @@ export function renderResult(root: HTMLElement | null, run: RunResult) {
       ${chapter ? `<p>Clear wave ${chapter.wave} to recover <b>${escape(chapter.title)}</b>.</p>` : ""}
     </div>`;
 
+  const retry = root.querySelector<HTMLElement>("#stateRetryBtn"), again = root.querySelector("#stateRestartBtn small");
+  if (retry) {
+    retry.classList.toggle("hidden", !run.retryWave);
+    retry.innerHTML = `<b>Try wave ${run.retryWave} again</b><small>Space, from your last save</small>`;
+  }
+  if (again) again.textContent = run.retryWave ? "From wave one" : "Space, from wave one";
+
   const sub = root.querySelector<HTMLElement>("#state-sub");
   if (sub) sub.textContent = run.won ? "Fifty-two weeks. Nobody has ever done that before." : `Lucan Vey: “${VEY[career.runs % VEY.length]}”`;
 }
 
-/** Relabels the two buttons once, so both HTML entry points get the same screen. */
+/** Relabels the two buttons and adds the one that goes back to the last save, so both HTML entry points get the same screen. */
 export function installResultScreen(root: HTMLElement | null) {
   if (!root || root.dataset.built) return;
   root.dataset.built = "1";
+  const retry = document.createElement("button");
+  retry.id = "stateRetryBtn";
+  retry.type = "button";
+  retry.className = "state-action-btn hidden";
+  root.querySelector("#stateRestartBtn")?.before(retry);
   const label = (id: string, title: string, hint: string) => {
     const button = root.querySelector<HTMLElement>(id);
     if (button) button.innerHTML = `<b>${title}</b><small>${hint}</small>`;

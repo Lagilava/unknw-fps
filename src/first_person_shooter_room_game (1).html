@@ -2451,6 +2451,9 @@
     </div>
 
     <ul class="ov-nav">
+      <li class="ov-nav-item nav-primary hidden-menu" id="continueBtn" role="button" tabindex="0" aria-label="Continue">
+        <span class="ov-nav-text">Continue</span>
+      </li>
       <li class="ov-nav-item nav-primary active-nav" id="startBtn" role="button" tabindex="0" aria-label="Start new mission" title="Start new mission" data-desc="Breach the room and hold it. Resets score, waves, weapons and upgrades.">
         <span class="ov-nav-num">01</span>
         <span class="ov-nav-text">New Mission</span>
@@ -2465,6 +2468,9 @@
         <span class="ov-nav-num">02</span>
         <span class="ov-nav-text">Restart</span>
         <span class="ov-nav-arrow">▶</span>
+      </li>
+      <li class="ov-nav-item hidden-menu" id="savesBtn" role="button" tabindex="0" aria-label="Load a game">
+        <span class="ov-nav-text">Load a game</span>
       </li>
       <li class="ov-nav-item nav-primary" id="multiplayerBtn" role="button" tabindex="0" aria-label="Open multiplayer" title="Open multiplayer" data-desc="Co-op waves or PvP free-for-all over a peer-to-peer link.">
         <span class="ov-nav-num">03</span>
@@ -3074,11 +3080,15 @@
       </div>
     </div>
 
+    <div class="ov-panel" id="savesPanel" data-menu-panel="saves">
+      <div class="ov-panel-title">Load a game</div>
+    </div>
+
     <div class="ov-panel" id="quitPanel" data-menu-panel="quit">
       <div class="ov-panel-title">Leaving?</div>
       <dl class="quit-box">
-        <div><dt>Saved</dt><dd>Your best wave, the story you have unlocked, everything you found, and your settings.</dd></div>
-        <div><dt>Not saved</dt><dd>The run you are in. Next time you start again from wave one.</dd></div>
+        <div><dt>Saved</dt><dd>Your run, up to the last wave you cleared. Also your best wave, the story, everything you found, and your settings.</dd></div>
+        <div><dt>Not saved</dt><dd>The wave you are in the middle of. When you continue, you start that wave again.</dd></div>
       </dl>
       <div class="ov-action-row">
         <button class="ov-action-btn danger" id="quitConfirmBtn" type="button">Close the game</button>
