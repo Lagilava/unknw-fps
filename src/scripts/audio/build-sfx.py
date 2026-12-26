@@ -837,6 +837,18 @@ def arrival():
 
 
 @group
+def car_alarm():
+    """Two detuned horns with a short mechanical attack and ring-down, every .8 s for ten seconds. Its level is the
+    game's (.22), so it is saved as it is."""
+    t = np.arange(round(.8 * SR)) / SR
+    phase = 2 * np.pi * (t - .0014 * (1 - np.exp(-t / .018)) - .023 * np.maximum(0, t - .268))
+    reed = lambda p: .5 * np.sin(p) + .31 * np.sin(2 * p + .4) + .14 * np.sin(3 * p) + .05 * np.sin(5 * p)
+    horn = (1 - np.exp(-t / .009)) * np.exp(-np.maximum(0, t - .268) / .021) * (.54 * reed(403 * phase) + .46 * reed(506 * phase))
+    horn[t >= .39] = 0
+    save(OUT / "car_alarm.ogg", np.repeat(np.tile(horn, 13)[:10 * SR, None], 2, 1).astype(np.float32), 1, 5)
+
+
+@group
 def impulse_responses():
     for kind in ("hall", "street"):
         save(OUT / f"ir_{kind}.ogg", room(kind) / np.abs(room(kind)).max() * .9, 2, 5)

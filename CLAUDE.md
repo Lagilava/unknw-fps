@@ -987,6 +987,11 @@ Plain Web Audio, no library. Five files, each with one job:
   priority, near, room})`. Buses `weapons|voices|world|cinema|ui|music` → duck gains → muffle filter
   (near death, concussion) → glue compressor → limiter. `at` makes it 3D (HRTF, air absorption, wall
   occlusion). One reverb send crossfades hall ↔ street with `indoors`. A missing file is silence.
+  - **It must cost less than real time, or the browser goes silent** (it did in big fights). Every sound is a finished file:
+    never synthesise one in play (no oscillators, no buffers filled in code). Never glide a panner or the listener with
+    `setTargetAtTime`: that alone was a third of the cost. `BUDGET` caps the crowd apart from the player's sounds.
+  - `keepAlive` compares the audio clock with the wall clock, thins the crowd when it lags, and rebuilds a poisoned or closed mixer.
+    `__rbAudio()` shows `strain`, `crowd` and `rebuilds`. Test: `npm run test:crowd-sound`.
 - **`modules/music_director.ts`** (`audio.music`) — combat score in synced layers mixed by
   `fightIntensity()`, separate blackout and menu music, stingers, and cutscene cues. Each wave is a
   chapter (`CHAPTERS` in `build-score.py`: its own tempo, harmony, machine) with files
