@@ -89,7 +89,8 @@ export function captureAnimationReview(root: any, step: (dt: number) => void, la
 }
 
 /** One view over time: `count` pictures spread over `seconds`, six to a row. For judging a move rather than a pose. */
-export function captureAnimationStrip(root: any, step: (dt: number) => void, { seconds = 1.6, count = 12, turn = -.8, forward = 1, width = 260, height = 300 } = {}) {
+export function captureAnimationStrip(root: any, step: (dt: number) => void, { seconds = 1.6, count = 12, turn = -.8, forward = 1, width = 260, height = 300,
+  world = false, attachments = () => [] as any[] } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setSize(width, height); renderer.toneMapping = THREE.ACESFilmicToneMapping;
   const scene = new THREE.Scene(); scene.background = new THREE.Color(0x59646e);
@@ -107,11 +108,16 @@ export function captureAnimationStrip(root: any, step: (dt: number) => void, { s
       const until = seconds * shot / (count - 1);
       while (elapsed < until - 1e-6) { const dt = Math.min(1 / 60, until - elapsed); step(dt); elapsed += dt; }
       const p = root.position.clone(), q = root.quaternion.clone();
-      scene.add(root); root.position.set(0, p.y, 0); root.quaternion.identity(); root.visible = true; root.updateMatrixWorld(true);
+      const held = attachments().filter(o => o?.parent && !root.getObjectById(o.id)).map(o => ({ o, parent: o.parent, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() }));
+      root.updateMatrixWorld(true); held.forEach(({ o }) => root.attach(o));
+      scene.add(root); root.position.set(0, p.y, 0); root.visible = true;
+      if (!world) root.quaternion.identity(); // `world` keeps the floor still and lets the body turn on it
+      root.updateMatrixWorld(true);
       renderer.render(scene, camera);
       const x = shot % 6 * width, y = Math.floor(shot / 6) * height;
       ctx.drawImage(renderer.domElement, x, y); ctx.fillStyle = '#fff'; ctx.font = '13px monospace'; ctx.fillText(`${elapsed.toFixed(2)}s`, x + 6, y + 16);
       parent?.add(root); root.position.copy(p); root.quaternion.copy(q); root.updateMatrixWorld(true);
+      held.forEach(({ o, parent, p, q, s }) => { parent.add(o); o.position.copy(p); o.quaternion.copy(q); o.scale.copy(s); });
     }
   } finally {
     parent?.add(root); root.position.copy(position); root.quaternion.copy(rotation); root.visible = wasVisible; root.updateMatrixWorld(true);

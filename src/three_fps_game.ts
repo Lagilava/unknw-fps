@@ -1,6 +1,7 @@
 import { prepareStride } from "./modules/stride_filter";
 import { createDamageIndicators } from "./modules/damage_indicators";
 import { createWeaponMaterials } from "./modules/weapon_materials";
+import { engraveMaterial, placeOnGun, setUpgradeLevel, updateUpgradeMark } from "./modules/weapon_upgrade";
 import { readPlayerAnimationBank } from "./modules/player_animation_bank";
 import { acceptPosition } from "./modules/network_position";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
@@ -59,6 +60,7 @@ import { SURFACE_IMPACTS, getImpactSurface, normalizeImpactSurface, drawImpactDe
 import { celestialPlates } from "./modules/celestial_plates.js";
 import { celestialKind, createCelestialFX } from "./modules/celestial_fx.js";
 import { createVestMotion } from "./modules/vest_motion.js";
+import { createTurnInPlace } from "./modules/turn_in_place.js";
 import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
 import { createTronSpawn } from "./modules/tron_spawn.js";
 import { createSiteCrew } from "./modules/site_crew.js";
@@ -4808,6 +4810,7 @@ function createLightningEffect() {
     blenderWeaponAssets.get(gunType)!.then(gltf => {
       if (!gun.parent) return;
       fitSights(THREE, gltf.scene, gunType);
+      placeOnGun(THREE, gltf.scene);
       const authored = gltf.scene.clone(true);
       gun.add(authored);
       // Keep the original rig as a fallback until the authored asset has loaded.
@@ -4817,17 +4820,13 @@ function createLightningEffect() {
       // Hand-fit measurements taken while the fallback mesh was visible are
       // stale once the authored Blender geometry replaces it.
       delete gun.userData.handFitLength;
-      // Viewmodels can have different pack-a-punch states; share geometry but
-      // never share mutable material instances between the cached gun rigs.
+      // Guns can be at different upgrade levels: share geometry, but give each its own
+      // material, because the engraving's uniforms belong to one gun.
       authored.traverse((part: any) => {
         if (!part.isMesh || !part.material) return;
         part.material = part.material.clone();
         if (part.material.isMeshStandardMaterial) {
-          part.material.userData.baseEmissive = part.material.emissive.getHex();
-          part.material.userData.baseEmissiveIntensity = part.material.emissiveIntensity;
-          part.material.userData.baseMetalness = part.material.metalness;
-          part.material.userData.baseRoughness = part.material.roughness;
-          gun.userData.packMats?.push(part.material);
+          engraveMaterial(THREE, part.material, gun, gunType);
         }
       });
       if (gun.userData.rbActor) window.RoomBreachEnvironment.shadeActor(THREE, authored);
@@ -4890,16 +4889,6 @@ function createLightningEffect() {
     bodyMat.roughnessMap = weaponTex.metalTex;
     woodMat.map = weaponTex.woodTex;
     rubberMat.map = weaponTex.rubberTex;
-
-    // Pack-a-Punch: tag the metal materials so they can take on the upgrade glow.
-    // Each viewmodel owns its own material instances, so tinting is per-gun.
-    gun.userData.packMats = [bodyMat, accentMat, edgeMat, brassMat];
-    for (const m of gun.userData.packMats) {
-      m.userData.baseEmissive = m.emissive.getHex();
-      m.userData.baseEmissiveIntensity = m.emissiveIntensity;
-      m.userData.baseMetalness = m.metalness;
-      m.userData.baseRoughness = m.roughness;
-    }
 
     // Shared muzzle rig builder for the mystery-box roster (same blast
     // pattern as the three original guns — no lights).
@@ -5853,6 +5842,7 @@ function createLightningEffect() {
     applyGunPackVisual(thirdPerson.weapon, gunUpgradeLevels[gunType] || 0);
   }
 
+  const BODY_HIDDEN_AT = 0.5; // how far to the sights (0..1) before only arms and gun are drawn
   function applyViewModeVisibility() {
     const thirdPersonVisible = thirdPerson.ready && thirdPerson.enabled && !shouldUseFirstPersonAdsView();
     const cameraLocalRadius = Math.hypot(camera.position.x, camera.position.z);
@@ -5884,9 +5874,11 @@ function createLightningEffect() {
       if (thirdPerson.weapon?.gun) thirdPerson.weapon.gun.visible = false;
       if (weapon?.gun) weapon.gun.visible = false;
     }
+    // The whole body is back as soon as the camera leaves the gun: any later and a pair of cut-off
+    // arms hangs in the picture; much sooner and the helmet fills it.
+    const eyeAtGun = cameraFX.sightT > BODY_HIDDEN_AT;
     // Hide the head only in unified FP; restore it in TP / legacy FP.
-    setHeadBoneHidden(unifiedFp || cameraFX.sightT > 0.3, unifiedFp);
-    const eyeAtGun = cameraFX.sightT > 0.3;
+    setHeadBoneHidden(unifiedFp || eyeAtGun, unifiedFp);
     for (const part of backGear) part.visible = !eyeAtGun;
     showArmsOnly(eyeAtGun);
     if (thirdPerson.weapon?.gun) setSightFront(thirdPerson.weapon.gun, !(cameraFX.sightT > 0.75));
@@ -6465,6 +6457,7 @@ function createLightningEffect() {
     thirdPerson.rightHand = findRightHandBone(model);
     thirdPerson.leftHand  = findLeftHandBone(model);
     thirdPerson.aimBones  = findArmBones(model);
+    thirdPerson.turning = createTurnInPlace(THREE, root, model);
     thirdPerson.vestMotion = createVestMotion(model, thirdPerson.aimBones);
     fitReceiverPack(model, yardKit);
     showArmsOnly = splitArms(THREE, model);
@@ -6655,7 +6648,7 @@ function createLightningEffect() {
   }
 
   function clearThirdPersonAimOffsets() {
-    if (!thirdPerson.aimOffsets?.length) return;
+    if (!thirdPerson.aimOffsets?.length) { thirdPerson.turning?.restore(); return; }
     // Undo in REVERSE application order. Offsets are applied with premultiply, so
     // a bone that got A then B this frame holds B·A·clip; its inverse is
     // A⁻¹·B⁻¹, i.e. remove B before A. Undoing forward instead leaves the
@@ -6670,6 +6663,7 @@ function createLightningEffect() {
       aimOffsetPool.push(applied);
     }
     thirdPerson.aimOffsets.length = 0;
+    thirdPerson.turning?.restore(); // laid on first, so it comes off last
   }
 
   // Apply a world-space pitch rotation to a single bone additively on top of whatever the
@@ -7300,7 +7294,7 @@ function createLightningEffect() {
   }
   function tiltRig() {
     untiltRig();
-    const root = thirdPerson.root, amount = smootherstep01((cameraFX.sightT - 0.3) / 0.45);
+    const root = thirdPerson.root, amount = smootherstep01((cameraFX.sightT - BODY_HIDDEN_AT) / 0.3);
     const angle = (pitch.rotation.x - limitWeaponElevation(pitch.rotation.x)) * amount;
     if (!root || Math.abs(angle) < 1e-4) return;
     rigTilt.on = true;
@@ -7760,14 +7754,7 @@ function createLightningEffect() {
         pitchOffset: -carry * (compact ? .32 : .15) - thirdPerson.equip * thirdPerson.equip * .55 - inspectEnv * .2 - tpPackBump * .22,
         bank: -carry * (compact ? .18 : .10) + thirdPerson.gunLag * .35 + thirdPerson.equip * thirdPerson.equip * .3 + tpPackBump * .55 });
     }
-    const tpMats = thirdPerson.weapon.gun.userData.packMats;
-    const tpGlowBase = thirdPerson.weapon.gun.userData.packGlowBase || 0;
-    if (tpMats && (tpGlowBase > 0 || tpPackBump > 0)) {
-      const tnow = performance.now();
-      const shimmer = tpGlowBase > 0 ? 1 + Math.sin(tnow * 0.006) * 0.16 : 1;
-      const intensity = tpGlowBase * shimmer + tpPackBump * 3.4;
-      for (const m of tpMats) m.emissiveIntensity = intensity;
-    }
+    updateUpgradeMark(THREE, thirdPerson.weapon.gun, weaponAnim.packAnim, performance.now() / 1000);
 
     const flashT = shotT;
     if (thirdPerson.weapon.flash) {
@@ -8056,6 +8043,11 @@ function createLightningEffect() {
     if(animationLabMode) thirdPerson.authoredLegQuats=Object.fromEntries(
       ['leftUpLeg','leftLeg','leftFoot','rightUpLeg','rightLeg','rightFoot'].map(name=>
         [name,thirdPerson.aimBones[name]?.quaternion.toArray()]));
+    // Standing and looking round: the feet hold, then step round after the aim.
+    if (thirdPerson.turning && !animationLabMode) {
+      const step = thirdPerson.turning.update(dt, !movingNow && !airborneNow && player.grounded && player.hp > 0 && !player.pvpDead && !thirdPerson.cutsceneAction);
+      if (step && !cutscene.active && game.state === "playing") sfxTurnStep(step);
+    }
     // Aim lean: the torso follows the aim from the waist up, by the clone's 0.18.
     // The hips and legs stay exactly as the clip left them, so the feet stay planted.
     applyWorldPitchToBone(thirdPerson.aimBones?.spine, -limitWeaponElevation(pitch.rotation.x) * 0.18);
@@ -11746,6 +11738,10 @@ async function spawnEnemies(wave, options: any = {}) {
     else if (surface === "concrete" && indoors > .5) audio.play(`step_dirt_${gait}`, { volume: sprinting ? .16 : .11, pan, jitter: .08 });
     if (Math.random() < (sprinting ? .5 : .2)) audio.play("gear", { volume: sprinting ? .22 : .12, priority: .2 });
   }
+  /** A foot set down again while turning on the spot: a scuff, well under a stride. */
+  function sfxTurnStep(strength) {
+    audio.play(`step_${stepSurface()}_walk`, { volume: .2 * strength, jitter: .08, room: indoors * .18, priority: .25, gap: .09 });
+  }
   function sfxJump(landed = false) {
     if (landed) {
       audio.play(`land_${stepSurface()}`, { volume: .6, room: indoors * .25 });
@@ -13827,36 +13823,12 @@ async function spawnEnemies(wave, options: any = {}) {
   // Pack-a-Punch upgrade glow — level-based colour progression inspired by
   // CoD Zombies (gold → green → purple → galaxy blue → hot magenta). The metal
   // turns iridescent and emissive, intensifying with each tier.
-  const PACK_GLOW_COLORS = [0x000000, 0xffcc33, 0x44ff77, 0xb84dff, 0x37e0ff, 0xff3fa6, 0xff6622, 0xffffff];
-  function getPackGlowColor(level) {
-    return PACK_GLOW_COLORS[Math.max(0, Math.min(level, PACK_GLOW_COLORS.length - 1))];
-  }
-
-  // Apply the persistent upgrade look to a first-person weapon viewmodel.
+  /** The upgrade look is engraving on the gun (modules/weapon_upgrade.ts), never a tint over all of it. */
   function applyGunPackVisual(weaponObj, level) {
-    const gun = weaponObj?.gun;
-    const mats = gun?.userData?.packMats;
-    if (!mats) return;
-    const col = getPackGlowColor(level);
-    for (const m of mats) {
-      if (level <= 0) {
-        m.emissive.setHex(m.userData.baseEmissive ?? 0x000000);
-        m.emissiveIntensity = m.userData.baseEmissiveIntensity ?? 0.3;
-        m.metalness = m.userData.baseMetalness ?? 0.7;
-        m.roughness = m.userData.baseRoughness ?? 0.35;
-      } else {
-        m.emissive.setHex(col);
-        m.emissiveIntensity = 0.5 + level * 0.34;
-        m.metalness = Math.min(1, (m.userData.baseMetalness ?? 0.7) + 0.14);
-        m.roughness = Math.max(0.08, (m.userData.baseRoughness ?? 0.35) - level * 0.04);
-      }
-      m.needsUpdate = true;
-    }
-    gun.userData.packLevel = level;
-    gun.userData.packGlowBase = level > 0 ? 0.5 + level * 0.34 : 0;
+    if (weaponObj?.gun) setUpgradeLevel(THREE, weaponObj.gun, level);
   }
 
-  // Refresh the glow on whichever viewmodel is currently equipped (e.g. after a
+  // Refresh the engraving on whichever viewmodel is currently equipped (e.g. after a
   // gun switch, so each weapon shows the level it was packed to).
   function refreshEquippedGunPackVisual() {
     applyGunPackVisual(weapon, gunUpgradeLevels[currentGun] || 0);
@@ -13868,7 +13840,7 @@ async function spawnEnemies(wave, options: any = {}) {
     for (const gunType of Object.keys(gunUpgradeLevels)) {
       gunUpgradeLevels[gunType] = 0;
       applyGunUpgradeStats(gunType, false);
-      // Strip the pack-a-punch glow from every cached viewmodel (FP and TP).
+      // Strip the engraving from every cached viewmodel (FP and TP).
       const cached = firstPersonWeaponCache.get(gunType);
       if (cached) applyGunPackVisual(cached, 0);
       const cachedTp = thirdPersonWeaponCache.get(gunType);
@@ -14090,7 +14062,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function spawnPackUpgradeEffect(gunType, nextLevel, options: any = {}) {
     // Station ring/shockwave burst removed by request — the upgrade now reads through
     // the gun's own pack animation (weaponAnim.packAnim spin + flash) and the
-    // persistent colour glow (applyGunPackVisual). No world VFX is spawned.
+    // engraving it leaves behind (applyGunPackVisual). No world VFX is spawned.
     return;
 
     /* eslint-disable no-unreachable */
@@ -15032,7 +15004,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // charge-up/discharge SFX must be triggered directly from the interaction.
     sfxPackUpgrade(nextLevel);
     spawnPackUpgradeEffect(currentGun, nextLevel, { sourceId: myNetId });
-    // Persistent pack-a-punch glow on the equipped weapon + the upgrade animation.
+    // The engraving on the equipped weapon + the upgrade animation.
     applyGunPackVisual(weapon, gunUpgradeLevels[currentGun]);
     applyGunPackVisual(thirdPerson.weapon, gunUpgradeLevels[currentGun]); // mirror onto the TP gun
     weaponAnim.packAnim = 1.0;        // drives the spin + energy flash this frame onward
@@ -21045,18 +21017,6 @@ async function spawnEnemies(wave, options: any = {}) {
       magSize: gunState.magSize,
     });
 
-    // Pack-a-Punch energy: a slow shimmer on the upgraded metal, plus a bright
-    // flare that surges through the barrel-roll when an upgrade is applied.
-    const packMats = weapon.gun.userData.packMats;
-    const packBase = weapon.gun.userData.packGlowBase || 0;
-    if (packMats && (packBase > 0 || weaponAnim.packAnim > 0)) {
-      const tnow = performance.now();
-      const shimmer = packBase > 0 ? 1 + Math.sin(tnow * 0.006) * 0.16 : 1;
-      const flare = weaponAnim.packAnim > 0 ? Math.sin((1 - weaponAnim.packAnim) * Math.PI) * 3.4 : 0;
-      const intensity = packBase * shimmer + flare;
-      for (const m of packMats) m.emissiveIntensity = intensity;
-    }
-
     if (game.state === "playing") {
       camera.getWorldPosition(cameraWorldTmp);
       camera.getWorldDirection(weaponClipDirTmp);
@@ -22293,6 +22253,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     const runtime: any = createHumanoidEnemyActions(model);
     runtime.model = model;
+    runtime.turning = createTurnInPlace(THREE, root, model);
     runtime.rightHand = findRightHandBone(model);
     runtime.leftHand = findLeftHandBone(model);
     runtime.aimPitch = 0;
@@ -22986,7 +22947,9 @@ async function spawnEnemies(wave, options: any = {}) {
               ? 1.05
               : 1.0;
       }
+      avatar.runtime.turning?.restore();
       avatar.runtime.mixer?.update(dt);
+      avatar.runtime.turning?.update(dt, !moving && !move.jumping && !avatar.dead);
       avatar.runtime.netAimPitch = avatar.runtime.netPitch;
       const remotePoseDist = Math.max(1, Math.abs(avatar.runtime.netCamY - avatar.root.position.y) + 8);
       updateClonedGhostWeaponPose({ mesh: avatar.root, ranged: { range: 24 }, visualLean: 0 }, dt, remotePoseDist, true);
@@ -24727,6 +24690,16 @@ async function spawnEnemies(wave, options: any = {}) {
             (window as any).__rbAnimRecorder?.(elapsed, thirdPerson);
           };
           try {
+            // { seconds, count, turn, look: [[time, yaw], ...] } films one view while the aim is swung about over a still floor.
+            if (options.seconds) {
+              const look = options.look || [[0, 0]];
+              return captureAnimationStrip(thirdPerson.root, dt => {
+                const at = elapsed + dt, i = Math.max(1, look.findIndex(k => k[0] >= at) < 0 ? look.length - 1 : look.findIndex(k => k[0] >= at));
+                const [a, b] = [look[i - 1] || look[0], look[i] || look[0]];
+                yaw.rotation.y = initialYaw + THREE.MathUtils.lerp(a[1], b[1], clamp((at - a[0]) / Math.max(1e-6, b[0] - a[0]), 0, 1));
+                advance(dt); options.onFrame?.(elapsed, thirdPerson);
+              }, { forward: -1, world: true, attachments: () => [thirdPerson.weapon?.gun, thirdPerson.reloadClip], ...options });
+            }
             if (landing) while (elapsed < air - .05) advance(1/60);
             return captureAnimationReview(thirdPerson.root, advance, `${currentGun}-${state}`, -1,
               landing ? .45 : move.jumping ? air : reviewDuration,
