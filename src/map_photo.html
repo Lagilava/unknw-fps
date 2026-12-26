@@ -31,7 +31,7 @@ const { createArenaWeather } = await import('./modules/arena_weather.ts');
 const weather=createArenaWeather(THREE,scene,renderer,hdr,{lowEnd:false});
 const { loadStreetLight } = await import('./modules/street_light.ts');
 // ?bake=0 leaves out the street's baked light, to compare.
-const street=new URLSearchParams(location.search).get('bake')==='0'?null:await loadStreetLight(THREE,env.atmo);weather.setStreet(street);
+const street=new URLSearchParams(location.search).get('bake')==='0'?null:await loadStreetLight(THREE,env.atmo);weather.setStreet(street);env.soakWorld(THREE,scene);console.log('roofs',JSON.stringify(weather.captureRoofs()));
 // The game's own passes in Cinematic Mode, so what you judge here is what ships.
 const { EffectComposer } = await import('three/examples/jsm/postprocessing/EffectComposer.js');
 const { RenderPass } = await import('three/examples/jsm/postprocessing/RenderPass.js');
@@ -47,8 +47,8 @@ applyLook(grade.uniforms,CINEMATIC_LOOK);grade.uniforms.uExposure.value=1.12*CIN
 fxaa.material.uniforms.resolution.value.set(1/innerWidth,1/innerHeight);
 for(const pass of [new RenderPass(scene,camera),arena,bloom,grade,fxaa])composer.addPass(pass);
 // ?wave=0..9 picks the weather (0 = menu).
-function wave(n,seconds=20){weather.setWave(n,true);for(let i=0;i<4;i++)weather.update(seconds/4,camera.position);draw();}
-function draw(){weather.update(0,camera.position);composer.render();}
+function wave(n,seconds=20){weather.setWave(n,true);for(let i=0;i<4;i++)weather.update(seconds/4,camera.position,camera);draw();}
+function draw(){weather.update(0,camera.position,camera);composer.render();}
 // Same map builders and materials, photographed without combat or post effects.
 const views={
  'Street':[[20,2.1,149],[-48,5,165]],
@@ -77,7 +77,7 @@ addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);camera.a
 window.mapPhoto={street,scene,camera,renderer,view,views,wave,weather,composer,arena,draw};
 wave(Number(new URLSearchParams(location.search).get('wave')??1));
 view(new URLSearchParams(location.search).get('view')||'Street');
-if(!new URLSearchParams(location.search).has('still'))renderer.setAnimationLoop(()=>{weather.update(1/60,camera.position);composer.render();});
+if(!new URLSearchParams(location.search).has('still'))renderer.setAnimationLoop(()=>{weather.update(1/60,camera.position,camera);composer.render();});
 document.getElementById('status').textContent='Photographic PBR maps · 1K colour / 512px data · H hides controls';
 document.body.dataset.ready='1';
 </script></body></html>

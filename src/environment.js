@@ -256,6 +256,9 @@
     lines: { value: { x: .34, y: .86, z: 1, w: 0 } }, // light-line colour, strength
     pulse: { value: { x: 0, y: 0, z: 0, w: 0 } },  // ring through the lines when the wave turns: x, z, radius, strength
     siteMap: { value: null }, siteSky: { value: null }, siteBox: { value: { x: 0, y: 0, z: 1, w: 1 } },
+    // Rain on surfaces (modules/rain.ts): how soaked, how hard it falls, seconds; and the height of
+    // whatever is first below the sky, with the rectangle it covers.
+    rain: { state: { value: { x: 0, y: 0, z: 0, w: 0 } }, top: { value: null }, box: { value: { x: 0, y: 0, z: 1, w: 1 } } },
     // Baked light of the street (modules/street_light.ts fills these in): three volumes,
     // x = strength (0 until loaded) and y = lamp glow, and the colour of sunlight coming off the walls.
     street: { sky: { value: null }, lamp: { value: null }, sun: { value: null }, amount: { value: { x: 0, y: 0, z: 0, w: 0 } }, sunColor: { value: { x: 0, y: 0, z: 0 } } },
@@ -388,6 +391,131 @@
       vRbStreet = (modelMatrix * rbSp).xyz; }`);
     shader.fragmentShader = RB_STREET_UNIFORMS + shader.fragmentShader.replace("#include <aomap_fragment>", "#include <aomap_fragment>\n" + streetFragment(floor, lift));
   }
+  // Rain on things. It goes in after the normal is known, so one block can darken the colour, take the
+  // roughness down and push the normal. `kind`: "world" (walls run, flat tops ripple), "own" (the same,
+  // for site walls that already darken by themselves), "coat" (paint and glass: beads and runs) and
+  // "body" (beads that travel with the limbs, because they are laid out on the unposed body).
+  const RB_WET_UNIFORMS = `
+    varying vec3 vRbRain, vRbSkin;
+    uniform highp sampler2D rbRainTop; uniform vec4 rbRainBox, rbFall;
+    float rwHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+    float rwNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+      return mix(mix(rwHash(i), rwHash(i + vec2(1., 0.)), f.x), mix(rwHash(i + vec2(0., 1.)), rwHash(i + vec2(1.)), f.x), f.y); }
+    // All three return a push on the surface in xy and how much of it is water in z.
+    vec3 rwBeads(vec2 p) {
+      vec2 c = floor(p), f = fract(p) - .5; float h = rwHash(c), k = fract(h * 7.3 + rbFall.z * (.04 + .12 * h));
+      f -= (vec2(rwHash(c + 3.1), rwHash(c + 9.7)) - .5) * .5;
+      float r = (.13 + .2 * h) * smoothstep(0., .12, k) * (1. - smoothstep(.94, 1., k)), m = smoothstep(r, r * .55, length(f)) * step(.3, rwHash(c + 5.3));
+      return vec3(f / max(r, .02) * m, m);
+    }
+    vec3 rwRuns(vec2 p, float cols) {
+      float x = p.x * cols + (rwNoise(p * vec2(1.7, 2.3)) - .5) * 1.3, c = floor(x), f = fract(x) - .5, h = rwHash(vec2(c, 4.1)), h2 = rwHash(vec2(c, 9.2));
+      float v = fract(p.y * (.35 + .5 * h) + rbFall.z * (.35 + .6 * h2) + h * 17.), w = .1 + .16 * h2 * (1. - v * .6);
+      float m = smoothstep(w, w * .35, abs(f)) * step(.4, h) * smoothstep(0., .025, v) * (1. - smoothstep(.15, .9, v));
+      return vec3(f / w * m, 0., m);
+    }
+    vec2 rwRings(vec2 p) {
+      vec2 g = vec2(0.);
+      for (int i = 0; i < 2; i++) {
+        vec2 q = p * (i == 0 ? 3.1 : 4.7) + float(i) * 13.7, c = floor(q), f = fract(q) - .5;
+        float h = rwHash(c), t = rbFall.z * (1.3 + h * .6) + h * 9., k = fract(t);
+        f -= (vec2(rwHash(c + floor(t)), rwHash(c.yx + floor(t) + 3.)) - .5) * .5;
+        float d = length(f), r = d - k * .42;
+        g += f / max(d, .01) * sin(r * 62.) * smoothstep(.07, 0., abs(r)) * (1. - k) * step(d, .5);
+      }
+      return g;
+    }
+  `;
+  const wetFragment = (kind) => `
+    if (rbFall.x > .004) {
+      vec3 rwN = inverseTransformDirection(nonPerturbedNormal, viewMatrix); // the plain face: bumps would scatter the runs
+      float rwFar = length(vViewPosition), rwUp = smoothstep(.55, .85, rwN.y), rwSide = 1. - smoothstep(.35, .75, abs(rwN.y));
+      // Open to the sky? Asked a hand's width off the face, so a wall is not in its own way.
+      // And again further out: a cornice does not keep a house front dry when the wind blows.
+      float rwRoof = texture2D(rbRainTop, (vRbRain.xz + rwN.xz * .4 - rbRainBox.xy) * rbRainBox.zw).r;
+      float rwRoof2 = texture2D(rbRainTop, (vRbRain.xz + rwN.xz * 1.6 - rbRainBox.xy) * rbRainBox.zw).r;
+      float rwOpen = max(1. - smoothstep(.12, .6, rwRoof - vRbRain.y - rwN.y * .1), .85 * rwSide * (1. - smoothstep(.12, .6, rwRoof2 - vRbRain.y)));
+      vec3 rwPush = vec3(0.), rwAcross = normalize(cross(vec3(0., 1., .001), rwN) + 1e-5);
+      ${kind === "body" ? `
+        // Whoever is out in this is soaked, and stays soaked for a while under a roof.
+        float rwWet = rbFall.x * (.55 + .45 * max(rwUp, rwOpen * .5 + .5 * rwSide));
+        diffuseColor.rgb *= 1. - .46 * rwWet * (1. - metalnessFactor * .7) * (.75 + .25 * rwNoise(vRbSkin.xy * 9.));
+        roughnessFactor = mix(roughnessFactor, min(roughnessFactor, .3), rwWet * .8);
+        float rwNear = rwWet * (1. - smoothstep(4., 9., rwFar));
+        if (rwNear > .01) {
+          vec2 rwAt = rwUp > .5 ? vRbSkin.xz : vec2(vRbSkin.x + vRbSkin.z, vRbSkin.y);
+          vec3 rwB = rwBeads(rwAt * 62.), rwR = rwRuns(rwAt * 1.6, 15.) * rwSide * (.35 + .65 * rwOpen * rbFall.y);
+          float rwM = max(rwB.z, rwR.z) * rwNear;
+          rwPush = (rwAcross * (rwB.x + rwR.x) + vec3(0., rwB.y, 0.)) * .62 * rwNear;
+          roughnessFactor = mix(roughnessFactor, .06, rwM); diffuseColor.rgb *= 1. + .5 * rwM * (1. - metalnessFactor);
+        }` : `
+        float rwWet = rbFall.x * rwOpen * step(-.4, rwN.y);
+        ${kind === "coat" ? "" : `diffuseColor.rgb *= 1. - ${kind === "own" ? ".12" : ".3"} * rwWet * (1. - metalnessFactor * .6);
+        roughnessFactor = mix(roughnessFactor, min(roughnessFactor, mix(.36, .2, rwUp)), rwWet * .75);`}
+        float rwNear = rwWet * (1. - smoothstep(${kind === "coat" ? "7., 14." : "14., 26."}, rwFar));
+        if (rwNear > .01) {
+          vec2 rwWall = vec2(abs(rwN.x) > abs(rwN.z) ? vRbRain.z * -sign(rwN.x) : vRbRain.x * sign(rwN.z), vRbRain.y);
+          if (rwSide > .01) {
+            vec3 rwR = rwRuns(rwWall, ${kind === "coat" ? "11." : "7."}) * rwSide;
+            float rwM = rwR.z * rwNear * (.3 + .7 * rbFall.y);
+            rwPush += rwAcross * rwR.x * .8 * rwNear;
+            // The lit edge is painted as well as bent: on a wall in shade there is nothing to catch.
+            diffuseColor.rgb = diffuseColor.rgb * (1. - .4 * rwM) + .16 * max(rwR.x, 0.) * rwM; roughnessFactor = mix(roughnessFactor, .1, rwM);
+          }
+          ${kind === "coat" ? `
+          vec3 rwB = rwBeads((rwUp > .3 ? vRbRain.xz : rwWall) * 46.) * (1. - smoothstep(4., 8., rwFar));
+          rwPush += (rwUp > .3 ? vec3(rwB.x, 0., rwB.y) : rwAcross * rwB.x + vec3(0., rwB.y, 0.)) * .55 * rwNear;
+          ` : ""}
+          if (rwUp > .01) {
+            // Standing water gathers in the hollows; the rest is a film that every drop breaks.
+            float rwPool = ${kind === "coat" ? ".25" : "smoothstep(.5, .66, rwNoise(vRbRain.xz * .27 + 3.) * .65 + .35 * rwNoise(vRbRain.xz * .9)) * step(vRbRain.y, .3)"};
+            normal = normalize(mix(normal, nonPerturbedNormal, rwPool * rwNear * rwUp));
+            roughnessFactor = mix(roughnessFactor, .07, rwPool * rwNear * rwUp);
+            vec2 rwRing = rwRings(vRbRain.xz) * rbFall.y * rwUp * rwNear * (.17 + .25 * rwPool);
+            rwPush += vec3(rwRing.x, 0., rwRing.y);
+          }
+        }`}
+      normal = normalize(normal + mat3(viewMatrix) * rwPush);
+    }
+  `;
+  const soaked = new WeakSet();
+  function soak(THREE, material, kind) {
+    if (soaked.has(material)) return;
+    soaked.add(material);
+    if (!atmo.rain.top.value) { atmo.rain.top.value = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); atmo.rain.top.value.needsUpdate = true; }
+    const prev = material.onBeforeCompile, key = `${material.customProgramCacheKey()}|rb-wet-${kind}`;
+    material.customProgramCacheKey = () => key;
+    material.onBeforeCompile = function (shader, renderer) {
+      prev.call(this, shader, renderer);
+      const w = atmo.rain;
+      shader.uniforms.rbRainTop = w.top; shader.uniforms.rbRainBox = w.box; shader.uniforms.rbFall = w.state;
+      shader.vertexShader = "varying vec3 vRbRain, vRbSkin;\n" + shader.vertexShader.replace("#include <worldpos_vertex>", `#include <worldpos_vertex>
+        { mat4 rwM = modelMatrix;
+        #ifdef USE_INSTANCING
+          rwM = modelMatrix * instanceMatrix;
+        #endif
+        vRbRain = (rwM * vec4(transformed, 1.)).xyz;
+        #ifdef USE_SKINNING
+          rwM = modelMatrix * skinMatrix;
+        #endif
+        vRbSkin = position * length(rwM[0].xyz); }`); // metres on the unposed body
+      shader.fragmentShader = RB_WET_UNIFORMS + shader.fragmentShader.replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + wetFragment(kind));
+    };
+    material.needsUpdate = true;
+  }
+  /** Let the weather reach everything that stands still under `root`. Call once the world is built. */
+  function soakWorld(THREE, root) {
+    root.traverse((o) => {
+      if (!o.isMesh || o.userData.rbActor) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (!m?.isMeshStandardMaterial) continue;
+        const key = m.customProgramCacheKey();
+        if (key.startsWith("rb-site-floor")) continue; // the slab has its own puddles
+        soak(THREE, m, /saloon|district-rooms/.test(key) ? "coat" : /rb-construction/.test(key) ? "own" : "world");
+      }
+    });
+  }
+
   const streetMaterials = new WeakSet();
   /** Give everything under `root` that stands on the street its baked light. Call when it is built. */
   function lightStreet(THREE, root) {
@@ -511,6 +639,7 @@
         .filter((m) => m?.isMeshStandardMaterial && !m.transparent);
       if (!lit.length) return; // glows, rings and auras stay as they are
       lit.forEach(patchActorMaterial);
+      lit.forEach((m) => soak(THREE, m, "body"));
       o.receiveShadow = true;
       if (cast && o.isSkinnedMesh) o.castShadow = true;
     });
@@ -2703,6 +2832,7 @@
     roofedAt,
     shadeActor,
     lightStreet,
+    soakWorld,
     wetnessAt,
     atmo,
     atmoGLSL: { lines: RB_ATMO_GLSL, use: useAtmo },

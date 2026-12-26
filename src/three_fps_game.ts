@@ -4445,7 +4445,25 @@ function createLightningEffect() {
       arenaWeather.announce(game.wave, Math.atan2(-Math.cos(yaw.rotation.y), -Math.sin(yaw.rotation.y)));
     }
     const view = menuBackdropActive() ? menuCam : camera;
-    arenaWeather.update(game.state === "paused" ? 0 : dt, arenaEye.setFromMatrixPosition(view.matrixWorld));
+    arenaWeather.update(game.state === "paused" ? 0 : dt, arenaEye.setFromMatrixPosition(view.matrixWorld), view);
+    if ((window as any).__rbWeather?.rain > .05) arenaWeather.setBodies(rainBodies, listRainBodies());
+  }
+  /** Heads and shoulders near the view, as balls for drops to burst on (modules/rain.ts). */
+  const rainBodies = new Float32Array(40), rainSpot = new THREE.Vector3();
+  function listRainBodies() {
+    let n = 0;
+    const ball = (x, y, z, r) => { if (n < 10) rainBodies.set([x, y, z, r], n++ * 4); };
+    if (thirdPerson.headBone && thirdPerson.model?.visible) {
+      const h = thirdPerson.headBone.getWorldPosition(rainSpot);
+      ball(h.x, h.y + .07, h.z, .15); ball(h.x, h.y - .2, h.z, .23); ball(h.x, h.y - .2, h.z, .23);
+    }
+    for (const e of enemies) {
+      const p = e?.alive && e.mesh?.position;
+      if (!p || Math.hypot(p.x - arenaEye.x, p.z - arenaEye.z) > 15) continue;
+      const c = getEnemyHitCenter(e, rainSpot);
+      if (c) { ball(c.x, c.y + .22, c.z, .3); ball(c.x, c.y + .5, c.z, .16); }
+    }
+    return n;
   }
   const arenaEye = new THREE.Vector3();
   // Look at any wave's weather in the running game: __rbArena(7), or __rbArena() for the live state.
@@ -26645,6 +26663,10 @@ async function spawnEnemies(wave, options: any = {}) {
       cullExteriorInstancedGroups();
       // Build spatial indexes while loading; shots retain exact surface hits.
       accelerateStaticRaycasts(wallMeshes);
+      if (arenaWeather) {
+        window.RoomBreachEnvironment.soakWorld(THREE, scene);
+        arenaWeather.captureRoofs(); // where the rain can reach; anything added later stays invisible to it
+      }
 
       setLoadingProgress("Warming combat effects", 0.78);
       if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;

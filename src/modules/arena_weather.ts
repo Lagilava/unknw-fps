@@ -9,6 +9,7 @@
 // WebGL only. WebGPU keeps the plain HDR sky (createArenaWeather returns null there).
 import type * as ThreeTypes from "three";
 import type { StreetLight } from "./street_light";
+import { createRain } from "./rain";
 
 type Vec4 = { x: number; y: number; z: number; w: number };
 type RGB = [number, number, number];
@@ -264,34 +265,6 @@ const FALL_COMMON = /* glsl */`
     vec2 r = (p.xz - uRoofBox.xy) / uRoofBox.zw;
     return (r.x > 0. && r.y > 0. && r.x < 1. && r.y < 1. && p.y < 5.3) ? step(.5, texture2D(uRoof, r).r) : 0.;
   }`;
-const RAIN_VERTEX = /* glsl */`${FALL_COMMON}
-  void main() {
-    vec3 box = vec3(34., 17., 34.);
-    vec3 vel = uVel * (.85 + .3 * seed.w);
-    vec3 p = mod(seed.xyz * box + vel * uTime - uEye + box * .5, box) - box * .5 + uEye;
-    vec3 a = normalize(vel), to = p - uEye;
-    float dist = length(to);
-    vec3 side = normalize(cross(a, to));
-    vP = position.xy;
-    vA = step(seed.w, uAmount) * step(0., p.y) * (1. - covered(p)) * smoothstep(1.2, 3.5, dist) * (1. - smoothstep(11., 17., dist));
-    p += a * (position.y * (.42 + .4 * seed.w)) + side * position.x * (.007 + dist * .0011);
-    gl_Position = vA > 0. ? projectionMatrix * viewMatrix * vec4(p, 1.) : vec4(2., 2., 2., 1.);
-  }`;
-const SPLASH_VERTEX = /* glsl */`${FALL_COMMON}
-  varying float vUp, vK;
-  void main() {
-    float life = uTime * (1.7 + seed.w) + seed.z * 7., k = fract(life), n = floor(life);
-    vec2 r = vec2(h12(seed.xy * 91.7 + n), h12(seed.yx * 53.3 + n * 1.37)) * 26. - 13.;
-    vec3 p = vec3(uEye.x + r.x, 0., uEye.z + r.y);
-    p.y = p.z > 122. ? (abs(p.x) > 32. ? .13 : .06) : .022;
-    vP = position.xy * 2.;
-    vA = step(seed.w, uAmount) * (1. - covered(p)) * (1. - k) * (1. - smoothstep(6., 13., length(r)));
-    vUp = step(.45, fract(seed.x * 97.));
-    vec4 mv;
-    if (vUp > .5) { mv = viewMatrix * vec4(p + vec3(0., .055, 0.), 1.); mv.xy += position.xy * vec2(.07 + .09 * k, .11); vK = k; }
-    else { p.xz += position.xy * (.03 + .12 * k); mv = viewMatrix * vec4(p, 1.); vK = k; }
-    gl_Position = vA > 0. ? projectionMatrix * mv : vec4(2., 2., 2., 1.);
-  }`;
 const MOTE_VERTEX = /* glsl */`${FALL_COMMON}
   uniform float uSize, uSheets;
   varying float vSheet;
@@ -486,15 +459,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   };
   const OUT = "\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n";
   const lite = opts.lowEnd;
-  const rain = drift("Weather / rain", lite ? 1100 : 4200, RAIN_VERTEX,
-    `void main() { float a = (1. - abs(vP.x) * 2.) * smoothstep(-.5, .1, vP.y) * smoothstep(.5, .3, vP.y); gl_FragColor = vec4(uTint, a * vA * .34); ${OUT} }`, {}, 6);
-  const splash = drift("Weather / splashes", lite ? 240 : 1100, SPLASH_VERTEX,
-    `varying float vUp, vK; void main() { float a;
-      if (vUp > .5) { // drops thrown up and falling back
-        a = 0.; for (int i = 0; i < 5; i++) { float s = float(i) * .5 - 1., h = 4. * vK * (1. - vK) * (1. - .3 * s * s); vec2 q = vP - vec2(s * (.25 + .6 * vK), -.95 + 1.6 * h); a += smoothstep(.17, .05, length(q * vec2(1., .8))); }
-        a = min(a, 1.) * .8;
-      } else { float d = length(vP); a = smoothstep(.7, .92, d) * smoothstep(1., .94, d) * .22; }
-      gl_FragColor = vec4(uTint, a * vA); ${OUT} }`, {}, 5);
+  const rain = createRain(THREE, scene, renderer, atmo, lite), rainTint = new THREE.Color();
   const motes = drift("Weather / motes", lite ? 260 : 1100, MOTE_VERTEX,
     `varying float vSheet; uniform float uGlow; void main() { float d = dot(vP, vP); if (d > 1.) discard;
       float a = vSheet > .5 ? pow(1. - d, 2.) * .085 : pow(1. - d, 1.4) * .8;
@@ -575,12 +540,10 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     // Rough brightness of a horizontal surface, for sprites no light reaches.
     daylight.copy(s.sunColor).multiplyScalar(s.sun * .17 * Math.max(.25, sunDir.y * 1.6));
     daylight.r += (s.mid.r + s.horizon.r) * .42 * s.env; daylight.g += (s.mid.g + s.horizon.g) * .42 * s.env; daylight.b += (s.mid.b + s.horizon.b) * .42 * s.env;
-    (rain.material as any).uniforms.uTint.value.copy(daylight).lerp(s.lineColor, .12).multiplyScalar(1.1).addScalar(.08);
-    (splash.material as any).uniforms.uTint.value.copy((rain.material as any).uniforms.uTint.value);
+    rainTint.copy(daylight).lerp(s.lineColor, .06).multiplyScalar(1.15).addScalar(.07);
     const m = (motes.material as any).uniforms;
     m.uTint.value.copy(s.moteColor).multiplyScalar(.35 + .65 * Math.min(1, daylight.g * 1.1));
     m.uSize.value = s.moteSize; m.uSheets.value = s.sheets; m.uAmount.value = s.motes; m.uGlow.value = 1 + 2.2 * Math.max(0, -s.moteFall) * 6;
-    (rain.material as any).uniforms.uAmount.value = s.rain; (splash.material as any).uniforms.uAmount.value = s.rain;
     if (!dark) {
       applyAir();
       const cap = (v: number) => Math.min(1, v);
@@ -648,7 +611,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
         previous = current; current = next; weather.name = next.name;
         progress = 0;
       }
-      if (instant) { progress = 1; copy(now, to, to, 0); mixEnvironment(1); apply(); }
+      if (instant) { progress = 1; copy(now, to, to, 0); mixEnvironment(1); apply(); rain.settle(now.rain); }
     },
     /** Baked light for the street (street_light.ts), once it has loaded. */
     setStreet(light: StreetLight | null) { street = light; lightStreet(); },
@@ -659,10 +622,10 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
         set4(fogMist, .02, .5, .45, 0); fogSun.w = 0;
         atmo.lines.value.w = 0; atmo.state.value.w = 0; atmo.state.value.y = 0;
       } else apply();
-      rain.visible = splash.visible = motes.visible = false;
+      motes.visible = false;
       shield.visible = beams.visible = !on;
     },
-    update(dt: number, eye: ThreeTypes.Vector3) {
+    update(dt: number, eye: ThreeTypes.Vector3, camera?: ThreeTypes.Camera) {
       time += dt;
       fogGlow.w = time;
       skyU.uTime.value = time; fall.uTime.value = time; fall.uEye.value.copy(eye);
@@ -695,11 +658,10 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
       const gust = now.wind * (.75 + .25 * Math.sin(time * .43) + .2 * Math.sin(time * 1.13 + 1.7));
       if (!dark) {
         // Speeds are constant per weather: a gust that changed them would teleport every drop.
-        (rain.material as any).uniforms.uVel.value.set(2 + to.wind * 5, -15, to.wind * 3);
         (motes.material as any).uniforms.uVel.value.set(.12 + to.wind * to.wind * 7, -to.moteFall, .08 + to.wind * to.wind * 3);
-        rain.visible = splash.visible = now.rain > .01;
         motes.visible = now.motes > .01 || now.sheets > .01;
       }
+      rain.update(dt, time, eye, camera, dark ? 0 : now.rain, to.wind, rainTint, dark ? 0 : now.night, skyU.uFlash.value);
       weather.wind = dark ? .3 : Math.min(1, gust); weather.rain = dark ? 0 : now.rain; weather.dust = dark ? 0 : now.sheets;
       weather.night = dark ? 1 : now.night; weather.storm = dark ? 0 : now.storm; weather.lightning = strikes;
     },
@@ -707,7 +669,10 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     /** Strength of the light shafts in the post pass. */
     shaft: () => (dark ? 0 : now.shaft * now.glowPower),
     glow: () => now.glow,
-    warm: [rain, splash, motes, shield, beams, billboard],
+    setBodies: rain.setBodies,
+    /** Call once the map stands: rain stops at the first thing below the sky. */
+    captureRoofs: rain.capture,
+    warm: [...rain.parts, motes, shield, beams, billboard],
   };
   apply();
   updateLightning(0);

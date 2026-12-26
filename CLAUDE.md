@@ -71,6 +71,7 @@ Room breach fps11/
 │   │   ├── zombie_character.ts                 ← Skinned Mixamo zombie controller (clip layering)
 │   │   ├── zombie_assets.ts                    ← Zombie model/animation asset list
 │   │   ├── arena_weather.ts                    ← Weather per wave: sky dome, fog, rain, env light, lightning
+│   │   ├── rain.ts                             ← Falling rain, splashes, run-off, and the map of what is under cover
 │   │   ├── arena_post.ts                       ← Contact shade, wet reflections, light shafts (one pass)
 │   │   ├── color_grade.ts                      ← Tone map + colour: standard look and Cinematic Mode
 │   │   ├── interior_set.ts                     ← Loads the building-site set (GLB) into the interior
@@ -107,7 +108,14 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   - `installArenaFog` patches three's fog chunks (height fog + sun glow) and must run before any
     material compiles. `RoomBreachEnvironment.atmo` holds the uniforms every surface shares (wetness,
     rain, night, light lines); `atmoGLSL` / `useAtmo` add them to a material.
-  - Rain, splashes and dust are instanced and skip roofed ground. `window.__rbWeather` publishes
+  - **Rain** (`modules/rain.ts`): at boot the finished map is drawn once from above into a height map (`captureRoofs`), and
+    everything asks it where the sky is open. Streaks, distant curtains, splashes and roof run-off are four instanced draws.
+    Drops burst on the player and enemies through `listRainBodies` (balls, refreshed each frame).
+    Surfaces react in `soak()` in `environment.js` (`soakWorld` for the map, `shadeActor` for bodies and guns): darker, shinier,
+    beads, running water, rings. Kinds: `world`, `own`, `coat` (cars, glass), `body` (laid out on the unposed skin).
+    Lay water out with the PLAIN normal, never the bumped one: bumps scatter it into noise. Things built after
+    `captureRoofs` neither get wet nor stop rain. Compare on wave 3 and 7, and check wave 1 stays dry.
+  - Dust is instanced and skips roofed ground. `window.__rbWeather` publishes
     wind/rain/dust/night/storm and a `lightning` counter for the ambience.
   - Street lamps, lit windows and the light lines are worked out in the surface shaders
     (`weatherSurface`, `roomSurface` in `exterior_map.js`), never real lights.
