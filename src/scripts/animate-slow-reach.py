@@ -1,15 +1,17 @@
 """The player's reach for the device on their back (the ability on G), animated in Blender.
 
 The player is exported from the running game holding a gun (src/scripts/export-player-hold.cjs), so the pose, the
-clothes and the device are the real ones. The controls below are keyed on Bezier curves in chest space; the arm is
-solved from them and every bone is keyed, then baked to src/modules/time_gesture_clip.ts.
+clothes and the device are the real ones. The arm's path is a recording of a person (ARCHER below), fitted to the
+player's shoulder and to the grip; the body, the hand and the way back to the gun are keyed around it. Every bone is
+then baked to src/modules/time_gesture_clip.ts.
 
     node src/scripts/export-player-hold.cjs /tmp            # writes /tmp/hold-rifle.glb
     python src/scripts/animate-slow-reach.py /tmp bake      # needs: pip install bpy==5.3.1 pillow
-    python src/scripts/animate-slow-reach.py /tmp film back,left 0,8,14,20,25,35,43 out.jpg
+    python src/scripts/animate-slow-reach.py /tmp film back,left,near,nearfront 0,10,16,20,28,33,40,48 out.jpg
     python src/scripts/animate-slow-reach.py /tmp blend out.blend
 
-Move the handle (HX, HY, HZ, DROP) here and in time_pack.ts together.
+The grip's place and its pull (GRIP, PULLED, PULL, FREE) are the same numbers as in time_pack.ts.
+Motion data: mocap.cs.cmu.edu, created with funding from NSF EIA-0196217. Free for any use.
 """
 import bpy, sys, math, time
 from mathutils import Vector, Matrix, Quaternion
@@ -22,7 +24,7 @@ def load(path):
 def view(name,W=360,H=270):
     sc=bpy.context.scene
     # body: glTF x right,y up,-z ahead -> blender x right, y ahead, z up
-    V={'game':((.62,-1.95,1.93),(.10,1.5,1.30),40,1.25),'left':((-1.75,-.35,1.55),(-.1,.05,1.3),40,1),'near':((-.75,-.75,1.45),(-.17,-.03,1.27),40,1),'back':((-.25,-1.5,1.7),(-.12,0,1.28),40,1),'front':((-.9,1.5,1.5),(-.1,0,1.3),40,1)}[name]
+    V={'game':((.62,-1.95,1.93),(.10,1.5,1.30),40,1.25),'left':((-1.75,-.35,1.55),(-.1,.05,1.3),40,1),'near':((-1.0,-.95,1.75),(-.12,.1,1.42),33,1),'nearfront':((-1.35,.9,1.65),(-.1,.12,1.4),33,1),'back':((-.25,-1.5,1.7),(-.12,0,1.28),40,1),'front':((-.9,1.5,1.5),(-.1,0,1.3),40,1)}[name]
     cam=bpy.data.objects.get('cam')
     if not cam:
         cam=bpy.data.objects.new('cam',bpy.data.cameras.new('cam')); sc.collection.objects.link(cam); sc.camera=cam
@@ -109,60 +111,98 @@ def sheet(files,out,cols):
     im=Image.new('RGB',(w*cols,h*math.ceil(n/cols)))
     for i,f in enumerate(files): im.paste(Image.open(f),((i%cols)*w,(i//cols)*h))
     im.save(out,quality=88)
-def handle(tp,drop=0):
+def handle(tp,f):
     m=bpy.data.objects.get('grip')
     if not m:
-        bpy.ops.mesh.primitive_cube_add(size=1); m=bpy.context.object; m.name='grip'; m.scale=(.018,.02,.085); m.parent=tp; m.matrix_parent_inverse=Matrix.Identity(4)
+        bpy.ops.mesh.primitive_cube_add(size=1); m=bpy.context.object; m.name='grip'; m.scale=(.085,.02,.02); m.parent=tp; m.matrix_parent_inverse=Matrix.Identity(4)
         mt=bpy.data.materials.new('g'); mt.use_nodes=True; mt.node_tree.nodes['Principled BSDF'].inputs[0].default_value=(.62,.25,.04,1); m.data.materials.append(mt)
-    m.location=(HX,-HZ,HY-drop)
-HX,HY,HZ=.094,1.268,-.186; DROP=.055
-def reach(r,k,c,off=(.082,.028)):
-    k=dict(k,wrist=tuple(c))
-    for _ in range(4):
-        r.pose(k); g=lambda n:(r.W@r.pb[P+n].matrix)
-        C=(g('Spine2')@r.live[P+'Spine2'].inverted()); H=g('LeftHand').to_3x3().normalized()@r.R['LeftHand'].transposed()@r.Fh; Hc=C.to_3x3().normalized().transposed()@H
-        k['wrist']=tuple(Vector(c)-Hc.col[0]*off[0]-Hc.col[2]*off[1])
-    return k
-def keys(r):
-    tp=bpy.data.objects['Time pack']; r.reset(); lp=lambda x,y,z: tp.matrix_world@Vector((x,-z,y))
-    c0,c1=lp(HX,HY,HZ),lp(HX,HY-DROP,HZ); out=(lp(HX,HY,HZ-.1)-c0)   # away from the back
-    h=r.holdkey()
-    grab=dict(spine=(5,20,5),head=(6,24,7),clav=(3,26),elbow=(-.75,-.15,-.38),roll=-138,flex=-6,dev=12,curl=38)
-    A=reach(r,grab,c0)
-    pre=reach(r,dict(grab,curl=8,flex=-16,spine=(3,17,3),head=(4,20,5),clav=(4,24)),c0+out*.6+Vector((-.045,0,-.02)))
-    pull=reach(r,dict(grab,spine=(12,14,11),head=(12,18,2),clav=(-7,20),curl=52,dev=2),c1)
-    settle=reach(r,dict(grab,spine=(9,15,8),head=(9,17,3),clav=(-3,20),curl=48,dev=4),c1+Vector((0,0,.006)))
-    W=h['wrist']
-    return [
-     (0,  h),
-     (4,  dict(h,wrist=(W[0]-.10,W[1]-.10,W[2]-.09),spine=(1,4,0),head=(1,3,1),clav=(2,3),curl=14,flex=-10,dev=8,elbow=(-.6,.1,-.75))),
-     (11, dict(h,wrist=(-.33,.18,1.165),spine=(3,12,2),head=(3,14,4),clav=(3,15),curl=16,roll=-130,flex=6,dev=0,elbow=(-.6,-.65,-.45))),
-     (17, pre),
-     (20, A),
-     (25, pull),
-     (30, settle),
-     (35, dict(pre,wrist=(-.36,.02,1.17),spine=(6,11,5),head=(6,11,2),clav=(1,17),curl=16,flex=8,dev=0,elbow=(-.45,-.85,-.35))),
-     (43, dict(h,wrist=(-.24,.33,1.13),spine=(3,5,2),head=(3,4,0),clav=(1,7),curl=14,roll=-126,flex=4,dev=6,elbow=(-.7,-.2,-.55))),
-     (52, dict(h,wrist=(W[0]-.05,W[1]-.05,W[2]-.07),spine=(0,0,-1),head=(0,-1,0),clav=(0,1),curl=10,flex=-20,dev=18)),
-     (57, dict(h,curl=30)),
-     (60, h)]
-CH=dict(wrist=3,elbow=3,spine=3,head=3,clav=2,roll=1,flex=1,dev=1,curl=1)
-def curves(r):
-    K=keys(r); e=bpy.data.objects.new('Reach controls',None); bpy.context.scene.collection.objects.link(e)
-    for c,n in CH.items(): e[c]=[0.0]*n if n>1 else 0.0
-    for f,k in K:
-        for c,n in CH.items(): e[c]=[float(v) for v in k[c]] if n>1 else float(k[c]); e.keyframe_insert(f'["{c}"]',frame=f)
-    act=e.animation_data.action
-    fcs=act.layers[0].strips[0].channelbags[0].fcurves
-    for fc in fcs:
-        for kp in fc.keyframe_points: kp.interpolation='BEZIER'; kp.handle_left_type=kp.handle_right_type='AUTO_CLAMPED'
-        fc.update()
-    T={(fc.data_path[2:-2],fc.array_index):fc for fc in fcs}
-    def at(f): return {c:(tuple(T[c,i].evaluate(f) for i in range(n)) if n>1 else T[c,0].evaluate(f)) for c,n in CH.items()}
-    return at
-def drop(f): return 0 if f<20 else min(1,(f-20)/5)**1.5*DROP if f<30 else DROP
-
-FRAMES=60; STEP=2
+    x,y,z=grip(f); m.location=(x,-z,y)
+# The rule for this move: a real arm must be able to do it. So the arm's path is a recording of a person,
+# an archer taking an arrow from the quiver over the shoulder of the same arm (CMU motion capture, subject 79 trial 86,
+# mirrored). Each row: seconds, where the wrist is from the shoulder and which way the elbow points, both as
+# (out, ahead, up) in the chest and in arm lengths.
+ARCHER=[
+ (1.08,(0.04,0.05,-0.77),(-0.02,-0.28,-0.47)),
+ (1.10,(0.07,0.1,-0.7),(-0.01,-0.28,-0.47)),
+ (1.12,(0.1,0.15,-0.62),(0.02,-0.27,-0.48)),
+ (1.14,(0.13,0.23,-0.46),(0.07,-0.21,-0.5)),
+ (1.16,(0.14,0.28,-0.35),(0.13,-0.14,-0.51)),
+ (1.18,(0.16,0.31,-0.17),(0.22,0.01,-0.5)),
+ (1.20,(0.16,0.31,-0.07),(0.28,0.11,-0.46)),
+ (1.22,(0.16,0.3,0.01),(0.33,0.2,-0.39)),
+ (1.24,(0.14,0.26,0.11),(0.37,0.29,-0.28)),
+ (1.26,(0.13,0.23,0.15),(0.39,0.32,-0.21)),
+ (1.28,(0.12,0.2,0.19),(0.42,0.34,-0.12)),
+ (1.30,(0.12,0.18,0.21),(0.43,0.33,-0.08)),
+ (1.32,(0.12,0.18,0.23),(0.43,0.33,-0.06)),
+ (1.34,(0.12,0.16,0.25),(0.44,0.33,-0.02)),
+ (1.36,(0.11,0.16,0.25),(0.44,0.32,-0.01)),
+ (1.38,(0.11,0.15,0.26),(0.45,0.32,-0)),
+ (1.40,(0.11,0.15,0.26),(0.45,0.31,0)),
+ (1.42,(0.11,0.14,0.26),(0.45,0.31,0.01))
+]
+# The grip on the shoulder strap, and where the cord ends when it is pulled (rig space: x left, y up, z ahead).
+GRIP=(.118,1.556,-.088); PULLED=(.15,1.54,.075)
+STRIKE,PULL,FREE,FRAMES,STEP=20,12,34,58,2
+def smooth(x): x=min(1,max(0,x)); return x*x*(3-2*x)
+def pulled(f): return smooth((f-STRIKE)/PULL) if f<FREE else math.exp(-9*(f-FREE)/60)
+def grip(f): return tuple(a+(b-a)*pulled(f) for a,b in zip(GRIP,PULLED))
+def archer(t):
+    for a,b in zip(ARCHER,ARCHER[1:]):
+        if t<=b[0]: break
+    k=min(1,max(0,(t-a[0])/(b[0]-a[0]))); return [Vector(a[i])*(1-k)+Vector(b[i])*k for i in (1,2)]
+def track(keys,f):
+    for a,b in zip(keys,keys[1:]):
+        if f<=b[0]: break
+    k=smooth((f-a[0])/(b[0]-a[0])); return tuple(x+(y-x)*k for x,y in zip(a[1:],b[1:]))
+def limit(v,most):
+    """a wrist gives way softly and stops: about 60 degrees up or down, 30 to the sides"""
+    return most*math.tanh(v/most)
+def aim(r,k,H):
+    """roll, flex and dev that turn the hand to H (chest space)"""
+    k=dict(k,roll=0,flex=0,dev=0); r.pose(k); g=lambda n:(r.W@r.pb[P+n].matrix); C3=(g('Spine2')@r.live[P+'Spine2'].inverted()).to_3x3().normalized()
+    S,E,T=(g(n).translation for n in ('LeftArm','LeftForeArm','LeftHand')); u=(E-S).normalized(); f=(T-E).normalized()
+    e=(ax(f,u.cross(f)).transposed()@C3@H).to_euler('ZYX'); return dict(k,roll=math.degrees(e.x),flex=limit(-math.degrees(e.y),50),dev=limit(math.degrees(e.z),24))
+# frame, then: lean ahead, twist left, tilt left | nod, turn left, tilt left | shoulder up, back
+BODY=[(0,0,0,0,0,0,0,0,0),(10,-1,5,1,1,4,2,3,5),(20,-3,11,4,4,11,8,11,12),(32,6,-1,1,6,1,3,3,3),(42,2,-1,0,2,0,1,0,1),(58,0,0,0,0,0,0,0,0)]
+# frame, then which way the fingers and the palm point, as (left, ahead, up) in the chest
+HAND=[(5,-.45,.6,.6,-.4,-.7,.5),(11,-.3,-.3,.9,-.3,-.9,-.35),(15,-.15,-.85,.45,-.1,-.45,-.88),(20,-.12,-.93,-.3,-.05,.3,-.95),(26,-.1,-.93,-.3,-.05,.3,-.95),(33,-.25,-.8,.45,-.1,-.45,-.86),(40,-.75,-.1,.6,-.3,-.75,-.5),(48,-.6,.6,.5,-.4,-.6,.6)]
+CURL=[(0,25),(5,28),(12,34),(16,24),(20,58),(32,66),(36,44),(44,38),(53,26),(58,25)]
+def frames(r):
+    tp=bpy.data.objects['Time pack']; r.reset(); lp=lambda p: tp.matrix_world@Vector((p[0],-p[2],p[1]))
+    B=tp.matrix_world.to_3x3().normalized(); out=lambda v: B@Vector((v[0],-v[1],v[2]))
+    h=r.holdkey(); L=r.Lu+r.Lf; Hh=r.live[P+'LeftHand'].to_3x3().normalized()@r.R['LeftHand'].transposed()@r.Fh
+    S0=r.live[P+'LeftArm'].translation
+    def body(f):
+        b=track(BODY,f); return dict(h,spine=b[:3],head=b[3:6],clav=b[6:],curl=track(CURL,f)[0])
+    def shoulder(k):
+        r.pose(k); C=(r.W@r.pb[P+'Spine2'].matrix)@r.live[P+'Spine2'].inverted(); return C.inverted()@(r.W@r.pb[P+'LeftArm'].matrix).translation
+    def hand(f):
+        a=track(HAND,f); return ax(out(a[:3]),out(a[3:]))
+    def gripped(f):
+        """the wrist that puts the palm on the grip, with the hand as far round as a wrist lets it"""
+        k=body(f); H=hand(f); e=out(archer(path(f))[1]); W=lp(grip(f))-H.col[0]*.088-H.col[2]*.028
+        for _ in range(6):
+            k=aim(r,dict(k,wrist=tuple(W),elbow=tuple(e)),H); r.pose(k); g=lambda n:(r.W@r.pb[P+n].matrix)
+            C=g('Spine2')@r.live[P+'Spine2'].inverted(); h3=C.to_3x3().normalized().transposed()@g('LeftHand').to_3x3().normalized()@r.R['LeftHand'].transposed()@r.Fh
+            W=lp(grip(f))-h3.col[0]*.088-h3.col[2]*.028
+        return W
+    def path(f):
+        """the recording's second for this frame: in, a hold on the grip, and the way back out"""
+        return 1.10+.32*(f/STRIKE) if f<STRIKE else 1.42-.05*smooth((f-STRIKE)/(FREE-STRIKE)) if f<FREE else 1.37-.27*smooth((f-FREE)/(FRAMES-FREE))**.8
+    k0=body(STRIKE); miss=gripped(STRIKE)-(shoulder(k0)+out(archer(path(STRIKE))[0])*L)
+    ks=[]; k1=body(FREE); miss1=gripped(FREE)-(shoulder(k1)+out(archer(path(FREE))[0])*L)
+    for f in range(FRAMES+1):
+        k=body(f); w,e=archer(path(f)); S=shoulder(k)
+        if STRIKE<=f<=FREE: W=gripped(f)
+        else: W=S+out(w)*L+(miss*smooth(f/STRIKE) if f<STRIKE else miss1*(1-smooth((f-FREE)/14)))
+        d=W-S; W=S+d*max(1,.146/d.length)   # an elbow folds no further than this
+        live=1-smooth(f/11) if f<STRIKE else smooth((f-FREE-4)/(FRAMES-FREE-5))
+        W=W*(1-live)+Vector(h['wrist'])*live
+        k.update(wrist=tuple(W),elbow=tuple((out(e).normalized()*(1-live)+Vector(h['elbow'])*live).normalized()))
+        q=hand(f).to_quaternion().slerp(Hh.to_quaternion(),live)
+        k=aim(r,k,q.to_matrix()); ks.append(k)
+    return ks
 BONES=['LeftShoulder','LeftArm','LeftForeArm','LeftHand']+['LeftHand'+n+str(j) for n in ['Thumb','Index','Middle','Ring','Pinky'] for j in (1,2,3)]
 def gltf_nodes(path):
     import json,struct
@@ -183,7 +223,7 @@ def bake(r,at,path,out):
     Kb={n:r.live[P+n].to_3x3().normalized().transposed()@Z@G[P+n] for n in ['Spine2']+BONES}
     rows=[];last={}
     for f in range(0,FRAMES+1,STEP):
-        k=at(f); r.pose(k); w={n:(r.W@r.pb[P+n].matrix).to_3x3().normalized()@Kb[n] for n in Kb}; row=[]
+        k=at[f]; r.pose(k); w={n:(r.W@r.pb[P+n].matrix).to_3x3().normalized()@Kb[n] for n in Kb}; row=[]
         for n in BONES:
             par='Spine2' if n=='LeftShoulder' else {'LeftArm':'LeftShoulder','LeftForeArm':'LeftArm','LeftHand':'LeftForeArm'}.get(n) or ('LeftHand' if n[-1]=='1' else n[:-1]+str(int(n[-1])-1))
             q=(w[par].transposed()@w[n]).to_quaternion()
@@ -191,22 +231,22 @@ def bake(r,at,path,out):
             last[n]=q; row+=[q.x,q.y,q.z,q.w]
         rows.append([round(v,4) for v in row]+[round(v,2) for v in (*k['spine'],*k['head'])])
     o='// Baked by src/scripts/animate-slow-reach.py. Do not edit by hand.\n'
-    o+='/** Frames a second, and the frame the hand closes on the handle. */\nexport const CLIP_FPS = %d, CLIP_STRIKE = %d;\n'%(60//STEP,20//STEP)
+    o+='/** Frames a second, and the frame the hand closes on the handle. */\nexport const CLIP_FPS = %d, CLIP_STRIKE = %d;\n'%(60//STEP,STRIKE//STEP)
     o+='export const CLIP_BONES = '+str(BONES).replace("'",'"')+';\n'
     o+='/** Per frame: x, y, z, w for each bone in its parent, then the lean, twist and tilt of the torso and of the head in degrees. */\nexport const CLIP_FRAMES = [\n'
     o+=''.join('  ['+','.join(('%g'%v).replace('0.','.',1) if abs(v)<1 else '%g'%v for v in row)+'],\n' for row in rows)+'];\n'
     open(out,'w').write(o)
 if __name__=='__main__':
-    src,what,*rest=sys.argv[1:]; r=Rig(src+'/hold-rifle.glb'); at=curves(r); tp=bpy.data.objects['Time pack']
+    src,what,*rest=sys.argv[1:]; r=Rig(src+'/hold-rifle.glb'); at=frames(r); tp=bpy.data.objects['Time pack']
     if what=='bake': bake(r,at,src+'/hold-rifle.glb','src/modules/time_gesture_clip.ts')
     elif what=='film':
         fs=[]
         for v in rest[0].split(','):
-            for f in map(int,rest[1].split(',')): r.pose(at(f)); handle(tp,drop(f)); view(v); q=f'/tmp/reach_{v}_{f}.jpg'; shoot(q); fs.append(q)
+            for f in map(int,rest[1].split(',')): r.pose(at[f]); handle(tp,f); view(v); q=f'/tmp/reach_{v}_{f}.jpg'; shoot(q); fs.append(q)
         sheet(fs,rest[2],6)
     else:
         for f in range(0,FRAMES+1):
-            r.pose(at(f)); handle(tp,drop(f)); bpy.data.objects['grip'].keyframe_insert('location',frame=f)
+            r.pose(at[f]); handle(tp,f); bpy.data.objects['grip'].keyframe_insert('location',frame=f)
             for n in ['Spine','Spine1','Spine2','Neck','Head']+BONES:
                 b=r.pb[P+n]; b.rotation_mode='QUATERNION'; b.keyframe_insert('rotation_quaternion',frame=f)
         view('back'); sc=bpy.context.scene; sc.frame_start=0; sc.frame_end=FRAMES; sc.render.fps=60; bpy.ops.wm.save_as_mainfile(filepath=rest[0],compress=True)

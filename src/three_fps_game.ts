@@ -6342,7 +6342,7 @@ function createLightningEffect() {
 
   // ── Using the ability: the left arm and the body ────────────────────────────
   // The move is animated in Blender (modules/time_gesture.ts plays it). The gun is posed before the arm,
-  // so it stays on target and you can shoot throughout. Time slows when the hand has the handle.
+  // so it stays on target and you can shoot throughout. Time slows when the hand has the grip.
   let timePack: TimePack | null = null;
   /** What hangs on the operator's back: out of the picture while the eye is at the sights. */
   const backGear = [];
@@ -6364,7 +6364,7 @@ function createLightningEffect() {
 
   /** The arm; after the gun is posed. */
   function applySlowGestureArm() {
-    // Both hands full: the handle drops on its own.
+    // Both hands full: the cord runs on its own.
     if (slowGesture < 0 || !timePack || currentGun === GUNS.AKIMBO) return;
     timeGesture.arm(slowGesture, slowArm, thirdPerson.model);
   }
@@ -24609,7 +24609,7 @@ async function spawnEnemies(wave, options: any = {}) {
     slowPending = GESTURE_STRIKE;
   }
 
-  /** The hand is on the lever: now it happens. */
+  /** The hand has the grip: now it happens. */
   function strikeSlowTime() {
     if (!slowUnlocked() || !slowTime.start()) return;
     sfxSlowTime(true);

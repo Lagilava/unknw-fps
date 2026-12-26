@@ -1,7 +1,7 @@
-// The reach for the device on the player's back (the ability on G). The support hand leaves the gun, goes
-// back past the hip, takes the handle on the device's left side, yanks it down and comes back to the gun,
-// and the body turns and dips with it. It is animated in Blender on the player's own rig
-// (src/scripts/animate-slow-reach.py) and only played here: do not pose it in code again.
+// The reach for the device on the player's back (the ability on G). The support hand leaves the gun, goes up over
+// its own shoulder, takes the grip on the strap, pulls it forward on its cord, lets go and comes back to the gun.
+// The arm's path is a recording of a person, fitted to the player in Blender and kept inside what human joints can
+// do (src/scripts/animate-slow-reach.py). It is only played here: do not pose it in code.
 //
 // The arm's keys are turns inside the chest, so the hand meets the handle whatever the legs, the aim and
 // the gun are doing. The ends blend with the live gun hold, so it leaves any gun and comes back to it.
