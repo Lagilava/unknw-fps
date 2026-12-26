@@ -29,7 +29,7 @@
     "test:smart-resolution": "node --test src/tests/smart-resolution.test.cjs",
     "test:turning": "node --test src/tests/turn-in-place.test.cjs",
     "test:combat": "node --test src/tests/combat/*.test.cjs",
-    "test:enemies": "node --test src/tests/ai/enemy-navigation.test.cjs",
+    "test:enemies": "node --test src/tests/ai/enemy-navigation.test.cjs src/tests/ai/squad-intelligence.test.cjs",
     "textures:map": "node src/scripts/build-map-textures.mjs",
     "photos:map": "node src/scripts/photograph-map.cjs"
   },

@@ -81,6 +81,9 @@ import { bodyKind, IMPACT_PROFILES, newStability, resolveImpact, stepStability, 
 import type { BodyAction, CombatImpact, ImpactWeapon } from "./modules/combat_impact";
 import { createSlowTime, SLOW_AFTER_WAVE, SLOW_SECONDS } from "./modules/slow_time";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
+import { createSquadDirector, type SquadDirector } from "./modules/ai/squad_director";
+import { watchProgress, wayOut } from "./modules/ai/navigation_recovery";
+import { createAiDebug } from "./modules/ai/ai_debug";
 import { createEnemyNav } from "./modules/enemy_nav";
 import { installIntelGallery } from "./modules/intel_gallery";
 import { createAnimationLab } from "./modules/animation_lab";
@@ -230,6 +233,7 @@ declare module "three" {
     mapToWorld,
     worldToMap,
     wallAt,
+    wallAtWorld,
     wallAtWorldRadius,
     isOpenCell,
     cellCenter,
@@ -8069,6 +8073,51 @@ function createLightningEffect() {
     return wall || propBlocksAt(x, z, radius, 0.04, 1.9);
   }
 
+  // ── Squad intelligence (modules/ai) ──────────────────────────────────────────
+  // What each enemy knows, what it is for, where it stands and whether it may attack. Host only in co-op.
+  let squadAI: SquadDirector | null = null;
+  function getSquadAI(): SquadDirector {
+    return squadAI ||= createSquadDirector({
+      clear: enemySees, height: solidHeightAt, random: () => Math.random(),
+      open: (x, z) => !enemyNavBlocked(x, z, 0.62),
+      nearestOpen: (x, z) => getEnemyNav().nearestOpen(x, z),
+    });
+  }
+  /** The solid props, those tall enough to hide behind apart, and all of them by 4 m square. Sorted again when some are added. */
+  let solidProps = { count: -1, tall: [], squares: new Map() };
+  function getSolidProps() {
+    const all = scene.userData.propColliders || [];
+    if (solidProps.count === all.length) return solidProps;
+    solidProps = { count: all.length, tall: [], squares: new Map() };
+    for (const c of all) {
+      if ((c.minY ?? 0) > 1) continue;
+      if (c.maxY >= 2.1) solidProps.tall.push(c);
+      for (let z = Math.floor(c.minZ / 4); z <= Math.floor(c.maxZ / 4); z++) for (let x = Math.floor(c.minX / 4); x <= Math.floor(c.maxX / 4); x++) {
+        const key = x * 1000 + z, list = solidProps.squares.get(key);
+        if (list) list.push(c); else solidProps.squares.set(key, [c]);
+      }
+    }
+    return solidProps;
+  }
+  /** Walls hide people, and so does anything taller than they are. */
+  function enemySees(ax, az, bx, bz) {
+    const dx = bx - ax, dz = bz - az;
+    for (const c of getSolidProps().tall) {
+      if ((c.minX > ax && c.minX > bx) || (c.maxX < ax && c.maxX < bx) || (c.minZ > az && c.minZ > bz) || (c.maxZ < az && c.maxZ < bz)) continue;
+      const x0 = dx ? (c.minX - ax) / dx : -Infinity, x1 = dx ? (c.maxX - ax) / dx : Infinity;
+      const z0 = dz ? (c.minZ - az) / dz : -Infinity, z1 = dz ? (c.maxZ - az) / dz : Infinity;
+      if (Math.max(0, Math.min(x0, x1), Math.min(z0, z1)) < Math.min(1, Math.max(x0, x1), Math.max(z0, z1))) return false;
+    }
+    return hasLineOfSightWorld(ax, az, bx, bz, 0.22);
+  }
+  /** How tall the solid thing at this spot is: 0 for open floor, 3 for a wall. */
+  function solidHeightAt(x, z) {
+    if (wallAtWorld(x, z)) return 3;
+    let top = 0;
+    for (const c of getSolidProps().squares.get(Math.floor(x / 4) * 1000 + Math.floor(z / 4)) || []) if (x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ) top = Math.max(top, c.maxY);
+    return top;
+  }
+
   // The farthest point of the way to the goal this enemy can walk straight to, so it
   // cuts across open floor instead of stepping from cell to cell. Null = no way there.
   function enemyRouteTarget(enemy, goalX, goalZ) {
@@ -10993,8 +11042,9 @@ function createLightningEffect() {
     enemy.spacingX = enemy.spacingZ = 0;
     enemy.relayRouteTimer = 0;
     enemy.focusId = null;
-    enemy.searchTime = 0;
-    enemy.searching = false;
+    getSquadAI().leave(enemy);
+    enemy.mind = undefined;
+    enemy.rested = enemy.holdFire = false;
     enemy.squadSlot = -1;
     enemy.squadSize = 1;
     enemy.squadAngle = 0;
@@ -11150,6 +11200,7 @@ async function spawnEnemies(wave, options: any = {}) {
   if (relocatePlayer) placePlayerForWave(wave);
 
   const oldEnemies = enemies.splice(0, enemies.length); oldEnemies.forEach(unregisterEnemy);
+  getSquadAI().reset();
 
   const count = getWaveEnemyCount(wave);
   let positions = getDevSpawnPositions(wave, count, minDistance, preferVisible);
@@ -11509,6 +11560,8 @@ async function spawnEnemies(wave, options: any = {}) {
     enemy.empWindUp = 0;
     enemy.sanctR = 0;
     if (enemy.megaBlastTimer > 0) hideMegaBlast(enemy);
+    if (enemy.isProxy) return;
+    if (enemy.alive) getSquadAI().release(enemy); else getSquadAI().fell(enemy);
   }
   /** Its footing went. The host decides this; everyone sees it through the body's own reaction. */
   function staggerEnemy(enemy) {
@@ -11567,6 +11620,10 @@ async function spawnEnemies(wave, options: any = {}) {
       enemy.hitY = point ? point.y - enemy.mesh.position.y : 1.25;
     }
     if (impact.broke) staggerEnemy(enemy);
+    if (!enemy.isProxy) {
+      const shooter = options.by ? remotePlayers.get(options.by)?.root?.position : yaw.position;
+      getSquadAI().struck(enemy, shooter ? { x: shooter.x, z: shooter.z } : null, impact.impulse);
+    }
     if (weapon !== "flame" && !enemy.isProxy && isCoopHost()) enemy.netHit = { until: performance.now() + 140,
       data: { n: enemy.hitSerial, b: options.by || myNetId, h: headshot ? 1 : 0, ...packImpact(enemy, weapon, impact.dirX, impact.dirZ, impact.share, options.part, point) } };
     if (enemy.mesh.userData.wardenAnim && weapon !== "flame") {
@@ -13001,19 +13058,22 @@ async function spawnEnemies(wave, options: any = {}) {
   // The Warden rises, flares its rod fan, and calls a line of 4 telegraphed sky
   // strikes that WALKS toward the player — classic creeping artillery. Each ring
   // charges 0.7s before its strike detonates; outrun the line perpendicular.
-  function updateWardenBarrage(enemy, dt, px, pz, targetInfo) {
-    enemy.barrageCooldown = Math.max(0, (enemy.barrageCooldown || 0) - dt);
+  function updateWardenBarrage(enemy, dt, px, pz, targetInfo, aimX = px, aimZ = pz) {
+    // Someone who has settled in one place is moved out of it sooner.
+    const rooted = (getSquadAI().habits(targetInfo?.id ?? "")?.still || 0) > .6;
+    enemy.barrageCooldown = Math.max(0, (enemy.barrageCooldown || 0) - dt * (rooted ? 1.35 : 1));
     if (!enemy.barrageQueue) enemy.barrageQueue = [];
-    const dist = Math.hypot(px - enemy.mesh.position.x, pz - enemy.mesh.position.z);
+    const dist = Math.hypot(aimX - enemy.mesh.position.x, aimZ - enemy.mesh.position.z);
 
-    if (!enemy.barrageActive && enemy.aggroed && enemy.stability.staggered <= 0 && enemy.barrageCooldown <= 0 && dist > 7 && dist < 26) {
+    if (!enemy.barrageActive && enemy.aggroed && enemy.stability.staggered <= 0 && enemy.barrageCooldown <= 0 && dist > 7 && dist < 26 && enemy.mind?.memory) {
+      if (!getSquadAI().may(enemy, "area")) { enemy.barrageCooldown = 0.5; return; }
       enemy.barrageActive = true;
       enemy.barrageSpawned = 0;
       enemy.barrageSpawnTimer = 0.35; // beat between the rise and the first ring
       enemy.barrageOriginX = enemy.mesh.position.x;
       enemy.barrageOriginZ = enemy.mesh.position.z;
-      enemy.barrageTargetX = px;
-      enemy.barrageTargetZ = pz;
+      enemy.barrageTargetX = aimX;
+      enemy.barrageTargetZ = aimZ;
       enemy.barrageCooldown = 11 + Math.random() * 3;
       enemy.liftPhase = Math.max(enemy.liftPhase || 0, 1.0);
       enemy.liftDuration = Math.max(enemy.liftDuration || 0, 2.4);
@@ -13139,7 +13199,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (!strikeFX) spawnImpactParticles(new THREE.Vector3(enemy.mesh.position.x, 0.05, enemy.mesh.position.z), lanceUpTmp, 3, "energyImpact");
 
       // Point-blank arrival discharge — punishes standing on the marked ring.
-      const hd = Math.hypot(px - enemy.mesh.position.x, pz - enemy.mesh.position.z);
+      const hd = Math.hypot((targetInfo?.x ?? px) - enemy.mesh.position.x, (targetInfo?.z ?? pz) - enemy.mesh.position.z);
       if (hd < 2.0) {
         const dmg = 14 + Math.random() * 6;
         const localHit = applyCoopTargetDamage(targetInfo, dmg, { staminaDamage: 18, sx: enemy.mesh.position.x, sz: enemy.mesh.position.z });
@@ -13164,7 +13224,14 @@ async function spawnEnemies(wave, options: any = {}) {
     const bandBroken = dist > (enemy.teleport.maxRange + 3.5) || dist < (enemy.teleport.minRange - 1.6);
     const wantsCastAngle = !!enemy.lightning && (enemy.lightningStreamTimer || 0) <= 0.2 &&
       !hasLineOfSightWorld(enemy.mesh.position.x, enemy.mesh.position.z, px, pz, 0.22);
-    if (!underFire && !bandBroken && !wantsCastAngle) return false;
+    // An opening: the player is looking the other way and there is a cast to spend on it.
+    const lookX = -Math.sin(yaw.rotation.y), lookZ = -Math.cos(yaw.rotation.y);
+    const unwatched = targetInfo?.local !== false && !!enemy.lightning && (enemy.lightningStreamTimer || 0) <= 0.2
+      && (enemy.mesh.position.x - px) * lookX + (enemy.mesh.position.z - pz) * lookZ < -dist * 0.35;
+    if (!underFire && !bandBroken && !wantsCastAngle && !unwatched) return false;
+    // It only jumps to where it knows somebody to be, and never while another one is landing.
+    if (enemy.mind && !underFire && (!enemy.mind.memory || getSquadAI().now - enemy.mind.memory.at > 3)) return false;
+    if (!getSquadAI().may(enemy, "teleport")) { enemy.teleportCooldown = 0.4; return false; }
     const spot = findBlinkFlankSpot(enemy, px, pz);
     if (!spot) {
       enemy.teleportCooldown = 1.2;
@@ -13227,8 +13294,10 @@ async function spawnEnemies(wave, options: any = {}) {
     if (enemy.megaBlastTimer <= 0) {
       hideMegaBlast(enemy);
       enemy.megaBlastCooldown = Math.max(0, (enemy.megaBlastCooldown || 0) - dt);
-      if (enemy.aggroed && los && dist <= spec.range && enemy.megaBlastCooldown <= 0) startMegaBlast(enemy, px, pz);
-      else return false;
+      if (enemy.aggroed && los && dist <= spec.range && enemy.megaBlastCooldown <= 0) {
+        if (!getSquadAI().may(enemy, "area")) { enemy.megaBlastCooldown = 0.5; return false; }
+        startMegaBlast(enemy, px, pz);
+      } else return false;
     }
 
     // ── SANCTUARY COLLAPSE ──
@@ -13701,7 +13770,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // and still lands every shot" feel came from accuracy being distance-only.
     const ownSpeed = Math.hypot(enemy.smoothVelX || 0, enemy.smoothVelZ || 0);
     const moveMul = 1 + clamp01(ownSpeed / Math.max(1, enemy.speed || 6)) * 0.9;
-    const accuracyDrift = (spec.aimJitter ?? 0.5) * (0.8 + clamp01(dist / Math.max(1, spec.range)) * 0.95) * moveMul;
+    const accuracyDrift = (spec.aimJitter ?? 0.5) * (0.8 + clamp01(dist / Math.max(1, spec.range)) * 0.95) * moveMul * (1 + (enemy.mind?.pinned || 0) * 0.9);
     // Aim at the damped tracking point (aimTrackX/Z), not the player's true
     // instantaneous position — the clone's "sight picture" lags like a human's
     // rather than teleporting the aim to a perfect solution every frame.
@@ -13721,7 +13790,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // Whether the shot actually connects is checked against the player's TRUE
     // current position (not the lagged aim point) — a laggy sight picture makes
     // the clone miss a moving/retreating player more, exactly as it should.
-    playerTrueCenterTmp.set(px, (targetInfo?.y ?? PLAYER_H) * (0.7 + Math.random() * 0.14), pz);
+    playerTrueCenterTmp.set(targetInfo?.x ?? px, (targetInfo?.y ?? PLAYER_H) * (0.7 + Math.random() * 0.14), targetInfo?.z ?? pz);
     const hitDist = raySphereDistance(enemyShotOriginTmp, enemyShotDirTmp, playerTrueCenterTmp, player.radius * 1.18);
     const maxDist = spec.range;
     raycaster.set(enemyShotOriginTmp, enemyShotDirTmp);
@@ -16969,6 +17038,9 @@ async function spawnEnemies(wave, options: any = {}) {
     if (hitAny) { showHitMarker(); flameAudioHitAt = performance.now(); } // sizzle layer
   }
 
+  /** How far off each gun gives the shooter away, in metres. */
+  const SHOT_HEARD = { sniper: 90, shotgun: 65, pistol: 36, smg: 42 };
+
   function fireGun() {
     if (game.state !== "playing" || hostCoopPaused) return;
     if (player.pvpDead) return;
@@ -16996,6 +17068,7 @@ async function spawnEnemies(wave, options: any = {}) {
     gunState.muzzleTimer = weaponAnim.animSpec.muzzleFlashDuration;
     thirdPerson.fireTimer = Math.max(thirdPerson.fireTimer, 0.18);
     player.shotsFired++;
+    if (!isCoopGuest()) getSquadAI().noise(yaw.position, SHOT_HEARD[currentGun] ?? 48);
     lightingState.shootFlash = 1;
     // Phase 3: eject a physics shell casing from the gun's side on each shot.
     // Size varies by weapon (pistol/SMG tiny brass, shotgun/sniper big shells).
@@ -19996,6 +20069,74 @@ async function spawnEnemies(wave, options: any = {}) {
     return { f, s, sprinting, jumping: !player.grounded };
   }
 
+  /**
+   * Puts the squad's orders over what its own brain wants: walk to the place it was given, hold it, keep its head
+   * down. Returns that place, or null when it should fight as its kind does. Also sets each one's own pace.
+   */
+  function takeStation(enemy, mind, dist, los, isZombie, isClonedGhost) {
+    enemy.holdFire = false;
+    if (isZombie) {
+      // Nobody keeps time with anybody else, and those at the back do not shove.
+      if (los && dist > 2 && !enemy.zombieAnimLocked) enemy.zombieLocoMul *= (mind.order.role === "reserve" ? .72 : .84) + .16 * (mind.rhythm < .3 ? mind.rhythm : 1);
+      return null;
+    }
+    if (enemy.stability.staggered > 0) return null;
+    // Cut off from its Warden a drone drifts and slows until the link is back.
+    if (!isClonedGhost && getSquadAI().broken(enemy) && Number.isFinite(enemy.aiAdvanceMul)) { enemy.aiAdvanceMul *= .6; enemy.aiLateralMul *= 1.3; }
+    const at = getSquadAI().station(enemy);
+    // Someone in its face is dealt with first.
+    if (!at || (los && dist < (isClonedGhost ? 5 : 5.2))) return null;
+    if (Math.abs(at.x - (enemy.stationX ?? 1e9)) + Math.abs(at.z - (enemy.stationZ ?? 1e9)) > .3) enemy.smartPlanValid = false;
+    enemy.stationX = at.x; enemy.stationZ = at.z;
+    enemy.aiRetreat = false;
+    if (isClonedGhost) {
+      enemy.cloneWantDirect = false;
+      enemy.cloneLateralMul = 0;
+      enemy.cloneAdvanceMul = at.still ? 0 : at.hide || mind.order.arrived ? .7 : 1;
+      enemy.holdFire = at.hide;
+      enemy.kneels = at.still && (at.hide || (mind.order.role === "suppressor" && !mind.order.low));
+      enemy.aiPhase = at.still ? "anchor" : "close";
+    } else if (!(enemy.lightningWindUp > 0) && !enemy.barrageActive) {
+      enemy.aiAdvanceMul = at.still ? 0 : Math.max(enemy.aiAdvanceMul || 0, .95);
+      enemy.aiLateralMul = at.still ? clamp(enemy.aiLateralMul || 0, .35, .8) : .15;
+    }
+    return at;
+  }
+
+  /** Someone who wants to walk and gets nowhere: each step is bolder than the last (modules/ai/navigation_recovery). */
+  function recoverEnemy(enemy, mind, wants, target, dt) {
+    const step = watchProgress(enemy, mind, wants, dt);
+    if (step === "none") return;
+    enemy.smartPlanValid = false;
+    enemy.recoverySteps = (enemy.recoverySteps || 0) + 1;
+    if (step === "replan") return;
+    if (step === "room") {
+      for (const other of liveEnemies) {
+        const dx = other.mesh.position.x - enemy.mesh.position.x, dz = other.mesh.position.z - enemy.mesh.position.z, d = Math.hypot(dx, dz);
+        if (other === enemy || !other.alive || d > 2 || d < .01) continue;
+        other.avoidX = dx / d; other.avoidZ = dz / d; other.avoidTimer = Math.max(other.avoidTimer || 0, .45);
+      }
+      return;
+    }
+    if (step === "relocate") {
+      // Truly wedged, for a quarter of a minute: put back on open floor, and only where no one can see it happen.
+      const away = target => Math.hypot(target.x - enemy.mesh.position.x, target.z - enemy.mesh.position.z) > 22 && !enemySees(target.x, target.z, enemy.mesh.position.x, enemy.mesh.position.z);
+      const spot = getEnemyNav().nearestOpen(enemy.mesh.position.x, enemy.mesh.position.z);
+      if (!spot || !away(yaw.position)) return;
+      for (const avatar of remotePlayers.values()) if (avatar?.root && !away(avatar.root.position)) return;
+      enemy.mesh.position.x = spot.x; enemy.mesh.position.z = spot.z;
+      return;
+    }
+    const out = wayOut(enemy, step, target, { open: (x, z) => !enemyBlockedAt(enemy, x, z), nearestOpen: (x, z) => getEnemyNav().nearestOpen(x, z), random: () => Math.random() });
+    if (!out) return;
+    const dx = out.x - enemy.mesh.position.x, dz = out.z - enemy.mesh.position.z, d = Math.hypot(dx, dz);
+    if (d < .05) return;
+    // Its own place may be the trouble: let the squad find it another.
+    mind.order.point = null;
+    enemy.avoidX = dx / d; enemy.avoidZ = dz / d;
+    enemy.avoidTimer = step === "sidestep" ? .45 : step === "backup" ? .7 : 1.1;
+  }
+
   function updateEnemies(dt) {
     // Blackout cutscene: freeze enemy AI/attacks in place (still rendered). The
     // co-op host keeps broadcasting these frozen positions, so guests stay in sync.
@@ -20029,6 +20170,8 @@ async function spawnEnemies(wave, options: any = {}) {
     let auraShake = 0;
     const lowEndWaveBudget = lowEndMode && game.wave >= 6 ? 3 : lowEndMode ? 2 : 1;
     let enemyIndex = 0;
+    const squadMind = getSquadAI();
+    squadMind.update(liveEnemies as any, dt);
 
     formationClock -= dt;
     if (formationClock <= 0) {
@@ -20092,22 +20235,22 @@ async function spawnEnemies(wave, options: any = {}) {
         enemy.lastSeenZ = soundLure.z;
         enemy.lastSeenTimer = Math.max(enemy.lastSeenTimer || 0, 0.5);
       }
-      const px = enemyTarget.x;
-      const pz = enemyTarget.z;
+      // It acts on what it knows: the target itself while it sees it, else where it believes it to be. What hits
+      // the player is still measured from where they really are.
+      const lured = enemyTarget.id === undefined, trueX = enemyTarget.x, trueZ = enemyTarget.z;
+      const mind = lured ? null : squadMind.think(enemy, enemyTarget, dt, enemy.relayRushTimer > 0 || darkWaveActive);
+      const px = mind ? mind.beliefX : trueX;
+      const pz = mind ? mind.beliefZ : trueZ;
       const focusId = enemyTarget.id ?? "alarm";
       if (enemy.focusId !== focusId) {
         enemy.focusId = focusId;
-        enemy._losPrev = enemy._lastLosResult = false;
-        enemy.searchTime = enemy.relayRouteTimer = 0;
+        enemy._losPrev = false;
+        enemy.relayRouteTimer = 0;
         enemy.smartPlanValid = false;
       }
-      enemy.searchTime = Math.max(0, (enemy.searchTime || 0) - dt);
-      if (!enemy.searchTime || enemy.relayRushTimer > 0) {
-        enemy.lastSeenX = px;
-        enemy.lastSeenZ = pz;
-      }
-      enemy.goalX = px;
-      enemy.goalZ = pz;
+      if (Math.abs(px - enemy.goalX) + Math.abs(pz - enemy.goalZ) > 3) enemy.smartPlanValid = false;
+      enemy.lastSeenX = enemy.goalX = px;
+      enemy.lastSeenZ = enemy.goalZ = pz;
 
       enemy.attackCooldown = Math.max(0, enemy.attackCooldown - dt);
       enemy.strafeTimer = Math.max(0, enemy.strafeTimer - dt);
@@ -20150,7 +20293,8 @@ async function spawnEnemies(wave, options: any = {}) {
       const dirX = px - enemy.mesh.position.x;
       const dirZ = pz - enemy.mesh.position.z;
       const dist = Math.hypot(dirX, dirZ);
-      const lod = dist > DRONE_LOD_FAR ? 2 : dist > DRONE_LOD_NEAR ? 1 : 0;
+      const trueDist = Math.hypot(trueX - enemy.mesh.position.x, trueZ - enemy.mesh.position.z);
+      const lod = trueDist > DRONE_LOD_FAR ? 2 : trueDist > DRONE_LOD_NEAR ? 1 : 0;
       const lodStep = lod === 0 ? 1 : lod === 1 ? (lowEndMode ? 3 : 2) : (lowEndMode ? 5 : 4);
       const lodUpdate = ((game.frame + enemy.lodPhase) % lodStep) === 0;
       const profile = enemy.animProfile;
@@ -20229,19 +20373,8 @@ async function spawnEnemies(wave, options: any = {}) {
         continue;
       }
 
-      let los = false;
-      if (dist < enemy.aggroRange + 4) {
-        if (lodUpdate) {
-          los = hasLineOfSightWorld(enemy.mesh.position.x, enemy.mesh.position.z, px, pz, 0.22);
-          enemy._lastLosResult = los;
-          enemy._lastLosFrame = game.frame;
-        } else {
-          los = !!enemy._lastLosResult;
-        }
-      }
+      const los = !!mind?.sees && dist < enemy.aggroRange + 4;
       if (los) {
-        enemy.searchTime = 1.35;
-        enemy.searchX = px; enemy.searchZ = pz;
         enemy.lastSeenX = px + (enemyTarget.vx || 0) * tactics.predict;
         enemy.lastSeenZ = pz + (enemyTarget.vz || 0) * tactics.predict;
         enemy.lastSeenTimer = 3.2;
@@ -20263,21 +20396,11 @@ async function spawnEnemies(wave, options: any = {}) {
           }
         }
       }
-      const searching = !los && enemy.searchTime > 0 && !(enemy.relayRushTimer > 0);
-      if (searching) {
-        enemy.lastSeenX = enemy.searchX;
-        enemy.lastSeenZ = enemy.searchZ;
-        enemy.goalX = enemy.searchX;
-        enemy.goalZ = enemy.searchZ;
-        if (Math.hypot(enemy.mesh.position.x - enemy.searchX, enemy.mesh.position.z - enemy.searchZ) < .85) enemy.searchTime = 0;
-      }
-      if (enemy.searching !== searching) {
-        enemy.searching = searching;
-        enemy.smartPlanValid = false;
-      }
+      // On its way with a fair idea it hurries; looking round a place it goes carefully.
+      else if (mind && mind.state !== "search" && mind.state !== "patrol") enemy.lastSeenTimer = Math.max(enemy.lastSeenTimer, 0.4);
       if (isClonedGhost && !los) enemy.reactionTimer = 0;
       enemy._losPrev = los;
-      const megaBlasting = updateNullCherubMegaBlast(enemy, dt, px, pz, dist, los, enemyTarget);
+      const megaBlasting = updateNullCherubMegaBlast(enemy, dt, trueX, trueZ, trueDist, los, enemyTarget);
       if (game.state !== "playing") return;
       const reactionReady = !isClonedGhost || (enemy.reactionTimer || 0) >= (enemy.reactionDelay || 0);
       // A clone running AWAY from the player holds fire — no shooting over the
@@ -20290,9 +20413,16 @@ async function spawnEnemies(wave, options: any = {}) {
         const movingAway = Math.hypot(vX, vZ) > 1.2 && (vX * toPX + vZ * toPZ) < 0;
         cloneFleeing = enemy.aiRetreat === true || movingAway;
       }
-      if (!megaBlasting && reactionReady && !cloneFleeing && enemy.ranged && enemy.aggroed && los && dist <= enemy.ranged.range && enemy.rangedCooldown <= 0) {
-        if (isClonedGhost) fireClonedGhostShot(enemy, px, pz, enemyTarget);
+      if (!megaBlasting && reactionReady && !cloneFleeing && enemy.ranged && enemy.aggroed && los && dist <= enemy.ranged.range && enemy.rangedCooldown <= 0 && !enemy.holdFire) {
+        if (!enemy.botBurstShots && !squadMind.may(enemy, "burst")) enemy.rangedCooldown = 0.16 + Math.random() * 0.2;
+        else if (isClonedGhost) fireClonedGhostShot(enemy, px, pz, enemyTarget);
         else fireEnemyShotgunBurst(enemy, px, pz, enemyTarget);
+        if (game.state !== "playing") return;
+      }
+      // Keeping someone's head down: a burst or two at the corner they went behind.
+      else if (isClonedGhost && !los && mind?.order.role === "suppressor" && mind.order.arrived && !enemy.holdFire && enemy.rangedCooldown <= 0
+        && mind.memory && mind.memory.sure > .9 && squadMind.now - mind.memory.at < 2.2 && dist <= enemy.ranged.range && squadMind.may(enemy, "burst")) {
+        fireClonedGhostShot(enemy, px, pz, enemyTarget);
         if (game.state !== "playing") return;
       }
       if (!megaBlasting && tryEnemyTeleport(enemy, px, pz, enemyTarget, dt)) {
@@ -20338,21 +20468,24 @@ async function spawnEnemies(wave, options: any = {}) {
           }
           if (enemy.empWindUp <= 0) {
             if (enemy.empRing) { detonateTelegraphRing(enemy.empRing); enemy.empRing = null; }
-            fireEmpBlast(enemy, px, pz, enemyTarget, true); // fires even if dodged — the dodge is the win
+            fireEmpBlast(enemy, trueX, trueZ, enemyTarget, true); // fires even if dodged — the dodge is the win
             if (game.state !== "playing") return;
           }
-        } else if (dist <= enemy.emp.radius + 0.4) {
-          enemy.empWindUp = 0.6;
-          enemy.attackPulse = Math.max(enemy.attackPulse, 1.1);
-          enemy.liftPhase = Math.max(enemy.liftPhase || 0, 0.5);
-          enemy.liftDuration = Math.max(enemy.liftDuration || 0, 0.65);
-          if (enemy.empRing) releaseTelegraphRing(enemy.empRing);
-          enemy.empRing = spawnTelegraphRing(enemy.mesh.position.x, enemy.mesh.position.z, 0.3, 0x62ffd6, 0.6, { peak: 0.5, kind: "field" });
+        } else if (los && trueDist <= enemy.emp.radius + 0.4) {
+          if (!squadMind.may(enemy, "emp")) enemy.empCooldown = 0.35;
+          else {
+            enemy.empWindUp = 0.6;
+            enemy.attackPulse = Math.max(enemy.attackPulse, 1.1);
+            enemy.liftPhase = Math.max(enemy.liftPhase || 0, 0.5);
+            enemy.liftDuration = Math.max(enemy.liftDuration || 0, 0.65);
+            if (enemy.empRing) releaseTelegraphRing(enemy.empRing);
+            enemy.empRing = spawnTelegraphRing(enemy.mesh.position.x, enemy.mesh.position.z, 0.3, 0x62ffd6, 0.6, { peak: 0.5, kind: "field" });
+          }
         }
       }
       // Warden signature: creeping artillery line (independent of the lance cooldown).
       if (isSmartSiege && !megaBlasting) {
-        updateWardenBarrage(enemy, dt, px, pz, enemyTarget);
+        updateWardenBarrage(enemy, dt, trueX, trueZ, enemyTarget, px + (los ? (enemyTarget.vx || 0) * 0.7 : 0), pz + (los ? (enemyTarget.vz || 0) * 0.7 : 0));
         if (game.state !== "playing") return;
       }
       // Simple lightning strike on a fixed cooldown (no rage stream spam).
@@ -20367,7 +20500,8 @@ async function spawnEnemies(wave, options: any = {}) {
 
       if (!megaBlasting && enemy.lightning && enemy.aggroed && los && dist <= _lightningRange) {
         if (enemy.lightningStreamTimer <= 0 && enemy.stability.staggered <= 0) {
-          if (!enemy.lightningWindUp) {
+          if (!enemy.lightningWindUp && !squadMind.may(enemy, "heavy")) enemy.lightningStreamTimer = 0.25 + Math.random() * 0.35;
+          else if (!enemy.lightningWindUp) {
             enemy.lightningWindUp = _windUpDuration;
             enemy.lightningWindUpDuration = _windUpDuration;
             enemy.attackPulse = Math.max(enemy.attackPulse, 1.2);
@@ -20388,8 +20522,9 @@ async function spawnEnemies(wave, options: any = {}) {
               ringRadius, ringColor, _windUpDuration, { peak: 0.55 });
             if (!selfCentred) sfxStrikeMark(px, pz, _windUpDuration);
           }
+          const casting = enemy.lightningWindUp > 0;
           enemy.lightningWindUp = Math.max(0, (enemy.lightningWindUp || 0) - dt);
-          if (enemy.lightningWindUp <= 0) {
+          if (casting && enemy.lightningWindUp <= 0) {
             if (enemy.telegraphRing) { detonateTelegraphRing(enemy.telegraphRing); enemy.telegraphRing = null; }
             fireSiegeLightning(enemy, px, pz, enemyTarget);
             if (game.state !== "playing") return;
@@ -20405,7 +20540,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
       const auraDef = enemy.aura;
       if (auraDef && lod === 0) {
-        const auraT = Math.max(0, 1 - dist / auraDef.radius);
+        const auraT = Math.max(0, 1 - trueDist / auraDef.radius);
         const auraObj = enemy.mesh.userData.aura;
         const auraRing = enemy.mesh.userData.auraRing;
         const auraArcA = enemy.mesh.userData.auraArcA;
@@ -20472,6 +20607,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (dist < enemy.aggroRange || enemy.lastSeenTimer > 0) enemy.aggroed = true;
       updateEnemyBrain(enemy, dist, los, dt, isZombie, isClonedGhost);
       const relayRush = (enemy.relayRushTimer || 0) > 0;
+      const station = mind && !relayRush && !megaBlasting ? takeStation(enemy, mind, dist, los, isZombie, isClonedGhost) : null;
       if (relayRush && !enemy.zombieAnimLocked) {
         enemy.aiRetreat = false;
         enemy.aiLateralMul = isZombie ? 0.08 : 0.18;
@@ -20639,7 +20775,11 @@ async function spawnEnemies(wave, options: any = {}) {
             target = { x: px, z: pz };
         } else {
           if (enemy.smartThinkTimer <= 0 || !enemy.smartPlanValid) {
-            if (isClonedGhost) refreshClonedGhostSmartPlan(enemy, dist, los, tactics);
+            if (station) {
+              enemy.smartSiegeTooClose = false;
+              enemy.smartThinkTimer = 0.25;
+              setSiegeSmartTarget(enemy, Math.hypot(station.x - enemy.mesh.position.x, station.z - enemy.mesh.position.z) < 1.2 ? station : enemyRouteTarget(enemy, station.x, station.z) || station);
+            } else if (isClonedGhost) refreshClonedGhostSmartPlan(enemy, dist, los, tactics);
             else refreshSiegeSmartPlan(enemy, dirNormX, dirNormZ, dist, los, tactics);
           }
 
@@ -20655,10 +20795,15 @@ async function spawnEnemies(wave, options: any = {}) {
         if (target) {
           let moveDirX = target.x - enemy.mesh.position.x;
           let moveDirZ = target.z - enemy.mesh.position.z;
-          const moveDist = Math.hypot(moveDirX, moveDirZ) || 1;
+          // The dead come in on lines of their own instead of a queue, and fold in at the end.
+          if (isZombie && mind && los && dist > 2.6 && !relayRush && target.x === px && target.z === pz) {
+            const wide = mind.lane * Math.min(4, (dist - 2.6) * .42) * (mind.order.role === "flanker" ? 1.7 : 1);
+            moveDirX -= dirNormZ * wide;
+            moveDirZ += dirNormX * wide;
+          }
           const nearPlayer = dist < 6.2;
           // Melee never gives ground between swings.
-          const tooClose = !relayRush && !isZombie && dist < tactics.preferRange && ((enemy.rangedCooldown || 0) > 0.12 || enemy.attackCooldown > 0.15);
+          const tooClose = !relayRush && !isZombie && !station && dist < tactics.preferRange && ((enemy.rangedCooldown || 0) > 0.12 || enemy.attackCooldown > 0.15);
           if ((tooClose && los) || enemy.aiRetreat === true) {
             moveDirX = -dirNormX;
             moveDirZ = -dirNormZ;
@@ -20788,13 +20933,15 @@ async function spawnEnemies(wave, options: any = {}) {
             enemy.lungeBoost = Math.max(enemy.lungeBoost, 0.25);
             enemy.stuckTimer = 0;
           }
+          if (mind) recoverEnemy(enemy, mind, station?.still || (yielding && !enemy.passSide) || enemy.zombieAnimLocked || advanceMul <= 0 ? 0 : enemy.speed * advanceMul * staggerMul, target, dt);
         }
-      } else if (!megaBlasting && enemy.aggroed && dist <= meleeCloseRange) {
+      } else if (!megaBlasting && enemy.aggroed && trueDist <= meleeCloseRange) {
         enemy.smoothVelX = enemy.smoothVelZ = 0; // planted: do not resume the old charge
         if (!enemy.ranged && !enemy.lightning && enemy.attackCooldown <= 0) {
           // Melee wind-up telegraph: 0.28s warning before damage lands.
           // meleeWindUp counts DOWN; when it first hits zero, damage fires.
           if (enemy.meleeWindUp === undefined) enemy.meleeWindUp = -1;
+          if (enemy.meleeWindUp < 0 && !squadMind.may(enemy, "melee")) { enemy.attackCooldown = 0.1 + Math.random() * 0.12; continue; }
           if (enemy.meleeWindUp < 0) {
             // Begin wind-up — flash body, play alert tone. Zombies swing 2× faster.
             enemy.meleeWindUp = enemy.typeName === "Zombie" ? 0.14 : 0.28;
@@ -22889,6 +23036,7 @@ async function spawnEnemies(wave, options: any = {}) {
       spawnBulletTracer(netTmpA, netTmpB, msg.gun || GUNS.RIFLE);
       sfxGunAt(VALID_GUN_NAMES.has(msg.gun) ? msg.gun : GUNS.RIFLE, netTmpA.x, netTmpA.y, netTmpA.z);
       if (gameMode === "pvp") sfxNearMiss(netTmpA, netTmpB);
+      else if (isCoopHost()) getSquadAI().noise({ x: netTmpA.x, z: netTmpA.z }, SHOT_HEARD[msg.gun] ?? 48);
       // Current clients send precise per-pellet surface FX separately.
       if (msg.surfaceFx !== true) spawnRemoteShotImpact(netTmpA, netTmpB, msg.gun || GUNS.RIFLE);
     } else if (msg.t === "hello") {
@@ -24218,6 +24366,23 @@ async function spawnEnemies(wave, options: any = {}) {
 
   // Enemy pace diagnostic: configured speed (type × wave scale) vs the smoothed
   // speed each enemy is actually moving at, plus the locomotion state it chose.
+  const aiDebugPoint = new THREE.Vector3();
+  const aiDebug = createAiDebug(getSquadAI, (x, y, z) => {
+    aiDebugPoint.set(x, y, z).project(camera);
+    return aiDebugPoint.z > 1 ? null : { x: (aiDebugPoint.x + 1) / 2 * innerWidth, z: (1 - aiDebugPoint.y) / 2 * innerHeight };
+  });
+  /** Draws what the squads are thinking over the game; without an argument it only reports. */
+  (window as any).__rbAiDebug = function (on?: boolean) {
+    if (on !== undefined) { aiDebug.show(on); aiDebug.draw(liveEnemies as any); }
+    const ai = getSquadAI();
+    return {
+      squads: ai.squads.map(s => ({ id: s.id, broken: s.morale.brokenUntil > ai.now, losses: s.morale.losses, members: s.members.map(e => ({
+        type: e.typeName, state: e.mind!.state, sees: e.mind!.sees, role: e.mind!.order.role, why: e.mind!.order.why, point: e.mind!.order.point,
+        hide: e.mind!.order.hide, pinned: +e.mind!.pinned.toFixed(2), recovery: e.recoverySteps || 0, at: { x: +e.mesh.position.x.toFixed(1), z: +e.mesh.position.z.toFixed(1) } })) })),
+      attacks: ai.attacks.held.map(r => ({ type: r.attackType, by: (r.enemy as any).typeName })), turns: ai.attacks.stats(), cover: ai.covers.stats(),
+      habits: { ...ai.habits(myNetId || "local") },
+    };
+  };
   window.__rbEnemySpeeds = function () {
     return [...liveEnemies].map(e => ({
       type: e.typeName, speed: +(e.speed || 0).toFixed(2), moving: +(e.visualSpeed || 0).toFixed(2),
@@ -24536,6 +24701,7 @@ async function spawnEnemies(wave, options: any = {}) {
           } else {
             const _aiT0 = performance.now();
             updateEnemies(worldDt);
+            if (aiDebug.on) aiDebug.draw(liveEnemies as any);
             _aiMs = performance.now() - _aiT0;
             if (isCoopHost()) {
               broadcastEnemies(now);

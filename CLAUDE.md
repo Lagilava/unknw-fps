@@ -566,6 +566,35 @@ through the Rapier physics world (`modules/physics.ts`), not the MAP-grid sample
 - Rapier is `@dimforge/rapier3d-compat` (inlined WASM), served locally from
   `node_modules` via the importmaps (CDN was flaky for the 2.2MB module).
 
+## Enemy squads (`src/modules/ai/`)
+
+`squad_director.ts` decides, `updateEnemies` carries it out. Pure code, no three.js, host only in co-op. `think(enemy, target)`
+once per enemy per frame returns its `mind`; `update` once per frame runs one squad and finds one place at most.
+- **Nobody knows where the player is unless they see, hear or are told** (`tactical_perception.ts`). `px/pz` in `updateEnemies` is
+  what the enemy BELIEVES, `trueX/trueZ` is where the player is. Aim, walk and face with the first, measure hits with the second.
+  Shots carry (`SHOT_HEARD`), running does a little. A squad with nothing to go on is told roughly, so a wave always ends.
+  Relay rushes and blackouts are `informed`.
+- **Roles** (`tactical_roles.ts`) last seconds and send people to a place (`cover_resolver.ts`: places are surveyed once, a row
+  a frame, with a bit per side for cover). `takeStation` lays that over the type's own brain. `station()` is the peek and duck cycle.
+- **Attacks take turns** (`attack_coordinator.ts`): ask `may(enemy, type)` before starting anything new, and wait a moment on a no.
+- `enemy_morale.ts`: a dead Warden cuts its squad's link for 5.5 s. `player_habits.ts`: what the player is seen to do, fading. It may
+  change where they go and when, never damage, accuracy or health.
+- `navigation_recovery.ts`: steps for someone going nowhere. Nobody is moved by hand where a player could see.
+- See it: `__rbAiDebug(true)` draws roles, beliefs, places and held attacks over the game; without an argument it only reports.
+- `npm run test:enemies` covers this too. New game functions it needs go in `REAL` in `enemy-sim.cjs`.
+
+## Hits, armour and deaths
+
+- **One record per hit**: `applyEnemyHitFeedback` builds a `CombatImpact` (`modules/combat_impact.ts`) and the body, armour, sparks,
+  sound and camera all read it. A gun's feel is `IMPACT_PROFILES`, a body's is `BODY_SPECS`. It never changes damage.
+- Stability runs out under fire and `staggerEnemy` drops what they were casting. Guests send the weapon, region and direction with a hit.
+- **Armour damage** (`armor_damage.ts`, shader in `drone_finish.ts`): up to 8 wounds per drone, in uniforms, plus wear by health
+  stage. `armor_debris.ts` is one instanced draw. A drone taken from the pool must be `reset`.
+- Drone deaths are `FALLS` in `storm_warden.ts`; `onDeath` reports 'core' and 'ground' for sound and effects.
+- Sounds: `src/scripts/audio/build-armor.py`. The break must be known by ear alone.
+- `npm run test:combat`. In `anim_lab.html`: wear, stage1 to stage4, deathLeft, deathBack, deathFlying. In game:
+  `__rbTest.strikeEnemy(i, weapon, part, damage)` then `stepCombat(seconds)`.
+
 ## Enemy navigation
 
 - Routes come from `modules/enemy_nav.ts`: a 1 m grid over the building AND the street, with one

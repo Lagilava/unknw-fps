@@ -21,10 +21,11 @@ const REAL = `updateEnemies updateEnemyBrain updateZombieCombatState updateClone
   crowdGap separateBody resolveCrowdContacts considerLeader updateCrowdSpacing
   choosePassingLane updateSquadFormations pickSquadOrbitDir prepareEnemyForSpawn getDroneAnimProfile
   getWaveSpeedScale scaleDamageRange clamp clamp01 dampValue angleDelta yawFromDirection
-  enemyRouteTarget steerEnemyVelocity freeBlockedEnemy getEnemyNav enemyNavBlocked`.split(/\s+/);
+  enemyRouteTarget steerEnemyVelocity freeBlockedEnemy getEnemyNav enemyNavBlocked
+  getSquadAI enemySees solidHeightAt getSolidProps takeStation recoverEnemy`.split(/\s+/);
 const REAL_CONSTS = `SIEGE_SMART_THINK_MIN SIEGE_SMART_THINK_MAX SIEGE_SMART_UNSTUCK_SCAN_INTERVAL
   ANGEL_MAX_DRIFT_MUL formationClock neighbourGrid spareCells ENEMY_TYPES
-  CLONED_GHOST_TYPE_NAME PLAYER_FOOT_CLEARANCE enemyNav enemyNavColliders steeredVelocity ENEMY_WALK_RADIUS_MAX`.split(/\s+/);
+  CLONED_GHOST_TYPE_NAME PLAYER_FOOT_CLEARANCE enemyNav enemyNavColliders squadAI solidProps steeredVelocity ENEMY_WALK_RADIUS_MAX`.split(/\s+/);
 
 const stub = new Proxy(function () {}, {
   get: (_, key) => key === Symbol.toPrimitive ? () => 0 : key === Symbol.iterator ? function* () {} : key === "then" ? undefined : stub,
@@ -118,6 +119,7 @@ async function createSim({ seed = 1 } = {}) {
   const live = [];
   const scope = Object.assign(Object.create(null), {
     ...loadModule("modules/enemy_nav.ts"), ...loadModule("modules/combat_impact.ts"),
+    ...loadModule("modules/ai/squad_director.ts"), ...loadModule("modules/ai/navigation_recovery.ts"),
     THREE, Math: math, Number, Object, Array, Map, Set, Infinity, NaN, undefined, Float32Array, Int16Array, console,
     performance: { now: () => clock * 1000 }, slowTime: { get clock() { return clock; }, scale: 1 },
     window: world.window, scene: { userData: { propColliders: world.props } },
@@ -133,7 +135,7 @@ async function createSim({ seed = 1 } = {}) {
     tryEnemyTeleport: () => false, updateNullCherubMegaBlast: () => false, blackoutGodMode: () => true,
     applyCoopTargetDamage: () => false,
     liveEnemies: live, enemies: live, setEnemyAlive: (e, alive) => { e.alive = alive; },
-    cutscene: { active: false }, soundLure: { until: 0 }, game: { state: "playing", wave: 1, frame: 0 },
+    cutscene: { active: false }, darkWaveActive: false, remotePlayers: new Map(), soundLure: { until: 0 }, game: { state: "playing", wave: 1, frame: 0 },
     ai: { initialized: false }, lightingState: {}, cameraFX: {}, player: { hp: 100, auraTimer: 0, auraDamageTick: 0, unlimitedHealth: true, speed: 3.5, sprintSpeed: 6.3 },
   });
   const missing = new Set();
