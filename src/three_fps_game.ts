@@ -11700,14 +11700,10 @@ async function spawnEnemies(wave, options: any = {}) {
     if (player.hp > 0) audio.play("player_hurt", { volume: .6, gap: .45, priority: .9 });
     audio.duck(["music", "world"], .3, .1, .4);
   }
-  /** The arena winding down, and catching up again. While it is slow you can hear Juno humming:
-   *  she is outside, so her time runs as it always did. */
-  let slowHum = null;
+  /** The arena winding down, and catching up again. */
   function sfxSlowTime(on) {
     audio.setTime(on ? .5 : 1, on ? .12 : .16);
     audio.play(on ? "slow_in" : "slow_out", { volume: on ? .7 : .55, bus: "ui", jitter: 0, priority: 1 });
-    slowHum?.stop(.5);
-    slowHum = on ? audio.play("door_song", { loop: true, volume: .9, bus: "ui", priority: .9 }) : null;
     if (on) audio.duck(["music", "world"], .45, SLOW_SECONDS - .4, .3);
   }
 
@@ -24260,7 +24256,6 @@ async function spawnEnemies(wave, options: any = {}) {
 
   /** Once per frame, before anything moves. */
   function updateSlowTime(dt) {
-    slowHum?.setVolume(game.state === "paused" ? 0 : .9);
     if (game.state === "paused") return;
     if (isTouchDevice) {
       const button = document.getElementById("tc-slow"), shown = slowUnlocked() ? "" : "none";

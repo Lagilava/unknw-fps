@@ -62,7 +62,6 @@ const HAPPENINGS: Happening[] = [
   { sound: "city_siren", every: [70, 160], chance: s => day(s), at: [60, 85], height: 10, volume: .7, near: 30 },
   { sound: "city_chime", every: [80, 170], chance: s => day(s) * (1 - s.intensity), at: [45, 70], height: 12, volume: .8, near: 28 },
   { sound: "dark_mop", every: [40, 85], chance: s => dark(s), at: [14, 24], height: 9, volume: .8, near: 12 },
-  { sound: "dark_call", every: [15, 34], chance: s => dark(s), at: [35, 60], height: 14, volume: .9, near: 26 },
 ];
 const LOOPS = ["amb_interior", "amb_exterior", "amb_day", "amb_night", "amb_wind", "amb_rain", "amb_rain_roof", "amb_dust", "amb_blackout"] as const;
 

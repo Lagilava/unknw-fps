@@ -329,8 +329,7 @@ Earned the hard way on the flamethrower:
     (enemies, projectiles, warnings, weather) must take `worldDt`, and timers read `slowTime.clock`, not wall time.
   - The picture is uniforms in passes that already run: `ArenaPost` sends a line front out from the player and drains the
     colour behind it (`uDrain` in the grade when ArenaPost is off). The player keeps full colour. No lights, no recompiles.
-  - `audio.setTime(rate, glide)` slows the arena's voices and the score, never the player's own sounds. Juno's hum
-    comes through at normal speed: she is outside. Test: `npm run test:slow-time`; in-game `__rbTest.slowTime()`.
+  - `audio.setTime(rate, glide)` slows the arena's voices and the score, never the player's own sounds. Test: `npm run test:slow-time`; in-game `__rbTest.slowTime()`.
   - The device on the player's back (`modules/time_pack.ts`, fitted by `fitReceiverPack` over the receiver from
     `yard-kit.glb`) is the gauge: dark until wave 8, ten bars when charged, draining over the 3 s, dead, restart, then
     climbing with the recharge. `createPackGauge` is the behaviour, tested without three.js. Three draws, no lights.
@@ -855,7 +854,7 @@ Plain Web Audio, no library. Five files, each with one job:
   With nobody near, only a low bed plays, so the ambience is heard.
 - **`modules/ambience.ts`** — the place by itself: loops mixed by zone, wind gusts, weather and night
   (`window.__rbWeather`, or a sky per wave without it), and `HAPPENINGS`, single sounds in real
-  places (crane, scaffold, hoist, trains, dogs; a mop bucket and far voices in the dark). Juno sings behind the blue
+  places (crane, scaffold, hoist, trains, dogs; a mop bucket in the dark). Juno sings behind the blue
   door on Union Street. Diagnose with `window.__rbAmbience()`.
 - **`three_fps_game.ts` "Sound" section** — what each event plays. `updateSoundscape` (every frame:
   listener, ambience, heartbeat, score) and `updateEnemySounds` (10 Hz: hover loops, footfalls,
@@ -878,15 +877,20 @@ Rules:
 - **Cutscene cues are cut to the shots.** `cue_intro` / `cue_blackout` are composed against `CUTS` in
   `src/scripts/audio/build-score.py`. Move a cut in the game and you must move it there and rebuild.
   `introSpots()` / `blackoutSpots()` hold the sound effects, on the cutscene clock.
-- **The score has two signatures; keep both in anything new.** The song: Juno's tune (`JUNO` in
-  `build-score.py`, first notes D F A B), sung by a singing model in her own story voice (see `singer.py` for
-  the three commands; `sing-takes.py` records). Never stretch spoken syllables onto notes again. **She sings real words
-  (`LYRIC` in `singer.py`, one line per two-bar phrase) or one held vowel, never filler syllables or a hummed "mm"**: players
-  heard "ma ma my can mime". `sing-takes.py` checks every line with a speech recogniser and sings it again until it is
-  understood. The words of the last line stay out of the soundtrack. The tune
-  breaks off before its last bar everywhere except wave 9 and `sting_grid`. The number: eleven eighths to the
-  bar, 3+3+3+2, everywhere but cutscenes and stingers. Around them: struck and bowed scaffolding, site
-  percussion, Tron synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
+- **Nobody sings while you play** (asked for): no voice, choir or sampled vowel in any wave, stinger, blackout, ability or
+  cutscene. Juno's voice belongs to the menu, the blue door on Union Street and the story scenes. During play her tune is
+  an instrument: `glow` (the soft synth lead), flute, horns.
+- **The score has two signatures; keep both in anything new.** The song: Juno's tune (`JUNO` in `build-score.py`, first
+  notes D F A B). It breaks off before its last bar everywhere except wave 9 and `sting_grid`. The number: eleven eighths to
+  the bar, 3+3+3+2, everywhere but cutscenes and stingers. Around them: struck and bowed scaffolding, site percussion, Tron
+  synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
+- **The blackout is synthesizers only, like Tron** (asked for): `dark_base` (rolling bass and arpeggio), `dark_drive` (drum
+  machine, `reese` bass, gated wall), `w10_song` (`synthbrass` and leads) and `cue_blackout`. No orchestra, choir or
+  scaffolding in them. Leave them bright: the first draft was all sub and no arpeggio.
+- **Where she does sing, she sings real words** (`LYRIC` in `singer.py`, one line per two-bar phrase) or one held vowel, never
+  filler syllables or a hummed "mm": players heard "ma ma my can mime". `singer.py` has the three commands; `sing-takes.py`
+  checks every line with a speech recogniser. Never stretch spoken syllables onto notes. The last line's words stay out of
+  the menu.
 - **The melody must keep changing.** Each chapter's song and drive are four 8-bar sections (stated, answered,
   taken apart, brought home) and each wave treats Juno's tune differently (riff, jig, canon, half speed...). Lines are
   phrased by `phrased()`, never flat on the grid; backing stems step aside in the middle (`carve`). Keep the song

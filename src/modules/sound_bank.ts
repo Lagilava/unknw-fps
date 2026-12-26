@@ -55,7 +55,7 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
     power_down: 0, power_up: 0, lamp_flicker: 3, breaker: 0,
     amb_interior: 0, amb_exterior: 0, amb_day: 0, amb_night: 0, amb_wind: 0, amb_rain: 0, amb_rain_roof: 0, amb_dust: 0, amb_blackout: 0,
     site_crane: 3, site_tube: 4, site_tarp: 3, site_chain: 2, site_drip: 4, site_grit: 3,
-    city_train: 0, city_dog: 2, city_siren: 0, city_chime: 0, dark_mop: 0, dark_call: 3, door_song: 0, thunder_near: 3,
+    city_train: 0, city_dog: 2, city_siren: 0, city_chime: 0, dark_mop: 0, door_song: 0, thunder_near: 3,
   },
   cinema: {
     cine_boom: 0, cine_grid: 0, cine_air: 0, cine_teleport: 0, cine_hover: 0, cine_rez: 0, cine_tinnitus: 0,

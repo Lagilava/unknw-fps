@@ -17,7 +17,7 @@ import numpy as np
 import pedalboard as pb
 
 from audiolib import *
-from singer import AGES, LYRIC, sing
+from singer import LYRIC, sing
 
 SRC = Path(sys.argv[1])
 SUNG = str(SRC / "sung")
@@ -735,14 +735,6 @@ def place():
         x = (np.sin(2 * np.pi * np.cumsum(f) / SR) + .4 * np.sin(4.02 * np.pi * np.cumsum(f) / SR)) * np.sin(np.pi * t / .2) ** 2
         squeaks.append((np.stack([x, x], 1).astype(np.float32) * .5, -rng.uniform(0, 5), .2 + k * .56 + rng.uniform(0, .05)))
     put("dark_mop", hall(fade(lp(mix(*squeaks), 2600), .8, 1.2), 2), -21)
-    for i, line in enumerate((((62, .5), (65, .5), (69, .5), (71, 2.2)), ((71, 1.1), (69, 1.1), (64, 2.0)), ((69, .9), (65, .9), (62, 2.4)))):
-        notes, at = [], .1
-        for m, d in line:
-            notes.append((at, m - 12, d * .97, "~" if notes else "oo"))
-            at += d
-        call = mix(*[(sing(SUNG, [(a + .05 * v, m + up, d, w) for a, m, d, w in notes], at + 1, AGES[v], v), g)
-                     for v, (up, g) in enumerate(((0, 0), (-12, -1), (0, -4)))])
-        put(f"dark_call_{i + 1}", hall(lp(call, 2000), 4), -20)
     # Behind the blue door: the song, as far as she ever gets.
     e = .3
     song = "62 1 65 1 69 1 71 3 69 3 64 2 65 3 62 8 62 1 65 1 69 1 71 3 74 3 72 2 69 3 67 8 64 1 67 1 71 1 72 3 71 3 67 2 69 3 65 3 64 3 62 2 65 2 64 1 60 3 64 3 57 2 0 11"

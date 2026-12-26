@@ -1,4 +1,4 @@
-"""Juno singing, for the score and the sound effects.
+"""Juno singing, for the menu and the blue door. Nobody sings during play.
 
 `sing()` hands back a take that a singing model has already recorded. A line nobody has sung yet is
 written down as a request and comes back silent, so a new or changed melody takes three commands:
@@ -34,8 +34,6 @@ PHONEMES = {
     "rain": "R-EY1-N", "foam": "F-OW1-M",
     "let": "L-EH1-T", "go": "G-OW1", "oars": "AO1-R-Z", "you're": "Y-AO1-R", "home": "HH-OW1-M",
 }
-# The crowd in the dark is Juno at every age, never a stranger.
-AGES = ("juno_44", "juno_77", "juno_26", "juno_23")
 
 
 def sing(folder, notes, seconds, voice="juno_23", seed=1):
