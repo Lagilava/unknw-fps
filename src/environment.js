@@ -2884,7 +2884,7 @@
       const spacing = w / count;
       for (let i = 0; i < count; i++) {
         const wx = cx - w * 0.5 + spacing * (i + 0.5);
-        box(spacing * 0.65, winH, FACE_D + 0.02, wx, winY, FACE_Z, winMat);
+        box(spacing * 0.65, winH, FACE_D + 0.002, wx, winY, FACE_Z, winMat); // flush: a proud edge caught the sun as a broken dotted line
       }
     }
 
