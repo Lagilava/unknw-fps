@@ -726,6 +726,10 @@ model finishes loading (~3 s) — it's absent very early in a session.
 - **Jumps** enter at lift-off (`analyzeJumpClip` reads the source hips height),
   warp their air span onto `jumpAirTime()`, latch the clip at take-off, and play
   the authored landing while fading out. Walk-offs enter at the apex pose.
+- **Turning on the spot** (`modules/turn_in_place.ts`, player and co-op teammates): the feet stay planted while the aim swings, then
+  step round one at a time, and the hips follow. The hip turn is taken out again up the spine, so the gun never moves. It is laid on
+  after the mixer and must come off before it (`restore`, called in `clearThirdPersonAimOffsets`). Numbers are in `TURN`; test with
+  `npm run test:turning`. Film it with `reviewAnimation("player", "idle", { seconds: 2, count: 18, turn: 2.6, look: [[0, 0], [.8, 1.6]] })`.
 - Diagnose with `window.__rbAnim()` (live stack, weights, rates, gait table) and
   `window.__rbAnim(true)` (per-clip foot clearance; every clip should read ~0).
   Zombies: `userData.zombieAnim._diag()`, `window.__rbZombieGround`.
