@@ -666,11 +666,17 @@ camera from the shoulder to an eye point behind the third-person gun (`blendToSi
 - `modules/weapon_sights.ts`: eye point per gun (`WEAPON_SIGHTS`, gun-local), and `fitSights`, which opens the baked models'
   closed lenses and adds the missing parts (pistol notch, LMG sight, DMR scope ring) when the GLB loads. Rebuild a gun's
   model and its cut boxes must be checked again.
-- At the sights only the arms and gun are drawn (`splitArms`, `backGear`, head bone), and `tiltRig` turns them as one piece
+- `rigTilt` keeps Euler angles. Never restore the root's quaternion: past 90 degrees of turn it comes back flipped and the body
+  faces away from its own arms.
+- At the sights (`BODY_HIDDEN_AT`) only the arms and gun are drawn (`splitArms`, `backGear`, head bone), and `tiltRig` turns them as one piece
   past the body's 7 degree elevation limit. Pose code must run on the untilted rig (`untiltRig`).
 - `modules/weapon_ads.ts` draws only what is lit or etched in the glass, exactly where the shot goes. The sniper is a full scope overlay.
 - `uAim` in the grade pass softens the edges. Settings → Gameplay → "When you aim" keeps the old over-the-shoulder view
   (`AIM_PROFILES[gun].view` is that framing). The flamethrower always uses it.
+- **Upgraded guns are engraved, never tinted** (`modules/weapon_upgrade.ts`; the whole-gun recolour hid the detail and was hated).
+  Copper, silver, then gold inlays in the gun's own shader: rings on the barrel and marks where the aiming eye looks, one per
+  level, and a line on each flank. `PLACES` keeps them off the printed names, ports and vents. See one with
+  `__rbTest.setGunLevel(5)`. WebGPU shows the plain gun.
 - **Recoil per gun** is `modules/recoil_feel.ts`: the climb is real aim, and what the player pulls down by hand is not returned twice.
 - To step it without real time: `__rbTest.pauseForAnimationReview()`, `fireForTest()`, `tickHandlingForTest()`.
 
