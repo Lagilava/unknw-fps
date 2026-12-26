@@ -69,6 +69,7 @@ Room breach fps11/
 │   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
+│   │   ├── blackouts.ts / blackout_props.ts    ← The five blackouts: reason, sky, enemies and opening film of each
 │   │   ├── burn_marks.ts                      ← Burning fuel, soot and glow drawn on surfaces
 │   │   ├── body_moves.ts                       ← Dodge roll, slide and crouch: the rules, and laying the recordings on the body
 │   │   ├── body_rig.ts                        ← Joint maths and springs shared by the solved bodies
@@ -177,6 +178,18 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   `__rbTest.isGodMode()`.
   The HUD stays up, and the minimap shows EVERY enemy: `renderMinimap` zooms out to the
   farthest one (`MM_ZOOM_BLACKOUT_MIN`) and the caption reads the nearest one's distance.
+- **Five blackouts, five reasons** (`modules/blackouts.ts`; asked for: the first film made no sense a second time). Wave 10 is an
+  accident and its film is untouched. 20: the show switches the lights off (bare hexagon grid, searchlights and light lines stay on).
+  30: lightning hits the crane (rain and storm go on in the dark, flashes show them). 40: the drones bring the dark (drones only, the
+  wave starts in a ring round you). 50: you shoot the power cabinet (real stars, the only time in the year; `hunted: false`).
+  - One entry holds the sky, the squad, the rules, the feed and objective lines and the film: camera (`view`), timed `marks`, drones,
+    sounds. The game carries it out in `startFilm`, `playFilm`, `doFilmMark`, `endFilm`; `dressNight(wave)` puts on the sky, uniforms only.
+  - A director set the shots: the dark travels a different way each time (away, all at once, towards you, up into the sky). No text, no
+    voices, no hit on every cut. Shot times are also in `CUTS["blackout_20"]`... in `build-score.py` (`cue_blackout_20` to `_50`).
+  - Spots are [ahead, right, height] from the player, who is turned to the freest ground first. The wave's own drones act in it; everyone
+    else waits below ground, because hiding them could change the light count. Props are in `modules/blackout_props.ts`, built at boot.
+  - Film one by hand: `pauseForAnimationReview()`, `__rbTest.filmBlackout(40, true)`, `filmStep(seconds)`, `filmFrame()`. Report 8 cores
+    to the page, or the low tier swaps the drones for simple ones.
 - **There is no flashlight** (player, cutscene or remote): it was removed on request. The
   blackout's only fill is the exterior hemisphere (`applyWaveLighting`, 2.4); raise that if a
   room is unreadable, do not add a light.

@@ -43,6 +43,11 @@ CUTS = {
               "dive": 25.4, "settle": 25.9, "end": 27.1},
     "blackout": {"wide": 0.5, "close": 4.3, "flicker": [5.00, 5.22, 5.44, 5.64, 6.15], "sun": 7.9,
                  "floor": 11.5, "fade": 15.3, "out": 16.1, "end": 17.5},
+    # The later blackouts (modules/blackouts.ts): "in" is where the pulse starts, "out" where the wave does.
+    "blackout_20": {"note": 7.8, "in": 10.8, "out": 13.4, "end": 14.8},
+    "blackout_30": {"note": 9.8, "pilot": 10.7, "out": 12.7, "end": 14.1},
+    "blackout_40": {"note": 3.0, "cut": 6.7, "in": 11.3, "out": 12.9, "end": 14.3},
+    "blackout_50": {"stars": 8.6, "in": 11.2, "out": 13.0, "end": 14.4},
 }
 
 NAMES = {n: i for i, n in enumerate(["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"])}
@@ -1428,6 +1433,58 @@ def cue_blackout():
     finish("cue_blackout", s, c["end"] + .2, 2.4)
 
 
+def later_pulse(s, start, out, gain):
+    """The machine of the blackout, 3+3+3+2, far off and coming closer; its last step lands on the wave."""
+    six = CHAPTERS[10]["e"] / 2
+    count = int((out - start) / six)
+    for k in range(count):
+        u, step = k / count, (k - count) % 22
+        note = n("D2") + [0, 0, 12, 0, 0, 7, 0, 0, 12, 0, 0, 10, 0, 0, 12, 0, 7, 0, 12, 0, 7, 10][step]
+        s.add(_bass(note, round(six * .85, 4), round((180 + 900 * u) / 50) * 50, 1.0 if step in (0, 6, 12, 18) else .7, 8), out - (count - k) * six, gain - 9 + 9 * u, 0, None, True)
+
+
+def into_the_wave(s, out):
+    s.kick(out, 3, 1.5)
+    for k, m in enumerate(("D2", "A2", "D3", "A3")):
+        s.add(synthbrass(n(m), 1.1, 1, 8), out, -1 - k, -.3 + .2 * k, -5)
+    s.add(reese(n("D1"), 1.1, 1600, .53), out, 1, 0, None)
+
+
+def later_cue(name, write):
+    """The openings of waves 20 to 50 are mostly silence and what happens in them: the music comes in late, once, and low."""
+    c = CUTS[name]
+    s = Score(c["end"] + .2, 2.4)
+    write(s, c)
+    into_the_wave(s, c["out"])
+    finish(f"cue_{name}", s, c["end"] + .2, 2.4)
+
+
+def staged(s, c):
+    """The show does it on purpose: one low note once it is dark, then the machine they switched on."""
+    s.add(pad([n("D2"), n("D3")], c["out"] - c["note"], 160, 700, .9, .3), c["note"], -8, 0, -6, True)
+    later_pulse(s, c["in"], c["out"], -10)
+
+
+def storm(s, c):
+    """The storm is the score. One bare fifth under the flame."""
+    s.add(pad([n("D2"), n("A2")], c["out"] - c["note"], 140, 900, 1.0, .3), c["note"], -7, 0, -5, True)
+    s.add(pad([n("Eb3")], c["out"] - c["pilot"], 200, 900, 1.4, .3), c["pilot"], -17, .2, -4, True)
+
+
+def brought(s, c):
+    """One bass note that comes at you and stops dead as the body covers the lens. Then nothing until they give way."""
+    x = reese(n("Eb1"), round(c["cut"] - c["note"], 3), 700, .66)
+    s.add(fade(x * (np.linspace(0, 1, len(x)) ** 1.8)[:, None], .3, .012), c["note"], 1, 0, None)
+    later_pulse(s, c["in"], c["out"], -8)
+
+
+def yours(s, c):
+    """The first real sky: Juno's first notes on one warm voice, left open. Then the machine, and it is yours now."""
+    s.add(pad([n("D3"), n("A3")], c["out"] - c["stars"], 250, 1100, 1.2, .3), c["stars"], -14, 0, -4, True)
+    s.add(level(lead([(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 7)], .34, 4.2, .05, 1500), -12), c["stars"] + .3, -3, 0, -2)
+    later_pulse(s, c["in"], c["out"], -11)
+
+
 def story():
     """Under the scenes with Juno: an upright piano in the next room, playing her tune as slowly as she sings it. It stops
     before the last bar every time, until the way home. No beat, nothing on a cut: the pictures do that."""
@@ -1484,6 +1541,8 @@ def finish(name, s, seconds, tail, target=-17, drive=3):
 
 
 PIECES = {f.__name__: f for f in (menu, stingers, story, cue_intro, cue_blackout)}
+for wave, write in ((20, staged), (30, storm), (40, brought), (50, yours)):
+    PIECES[f"cue_blackout_{wave}"] = partial(later_cue, f"blackout_{wave}", write)
 for number, chapter in CHAPTERS.items():
     for part in (bed, drive, song, peak):
         # The blackout keeps its two stems under their own names; it has no peak, it is one.

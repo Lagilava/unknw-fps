@@ -81,11 +81,12 @@ export function createMusicDirector(host: Host) {
     for (const file of ["menu", "cue_intro", ...stemsOf("combat", 1).map(s => s.file), "sting_wave", "sting_clear", "sting_fail"]) await load(file);
   }
   let blackoutNear = false;
-  async function preloadBlackout(near: boolean) {
+  /** `cue` is the score of that blackout's opening: each has its own. */
+  async function preloadBlackout(near: boolean, cue = "cue_blackout") {
     if (near === blackoutNear) return;
     blackoutNear = near;
     if (!near) return;
-    for (const file of ["cue_blackout", ...stemsOf("dark", 10).map(s => s.file), "sting_grid"]) await load(file);
+    for (const file of [cue, ...stemsOf("dark", 10).map(s => s.file), "sting_grid"]) await load(file);
   }
 
   function bedNode(ctx: AudioContext): GainNode | null {
