@@ -9,7 +9,7 @@
   // Tunable constants consumed by the game. Change these and reload to iterate
   // without touching the core game file.
   const CONFIG = {
-    ghostSpeed:       3.0,   // m/s at human scale (player jogs 3.5, sprints 6.3); sprints at ×1.8 ≈ 5.4. Was 3.8, orig 7.5
+    ghostSpeed:       3.0,   // m/s at human scale (player jogs 3.5, sprints 7.56); sprints at ×1.8 ≈ 5.4. Was 3.8, orig 7.5
     sprintThreshold:  0.42,  // speedT ratio above which the sprint animation plays
     animScaleFloor:   0.85,  // minimum animation timeScale (walk, slow movement)
     animScaleSprint:  2.20,  // maximum animation timeScale (full-speed sprint)

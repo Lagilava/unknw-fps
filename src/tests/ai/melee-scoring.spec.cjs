@@ -70,7 +70,7 @@ test("melee + scoring systems work without breaking the game", async ({ page }) 
 
   // --- Melee does not throw and updates HUD safely ---
   await page.evaluate(() => { for (let i = 0; i < 3; i++) window.__rbTest.triggerMelee(); });
-  await page.keyboard.press("KeyV");
+  await page.keyboard.press("KeyQ");
   await page.waitForTimeout(500);
 
   // HUD score reflects internal score.

@@ -71,15 +71,19 @@ const PEOPLE = {
     if (kind === "clone") {
       const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
       const { MeshoptDecoder } = await import("three/examples/jsm/libs/meshopt_decoder.module.js");
-      root = (await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync("/assets/Pete.glb")).scene;
+      root = (await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync("/assets/models/crew/foreman.glb")).scene;
       root.traverse(o => { const s = /(Left|Right)(Arm|UpLeg)$/.exec(o.name); if (s && s[2] === "Arm") o.rotation.x += 1.15; });
       frame = [.56, 1.03];
     } else {
       const { mergeGeometries } = await import("three/examples/jsm/utils/BufferGeometryUtils.js");
-      const { createStormWarden } = await import("/src/modules/storm_warden.ts");
-      root = createStormWarden(THREE, mergeGeometries, {}).root;
-      root.scale.set(...{ warden: [1.02, 1, 1.01], seraph: [.9, 1.12, .88], cherub: [1.08, .9, 1.04] }[kind]);
-      frame = [.34, 1.02];
+      const { studioDrone } = await import("/src/scripts/studio-drone.mjs");
+      root = studioDrone(THREE, mergeGeometries, kind);
+      // One ink has no glow in it: the lit rings and crystals become plain white shapes, and the haze round them goes.
+      root.traverse(o => {
+        if (!o.isMesh || !o.material.transparent) return;
+        if (o.material.map) o.visible = false;
+        else o.material = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+      });
     }
     scene.add(root); scene.updateMatrixWorld(true);
     const box = new THREE.Box3(), v = new THREE.Vector3();
@@ -87,12 +91,16 @@ const PEOPLE = {
     const size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
     const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
     renderer.setSize(700, 840, false); renderer.setClearColor(0, 0);
-    scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), .02).texture; scene.environmentIntensity = .5;
+    scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), .02).texture; scene.environmentIntensity = kind === "clone" ? .5 : .9;
     const key = new THREE.DirectionalLight(0xffffff, 5), rim = new THREE.DirectionalLight(0xffffff, 4);
     key.position.set(-1, 1.1, 1); rim.position.set(1, .5, -.6); scene.add(key, rim);
+    if (!frame) { // the drones by the face: their blades and wings would push it out of the middle
+      const face = root.userData.head.getWorldPosition(new THREE.Vector3());
+      mid.x = face.x; mid.z = face.z; frame = [-.98, .62].map(up => (face.y + up - box.min.y) / size.y);
+    }
     const tall = size.y * (frame[1] - frame[0]), camera = new THREE.PerspectiveCamera(24, 700 / 840, .01, 100);
     const look = new THREE.Vector3(mid.x, box.min.y + size.y * (frame[0] + frame[1]) / 2, mid.z), far = tall / 2 / Math.tan(12 * Math.PI / 180);
-    const turn = { warden: -.45, seraph: .5, cherub: -.15, clone: .5 }[kind];
+    const turn = { warden: -.38, seraph: .42, cherub: -.15, clone: .5 }[kind];
     camera.position.set(look.x + Math.sin(turn) * far, look.y - tall * .25, look.z + Math.cos(turn) * far); camera.lookAt(look);
     renderer.render(scene, camera);
     return renderer.domElement.toDataURL("image/png");

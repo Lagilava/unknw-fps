@@ -26,7 +26,7 @@ test('a slide slows down and ends crouched while the key is held, standing when 
   for (const hold of [true, false]) {
     const m = createMoves(); assert.ok(m.slide(0, -6.3));
     let last = 99;
-    run(m, .9, hold, m => { if (m.sliding) { assert.ok(m.speed() <= last); last = m.speed(); } });
+    run(m, 1.1, hold, m => { if (m.sliding) { assert.ok(m.speed() <= last); last = m.speed(); } });
     assert.equal(m.kind, ''); assert.equal(m.crouched, hold);
   }
 });

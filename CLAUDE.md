@@ -42,7 +42,8 @@ Room breach fps11/
 │   │   ├── asset_paths.ts                      ← Texture/model URL constants
 │   │   ├── sound_bank.ts                       ← What sounds exist: takes, buses, announcer lines, per-gun voices
 │   │   ├── audio_engine.ts                     ← `audio`: Web Audio graph, 3D voices, rooms, ducking
-│   │   ├── hud_icons.ts                       ← HUD heart, perk flags and gun rack (+ relay upload glitch)
+│   │   ├── hud_icons.ts                       ← HUD heart, perk flags and gun rack 
+│   │   ├── relay_glitch.ts                    ← The HUD tearing apart while you stand in the relay
 │   │   ├── ferry_ui.ts                        ← Shared UI drawings: ship's bow, boat, ten-wave punch card
 │   │   ├── music_director.ts                   ← Reactive score: layers, stingers, cutscene cues
 │   │   ├── ambience.ts                         ← Weather, wind and things that happen by themselves
@@ -392,10 +393,13 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
 - `modules/hud_icons.ts` draws the HUD's pictures: the heart by the health number, perks as signal flags on a
   halyard (a new perk needs a `PERK_FLAGS` entry), and every carried gun on a rack up the right edge, the one in
   hand painted yellow. The guns are drawn from the weapon models: rerun `src/scripts/render-weapon-icons.cjs`, then
-  `ink-weapon-icons.py`, when a gun changes. While a relay uploads, `#hud[data-uploading]` glitches the lettering.
+  `ink-weapon-icons.py`, when a gun changes. Standing in
+  the relay, contested or not, tears the whole HUD apart in bursts (`modules/relay_glitch.ts`). The user asked for it strong;
+  the middle of the screen stays clear and the health and ammo figures stay true.
 - **Printed photographs** (`modules/menu_photos.ts`, `assets/textures/menu/`) are the menus' only pictures of guns,
   machines and people: the game's own models as one-ink halftone masks, so they print in the card's text colour.
-  Rerun `photograph-menu.cjs`, then `print-menu-photos.py` (both in `src/scripts/`) when a model changes. Vey and
+  Rerun `photograph-menu.cjs`, then `print-menu-photos.py` (both in `src/scripts/`) when a model changes. **When the drones change, rerun
+  it and the loading screen's `grid` shot**: both take the game's drones from `src/scripts/studio-drone.mjs` (the user spotted old ones). Vey and
   Mrs. Adeyemi are models only for this; build them first (see the script's header) and do not commit their GLBs.
 - Menu words are plain sentences a first-time teen player understands: no "render scale", "PvP FFA", "operator".
 - Water belongs to the death screen only. A waterline over the game for health was tried and removed
@@ -793,7 +797,7 @@ model finishes loading (~3 s) — it's absent very early in a session.
   (player: strafe 1.1, walk-back 0.76, rifle run 2.75, sprint 6.9 m/s).
   `tpLocoRate` = real speed / clip speed, capped at 4.2 steps/s (`TP_MAX_STEPS_PER_SEC` — a real run tops out ~4; the old 6.5 cap read as scrambling legs); `tpPickBySpeed`
   picks the best-fitting clip per direction (foot slide + distance from 1× rate;
-  at 3.5/6.3 m/s: jog → rifle run 1.27×, sprint → sprint clip 0.91× for BOTH
+  at 3.5/7.56 m/s: jog → rifle run 1.27×, sprint → sprint clip 1.1× for BOTH
   rifle and pistol, strafe → strafe 2.2×, backpedal → run-back 1.2×; pistol strafe
   → sidestep sprint clip 0.5×) and `tpLocoSign` plays a clip in reverse when
   the body moves against its measured direction ("Strafe" steps LEFT, "Pistol
@@ -853,7 +857,7 @@ cannot be judged from one still: film it as a strip.
 ## Player movement physics
 
 - **Human-scaled speeds** for a 1.65 m operator in kit: jog `player.speed` 3.5 m/s,
-  sprint `player.sprintSpeed` 6.3 m/s (were 5.8 / 9.2 — a flat-out run as the walk).
+  sprint `player.sprintSpeed` 7.56 m/s (6.3 made 1.2x faster on request; clones keep their own 1.8x sprint).
   `backpedalMul` 0.75 (2.6 m/s) and `strafeMul` 0.9 (3.15 m/s) scale the top speed
   by input direction, and there is **no sprinting backwards**. Ctrl+J boost and the
   animation-review hook read `PLAYER_BASE`, never literals.
@@ -874,9 +878,12 @@ cannot be judged from one still: film it as a strip.
 - A blocked axis zeroes that velocity component (no running in place against
   walls, no stored knockback). pvpDead / cutscene zero the momentum.
 - **Dodge roll, slide, crouch** (`modules/body_moves.ts`; keys chosen by the user): Shift + Space with A, D or S rolls (straight ahead
-  stays the sprint jump), Shift + C crouches while C is held, and at a sprint it slides first. Plain C still looks back. Nothing hurts in the
+  stays the sprint jump), Shift + C crouches while C is held, and at a sprint it slides first. Plain C does nothing. Nothing hurts in the
   first half of a roll (`moves.safe`); no firing or aiming in it. Slide and crouch keep the gun on the aim. Enemies aim lower at a low player.
-  - The poses are recordings of real people (CMU 128_11, 136_09) fitted by `src/scripts/fit-body-moves.py` into `body_moves_clip.ts`: never pose them by hand.
+  - The camera drops with the body and pulls back (`moveBack`), or the player never sees the move. A roll pressed too early waits (`rollWaits`).
+  - The roll is a recorded person (CMU 127_23); slide and crouch are clips of the Universal Animation Library (Quaternius, CC0). All fitted by
+    `src/scripts/fit-body-moves.py` into `body_moves_clip.ts`: never pose them by hand. The first slide was the end of a roll and was rejected:
+    a slide needs hips on the floor, the body lying back (`LIE`) and one leg out, and the arms brought down so the gun stays on the aim.
   - `legs()` goes on after the mixer and before the arms, `roll()` after the gun; `clearThirdPersonAimOffsets` takes them off in reverse order.
   - `npm run test:moves`; film it paused with `__rbTest.tickMovesForTest(["ShiftLeft","KeyD","Space"])` and `photographBody`.
 - **All camera motion is in `updateCameraFX`**, tuned by `CAMERA_FEEL` (`__rbCamera()`).
@@ -886,6 +893,11 @@ cannot be judged from one still: film it as a strip.
 - **Weight** (`trail*`): the camera keeps its old speed for a moment on starts, stops, turns and jumps. It moves; the aim never lags.
   Sprint sits lower and further back, looking up comes closer, X changes shoulder (`cameraFX.side`), and `BOOM_WHISKERS` plus a
   look-ahead ease the boom in before a wall. Test: `node --test src/tests/movement-camera.test.mjs`.
+- **Looking back** (hold V; melee is Q): `updateLookBack` / `swingLookBack` turn the whole boom about the player, past the shoulder it is on,
+  so the player stays in the picture with what follows them behind. The aim does not turn with it: anything that shoots, hits or points an arm
+  asks `aimEye` / `getAimCursorDirectionWorld`, never the camera. Firing or aiming brings the view home.
+- **Moving an action to another default key** needs a new `KEY_LAYOUT` and a step in `savedKeybindings` (`modules/settings.ts`), or saved keys end
+  up on the wrong action. Test: `node --test src/tests/keybindings.test.mjs`.
 - Clones hop on a real parabola under the same gravity (`CLONE_HOP_HEIGHT`).
 
 ## View Mode (third-person only)

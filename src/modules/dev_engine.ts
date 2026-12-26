@@ -119,7 +119,7 @@ export const DEFAULTS = {
     maxHp: 100,
     radius: 0.32,
     speed: 3.5,
-    sprintSpeed: 6.3,
+    sprintSpeed: 7.56,
     maxStamina: 100,
     staminaDrain: 36,
     staminaRegen: 22,
