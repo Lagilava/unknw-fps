@@ -915,6 +915,17 @@ def slow_time():
     rush = hp(noise(.62, 42, .4), 500) * env(.62, (0, 0), (.5, 1), (.62, 0))
     x = mix((level(up, -14), 0), (level(rush, -16), -8), (level(tuned_tube(74, .5), -14), -4, .58), (sweep(95, 48, .4, .1), -3, .58))
     out("slow_out", fade(convolve(x, room("hall"), -9, 0)[:int(1.9 * SR)], 0, 1.0), -15, 2)
+    # The device on your back. The lever going home, the cells dying, waking up again, and ready.
+    clack = bp(noise(.09, 51, .3), 700, 5200) * env(.09, (0, 1), (.012, .4), (.09, 0))
+    x = mix((level(clack, -12), 0), (level(tuned_tube(50, .3), -14), -3), (sweep(150, 52, .16, .03), 0), (level(clack, -12), -9, .055))
+    out("pack_lever", fade(x[:int(.4 * SR)], 0, .15), -14, 2)
+    x = mix((sweep(420, 46, .5, .12, .1), 0), (level(lp(noise(.4, 52, .5), 1400) * env(.4, (0, 1), (.4, 0)), -16), -8), (level(clack, -14), -6, .3))
+    out("pack_dead", fade(x[:int(.7 * SR)], 0, .3), -16, 2)
+    ticks = [(level(clack[:int(.03 * SR)], -16), -8 + k * .5, .03 + k * .055 - k * k * .0014) for k in range(10)]
+    x = mix(*ticks, (sweep(60, 190, .75, .3, .2), -4), (level(tuned_tube(62, .5), -14), -5, .5))
+    out("pack_wake", fade(x[:int(1.0 * SR)], 0, .4), -17, 2)
+    x = mix((level(tuned_tube(69, .6), -14), 0), (level(tuned_tube(74, .7), -14), 0, .11))
+    out("pack_full", fade(convolve(x, room("hall"), -14, 0)[:int(1.3 * SR)], 0, .7), -17, 2)
 
 
 @group

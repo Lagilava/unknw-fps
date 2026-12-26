@@ -26,6 +26,7 @@ export function createSlowTime() {
   let since = 0;      // seconds since it began
   let after = EASE_OUT; // seconds since it ended
   let from = 1;       // the scale it ended at, so an early end eases from where it was
+  let mine = false;   // this player pressed the button, not a teammate
   let recharge = 0, clock = 0;
 
   const scaleNow = () => left > 0
@@ -41,6 +42,10 @@ export function createSlowTime() {
     get active() { return left > 0; },
     get left() { return left; },
     get recharge() { return recharge; },
+    /** 0..1, how much of this player's own use is left; 0 when a teammate started it. */
+    get running() { return mine ? left / SLOW_SECONDS : 0; },
+    /** 0..1, how far it has recharged. */
+    get charge() { return 1 - recharge / SLOW_RECHARGE_SECONDS; },
     get ready() { return left <= 0 && recharge <= 0; },
     /** How fast the world runs, 1 = normal. */
     get scale() { return scaleNow(); },
@@ -57,7 +62,7 @@ export function createSlowTime() {
     /** Starts it if it is charged. `free`: a teammate did it, so it costs this player nothing. */
     start(free = false) {
       if (free ? left > 0 : !(left <= 0 && recharge <= 0)) return false;
-      left = SLOW_SECONDS; since = 0;
+      left = SLOW_SECONDS; since = 0; mine = !free;
       if (!free) recharge = SLOW_RECHARGE_SECONDS;
       return true;
     },

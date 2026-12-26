@@ -59,6 +59,7 @@ Room breach fps11/
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
+│   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
 │   │   ├── burn_marks.ts                      ← Burning fuel, soot and glow drawn on surfaces
@@ -327,6 +328,12 @@ Earned the hard way on the flamethrower:
     colour behind it (`uDrain` in the grade when ArenaPost is off). The player keeps full colour. No lights, no recompiles.
   - `audio.setTime(rate, glide)` slows the arena's voices and the score, never the player's own sounds. Juno's hum
     comes through at normal speed: she is outside. Test: `npm run test:slow-time`; in-game `__rbTest.slowTime()`.
+  - The device on the player's back (`modules/time_pack.ts`, fitted by `fitReceiverPack` over the receiver from
+    `yard-kit.glb`) is the gauge: dark until wave 8, ten bars when charged, draining over the 3 s, dead, restart, then
+    climbing with the recharge. `createPackGauge` is the behaviour, tested without three.js. Three draws, no lights.
+  - The gesture (`SLOW_POSES`, `applySlowGestureArm`): the left hand slams the device's lever and sweeps the front away. It
+    runs after the gun is posed, so aim and fire are untouched. With the twin pistols only the body and lever move. Film it
+    paused with `__rbTest.pauseForAnimationReview()`, then `slowTime()`, `tickSlowTime()` and `tickHandlingForTest()`.
 - **Radar**: a sea chart in hull green, run off the top-right corner and cut on the left to the bow's rake
   (`buildMinimapWorldTexture`, `renderMinimap`; `outward()` is its outline). Enemies are red, you are the white boat.
 - **Rebrand**: user-facing name is UNKNW; `window.RoomBreachEnvironment` and internal

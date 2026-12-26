@@ -77,6 +77,7 @@ import { createAnimationLab } from "./modules/animation_lab";
 import { sampleAuthoredSkin, compareSolvedSkin } from "./modules/pose_skin_diagnostics";
 import { limitWeaponElevation } from "./modules/weapon_pose_limits";
 import { composeArmedLocomotion } from "./modules/weapon_locomotion";
+import { createTimePack, PACK_STRIKE, type TimePack } from "./modules/time_pack";
 import { createWeaponHandFitter, WEAPON_HAND_FITS, supportContact, RELOAD_PITCH_RELIEF } from "./modules/weapon_hand_fit";
 import { gunSlot, perkFlag } from "./modules/hud_icons";
 import { audio, type Voice, type VolumeCategory } from "./modules/audio_engine";
@@ -1677,6 +1678,9 @@ declare module "three" {
   // While it screams every enemy brain steers toward the global soundLure instead
   // of the player. Cars register themselves via window.__extCarAlarms (exterior_map.js).
   const CAR_ALARM_DURATION = 10;
+  const HORN_PERIOD = .8;
+  let alarmVoice: Voice | null = null;
+  let alarmBuffer: AudioBuffer | null = null;
   const CAR_ALARM_COOLDOWN = 30;
   let storyBeats: ReturnType<typeof createStoryBeats> | null = null;
   const carAlarmState = { nearCar: null, active: false, prompt: "", ringing: null, ringUntil: 0 };
@@ -6279,10 +6283,106 @@ function createLightningEffect() {
     const skeleton = vest.skeleton;
     const index = skeleton.bones.findIndex(bone => /Spine2$/i.test(bone.name));
     if (index < 0) return;
-    const radio = pack.clone();
-    radio.applyMatrix4(skeleton.boneInverses[index].clone().multiply(vest.bindMatrix));
+    const radio = pack.clone(), toBone = skeleton.boneInverses[index].clone().multiply(vest.bindMatrix);
+    radio.applyMatrix4(toBone);
     radio.traverse(node => { if (node.isMesh) node.receiveShadow = true; });
     skeleton.bones[index].add(radio);
+    timePack = createTimePack(THREE, mergeGeometries);
+    timePack.group.applyMatrix4(toBone);
+    window.RoomBreachEnvironment.shadeActor(THREE, timePack.group);
+    skeleton.bones[index].add(timePack.group);
+  }
+
+  // ── Using the ability: the left arm and the body ────────────────────────────
+  // The support hand leaves the gun, reaches over the shoulder and slams the lever of the device
+  // down, then sweeps out and down, pushing the front away over the ground, and takes the gun
+  // again. The gun is posed before this runs, so it stays on target and you can shoot throughout.
+  let timePack: TimePack | null = null;
+  const SLOW_GESTURE = .95;
+  let slowGesture = -1; // seconds since G, -1 = not playing
+  // Wrist and elbow direction in body space (x right, y up, -z ahead); the lever fills in the strike.
+  const SLOW_POSES = [
+    { t: 0, hand: [-.10, 1.30, -.36], elbow: [-.7, -.7, 0] },
+    { t: .10, hand: [-.38, 1.55, -.10], elbow: [-1, .2, -.5] },
+    { t: PACK_STRIKE - .03, hand: null, lift: .10, elbow: [-.55, .8, -.5] },
+    { t: PACK_STRIKE + .02, hand: null, lift: .035, elbow: [-.55, .8, -.5] },
+    { t: PACK_STRIKE + .10, hand: null, lift: .03, elbow: [-.55, .8, -.5] },
+    { t: .44, hand: [-.56, 1.36, -.12], elbow: [-.4, -.5, .8] },
+    { t: .56, hand: [-.60, 1.02, -.20], elbow: [-.3, 0, 1] },
+    { t: .70, hand: [-.50, 1.00, -.26], elbow: [-.4, -.4, .8] },
+    { t: SLOW_GESTURE, hand: [-.10, 1.28, -.38], elbow: [-.7, -.7, 0] },
+  ];
+  const slowHand = new THREE.Vector3(), slowHandB = new THREE.Vector3(), slowPole = new THREE.Vector3(), slowPoleB = new THREE.Vector3();
+  const slowShoulder = new THREE.Vector3(), slowElbow = new THREE.Vector3(), slowAxis = new THREE.Vector3(), slowSwivel = new THREE.Quaternion();
+  const slowEase = (a, b, x) => THREE.MathUtils.smootherstep(x, a, b);
+
+  function slowPose(pose, hand, pole) {
+    if (pose.hand) thirdPerson.root.localToWorld(hand.fromArray(pose.hand));
+    else {
+      // The wrist sits outside and above the lever, so the palm is what lands on it.
+      timePack.lever.getWorldPosition(hand);
+      thirdPerson.root.worldToLocal(hand);
+      hand.x -= .035; hand.y += pose.lift; hand.z -= .05;
+      thirdPerson.root.localToWorld(hand);
+    }
+    pole.fromArray(pose.elbow).transformDirection(thirdPerson.root.matrixWorld);
+  }
+
+  /** The torso's share; before the arms and the gun are placed. */
+  function applySlowGestureBody(dt) {
+    if (slowGesture < 0) return;
+    slowGesture += dt;
+    if (slowGesture >= SLOW_GESTURE || player.hp <= 0 || player.pvpDead || thirdPerson.cutsceneAction) { slowGesture = -1; return; }
+    const t = slowGesture, bone = thirdPerson.aimBones?.spine;
+    const reach = slowEase(0, .16, t) * (1 - slowEase(.26, .46, t));
+    const push = slowEase(.3, .52, t) * (1 - slowEase(.64, SLOW_GESTURE, t));
+    const jolt = t > PACK_STRIKE ? Math.exp(-(t - PACK_STRIKE) * 16) * Math.sin((t - PACK_STRIKE) * 46) : 0;
+    applyWorldPitchToBone(bone, reach * .07 - push * .17 - jolt * .09);
+    applyWorldQuatToBone(bone, slowSwivel.setFromAxisAngle(_ikUp, reach * .16 + push * .14));
+  }
+
+  /** The arm; after the gun is posed. */
+  function applySlowGestureArm() {
+    const b = thirdPerson.aimBones, hand = thirdPerson.leftHand;
+    // Both hands full: the lever drops on its own.
+    if (slowGesture < 0 || !timePack || !b?.leftUpperArm || !b.leftForeArm || !hand || currentGun === GUNS.AKIMBO) return;
+    const busy = thirdPerson.reloadTimer > 0 || player.meleeTimer > 0;
+    thirdPerson.slowArm = THREE.MathUtils.clamp((thirdPerson.slowArm ?? 1) + (busy ? -.15 : .15), 0, 1);
+    const t = slowGesture, weight = slowEase(0, .09, t) * (1 - slowEase(.74, SLOW_GESTURE, t)) * thirdPerson.slowArm;
+    if (weight < .002) return;
+    thirdPerson.root.updateMatrixWorld(true);
+    let i = 0;
+    while (i < SLOW_POSES.length - 2 && t >= SLOW_POSES[i + 1].t) i++;
+    const from = SLOW_POSES[i], to = SLOW_POSES[i + 1], k = THREE.MathUtils.smoothstep(t, from.t, to.t);
+    slowPose(from, slowHand, slowPole);
+    slowPose(to, slowHandB, slowPoleB);
+    slowHand.lerp(slowHandB, k);
+    slowPole.lerp(slowPoleB, k);
+    solveTwoBoneIK(b.leftUpperArm, b.leftForeArm, hand, slowHand, weight);
+    // Turn the bent arm about the shoulder-to-hand line until the elbow points the right way.
+    b.leftUpperArm.getWorldPosition(slowShoulder);
+    b.leftForeArm.getWorldPosition(slowElbow).sub(slowShoulder);
+    hand.getWorldPosition(slowAxis).sub(slowShoulder);
+    if (slowAxis.lengthSq() < 1e-5) return;
+    slowAxis.normalize();
+    slowElbow.addScaledVector(slowAxis, -slowElbow.dot(slowAxis));
+    slowPole.addScaledVector(slowAxis, -slowPole.dot(slowAxis));
+    if (slowElbow.lengthSq() < 1e-5 || slowPole.lengthSq() < 1e-5) return;
+    const turn = Math.atan2(slowHandB.crossVectors(slowElbow, slowPole).dot(slowAxis), slowElbow.dot(slowPole));
+    applyWorldQuatToBone(b.leftUpperArm, slowSwivel.setFromAxisAngle(slowAxis, turn * weight));
+    b.leftUpperArm.updateMatrixWorld(true);
+  }
+
+  const PACK_SOUNDS = { light: ["pack_wake", .55], dead: ["pack_dead", .5], wake: ["pack_wake", .4], full: ["pack_full", .5] } as const;
+  /** The gauge on the player's back; every frame, in the player's own time. */
+  function updateTimePack(dt) {
+    if (!timePack) return;
+    const event = timePack.update(dt, { on: slowUnlocked() && game.state !== "gameover", running: slowTime.running, charge: slowTime.charge });
+    if (!event || cutscene.active) return;
+    const [name, volume] = PACK_SOUNDS[event];
+    audio.play(name, { volume, bus: "ui", jitter: 0 });
+    // It dies with a kick you can see in the shoulders.
+    if (event === "dead") thirdPerson.damageFlinch = Math.max(thirdPerson.damageFlinch || 0, .06);
   }
 
   function createThirdPersonCharacter() {
@@ -7895,6 +7995,7 @@ function createLightningEffect() {
     // Apply procedural arm raise/lower on top of whatever the clip set.
     // Must run after mixer.update so we layer on top of the animation frame,
     // and before updateThirdPersonWeaponPose so hand bone world-positions are correct.
+    applySlowGestureBody(dt);
     applyThirdPersonArmPose(dt);
 
     // Frozen carry frames keep the preferred hand pose; add breathing through the
@@ -7916,6 +8017,7 @@ function createLightningEffect() {
     applyThirdPersonFootIK(dt);
 
     updateThirdPersonWeaponPose();
+    applySlowGestureArm();
     thirdPerson.vestMotion?.(dt,yaw.rotation.y);
     if(authoredSkin)thirdPerson.skinDiagnostic=compareSolvedSkin(authoredSkin);
   }
@@ -14645,15 +14747,13 @@ async function spawnEnemies(wave, options: any = {}) {
         : cooling
           ? `CAR ALARM RESETTING (${Math.ceil(near.cooldownUntil - nowSec)}s)`
           : "";
-    // Flash the ringing car's emissive window/light-housing materials in sync with
-    // the two-tone (0.4 s per tone). Emissive-only — NO real lights.
+    // Keep hazard lamps in phase with each horn burst.
     const ringing = carAlarmState.ringing;
     if (ringing) {
       if (nowSec >= carAlarmState.ringUntil) {
-        for (const rec of ringing.mats) rec.mat.emissiveIntensity = rec.base;
-        carAlarmState.ringing = null;
+        clearCarAlarm();
       } else {
-        const phase = Math.floor((carAlarmState.ringUntil - nowSec) / 0.4) % 2;
+        const phase = Math.floor((CAR_ALARM_DURATION + nowSec - carAlarmState.ringUntil) / (HORN_PERIOD / 2)) % 2;
         const hot = phase === 0 ? 2.6 : 0.15;
         for (const rec of ringing.mats) rec.mat.emissiveIntensity = hot * (rec.scale || 1);
       }
@@ -14661,25 +14761,60 @@ async function spawnEnemies(wave, options: any = {}) {
     if (soundLure.until > 0 && nowSec >= soundLure.until) soundLure.until = 0;
   }
 
-  // Two-tone car alarm, 700/950 Hz every 0.4 s, heard from the car.
-  function playCarAlarmSound(car, seconds) {
-    const ctx = audio.context;
-    if (!ctx || !audio.running) return;
-    const siren = ctx.createOscillator();
-    siren.type = "square";
-    for (let t = 0; t < seconds; t += 0.4) siren.frequency.setValueAtTime(Math.floor(t / 0.4) % 2 === 0 ? 950 : 700, ctx.currentTime + t);
-    siren.start();
-    audio.playSource("car_alarm", siren, { at: pointAt(car.x, 1, car.z), volume: 0.16, near: 8, duration: seconds, priority: 0.8 });
+  function silenceCarAlarm() {
+    alarmVoice?.stop(.035);
+    alarmVoice = null;
   }
+
+  function clearCarAlarm() {
+    silenceCarAlarm();
+    const car = carAlarmState.ringing;
+    if (car) for (const rec of car.mats) rec.mat.emissiveIntensity = rec.base;
+    carAlarmState.ringing = null;
+    carAlarmState.ringUntil = 0;
+    soundLure.until = 0;
+  }
+
+  // Two detuned automotive horns with a short mechanical attack and ring-down.
+  // Cache a finite, non-looping sample so it ends even if the frame loop stalls.
+  function makeCarHorn(ctx: AudioContext) {
+    const rate = 24000;
+    const buffer = ctx.createBuffer(1, rate * CAR_ALARM_DURATION, rate);
+    const data = buffer.getChannelData(0);
+    const stride = Math.round(HORN_PERIOD * rate);
+    const reed = (p: number) => .5 * Math.sin(p) + .31 * Math.sin(2*p + .4)
+      + .14 * Math.sin(3*p) + .05 * Math.sin(5*p);
+    for (let i = 0; i < .39 * rate; i++) {
+      const t = i / rate;
+      const attack = 1 - Math.exp(-t / .009);
+      const release = Math.exp(-Math.max(0, t - .268) / .021);
+      const phase = 2 * Math.PI * (t - .0014 * (1 - Math.exp(-t / .018)) - .023 * Math.max(0, t - .268));
+      data[i] = attack * release * (.54 * reed(403 * phase) + .46 * reed(506 * phase));
+    }
+    for (let i = stride; i < data.length; i += stride) data.copyWithin(i, 0, stride);
+    return buffer;
+  }
+
+  function playCarAlarmSound(car) {
+    if (game.state !== "playing" || hostCoopPaused || document.hidden || !audio.running) return;
+    const ctx = audio.context;
+    if (!ctx) return;
+    const horn = ctx.createBufferSource();
+    horn.buffer = alarmBuffer ??= makeCarHorn(ctx);
+    // playSource owns both start and stop. Starting here would throw on its second start.
+    alarmVoice = audio.playSource("car_alarm", horn, {
+      at: pointAt(car.x, 1, car.z), volume: .22, near: 4, room: .07,
+      duration: CAR_ALARM_DURATION, priority: .8
+    });
+  }
+
+  document.addEventListener("visibilitychange", () => { if (document.hidden) silenceCarAlarm(); });
 
   // Shared local FX (sound + emissive flash + lure) — used by the local trigger
   // and by the network "carAlarm" vfx handler.
   function startCarAlarmFx(car, { lure = true } = {}) {
     const nowSec = performance.now() / 1000;
-    // Restore the previous car's emissives if a second alarm starts mid-ring.
-    if (carAlarmState.ringing && carAlarmState.ringing !== car) {
-      for (const rec of carAlarmState.ringing.mats) rec.mat.emissiveIntensity = rec.base;
-    }
+    clearCarAlarm();
     carAlarmState.ringing = car;
     carAlarmState.ringUntil = nowSec + CAR_ALARM_DURATION;
     car.cooldownUntil = nowSec + CAR_ALARM_COOLDOWN;
@@ -14688,7 +14823,7 @@ async function spawnEnemies(wave, options: any = {}) {
       soundLure.z = car.z;
       soundLure.until = nowSec + CAR_ALARM_DURATION;
     }
-    playCarAlarmSound(car, CAR_ALARM_DURATION);
+    playCarAlarmSound(car);
   }
 
   function tryTriggerCarAlarm() {
@@ -14877,6 +15012,7 @@ async function spawnEnemies(wave, options: any = {}) {
     resetStory();
     if (slowTime.active) sfxSlowTime(false);
     slowTime.reset();
+    slowGesture = -1;
     slowCoached = false;
     player.totalKills = 0;
     player.shotsFired = 0;
@@ -14899,11 +15035,7 @@ async function spawnEnemies(wave, options: any = {}) {
     updatePerkHud();
     // Kill any live car alarm/lure + restore flashed emissives, and clear the
     // death fade so a restart never starts black.
-    if (carAlarmState.ringing) {
-      for (const rec of carAlarmState.ringing.mats) rec.mat.emissiveIntensity = rec.base;
-      carAlarmState.ringing = null;
-    }
-    soundLure.until = 0;
+    clearCarAlarm();
     resetMysteryBox(); // idempotent with restart — cancel any in-flight roll
     resetDeathFade();
     mouse.down = false;
@@ -15804,6 +15936,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function syncGameplayBodyClass() {
+    if (game.state !== "playing") silenceCarAlarm();
     document.body?.classList.toggle("gameplay-view", game.state === "playing" || game.state === "transition");
   }
 
@@ -22498,6 +22631,7 @@ async function spawnEnemies(wave, options: any = {}) {
       syncCinematicControlLock();
       lastEnemySnapshotTime = performance.now();
       hostCoopPaused = gameMode === "coop" && msg.paused === true;
+      if (hostCoopPaused) silenceCarAlarm();
       betaNotice("host-paused-notice", hostCoopPaused ? "HOST PAUSED — waiting for the host to resume" : "");
       if (msg.active && game.state === "menu") enterHostLaunchedGame(msg);
     } else if (msg.t === "hazard") {
@@ -23853,7 +23987,9 @@ async function spawnEnemies(wave, options: any = {}) {
     if (slowTime.active) return;
     if (!slowTime.start()) { audio.play("denied", { volume: .5, bus: "ui", gap: .4 }); return; }
     slowCoached = true;
+    slowGesture = 0;
     sfxSlowTime(true);
+    audio.play("pack_lever", { volume: .6, bus: "ui", delay: currentGun === GUNS.AKIMBO ? 0 : PACK_STRIKE - .02 });
     if (net?.active) broadcastVisualFx("slowtime");
   }
 
@@ -23874,6 +24010,7 @@ async function spawnEnemies(wave, options: any = {}) {
       slowTime.stop();
       sfxSlowTime(false);
     } else if (slowTime.update(dt)) sfxSlowTime(false);
+    updateTimePack(dt);
     if (arenaPass) {
       arenaPass.slow.strength = slowTime.strength;
       arenaPass.slow.reach = slowTime.reach;
@@ -24846,6 +24983,9 @@ async function spawnEnemies(wave, options: any = {}) {
         return player.unlimitedHealth;
       },
       // Slow time, charged and unlocked whatever the wave.
+      /** The device's own gauge, and a way to film the gesture frame by frame. */
+      timePack: () => timePack && { mode: timePack.gauge.mode, level: timePack.gauge.level, bars: [...timePack.gauge.bars], gesture: slowGesture },
+      tickSlowTime: (dt = 1 / 60) => updateSlowTime(dt),
       slowTime: () => {
         slowTime.refill();
         if (game.wave <= SLOW_AFTER_WAVE) game.wave = SLOW_AFTER_WAVE + 1;
