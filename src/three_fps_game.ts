@@ -101,7 +101,7 @@ import { gunSlot, perkFlag } from "./modules/hud_icons";
 import { audio, type Voice, type VolumeCategory } from "./modules/audio_engine";
 import { createAmbience } from "./modules/ambience";
 import { GUN_VOICES, VOICE_LINES, type StepSurface, type VoiceLine } from "./modules/sound_bank";
-import { loadSettings, saveSettings } from "./modules/settings.js";
+import { KEY_LAYOUT, loadSettings, savedKeybindings, saveSettings } from "./modules/settings.js";
 import { createGLTFLoader as createConfiguredGLTFLoader } from "./modules/three_loaders.js";
 import {
   fitModel,
@@ -1746,7 +1746,8 @@ declare module "three" {
   let cameraMotionScale = Math.max(0, Math.min(1, savedSettings?.cameraMotionScale ?? 1));
   let invertY = savedSettings?.invertY === true;
   let toggleAds = savedSettings?.toggleAds === true;
-  const inputBindings: Record<string, string> = { ...(savedSettings?.keybindings || {}) };
+  const inputBindings: Record<string, string> = savedKeybindings(savedSettings);
+  if (savedSettings?.keybindings) saveSettings({ keybindings: inputBindings, keyLayout: KEY_LAYOUT });
   const inputCode = (code: string) => Object.keys(inputBindings).find(key => inputBindings[key] === code)
     || (inputBindings[code] && inputBindings[code] !== code ? "" : code);
   let onboardingSeen = savedSettings?.onboardingSeen === true;
@@ -4150,9 +4151,20 @@ function createLightningEffect() {
   }
 
   const aimCameraWorldQ = new THREE.Quaternion();
+  // Looking back swings the camera away from the aim, so shots, blows and arms ask these two where
+  // the player is aiming from, not the camera. Any other time they are the camera.
+  const aimPose = { on: false, p: new THREE.Vector3(), q: new THREE.Quaternion() }; // in pitch's space
+  function aimEye(target) {
+    if (!aimPose.on) return camera.getWorldPosition(target);
+    pitch.updateWorldMatrix(true, false);
+    return pitch.localToWorld(target.copy(aimPose.p));
+  }
+  function aimTurn(target) {
+    return aimPose.on ? pitch.getWorldQuaternion(target).multiply(aimPose.q) : camera.getWorldQuaternion(target);
+  }
   function getAimCursorDirectionWorld(target, offsetX = 0, offsetY = 0) {
-    camera.getWorldDirection(target);
-    const world = camera.getWorldQuaternion(aimCameraWorldQ);
+    const world = aimTurn(aimCameraWorldQ);
+    target.set(0, 0, -1).applyQuaternion(world);
     shotMuzzleRightTmp.set(1,0,0).applyQuaternion(world);
     shotMuzzleUpTmp.set(0,1,0).applyQuaternion(world);
     return target
@@ -7049,8 +7061,8 @@ function createLightningEffect() {
       // delta shrinks to zero as the arm reaches the target, at any camera pitch.
       if (blend > 0.02 && thirdPerson.model && !useTwoHandIK && !twoHandClone) {
         thirdPerson.model.updateMatrixWorld(true);
-        camera.getWorldPosition(_aimPointTmp);
-        camera.getWorldDirection(_aimFwdTmp);
+        aimEye(_aimPointTmp);
+        getAimCursorDirectionWorld(_aimFwdTmp);
         _aimPointTmp.addScaledVector(_aimFwdTmp, 16); // crosshair point (~16 u out)
         if (oneHand) {
           // Sidearm (pistol/akimbo/SMG): the one-handed Pistol clips hold a fairly
@@ -7063,7 +7075,7 @@ function createLightningEffect() {
           // (which is clamped) — the arm direction just stops short of vertical.
           if (_aimFwdTmp.y > 0.5) { _aimFwdTmp.y = 0.5; _aimFwdTmp.normalize(); }
           else if (_aimFwdTmp.y < -0.5) { _aimFwdTmp.y = -0.5; _aimFwdTmp.normalize(); }
-          camera.getWorldPosition(_aimPointTmp);
+          aimEye(_aimPointTmp);
           _aimPointTmp.addScaledVector(_aimFwdTmp, 16);
           aimArmAtPoint(b.rightUpperArm, thirdPerson.rightHand, _aimPointTmp, blend * 0.85);
         } else {
@@ -7088,7 +7100,7 @@ function createLightningEffect() {
           // rotateOnWorldAxis, so it points up correctly while the hands stay sane.
           // (One-handed used the unclamped _aimPointTmp above and is unaffected.)
           if (_aimFwdTmp.y > 0.42) { _aimFwdTmp.y = 0.42; _aimFwdTmp.normalize(); }
-          camera.getWorldPosition(_aimPointTmp);
+          aimEye(_aimPointTmp);
           _aimPointTmp.addScaledVector(_aimFwdTmp, 16);
           aimArmAtPoint(b.rightUpperArm, thirdPerson.rightHand, _aimPointTmp, blend * 0.55);
           thirdPerson.rightHand.getWorldPosition(_foregripTmp);
@@ -11505,6 +11517,12 @@ async function spawnEnemies(wave, options: any = {}) {
     lookUp: 0.3,            // m closer when looking straight up, so the body stays out of the way
     lookDown: 0.28,         // m further when looking straight down
     sideRate: 9,            // how fast the camera changes shoulder
+    backIn: 17,             // how fast it swings round to look back (it starts and stops softly at any rate)
+    backOut: 20,            // and forward again
+    backFar: 0.5,           // m further out while looking back, so there is room to see what is following
+    backUp: 0.12,           // m higher
+    backFov: 6,             // deg wider
+    backBank: 0.035,        // rad it leans into the swing
     recoilPitch: 0.05,      // rad of upward view kick per unit of recoil
     landKick: 1.6,          // landing dip impulse (m/s at full-height landing)
     landStiffness: 150,     // landing spring stiffness
@@ -11545,7 +11563,7 @@ async function spawnEnemies(wave, options: any = {}) {
     sightT: 0,           // 0 over the shoulder, 1 behind the gun's sight
     kickX: 0, kickY: 0, climbX: 0, climbY: 0, // recoil still to come, and recoil to give back
   };
-  const viewState: any = { ads: 0, lookBack: 0 };
+  const viewState: any = { ads: 0, lookBack: 0, lookBackVel: 0, lookBackSide: 1 }; // lookBack: 0 ahead, 1 behind
 
   // ── Hits on enemies (modules/combat_impact.ts) ─────────────────────────────
   const impactContactTmp = new THREE.Vector3();
@@ -15440,7 +15458,7 @@ async function spawnEnemies(wave, options: any = {}) {
     mouse.down = false;
     mouse.aiming = false;
     viewState.ads = 0;
-    viewState.lookBack = 0;
+    viewState.lookBack = viewState.lookBackVel = 0;
 
     for (const g of Object.values(allGuns)) {
       const spec = GUN_SPECS[g.type];
@@ -16081,7 +16099,7 @@ async function spawnEnemies(wave, options: any = {}) {
       performanceModeOn = false;
       performanceModeEnabled = false;
       setShadowsEnabled(true);
-      saveSettings({ shadows: true, subtitles: true, cameraMotionScale: 1, invertY: false, toggleAds: false, keybindings: {} });
+      saveSettings({ shadows: true, subtitles: true, cameraMotionScale: 1, invertY: false, toggleAds: false, keybindings: {}, keyLayout: KEY_LAYOUT });
       subtitlesEnabled = true; cameraMotionScale = 1; invertY = false; toggleAds = false;
       for (const key of Object.keys(inputBindings)) delete inputBindings[key];
       syncBindingLabels();
@@ -16116,7 +16134,7 @@ async function spawnEnemies(wave, options: any = {}) {
     syncs.push(bindSettingChoice("opt-inverty", () => invertY ? "on" : "off", value => { invertY = value === "on"; saveSettings({ invertY }); }));
     syncs.push(bindSettingChoice("opt-toggleads", () => toggleAds ? "on" : "off", value => { toggleAds = value === "on"; saveSettings({ toggleAds }); mouse.aiming = false; }));
     syncs.push(bindSettingSlider("opt-motion", () => Math.round(cameraMotionScale * 100), pct => { cameraMotionScale = pct / 100; saveSettings({ cameraMotionScale }); }, pct => pct + "%"));
-    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Slow time", KeyV: "Melee", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Look back, or crouch with Sprint", KeyX: "Change shoulder", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
+    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Slow time", KeyQ: "Melee", KeyV: "Look back", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Crouch (with Sprint)", KeyX: "Change shoulder", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
     const bindingList = document.getElementById("keybinding-list");
     let awaitingBinding: string | null = null;
     const formatKey = code => code.replace("Key", "").replace("Digit", "");
@@ -16139,7 +16157,7 @@ async function spawnEnemies(wave, options: any = {}) {
         const conflict = Object.keys(bindingKeys).find(key => key !== awaitingBinding && (inputBindings[key] || key) === event.code);
         if (conflict) inputBindings[conflict] = previous;
         inputBindings[awaitingBinding] = event.code;
-        saveSettings({ keybindings: inputBindings });
+        saveSettings({ keybindings: inputBindings, keyLayout: KEY_LAYOUT });
         lastInteractPrompt = null;
         weaponSlotsSig = "";
       }
@@ -16831,7 +16849,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // along the camera ray from the muzzle sends it parallel to the crosshair
     // instead of at it -- visibly wrong at 15 m. So: ray-cast on the camera ray
     // to find the aim point, then point the jet from the muzzle AT that point.
-    camera.getWorldPosition(cameraWorldTmp);
+    aimEye(cameraWorldTmp);
     getAimCursorDirectionWorld(flameAimDirTmp, 0, 0);
     raycaster.set(cameraWorldTmp, flameAimDirTmp);
     raycaster.far = FLAME_RANGE + 2;
@@ -17125,7 +17143,7 @@ async function spawnEnemies(wave, options: any = {}) {
     for (let i = 0; i < gunState.pellets; i++) {
       getActiveMuzzleWorld(muzzleWorldTmp, i);
       getPelletSpreadOffset(currentGun, i, gunState.pellets, shotSpread, pelletSpreadTmp);
-      camera.getWorldPosition(cameraWorldTmp);
+      aimEye(cameraWorldTmp);
       getAimCursorDirectionWorld(
         enemyShotDirTmp,
         aimOffsetX + pelletSpreadTmp.x + rifleSprayX,
@@ -17358,7 +17376,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     const MELEE_RANGE = 2.7;
     const MELEE_DAMAGE = 260; // knife — one-shots early zombies (240 hp)
-    camera.getWorldPosition(cameraWorldTmp);
+    aimEye(cameraWorldTmp);
     getAimCursorDirectionWorld(enemyShotDirTmp, 0, 0);
 
     let hitAny = false;
@@ -18307,8 +18325,11 @@ async function spawnEnemies(wave, options: any = {}) {
   const boomOriginTmp = new THREE.Vector3();
   function resolveThirdPersonCameraPosition(shakeX, shakeY, shakeZ, dt = 0) {
     const origin = yaw.position;
-    const forward = thirdPersonForwardTmp.set(-Math.sin(yaw.rotation.y), 0, -Math.cos(yaw.rotation.y));
-    const right = thirdPersonRightTmp.set(Math.cos(yaw.rotation.y), 0, -Math.sin(yaw.rotation.y));
+    // Looking back turns the whole boom about the player. What is returned is still the place behind
+    // the shoulder; updateCameraFX swings it round with the view.
+    const back = viewState.lookBack, turn = lookBackTurn(), facing = yaw.rotation.y + turn;
+    const forward = thirdPersonForwardTmp.set(-Math.sin(facing), 0, -Math.cos(facing));
+    const right = thirdPersonRightTmp.set(Math.cos(facing), 0, -Math.sin(facing));
     const eyeHeight = PLAYER_H + THIRD_PERSON_CAMERA_HEIGHT;
     const CF = CAMERA_FEEL;
     const aimT = viewState.ads || 0, hip = 1 - aimT;
@@ -18324,10 +18345,12 @@ async function spawnEnemies(wave, options: any = {}) {
     const x = (hipX + (aimProfile.view[0] - hipX) * aimT) * cameraFX.side;
     const y = hipY + (aimProfile.view[1] - hipY) * aimT;
     const z = Math.max(0.62, hipZ + (aimProfile.view[2] - hipZ) * aimT);
+    // The trail is the body's, so it keeps its place in the world while the boom turns.
+    const tc = Math.cos(turn), ts = Math.sin(turn);
     const local = thirdPersonCameraLocalTmp.set(
-      x + shakeX * 0.45 + cameraFX.trailX * hip,
-      y + shakeY * 0.45 + cameraFX.trailY * hip,
-      z + shakeZ * 0.7 + cameraFX.trailZ * hip);
+      x + shakeX * 0.45 + (cameraFX.trailX * tc - cameraFX.trailZ * ts) * hip,
+      y + shakeY * 0.45 + cameraFX.trailY * hip + CF.backUp * back,
+      z + shakeZ * 0.7 + (cameraFX.trailX * ts + cameraFX.trailZ * tc) * hip + CF.backFar * back);
     const toWorld = (out, lx, ly, lz) => out.set(0, ly, 0).addScaledVector(right, lx).addScaledVector(forward, -lz);
     const open = (from, out) => {
       const reach = out.length();
@@ -18355,6 +18378,12 @@ async function spawnEnemies(wave, options: any = {}) {
       boomOriginTmp.set(origin.x + (player.velX || 0) * CF.boomAhead, origin.y, origin.z + (player.velZ || 0) * CF.boomAhead);
       if (!wallAtWorldRadius(boomOriginTmp.x, boomOriginTmp.z, 0.2)) {
         ahead = Math.min(ahead, 1 - (1 - open(boomOriginTmp, toWorld(thirdPersonCameraWorldTmp, local.x, local.y, local.z))) * 0.8);
+      }
+      // Part way round, draw in for the wall it will end up against, not when it gets there.
+      const left = viewState.lookBackTarget ? viewState.lookBackSide * Math.PI - turn : -turn;
+      if (Math.abs(turn) > 1e-4 && Math.abs(left) > 0.05) for (const part of [0.5, 1]) {
+        const c = Math.cos(left * part), n = Math.sin(left * part);
+        ahead = Math.min(ahead, open(origin, toWorld(thirdPersonCameraWorldTmp, local.x * c + local.z * n, local.y, local.z * c - local.x * n)));
       }
       const eased = dampValue(cameraFX.boom, ahead, ahead < cameraFX.boom ? CF.boomIn : CF.boomOut, dt);
       ratio = cameraFX.boom = Math.min(blocked, eased); // whatever was not seen coming still never clips
@@ -21527,15 +21556,49 @@ async function spawnEnemies(wave, options: any = {}) {
     fx.climbYAt = pitch.rotation.x; fx.climbXAt = yaw.rotation.y;
   }
 
+  // ── Looking back ── The camera swings round the player, past the shoulder it is on, and ends up in
+  // front looking back over them, so you see yourself and whatever is following. The aim stays put.
+  const lookBackTurn = () => viewState.lookBack * viewState.lookBackSide * Math.PI;
+  function updateLookBack(dt) {
+    if (cutscene.active) { viewState.lookBack = viewState.lookBackVel = viewState.lookBackTarget = 0; return; }
+    // Firing or aiming needs the view ahead, so either one brings it back.
+    const target = viewState.lookBackTarget = keys.has("KeyV") && game.state === "playing" && !player.pvpDead && !mouse.aiming && !mouse.down ? 1 : 0;
+    if (target && viewState.lookBack === 0) viewState.lookBackSide = cameraFX.sideTarget < 0 ? -1 : 1;
+    // A spring that never overshoots, solved exactly so every frame rate gets the same swing.
+    const rate = target ? CAMERA_FEEL.backIn : CAMERA_FEEL.backOut, fade = Math.exp(-rate * dt);
+    const off = viewState.lookBack - target, push = viewState.lookBackVel + rate * off;
+    viewState.lookBack = clamp01(target + (off + push * dt) * fade);
+    viewState.lookBackVel = (viewState.lookBackVel - rate * push * dt) * fade;
+    if (Math.abs(viewState.lookBack - target) < 0.0005 && Math.abs(viewState.lookBackVel) < 0.01) { viewState.lookBack = target; viewState.lookBackVel = 0; }
+  }
+  const lookBackQ = new THREE.Quaternion(), lookBackPartQ = new THREE.Quaternion();
+  const LOOK_BACK_X = new THREE.Vector3(1, 0, 0), LOOK_BACK_Y = new THREE.Vector3(0, 1, 0);
+  /** Turns the finished camera pose about the player. Runs last, on the pose for looking ahead. */
+  function swingLookBack() {
+    const t = viewState.lookBack;
+    aimPose.on = t > 0;
+    if (!aimPose.on) return;
+    // Aim from the shoulder: what is behind the player must not be able to stop their shots.
+    aimPose.p.copy(camera.position); aimPose.p.z = Math.min(aimPose.p.z, 0.3);
+    aimPose.q.copy(camera.quaternion);
+    // Looking at the floor or the sky is no use behind you: the view levels out as it comes round.
+    const tilt = pitch.rotation.x, level = tilt + (clamp(tilt, -0.2, 0.08) - tilt) * t;
+    lookBackQ.setFromAxisAngle(LOOK_BACK_X, -tilt)
+      .multiply(lookBackPartQ.setFromAxisAngle(LOOK_BACK_Y, lookBackTurn()))
+      .multiply(lookBackPartQ.setFromAxisAngle(LOOK_BACK_X, level));
+    camera.rotation.z += Math.sin(Math.PI * t) * viewState.lookBackSide * CAMERA_FEEL.backBank * cameraMotionScale;
+    camera.position.applyQuaternion(lookBackQ);
+    camera.quaternion.premultiply(lookBackQ);
+  }
+
   function updateCameraFX(dt) {
     const sprinting = game.state === "playing" && !!thirdPerson.lastMove?.sprinting;
     const aimGun = aimingGun();
     const gunSpec = GUN_SPECS[aimGun] || GUN_SPECS[GUNS.RIFLE];
-    const lookBackTarget = keys.has("KeyC") && !moves.low && !moves.rolling && game.state === "playing" && !mouse.aiming ? 1 : 0;
-    viewState.lookBack += (lookBackTarget - viewState.lookBack) * Math.min(1, dt * 12);
+    updateLookBack(dt);
 
     const allowAds = !thirdPerson.enabled || mouse.aiming || aimGun === GUNS.SNIPER;
-    const adsTarget = mouse.aiming && !sprinting && !moves.rolling && gunState.reloadTimer <= 0 && game.state === "playing" && viewState.lookBack < 0.1 && allowAds ? 1 : 0;
+    const adsTarget = mouse.aiming && !sprinting && !moves.rolling && gunState.reloadTimer <= 0 && game.state === "playing" && viewState.lookBack < 0.3 && allowAds ? 1 : 0;
     const adsSpeed = adsTarget > viewState.ads ? gunSpec.adsInSpeed : gunSpec.adsOutSpeed;
     viewState.ads += (adsTarget - viewState.ads) * Math.min(1, dt * adsSpeed);
     updateRecoilClimb(dt);
@@ -21556,7 +21619,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Subtle FOV punch: recoil and landing widen the view for a few frames, scaled
       // down while aiming so scopes stay true. Sprint widen already rides baseFov.
       const punch = Math.max(0, cameraFX.recoil) * CAMERA_FEEL.recoilFov - Math.min(0, cameraFX.landY || 0) * CAMERA_FEEL.landFov;
-      cameraFX.targetFov += Math.min(3, punch) * (1 - viewState.ads) * cameraMotionScale;
+      cameraFX.targetFov += Math.min(3, punch) * (1 - viewState.ads) * cameraMotionScale + CAMERA_FEEL.backFov * viewState.lookBack * (1 - viewState.ads);
     }
     // Zoom-matched look speed: same on-screen angular speed hip and ADS (floor keeps a sniper usable).
     const rad = Math.PI / 360;
@@ -21663,7 +21726,7 @@ async function spawnEnemies(wave, options: any = {}) {
       cameraFX.side = Math.abs(cameraFX.sideTarget - cameraFX.side) < 0.002 ? cameraFX.sideTarget
         : dampValue(cameraFX.side, cameraFX.sideTarget, CF.sideRate, dt);
 
-      shakeX -= cameraFX.lateral * CF.strafeLag * (1 - viewState.ads * 0.85);
+      shakeX -= cameraFX.lateral * CF.strafeLag * (1 - viewState.ads * 0.85) * Math.cos(lookBackTurn());
       shakeZ += cameraFX.speed * CF.speedPull * (1 - viewState.ads);
     }
     const useThirdPersonCamera = thirdPerson.enabled && thirdPerson.ready && !shouldUseFirstPersonAdsView();
@@ -21705,7 +21768,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const scopeSwayX = aimGun === GUNS.SNIPER ? Math.sin(noiseT * 0.34) * sniperAds * 0.00045 : 0;
     const scopeSwayY = aimGun === GUNS.SNIPER ? Math.cos(noiseT * 0.28) * sniperAds * 0.00038 : 0;
 
-    const strafeLean = -cameraFX.lateral * CF.strafeRoll * (1 - viewState.ads * 0.85);
+    const strafeLean = -cameraFX.lateral * CF.strafeRoll * Math.cos(lookBackTurn()) * (1 - viewState.ads * 0.85);
     const shakeAmtNow = cameraFX.shakeAmt || 0;
     const shakePitch = camNoise(shakeClock, 4) * shakeAmtNow * CF.shakeRot;
     const shakeYaw = camNoise(shakeClock, 5) * shakeAmtNow * CF.shakeRot;
@@ -21714,8 +21777,9 @@ async function spawnEnemies(wave, options: any = {}) {
 
     // The spring is a shake of the head on top of the climb; behind the sights the gun itself shows it.
     camera.rotation.x = scopeSwayX + Math.max(0, cameraFX.recoil) * CF.recoilPitch * (1 - cameraFX.sightT * 0.75) + cameraMotionScale * (landNod + shakePitch);
-    camera.rotation.y = Math.PI * viewState.lookBack + scopeSwayY + cameraMotionScale * shakeYaw;
-    camera.rotation.z = cameraMotionScale * (cameraFX.roll * 0.035 + shakeRollNow + viewState.lookBack * 0.045 + strafeLean);
+    camera.rotation.y = scopeSwayY + cameraMotionScale * shakeYaw;
+    camera.rotation.z = cameraMotionScale * (cameraFX.roll * 0.035 + shakeRollNow + strafeLean);
+    swingLookBack();
   }
 
   // ── Interact prompt pill ─────────────────────────────────────────────────────
@@ -22798,7 +22862,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function broadcastShot() {
     if (!net?.active || !myNetId) return;
-    camera.getWorldPosition(netTmpA);
+    aimEye(netTmpA);
     getAimCursorDirectionWorld(netTmpB, 0, 0);
     const range = currentGun === GUNS.SNIPER ? 60 : 40;
     net.send({
@@ -23992,7 +24056,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function tryPvpHit() {
     if (gameMode !== "pvp" || !net?.active || remotePlayers.size === 0) return;
-    camera.getWorldPosition(cameraWorldTmp);
+    aimEye(cameraWorldTmp);
     getAimCursorDirectionWorld(enemyShotDirTmp, 0, 0);
     raycaster.set(cameraWorldTmp, enemyShotDirTmp);
     raycaster.far = 70;
@@ -26080,7 +26144,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (e.repeat) return;
       useSlowTime();
     }
-    if (code === "KeyV") {
+    if (code === "KeyQ") {
       if (e.repeat) return;
       meleeAttack();
     }
