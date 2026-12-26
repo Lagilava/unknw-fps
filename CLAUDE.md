@@ -71,10 +71,12 @@ Room breach fps11/
 │   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
+│   │   ├── blackouts.ts / blackout_props.ts    ← The five blackouts: reason, sky, enemies and opening film of each
 │   │   ├── burn_marks.ts                      ← Burning fuel, soot and glow drawn on surfaces
 │   │   ├── body_moves.ts                       ← Dodge roll, slide and crouch: the rules, and laying the recordings on the body
 │   │   ├── body_rig.ts                        ← Joint maths and springs shared by the solved bodies
 │   │   ├── crew_body.ts                       ← The clones' acting on top of the player's clips
+│   │   ├── face.ts / face_clips.ts            ← Moving faces, played from recordings of real people
 │   │   ├── zombie_character.ts                 ← Skinned Mixamo zombie controller (clip layering)
 │   │   ├── zombie_assets.ts                    ← Zombie model/animation asset list
 │   │   ├── arena_weather.ts                    ← Weather per wave: sky dome, fog, rain, env light, lightning
@@ -184,6 +186,18 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   `__rbTest.isGodMode()`.
   The HUD stays up, and the minimap shows EVERY enemy: `renderMinimap` zooms out to the
   farthest one (`MM_ZOOM_BLACKOUT_MIN`) and the caption reads the nearest one's distance.
+- **Five blackouts, five reasons** (`modules/blackouts.ts`; asked for: the first film made no sense a second time). Wave 10 is an
+  accident and its film is untouched. 20: the show switches the lights off (bare hexagon grid, searchlights and light lines stay on).
+  30: lightning hits the crane (rain and storm go on in the dark, flashes show them). 40: the drones bring the dark (drones only, the
+  wave starts in a ring round you). 50: you shoot the power cabinet (real stars, the only time in the year; `hunted: false`).
+  - One entry holds the sky, the squad, the rules, the feed and objective lines and the film: camera (`view`), timed `marks`, drones,
+    sounds. The game carries it out in `startFilm`, `playFilm`, `doFilmMark`, `endFilm`; `dressNight(wave)` puts on the sky, uniforms only.
+  - A director set the shots: the dark travels a different way each time (away, all at once, towards you, up into the sky). No text, no
+    voices, no hit on every cut. Shot times are also in `CUTS["blackout_20"]`... in `build-score.py` (`cue_blackout_20` to `_50`).
+  - Spots are [ahead, right, height] from the player, who is turned to the freest ground first. The wave's own drones act in it; everyone
+    else waits below ground, because hiding them could change the light count. Props are in `modules/blackout_props.ts`, built at boot.
+  - Film one by hand: `pauseForAnimationReview()`, `__rbTest.filmBlackout(40, true)`, `filmStep(seconds)`, `filmFrame()`. Report 8 cores
+    to the page, or the low tier swaps the drones for simple ones.
 - **There is no flashlight** (player, cutscene or remote): it was removed on request. The
   blackout's only fill is the exterior hemisphere (`applyWaveLighting`, 2.4); raise that if a
   room is unreadable, do not add a light.
@@ -500,8 +514,9 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
   and hands are skin; there is no body under the clothes. `modules/story_people.ts` poses and lights them.
 - `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_4')`, `prologue()`, `ending(20)`, `finale()`, and
   `shot('kerb', 3)` for a cutaway. In game, the backquote prompt `wave 4` jumps through a visit, and `wave 53` plays the finale.
-- **F9 on the main menu** lists every scene to play one or all in a row (`modules/scene_picker.ts`; Backspace in a scene goes back to it). The menu
-  does not advertise it, because the list gives the story away.
+- **F9 on the main menu** lists every cutscene, the story's and the game's own, to play one or all in a row (`modules/scene_picker.ts`; Backspace goes
+  back to it). The menu does not advertise it, because the list gives the story away. The game's (arrival, five blackouts) are run by `watchCutscene(wave)`
+  in `three_fps_game.ts`, which sets the wave up, plays it and puts the menu back; in tests `__rbTest.watchCutscene(20)`. A new game cutscene goes in both.
 - A year need not be one sitting: see "Saved games".
 
 ### Saved games
@@ -854,6 +869,8 @@ cannot be judged from one still: film it as a strip.
   kneeling to fire (`enemy.kneels`), spotting you, recoil, flinches, reloads, a trade's habits on patrol. Order each frame:
   `restore` → mixer → `save` → `update` → weapon fit → `hands`. While `body.free`, the weapon fit leaves the left hand
   alone. A reload also stops him shooting (`rangedCooldown`). Co-op guests run the same `updateClonedGhostVisual`.
+- **Faces** (`modules/face.ts`, `docs/faces.md`): the player and the groundworker, as a test. Real recordings drive 23 shapes stored in their GLBs. After
+  rebuilding either model run `src/scripts/face/build-faces.py player|groundworker` again; `npm run test:faces` checks. Film one with `__rbTest.filmFace(...)`.
 - **Joint maths is shared** in `modules/body_rig.ts` (turn, two-joint reach, springs, pose keeper). Use it for a new body.
 - **Entrances**: `enemy.enters` (set in `spawnEnemies`, never on wave one, which the intro cuts to) makes a zombie get up
   off the ground, a drone drop in, a clone rise from a knee. The body clears the flag.

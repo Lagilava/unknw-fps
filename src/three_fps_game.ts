@@ -12,6 +12,8 @@ import { graphicsChip, hardwareShadows, keepStillShadows, skipHiddenSurfaces, sk
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
+import { BLACK, blackoutFor, flashAt, LATER_FILMS, WAKE } from "./modules/blackouts";
+import { createPowerBox, createSkyBolt } from "./modules/blackout_props";
 import { createArenaWeather, installArenaFog, type ArenaWeather } from "./modules/arena_weather";
 import { createArenaPost, prepareDepth } from "./modules/arena_post";
 import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, STANDARD_LOOK } from "./modules/color_grade";
@@ -74,6 +76,7 @@ import { createSiteCrew } from "./modules/site_crew.js";
 import { createZombieCharacter, ZOMBIE_FALL_SECONDS } from "./modules/zombie_character.js";
 import { prepareZombieClips } from "./modules/zombie_clips";
 import { createCrewBody, RELOAD_SECONDS as CREW_RELOAD_SECONDS } from "./modules/crew_body";
+import { createFace, stillFace } from "./modules/face";
 import { createBlendLayer, measureGait } from "./modules/anim_blend";
 import { groundClip, measureFootRest } from "./modules/anim_grounding";
 import { inPlaceClip, trackNode } from "./modules/anim_inplace";
@@ -817,6 +820,11 @@ declare module "three" {
       uOpacity: { value: 0 },
       uSunDir: { value: BLACKOUT_SUN_DIR.clone() },
       uRim: { value: BLACKOUT_RIM },
+      // Which blackout it is (modules/blackouts.ts): x = black sun, y = fire, z = the dome's panels, w = stars.
+      uKind: { value: new THREE.Vector4(1, 1, 0, 0) },
+      uCloud: { value: new THREE.Vector3(.08, .14, .18) },
+      uFlash: { value: 0 },
+      uVeil: { value: 1 }, // the last of the painted dusk: 0 covers the sky, 1 is gone
     };
     const mat = new THREE.ShaderMaterial({
       uniforms,
@@ -840,6 +848,19 @@ declare module "three" {
         uniform float uOpacity;
         uniform vec3 uSunDir;
         uniform float uRim;
+        uniform vec4 uKind;
+        uniform vec3 uCloud;
+        uniform float uFlash, uVeil;
+
+        // xy = offset from the hexagon's centre, z = distance to its edge, w = id: the same panels as the day's dome.
+        vec4 hexGrid(vec2 p) {
+          const vec2 s = vec2(1.0, 1.7320508);
+          vec4 c = floor(vec4(p, p - vec2(.5, 1.0)) / s.xyxy) + .5;
+          vec4 h = vec4(p - c.xy * s, p - (c.zw + .5) * s);
+          vec4 r = dot(h.xy, h.xy) < dot(h.zw, h.zw) ? vec4(h.xy, c.xy) : vec4(h.zw, c.zw + 9.73);
+          vec2 a = abs(r.xy);
+          return vec4(r.xy, .5 - max(dot(a, s * .5), a.x), fract(sin(dot(r.zw, vec2(12.99, 78.23))) * 43758.5));
+        }
 
         // ── hash / value noise / FBM ──
         float hash21(vec2 p) {
@@ -935,18 +956,49 @@ declare module "three" {
           float flick = 0.85 + 0.15 * fbm(vec2(uTime * 0.9, ang * 8.0));
           float halo = exp(-ang * 5.5);
           // A black disc cuts into a dim blood-red corona, behind moving cloud.
-          float eclipse = 1.0 - smoothstep(discR * .88, discR, ang);
+          float eclipse = (1.0 - smoothstep(discR * .88, discR, ang)) * uKind.x;
           col *= 1.0 - eclipse;
-          float ring = exp(-pow((ang - discR) * 95.0, 2.0));
+          col *= uKind.y;
+          float ring = exp(-pow((ang - discR) * 95.0, 2.0)) * uKind.x;
           col += vec3(.65, .085, .035) * ring * (1.0 - smokeMask * .6);
-          col += vec3(.22, .028, .018) * corona * corona * (1.0 - eclipse);
+          col += vec3(.22, .028, .018) * corona * corona * (1.0 - eclipse) * uKind.x;
           col *= .22;
           vec2 cloudUV = cyl * .8 + vec2(el * 2.0, uTime * .012);
           float cloud = smoothstep(.38, .72, fbm(cloudUV));
-          col += vec3(.08, .14, .18) * cloud * (1.0 - eclipse);
+          float lit = uFlash > 0.0 ? uFlash * (2.0 + 9.0 * smoothstep(.36, .74, fbm(vDir.xz / (max(vDir.y, 0.0) + .30) * 1.3 + 7.0))) : 0.0;
+          col += uCloud * (cloud + lit) * (1.0 - eclipse);
           col *= uOpacity;
           float glow = clamp(max(max(col.r, col.g), col.b) * 1.5, 0.0, 1.0) * uOpacity;
-          gl_FragColor = vec4(col * glow + vec3(1.0, .32, .08) * ring * uRim * .6 * uOpacity, eclipse * .92 * uOpacity);
+          vec3 seen = col * glow + vec3(1.0, .32, .08) * ring * uRim * .6 * uOpacity;
+          float cover = eclipse * .92 * uOpacity;
+          float up = max(vDir.y, 0.0), clear = smoothstep(.02, .20, vDir.y);
+          vec2 dp = dir.xz / (up + .34) * 7.0;
+          vec4 hx = hexGrid(dp);
+          float fw = fwidth(dp.x) + fwidth(dp.y);
+          if (uKind.z > 0.0) { // the bare dome, with the picture on it switched off
+            float edge = 1.0 - smoothstep(.012, .022 + fw, hx.z);
+            float tired = step(.93, hx.w) * smoothstep(.2, 1.0, sin(uTime * 3.0 + hx.w * 80.0));
+            seen += vec3(.10, .34, .42) * uKind.z * clear * (edge * .62 + .030 * hx.w + .05 * tired);
+          }
+          if (uKind.w > 0.0) { // no dome at all: a real sky, for the only time in the year
+            vec2 at = dir.xz / (abs(dir.y) + 1.0);
+            float haze = fbm(at * 3.2 + 4.0) * exp(-pow((at.x * .8 + at.y * .6 + .12) * 3.2, 2.0));
+            vec3 sky = vec3(.012, .017, .034) + vec3(.075, .072, .100) * haze * haze * 3.6 + vec3(.022, .030, .048) * exp(-up * 6.0);
+            for (int i = 0; i < 3; i++) {
+              float size = i == 0 ? 46.0 : i == 1 ? 90.0 : 150.0;
+              vec2 q = at * size, id = floor(q);
+              float h = hash21(id + float(i) * 17.0), r = length(fract(q) - .5 - .32 * vec2(fract(h * 37.0) - .5, fract(h * 71.0) - .5) * 2.0);
+              float w = max(length(fwidth(q)) * .75, .03);
+              sky += mix(vec3(1.0, .86, .72), vec3(.74, .85, 1.0), fract(h * 91.0)) * step(i == 0 ? .975 : i == 1 ? .955 : .90, h)
+                * (1.0 - smoothstep(w * .3, w * 1.15, r)) * (i == 0 ? 1.3 : i == 1 ? .55 : .22) * (.45 + .9 * fract(h * 53.0));
+            }
+            sky *= smoothstep(-.02, .10, vDir.y) * .85 + .15;
+            // The painted dusk goes out panel by panel, from the rooftops up.
+            float gone = step(1.0 - acos(clamp(vDir.y, 0.0, 1.0)) / 1.5708 + (hx.w - .5) * .16, uVeil * 1.4 - .25);
+            vec3 dusk = mix(vec3(.38, .22, .26), mix(vec3(.12, .075, .17), vec3(.012, .030, .115), smoothstep(.12, .75, up)), smoothstep(0.0, .28, up)) * 1.5;
+            seen = mix(dusk + vec3(.10, .34, .42) * .10 * (1.0 - smoothstep(.012, .022 + fw, hx.z)), sky, gone) * uKind.w; cover = uKind.w;
+          }
+          gl_FragColor = vec4(seen, cover);
         }
       `,
     });
@@ -962,6 +1014,7 @@ declare module "three" {
       dome.position.setFromMatrixPosition(cam.matrixWorld);
       t += 0.01667; // fixed per-render-tick advance — visual, not physics
       uniforms.uTime.value = t;
+      uniforms.uFlash.value = nightFlash;
       const flicker = 0.78 + Math.sin(t * .31) * .06 + Math.sin(t * .73 + 1.4) * .025;
       uniforms.uOpacity.value = Math.max(0, flicker);
     };
@@ -4483,6 +4536,7 @@ function createLightningEffect() {
     }
     const view = menuBackdropActive() ? menuCam : camera;
     arenaWeather.update(game.state === "paused" ? 0 : dt, arenaEye.setFromMatrixPosition(view.matrixWorld), view);
+    lightNight();
     if ((window as any).__rbWeather?.rain > .05) arenaWeather.setBodies(rainBodies, listRainBodies());
   }
   /** Heads and shoulders near the view, as balls for drops to burst on (modules/rain.ts). */
@@ -4515,7 +4569,8 @@ function createLightningEffect() {
       const run = game?.state === "playing" || game?.state === "transition";
       arenaWeather.setWave(wave, !run || wave <= 1);
     }
-    if (darkWaveActive === shouldDarken && addedLights === 0) return;
+    if (shouldDarken) buildFireSkyDome();
+    if (darkWaveActive === shouldDarken && addedLights === 0) { if (shouldDarken) dressNight(wave); return; }
     darkWaveActive = shouldDarken;
     window.RoomBreachEnvironment.setInteriorLamps?.(scene, !shouldDarken);
     // Swap the cinematic grade to/from its blackout variant (see blackoutLook in color_grade.ts).
@@ -4523,14 +4578,15 @@ function createLightningEffect() {
     // Dust and chips are unlit sprites: tell them how dark it is.
     if (shouldDarken) particleFX?.setAmbient(0.16, 0.19, 0.24); else particleFX?.setAmbient(1, 1, 1);
     strikeFX?.setDaylight(shouldDarken ? 0 : 1);
-    // Visually convert the equipped weapon into the blackout incinerator: the
-    // casing runs fuel-hot orange. Preserve
+    // In the first blackout the gun in hand runs fuel-hot orange until the flamethrower takes its place. Never the
+    // flamethrower itself: a kept one used to turn into one flat orange shape. Preserve
     // every material's authored/Pack-a-Punch emissive state for exact restoration.
     for (const root of [weapon?.gun, thirdPerson?.weapon?.gun]) root?.traverse?.(obj => {
       if (!obj.isMesh) return;
       for (const material of (Array.isArray(obj.material) ? obj.material : [obj.material])) {
         if (!material?.emissive) continue;
         if (shouldDarken) {
+          if (wave !== 10 || obj.userData.flamethrower) continue;
           if (!material.userData.blackoutCasterBase) material.userData.blackoutCasterBase = {
             emissive: material.emissive.getHex(), intensity: material.emissiveIntensity || 0,
           };
@@ -4566,7 +4622,6 @@ function createLightningEffect() {
     // Blackout wave: the sky isn't just dark, it's ON FIRE — a distant burning
     // horizon (built lazily on first blackout, animated for free while visible —
     // see buildFireSkyDome's onBeforeRender).
-    if (shouldDarken) buildFireSkyDome();
     const fireDome = scene.getObjectByName("FireSkyDome");
     if (fireDome) fireDome.visible = shouldDarken;
     // The distant-skyline silhouette ring is unlit — during a blackout it is a solid
@@ -4607,8 +4662,33 @@ function createLightningEffect() {
         extHemi.groundColor.setHex(extHemi.userData.baseGroundHex);
       }
     }
-    if (arenaWeather) arenaWeather.setDark(shouldDarken); // last: daylight values above are only WebGPU's
+    if (!shouldDarken) warmHorizon(.1);
+    if (!shouldDarken) arenaWeather?.setDark(false); // last: daylight values above are only WebGPU's
+    else dressNight(wave);
     if (announce) addKillFeed(shouldDarken ? "BLACKOUT WAVE - CEILING LIGHTS OFF" : "ENVIRONMENT LIGHTS RESTORED");
+  }
+  /** Which blackout this is (modules/blackouts.ts): its sky, the little light left, its haze and rain. Uniforms and numbers only. */
+  let nightFlash = 0;
+  function dressNight(wave) {
+    const { sky } = blackoutFor(wave), u = window.__rbFireSkyDome?.material?.uniforms, hemi = window.__extHemi;
+    if (u?.uKind) { u.uKind.value.set(sky.eclipse, sky.fire, sky.grid, sky.stars); u.uCloud.value.fromArray(sky.cloud); u.uVeil.value = 1; }
+    if (hemi) { hemi.intensity = sky.fill; hemi.color.setHex(sky.above); hemi.groundColor.setHex(sky.below); }
+    if (scene.fog) { (scene.fog as any).density = sky.haze; scene.fog.color.setHex(sky.fog); }
+    if ((scene.background as any)?.isColor) (scene.background as any).setHex(sky.fog);
+    warmHorizon(sky.fire > 0 ? .1 : 0);
+    arenaWeather?.setDark(true, sky);
+  }
+  /** A sheet of evening light stands behind the building; only a burning sky has a use for it at night. */
+  function warmHorizon(opacity) {
+    const sheet: any = scene.getObjectByName("exterior warm grade");
+    if (sheet) sheet.material.opacity = opacity;
+  }
+  /** Lightning is the one thing that lights a stormy blackout. */
+  function lightNight() {
+    if (!darkWaveActive) { nightFlash = 0; return; }
+    const { sky } = blackoutFor(game.wave), hemi = window.__extHemi;
+    nightFlash = Math.max(sky.storm ? arenaWeather?.flash ?? 0 : 0, cutscene.active ? cutscene.flash || 0 : 0);
+    if (hemi && sky.storm && !cutscene.lightBoosted) hemi.intensity = sky.fill + nightFlash * 9;
   }
   refreshEnvironmentLightRegistry();
   // (Removed: a stray `dirLight.shadow.mapSize.set(512,512)` on the first
@@ -6440,6 +6520,7 @@ function createLightningEffect() {
     thirdPerson.aimBones  = findArmBones(model);
     thirdPerson.turning = createTurnInPlace(THREE, root, model);
     thirdPerson.moveBody = createMoveBody(THREE, root, model);
+    thirdPerson.face = createFace(model);
     thirdPerson.vestMotion = createVestMotion(model, thirdPerson.aimBones);
     fitReceiverPack(model, yardKit);
     showArmsOnly = splitArms(THREE, model);
@@ -7427,7 +7508,7 @@ function createLightningEffect() {
     // hand-local fit from one frame makes long guns inherit that wrist rotation
     // later, tipping the barrel upward and pulling it away from the support hand.
     // Keep two-handed weapons on the clone's hand-centre/root pose throughout.
-    const oneHandWeapon = GUN_SPECS[currentGun]?.gripStyle === "oneHand";
+    const oneHandWeapon = GUN_SPECS[heldGun()]?.gripStyle === "oneHand";
     const gunHandParented = oneHandWeapon && GUN_IN_HAND && !unifiedFpActive && !reloadActive && rightReady
       && thirdPerson.rightHand && !!thirdPerson.weapon.handFit;
     // TWO-HANDED clone-faithful path: parented to the body ROOT and posed exactly
@@ -7452,7 +7533,7 @@ function createLightningEffect() {
       // (see the gripAnchor branch below), so this offset has no matching geometry
       // there — applying it to rifles/shotguns dragged the grip off the palm and
       // is exactly what read as "not centered in the hand".
-      if (GUN_SPECS[currentGun]?.gripStyle === "oneHand") {
+      if (GUN_SPECS[heldGun()]?.gripStyle === "oneHand") {
         gun.rotateZ(-0.16);
         gun.translateX(-0.12);
         gun.translateY(-0.04);
@@ -7470,7 +7551,7 @@ function createLightningEffect() {
         gun.rotateY(inspectSpin * 0.55);
         gun.rotateX(-inspectEnv * 0.22);
       }
-      const tpSpecH = GUN_SPECS[currentGun] || ({} as any);
+      const tpSpecH = GUN_SPECS[heldGun()] || ({} as any);
       if (tpSpecH.fireCycle === "rattle" && gunState.fireCooldown > 0) {
         const tj = performance.now();
         const jAmp = 0.004 * (Number.isFinite(tpSpecH.driftMul) ? tpSpecH.driftMul : 1);
@@ -7498,14 +7579,14 @@ function createLightningEffect() {
       // Long-gun trim: push the receiver forward along the barrel (root-local forward
       // is -z) and slightly down so the stock/scope clears the operator's torso/head
       // instead of clipping through it. 0 for compact guns (see GunSpec.tpBarrelPush).
-      const tpLongSpec = GUN_SPECS[currentGun];
+      const tpLongSpec = GUN_SPECS[heldGun()];
       if (tpLongSpec?.tpBarrelPush) local.z -= tpLongSpec.tpBarrelPush;
       if (tpLongSpec?.tpBarrelDrop) local.y -= tpLongSpec.tpBarrelDrop;
       gun.position.copy(local);
 
       // Scale: the player keeps its per-gun size calibration (0.6 base × handScale ×
       // twoHandMul) — the clone's flat 0.55 would mis-size the different gun meshes.
-      const tpHandScaleC = Number.isFinite(GUN_SPECS[currentGun]?.handScale) ? GUN_SPECS[currentGun].handScale : 1;
+      const tpHandScaleC = Number.isFinite(GUN_SPECS[heldGun()]?.handScale) ? GUN_SPECS[heldGun()].handScale : 1;
       const wantScaleC = 0.6 * tpHandScaleC * TWO_HAND_GUN_SCALE;
       if (Math.abs(gun.scale.x - wantScaleC) > 1e-4) gun.scale.setScalar(wantScaleC);
 
@@ -7551,7 +7632,7 @@ function createLightningEffect() {
     // rotation (set below) then pitches the whole gun about its RIGHT axis so the grips
     // rise/fall with the look and the hands follow.
     const useTwoHandIKPose = TWO_HAND_IK
-      && GUN_SPECS[currentGun]?.gripStyle !== "oneHand"
+      && GUN_SPECS[heldGun()]?.gripStyle !== "oneHand"
       && !unifiedFirstPersonBodyActive() && !reloadActive
       && thirdPerson.aimBones?.spine;
     if (useTwoHandIKPose) {
@@ -7626,9 +7707,9 @@ function createLightningEffect() {
       // (0.6 base × per-gun handScale) — the old flat 0.6 reset here silently
       // wiped each weapon's size calibration, making guns read inconsistently
       // sized against the body.
-      const tpHandScale = Number.isFinite(GUN_SPECS[currentGun]?.handScale) ? GUN_SPECS[currentGun].handScale : 1;
+      const tpHandScale = Number.isFinite(GUN_SPECS[heldGun()]?.handScale) ? GUN_SPECS[heldGun()].handScale : 1;
       // Two-handed guns read a touch too large vs the body — shrink them slightly.
-      const twoHandMul = (GUN_SPECS[currentGun]?.gripStyle === "oneHand") ? 1 : TWO_HAND_GUN_SCALE;
+      const twoHandMul = (GUN_SPECS[heldGun()]?.gripStyle === "oneHand") ? 1 : TWO_HAND_GUN_SCALE;
       const wantScale = 0.6 * tpHandScale * twoHandMul;
       if (Math.abs(thirdPerson.weapon.gun.scale.x - wantScale) > 1e-4) thirdPerson.weapon.gun.scale.setScalar(wantScale);
     }
@@ -7668,7 +7749,7 @@ function createLightningEffect() {
     //  • equip: lower/raise dip on weapon switch (spec.equipTime)
     thirdPerson.weapon.gun.rotation.y += thirdPerson.gunLag;
     thirdPerson.weapon.gun.rotation.z += thirdPerson.gunLag * 0.35;
-    const tpSpec = GUN_SPECS[currentGun] || ({} as any);
+    const tpSpec = GUN_SPECS[heldGun()] || ({} as any);
     if (tpSpec.fireCycle === "rattle" && gunState.fireCooldown > 0 && !reloadActive) {
       const tj = performance.now();
       const jAmp = 0.006 * (Number.isFinite(tpSpec.driftMul) ? tpSpec.driftMul : 1);
@@ -7727,9 +7808,9 @@ function createLightningEffect() {
 
     if (!unifiedFpActive && rightReady && leftReady) {
       const carry = sprintCarry * (1 - reloadPresent);
-      const compact = GUN_SPECS[currentGun]?.gripStyle === "oneHand";
+      const compact = GUN_SPECS[heldGun()]?.gripStyle === "oneHand";
       weaponHandFitter.update({ rig: thirdPerson.weapon, root: thirdPerson.root, bones: thirdPerson.aimBones,
-        rightHand: thirdPerson.rightHand, leftHand: thirdPerson.leftHand, gunType: currentGun,
+        rightHand: thirdPerson.rightHand, leftHand: thirdPerson.leftHand, gunType: heldGun(),
         yaw: yaw.rotation.y, pitch: limitWeaponElevation(pitch.rotation.x), reload: reloadPresent, reloadPhase: reloadT,
         dead: player.pvpDead || player.hp <= 0, applyRotation: applyWorldQuatToBone,
         support: player.meleeTimer <= 0, solveCarry: solveTwoBoneIK,
@@ -7758,11 +7839,25 @@ function createLightningEffect() {
     updateThirdPersonReloadClip(reloadActive, reloadT, rightHandTmp, easeReload);
   }
 
+  /** The operator's own face: you see it when you look back (V). */
+  function updatePlayerFace(dt, moveState) {
+    const face = thirdPerson.face;
+    if (!face?.real || dt <= 0) return;
+    if (player.meleeTimer > 0 && !(thirdPerson.faceMelee > 0)) face.shout(.55, .9);
+    thirdPerson.faceMelee = player.meleeTimer;
+    const firing = (gunState?.muzzleTimer || 0) > 0;
+    thirdPerson.faceFire = clamp((thirdPerson.faceFire || 0) + (firing ? 5 : -2.2) * dt, 0, 1);
+    const spent = player.maxStamina > 0 ? clamp01(1 - player.stamina / player.maxStamina * 1.6) : 0;
+    face.update(dt, { aim: Math.max(viewState.ads, .25), strain: Math.max(thirdPerson.faceFire * .8, moveState?.sprinting ? .3 : 0), breath: spent * .8,
+      wounds: clamp01(1 - player.hp / Math.max(1, player.maxHp || 100) / .4), dead: player.hp <= 0 || player.pvpDead });
+  }
+
   function updateThirdPersonCharacter(dt, moveState) {
     if (!thirdPerson.ready || !thirdPerson.root) return;
     untiltRig();
     const previousHp = thirdPerson.previousHp ?? player.hp;
-    if (player.hp < previousHp && player.hp > 0) thirdPerson.damageFlinch = 0.12;
+    if (player.hp < previousHp && player.hp > 0) { thirdPerson.damageFlinch = 0.12; thirdPerson.face?.hurt((previousHp - player.hp) / 25); }
+    updatePlayerFace(dt, moveState);
     thirdPerson.previousHp = player.hp;
     // landAbsorb is set on touch-down below, scaled by the landing speed.
     thirdPerson.damageFlinch = THREE.MathUtils.damp(thirdPerson.damageFlinch || 0, 0, 12, dt);
@@ -7860,7 +7955,7 @@ function createLightningEffect() {
     // One-handed sidearm (Service Pistol / Gemini): real Mixamo pistol clips
     // drive the whole body — the arms genuinely hold the sidearm instead of the
     // arm-stripped rifle-carry layer.
-    const pistolMoveSet = GUN_SPECS[currentGun]?.gripStyle === "oneHand" && thirdPerson.actions.pistolRun;
+    const pistolMoveSet = GUN_SPECS[heldGun()]?.gripStyle === "oneHand" && thirdPerson.actions.pistolRun;
     let targetAction = "idle";
     if (thirdPerson.cutsceneAction && thirdPerson.actions[thirdPerson.cutsceneAction]) {
       // Cutscene override (e.g. the intro's floor pistol-grab).
@@ -8496,6 +8591,7 @@ function createLightningEffect() {
       try {
         const gltf = await gltfLoader.loadAsync(new URL(PLAYER_MODEL_GLTF_PATH, window.location.href).href);
         PLAYER_CHARACTER_FBX = gltf.scene;
+        if (rendererBackend === "webgpu") stillFace(PLAYER_CHARACTER_FBX);
       } catch (glbErr) {
         console.warn("Pete.glb could not be loaded; trying the original FBX.", glbErr);
         PLAYER_CHARACTER_FBX = await withFilteredFbxWarnings(async () => (await getFbxLoader()).loadAsync(new URL(PLAYER_MODEL_PATH, window.location.href).href));
@@ -8588,6 +8684,7 @@ function createLightningEffect() {
     const crew = createSiteCrew(THREE, skeletonClone);
     playerRest = crew.rest(PLAYER_CHARACTER_FBX);
     await crew.load(createGLTFLoader());
+    if (rendererBackend === "webgpu") for (const body of crew.bodies) stillFace(body.model);
     if (crew.ready) siteCrew = crew;
   }
 
@@ -10745,6 +10842,11 @@ function createLightningEffect() {
     const zombie = ENEMY_TYPES.find(type => type.name === "Zombie");
     // Authored squads: pressure, support, then denial. Keep the intro models warm.
     const pressure = zombie && ZOMBIE_CHARACTER_GLB ? zombie : blink;
+    const own = wave >= 20 && wave % 10 === 0 ? blackoutFor(wave).squad : null; // each later blackout sends its own crowd
+    if (own) {
+      const type = ENEMY_TYPES.find(t => t.name === own[slot % own.length]);
+      return (type === zombie ? pressure : type) || siege || ENEMY_TYPES[0];
+    }
     const squads = wave === 1 ? [siege] : wave === 2 ? [ghost, siege, ghost]
       : wave < 6 ? [pressure, ghost, siege, pressure]
       : wave % 3 === 0 ? [pressure, nullCherub, ghost, pressure, siege]
@@ -10993,7 +11095,7 @@ function createLightningEffect() {
     }
     // Blackout waves (wave%10): the dark is THEIR home turf — enemies hunt
     // noticeably faster and hit harder (kills also pay double XP, see killEnemy).
-    const blackout = wave > 0 && wave % 10 === 0;
+    const blackout = wave > 0 && wave % 10 === 0 && blackoutFor(wave).hunted;
     const speedScale = getWaveSpeedScale(wave) * (blackout ? 1.3 : 1);
     const damageScale = getWaveDamageScale(wave) * (blackout ? 1.25 : 1);
     enemy.hp = Math.round(type.hp * hpScale);
@@ -12054,7 +12156,10 @@ async function spawnEnemies(wave, options: any = {}) {
     // No two of a kind share a throat. A worker already has a voice of his own (act-crew.py).
     enemy.voicePitch ||= 1 + (Math.random() * 2 - 1) * (crew ? .02 : kind === "zombie" ? .09 : .04);
     const name = crew ? `crew_${enemy.mesh.userData.clonedGhost.worker || "rigger"}_${line}` : `${kind}_${line}`;
-    return audio.play(name, { at: chestOf(enemy), volume, rate: enemy.voicePitch, jitter: crew ? .01 : .04, near: 6, carry: true, priority: line === "death" ? .8 : .7, ...extra });
+    const voice = audio.play(name, { at: chestOf(enemy), volume, rate: enemy.voicePitch, jitter: crew ? .01 : .04, near: 6, carry: true, priority: line === "death" ? .8 : .7, ...extra });
+    // The mouth goes with the words; hurt and death have a face of their own.
+    if (voice && crew && line !== "hurt" && line !== "death") enemy.mesh.userData.clonedGhost.body?.face.shout(line === "idle" ? 1.3 : 1.6, line === "idle" ? .5 : 1, (extra as any).delay || 0);
+    return voice;
   }
   /** The crew talk one at a time, or a wave of them is a crowd. */
   let crewQuietUntil = 0;
@@ -12408,7 +12513,8 @@ async function spawnEnemies(wave, options: any = {}) {
     audio.music.setScene(inMenu ? "menu" : game.state === "dead" || game.state === "won" ? "off" : darkWaveActive ? "dark" : "combat", chapter);
     fightLevel = fighting ? fightIntensity(danger) : 0;
     audio.music.update(cutscene.active ? .3 : fightLevel);
-    void audio.music.preloadBlackout(game.wave % 10 >= 7 || (game.wave > 0 && game.wave % 10 === 0));
+    const nextDark = Math.ceil(Math.max(1, game.wave) / 10) * 10;
+    void audio.music.preloadBlackout(game.wave % 10 >= 7 || (game.wave > 0 && game.wave % 10 === 0), blackoutFor(nextDark).film?.cue ?? "cue_blackout");
   }
   /** How hard the fight is right now, 0..1: who is close, how late the wave, how much is left of you. */
   function fightIntensity(danger) {
@@ -15768,7 +15874,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (hud.objective) {
       const blackout = game.wave > 0 && game.wave % 10 === 0;
       hud.objective.textContent = blackout
-        ? "Power lost. Survive the hunt."
+        ? blackoutFor(game.wave).goal
         : "Eliminate hostiles to secure the sector";
       const objective = activeRelay();
       if (objective) {
@@ -16350,6 +16456,49 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  /** From the F9 list: sets up the wave a cutscene belongs to, plays it, and goes back to the menu as if nothing happened. */
+  let watchingCutscene = false;
+  const emptyArena = () => {
+    recycleEnemiesToPool(enemies.splice(0, enemies.length).map(enemy => { unregisterEnemy(enemy); return enemy; }));
+    pendingEnemyDeaths.length = 0;
+    clearDeathVisuals();
+  };
+  async function watchCutscene(wave) {
+    if (game.state !== "menu" || game.transitioning || cutscene.active) return;
+    const introWasPlayed = introPlayedThisSession;
+    watchingCutscene = true;
+    game.transitioning = true; game.state = "transition";
+    overlay?.classList.add("hidden");
+    showTransitionCover();
+    try {
+      await waitFrame();
+      resetPlayer({ setStartTime: false });
+      emptyArena();
+      game.wave = wave;
+      if (wave > 1) void audio.music.preloadBlackout(true, blackoutFor(wave).film?.cue ?? "cue_blackout");
+      applyWaveLighting(Math.max(1, wave - 1), false);
+      arenaWeather?.setWave(Math.max(1, wave - 1), true);
+      await spawnEnemies(wave, { smooth: true, minDistance: 18, preferVisible: wave === 1 });
+      ensureAllLiveEnemiesVisible();
+      if (wave === 1) placeWaveOneWardensNearPlayer();
+      game.state = "playing";
+      syncGameplayBodyClass();
+      const started = wave === 1 ? startIntroCutscene(true) : startBlackoutCutscene(true);
+      if (!started) hideTransitionCover();
+      while (started && cutscene.active) await waitFrame();
+    } finally {
+      cancelCutscene();
+      emptyArena();
+      game.wave = 1;
+      resetPlayer({ setStartTime: false });
+      applyWaveLighting(1, false);
+      introPlayedThisSession = introWasPlayed;
+      watchingCutscene = game.transitioning = false;
+      hideTransitionCover();
+      quitToMenu();
+    }
+  }
+
   function quitToMenu() {
     juno.hush();
     
@@ -16395,6 +16544,12 @@ async function spawnEnemies(wave, options: any = {}) {
   const keptFlame = { owned: false, out: false, fuel: 0 };
 
   /** True whenever the weapon in hand is the flamethrower: any blackout, or the kept one drawn. */
+  /** The gun the body is posed for. The flamethrower is held like a rifle, whatever is under it: with a pistol out it used
+   *  to shrink to a pistol's size. */
+  function heldGun() {
+    const flame = thirdPerson.weapon?.gun?.userData.incinerator?.active;
+    return flame && GUN_SPECS[currentGun]?.gripStyle === "oneHand" ? GUNS.RIFLE : currentGun;
+  }
   function flameEquipped() {
     return darkWaveActive || (keptFlame.owned && keptFlame.out && !(net?.active && gameMode === "pvp"));
   }
@@ -16559,7 +16714,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function syncIncineratorModel() {
     const rigs = [weapon, thirdPerson?.weapon].filter(r => r?.gun && r?.muzzle);
     // During the blackout cutscene it is still lying on the floor, not in their hands.
-    const equipped = flameEquipped() && !(cutscene.active && !cutscene.introMode && cutscene.phase < 2);
+    const equipped = flameEquipped() && !(cutscene.active && !cutscene.introMode && cutscene.phase < 2 && !cutscene.armed);
     if (equipped) loadIncineratorAsset();
     for (const rig of rigs) {
       const gun = rig.gun, muzzle = rig.muzzle, ud = gun.userData;
@@ -16573,6 +16728,7 @@ async function spawnEnemies(wave, options: any = {}) {
             if (!part.isMesh || !part.material) return;
             part.material = part.material.clone();
             part.castShadow = false;
+            part.userData.flamethrower = true;
           });
           gun.add(model);
           const nozzle = model.getObjectByName("FlameNozzle");
@@ -17954,8 +18110,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const deferDark = game.wave % 10 === 0 && game.wave >= 10 && devVal("cutscenes", "blackoutEnabled", true);
     if (game.wave % 10 === 0) {
       addKillFeed("INCINERATOR ONLINE — UNLIMITED FUEL");
-      addKillFeed("BLACKOUT — THEY HUNT FASTER. ×2 XP.");
-      announce("vo_wave_start_final"); // the ominous announcer read
+      addKillFeed(blackoutFor(game.wave).feed);
+      if (game.wave === 10) announce("vo_wave_start_final"); // the ominous announcer read; the later ones are no surprise to him
     }
     if (!deferDark) applyWaveLighting(game.wave, true);
     const waveAmmoBonus = 24 + Math.min(26, game.wave * 2);
@@ -18703,6 +18859,205 @@ async function spawnEnemies(wave, options: any = {}) {
   // Seconds per shot. The score's CUTS (scripts/audio/build-score.py) are these times added up.
   const BLACKOUT_CUT = { black: 0.5, wide: 3.8, close: 3.6, sky: 3.6, floor: 4.6, wake: 1.4 };
 
+  // ── The later blackouts ────────────────────────────────────────────────────
+  // Waves 20 to 50 have films of their own (modules/blackouts.ts says what happens when; this carries it out). They end like
+  // the first one: black, then the wave. The player is turned to the freest ground first, so a wall never cuts a shot short.
+  const FILM_FEET = Math.PI / 8, filmSpot = new THREE.Vector3(), filmWay = new THREE.Vector3();
+  function filmRoom(heading, metres) {
+    const x = -Math.sin(heading), z = -Math.cos(heading);
+    for (let d = .5; d <= metres; d += .5) {
+      const px = yaw.position.x + x * d, pz = yaw.position.z + z * d;
+      if (wallAtWorldRadius(px, pz, .5) || propBlocksAt(px, pz, .45, 0.3, 2.2)) return Math.max(1, d - .5);
+    }
+    return metres;
+  }
+  function startFilm(film) {
+    const free = heading => Math.min(1, filmRoom(heading, film.room[0]) / film.room[0]) * 1.4 + Math.min(1, filmRoom(heading + Math.PI, film.room[1]) / film.room[1]);
+    let heading = yaw.rotation.y, best = free(heading);
+    for (let i = 1; i < 16; i++) { const h = yaw.rotation.y + i * FILM_FEET, f = free(h); if (f > best + .05) { best = f; heading = h; } }
+    yaw.rotation.y = heading; pitch.rotation.x = 0;
+    mouse.down = mouse.aiming = false;
+    cutscene.film = film;
+    cutscene.mark = 0; cutscene.flash = 0; cutscene.boltFrom = cutscene.flashFrom = cutscene.pilotFrom = cutscene.unveilFrom = cutscene.lowerFrom = -1;
+    cutscene.lampsOut = []; cutscene.level = 1; cutscene.armed = false;
+    cutscene.ahead = filmRoom(heading, film.room[0]) / film.room[0];
+    cutscene.behind = filmRoom(heading + Math.PI, film.room[1]) / film.room[1];
+    cutscene.roofed = sheltered(yaw.position.x, yaw.position.z);
+    cutscene.durA = film.out; cutscene.durC = WAKE; cutscene.relight = true;
+    applyWaveLighting(film.opens, false);
+    arenaWeather?.setWave(film.opens, true);
+    arenaWeather?.stage(film.air || {});
+    scene.userData.siteFloodsOut?.([]);
+    // The drones it needs, Wardens first: the wave's own, so what you saw is what you fight.
+    // Everybody waits far below the ground when not in the picture: hiding them could change the number of lights.
+    const plays = e => +!!e.angelModel * 2 + +(e.typeName === "Siege Drone");
+    cutscene.cast = [...liveEnemies].filter(e => e.alive && e.mesh).sort((a, b) => plays(b) - plays(a))
+      .map(enemy => ({ enemy, x: enemy.mesh.position.x, y: enemy.mesh.position.y, z: enemy.mesh.position.z, size: enemy.mesh.scale.x, turn: enemy.mesh.rotation.y, ref: { alive: true, aggroed: true, staged: true, typeName: enemy.typeName } }));
+    if (film.marks.some(m => m[1] === "shot") && powerBox) {
+      placeFilm([5, 0, 0], powerBox.root.position);
+      powerBox.root.rotation.y = yaw.rotation.y; // its door faces the player
+      powerBox.power(true); powerBox.root.visible = true;
+    }
+    startCutsceneSound(film.cue, film.sounds.map(s => [...s]));
+  }
+  /** A spot given from the player ([ahead, right, up]) in the world; the ground there is only so long. */
+  function placeFilm([f, r, y], target) {
+    const s = f > 0 ? cutscene.ahead : cutscene.behind, sin = Math.sin(yaw.rotation.y), cos = Math.cos(yaw.rotation.y), a = f * Math.max(.45, s), b = r * Math.max(.7, s);
+    return target.set(yaw.position.x - sin * a + cos * b, y, yaw.position.z - cos * a - sin * b);
+  }
+  function doFilmMark(what, value, at) {
+    if (what === "ring") arenaWeather?.ring(value);
+    else if (what === "bolt") {
+      arenaWeather?.strike(Math.atan2(-28, 12));
+      cutscene.boltFrom = at; filmWay.set(0, 35, 2);
+      for (let i = 0; i < 5; i++) particleFX?.emit("bulletMetal", filmWay, flameUpNormal, { intensity: 1.6, scale: 2.2 });
+    } else if (what === "lamps" || what === "level") {
+      if (what === "lamps") cutscene.lampsOut.push(...value); else cutscene.level = value;
+      if (darkWaveActive) return;
+      scene.userData.siteFloodsOut?.(cutscene.lampsOut);
+      arenaWeather?.stage(cutscene.film.air || {}, cutscene.level, 1 - cutscene.lampsOut.length / 11);
+      if (cutscene.lampsOut.length > 8) window.RoomBreachEnvironment.setInteriorLamps?.(scene, false);
+    } else if (what === "dark") {
+      applyWaveLighting(filmWave(), false);
+      const veil = window.__rbFireSkyDome?.material?.uniforms?.uVeil;
+      if (veil && cutscene.film.marks.some(m => m[1] === "unveil")) veil.value = 0;
+    } else if (what === "flash") cutscene.flashFrom = at;
+    else if (what === "unveil") { cutscene.unveilFrom = at; cutscene.unveilFor = value; }
+    else if (what === "lower") { if (!keptFlame.owned) { cutscene.lowerFrom = at; hangFlamethrower(value); } }
+    else if (what === "pilot") {
+      cutscene.pilotFrom = at; cutscene.pilotReach = value;
+      if (!cutscene.prop) { cutscene.armed = true; syncIncineratorModel(); }
+    } else if (what === "shot") {
+      gunState.muzzleTimer = weaponAnim.animSpec.muzzleFlashDuration;
+      thirdPerson.fireTimer = .4;
+      thirdPerson.recoilBackVel += 2.6; thirdPerson.recoilPitchVel += 1.5; thirdPerson.firePunchVel -= 1.3;
+      lightingState.shootFlash = 1;
+      sfxShoot();
+      powerBox?.power(false); powerBox?.target(filmSpot);
+      filmWay.set(yaw.position.x - filmSpot.x, .1, yaw.position.z - filmSpot.z).normalize();
+      if (particleFX) {
+        emitSurfaceHit(particleFX, "metal", filmSpot, filmWay, { x: -filmWay.x, y: 0, z: -filmWay.z }, 1.5);
+        for (let i = 0; i < 3; i++) particleFX.emit("bulletMetal", filmSpot, filmWay, { intensity: 1.2, scale: 1.1 });
+      }
+      cutscene.smokeFrom = at;
+    }
+  }
+  const filmWave = () => game.wave % 10 === 0 && game.wave >= 20 ? game.wave : 20 + 10 * LATER_FILMS.indexOf(cutscene.film);
+  /** The show sends the flamethrower down on two wires, its pilot already burning. */
+  function hangFlamethrower(ahead) {
+    if (!incineratorGltf) return;
+    const prop = new THREE.Group(), model = incineratorGltf.scene.clone(true);
+    model.traverse((part: any) => {
+      if (!part.isMesh || !part.material) return;
+      part.material = part.material.clone(); part.castShadow = false;
+      part.material.metalness = Math.min(part.material.metalness ?? 0, .35);
+      if (part.material.name === "Pilot flame") part.material.emissiveIntensity = 3;
+    });
+    prop.add(model);
+    const wire = new THREE.MeshStandardMaterial({ color: 0x6d777c, roughness: .5, metalness: .2 });
+    for (const x of [-.22, .42]) { const line = new THREE.Mesh(new THREE.CylinderGeometry(.006, .006, 14, 5), wire); line.position.set(x, 7.04, 0); prop.add(line); }
+    placeFilm([ahead, -.62, 3.6], prop.position);
+    prop.rotation.y = yaw.rotation.y + .5;
+    scene.add(prop);
+    cutscene.prop = prop; cutscene.propNozzle = model.getObjectByName("FlameNozzle") || null;
+  }
+  function playFilm(dt) {
+    const film = cutscene.film, t = cutscene.phaseT;
+    for (; cutscene.mark < film.marks.length && t >= film.marks[cutscene.mark][0]; cutscene.mark++) {
+      const [at, what, value] = film.marks[cutscene.mark];
+      doFilmMark(what, value, at);
+    }
+    cutscene.flash = cutscene.flashFrom < 0 ? 0 : flashAt(t - cutscene.flashFrom);
+    if (cutscene.boltFrom >= 0) skyBolt?.age(t - cutscene.boltFrom);
+    if (cutscene.unveilFrom >= 0) {
+      const veil = window.__rbFireSkyDome?.material?.uniforms?.uVeil;
+      if (veil) veil.value = Math.min(1, (t - cutscene.unveilFrom) / cutscene.unveilFor);
+    }
+    let shot = film.cuts.length - 1;
+    while (shot > 0 && t < film.cuts[shot]) shot--;
+    const view = film.view(shot, t, cutscene.roofed);
+    const breathe = view.still ? 0 : .03;
+    if (view.site) { cutsceneEyeTmp.fromArray(view.eye); cutsceneTargetTmp.fromArray(view.look); }
+    else { placeFilm(view.eye, cutsceneEyeTmp); placeFilm(view.look, cutsceneTargetTmp); }
+    cutsceneEyeTmp.x += Math.sin(cutscene.t * .8) * breathe; cutsceneEyeTmp.y += Math.sin(cutscene.t * .7 + 2) * breathe * .7;
+    cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
+    if (view.roll) cutsceneQuatTmp.multiply(cutsceneRollQuatTmp.setFromAxisAngle(CUTSCENE_ROLL_AXIS, view.roll));
+    applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, view.fov);
+
+    const stage = film.drones?.(t);
+    cutscene.cast.forEach((actor, i) => {
+      const mesh = actor.enemy.mesh, at = actor.enemy.angelModel ? stage?.at[i] : null;
+      mesh.position.y = at ? actor.y : -60;
+      if (actor.enemy.hpBar?.mesh) actor.enemy.hpBar.mesh.visible = false;
+      if (!at) return;
+      if (stage.site) filmSpot.set(at[0], 0, at[1]); else placeFilm([at[0], at[1], 0], filmSpot);
+      const speed = Math.hypot(filmSpot.x - mesh.position.x, filmSpot.z - mesh.position.z) / Math.max(dt, .001);
+      mesh.position.x = filmSpot.x; mesh.position.z = filmSpot.z;
+      const to = stage.site ? cutsceneEyeTmp : yaw.position;
+      mesh.rotation.y = Math.atan2(to.x - filmSpot.x, to.z - filmSpot.z);
+      mesh.userData.wardenAnim?.update(dt, Object.assign(actor.ref, { visualSpeed: Math.min(4, speed < 30 ? speed : 0) }));
+      mesh.scale.setScalar(1); // some are still growing into the world
+      mesh.visible = true;
+    });
+
+    if (cutscene.prop && cutscene.lowerFrom >= 0) {
+      const k = Math.min(1, (t - cutscene.lowerFrom) / 1.7), rest = Math.max(0, t - cutscene.lowerFrom - 1.7);
+      cutscene.prop.position.y = 3.6 - 2.45 * (1 - (1 - k) * (1 - k));
+      cutscene.prop.rotation.z = .035 * Math.sin(rest * 3.1 + k * 2) * Math.exp(-rest * .7);
+    }
+    if (cutscene.pilotFrom >= 0) {
+      const nozzle = cutscene.prop ? cutscene.propNozzle : thirdPerson.weapon?.muzzle;
+      if (nozzle) {
+        nozzle.updateWorldMatrix(true, false); nozzle.getWorldPosition(flameMuzzleTmp);
+        flameDirTmp.set(-Math.sin(yaw.rotation.y), .25, -Math.cos(yaw.rotation.y)).normalize();
+        cutscene.pilotAcc += dt;
+        while (cutscene.pilotAcc >= .033) {
+          cutscene.pilotAcc -= .033;
+          particleFX?.emit("flamePilotLight", flameMuzzleTmp, cutscene.prop ? flameUpNormal : flameDirTmp, { intensity: .9, scale: 1.1 });
+          if (Math.random() < .18) particleFX?.emit("flameBurn", flameMuzzleTmp, flameUpNormal, { scale: .2 });
+        }
+        // The flame lights whoever holds it: the light hangs a little in front of the nozzle and above it.
+        gunFlashMuzzleTmp.copy(flameMuzzleTmp).addScaledVector(flameDirTmp, .3); gunFlashMuzzleTmp.y += .22;
+        const lit = cutsceneEase((t - cutscene.pilotFrom) / .35);
+        placeCutsceneGlow(0xff8a3c, lit * (2.4 + .3 * Math.sin(cutscene.t * 17) + .5 * Math.exp(-(t - cutscene.pilotFrom) * 3)) * (cutscene.pilotReach > 8 ? 2.2 : 1));
+        gunFlash.distance = cutscene.pilotReach;
+      }
+    }
+    if (cutscene.smokeFrom && t - cutscene.smokeFrom < 1.6 && particleFX && Math.random() < dt * 9) { powerBox?.target(filmSpot); particleFX.emit("smoke", filmSpot, flameUpNormal, { intensity: .4, scale: .35 }); }
+    if (cutscene.blackEl) {
+      const dim = t < BLACK ? 1 : t < film.fade ? Math.max(0, 1 - (t - BLACK) / .15) : cutsceneEase((t - film.fade) / (film.out - film.fade));
+      cutscene.blackEl.style.opacity = dim.toFixed(3);
+    }
+  }
+  /** Everything a film borrowed goes back, however it ended; the night it was about stays. */
+  function endFilm() {
+    const film = cutscene.film;
+    if (!film) return;
+    cutscene.film = null; cutscene.flash = 0; cutscene.armed = false; cutscene.smokeFrom = 0;
+    if (powerBox) powerBox.root.visible = false;
+    skyBolt?.age(-1);
+    scene.userData.siteFloodsOut?.([]);
+    for (const { enemy, x, y, z, size, turn } of cutscene.cast) if (enemy.mesh) { enemy.mesh.position.set(x, y, z); enemy.mesh.scale.setScalar(size); enemy.mesh.rotation.y = turn; if (enemy.alive) ensureLiveEnemyVisible(enemy); }
+    cutscene.cast = [];
+    if (game.state !== "playing" && game.state !== "transition") return;
+    if (game.wave % 10 === 0) applyWaveLighting(game.wave, false);
+    if (blackoutFor(game.wave).ringed && !isCoopGuest()) ringPlayer();
+  }
+  /** The wave begins as the film ended: they stand round you. */
+  function ringPlayer() {
+    const all = enemies.filter(e => e.alive && e.mesh), taken = [];
+    all.forEach((enemy, i) => {
+      const angle = i / all.length * Math.PI * 2, reach = i % 2 ? 15 : 11;
+      const spot = getEnemyNav().nearestOpen(yaw.position.x + Math.cos(angle) * reach, yaw.position.z + Math.sin(angle) * reach);
+      if (!spot || Math.hypot(spot.x - yaw.position.x, spot.z - yaw.position.z) < 7 || taken.some(p => Math.hypot(p.x - spot.x, p.z - spot.z) < 1.8)) return;
+      taken.push(spot);
+      enemy.mesh.position.x = spot.x; enemy.mesh.position.z = spot.z;
+      enemy.mesh.rotation.y = Math.atan2(yaw.position.x - spot.x, yaw.position.z - spot.z);
+      enemy.enters = false; enemy.smoothVelX = enemy.smoothVelZ = 0; enemy.smartPlanValid = false;
+    });
+  }
+  let powerBox: ReturnType<typeof createPowerBox> | null = null, skyBolt: ReturnType<typeof createSkyBolt> | null = null;
+
   function startBlackoutCutscene(force = false) {
     if (cutscene.active) return false;
     if (!force && (game.wave % 10 !== 0 || game.wave < 10)) return false;
@@ -18742,7 +19097,8 @@ async function spawnEnemies(wave, options: any = {}) {
     setCutsceneDomActive(true);
     betaNotice("cutscene-skip-hint", "Hold any key or tap to skip");
     betaNotice("mission-help", "");
-    startCutsceneSound("cue_blackout", blackoutSpots());
+    const film = blackoutFor(game.wave).film;
+    if (film) startFilm(film); else startCutsceneSound("cue_blackout", blackoutSpots());
     return true;
   }
 
@@ -18753,6 +19109,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (rim) rim.value = value;
   }
   function finishBlackoutCutsceneWorld() {
+    endFilm();
     setBlackoutRim(BLACKOUT_RIM);
     gunFlash.intensity = 0;
     if (cutscene.propShadow) cutscene.propShadow.visible = false;
@@ -18774,6 +19131,9 @@ async function spawnEnemies(wave, options: any = {}) {
     const fall = g.createRadialGradient(32, 32, 2, 32, 32, 32);
     fall.addColorStop(0, "rgba(0,0,0,0.85)"); fall.addColorStop(1, "rgba(0,0,0,0)");
     g.fillStyle = fall; g.fillRect(0, 0, 64, 64);
+    powerBox = createPowerBox(THREE);
+    skyBolt = createSkyBolt(THREE, new THREE.Vector3(-13, 88, -30), new THREE.Vector3(0, 35, 2));
+    scene.add(powerBox.root, skyBolt.mesh);
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(1.7, 0.6),
       new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }),
@@ -18989,6 +19349,16 @@ async function spawnEnemies(wave, options: any = {}) {
     const breatheX = Math.sin(cutscene.t * 0.8) * 0.10 + Math.sin(cutscene.t * 1.7 + 1.1) * 0.035;
     const breatheY = Math.sin(cutscene.t * 0.7 + 2.0) * 0.07 + Math.sin(cutscene.t * 2.3) * 0.02;
 
+    if (cutscene.film && cutscene.phase === 0) {
+      if (cutscene.phaseT < cutscene.film.out) { playFilm(dt); return; }
+      // Out of the film's black into the wave, as the first blackout does it.
+      cutscene.phase = 2; cutscene.phaseT = 0;
+      finishBlackoutCutsceneWorld();
+      if (cutscene.blackEl) cutscene.blackEl.style.opacity = "1";
+      audio.fadeBus("cinema", 0.4);
+      setCutsceneDomActive(false);
+      betaNotice("cutscene-skip-hint", "");
+    }
     if (cutscene.phase === 0 && cutscene.phaseT >= cutscene.durA) {
       cutscene.phase = 1;
       cutscene.phaseT = 0;
@@ -19553,6 +19923,7 @@ async function spawnEnemies(wave, options: any = {}) {
     setCutsceneDomActive(false);
     betaNotice("cutscene-skip-hint", "");
     ensureAllLiveEnemiesVisible(); // the wave comes online with the world
+    if (watchingCutscene) return;
     announce("vo_game_start", { minGap: 0 });
     player.waveInvulnerabilityTimer = Math.max(player.waveInvulnerabilityTimer || 0, 6);
     hideTransitionCover();
@@ -20399,7 +20770,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // It acts on what it knows: the target itself while it sees it, else where it believes it to be. What hits
       // the player is still measured from where they really are.
       const lured = enemyTarget.id === undefined, trueX = enemyTarget.x, trueZ = enemyTarget.z;
-      const mind = lured ? null : squadMind.think(enemy, enemyTarget, dt, enemy.relayRushTimer > 0 || darkWaveActive);
+      const mind = lured ? null : squadMind.think(enemy, enemyTarget, dt, enemy.relayRushTimer > 0 || (darkWaveActive && blackoutFor(game.wave).hunted));
       const px = mind ? mind.beliefX : trueX;
       const pz = mind ? mind.beliefZ : trueZ;
       const focusId = enemyTarget.id ?? "alarm";
@@ -25505,6 +25876,18 @@ async function spawnEnemies(wave, options: any = {}) {
       runBlackoutPayoff: () => { game.wave = 10; applyWaveLighting(10, false); const p = runBlackoutPayoff(); game.state = 'playing'; return p; },
       // Step the blackout cutscene by fixed 1/30 s frames (headless runs at ~1 fps, so waiting real time to review a shot takes minutes).
       advanceCutscene: (seconds: number) => { for (let k = 0, n = Math.round(seconds * 30); k < n && cutscene.active && !cutscene.introMode; k++) updateCutsceneCamera(1 / 30); return { t: cutscene.t, phase: cutscene.phase, phaseT: cutscene.phaseT, active: cutscene.active }; },
+      /** Films a later blackout: jumps to its wave, starts it, and steps the picture by hand (with the loop paused). */
+      filmBlackout: (wave: number, kept = false) => { game.state = "playing"; game.wave = wave; keptFlame.owned = kept; cancelCutscene(); return startBlackoutCutscene(true); },
+      watchCutscene, cutsceneSounds: () => ({ cue: cutsceneSound.cue, spots: cutsceneSound.spots }),
+      filmStep: (seconds: number, fps = 30) => {
+        for (let k = 0, n = Math.round(seconds * fps), dt = 1 / fps; k < n && cutscene.active; k++) {
+          updateArenaWeather(dt); updateThirdPersonCharacter(dt, { f: 0, s: 0, sprinting: false, jumping: false }); updateWeapon(dt); updateCameraFX(dt); updateFlamethrower(dt);
+          if (!cutscene.introMode) for (const e of liveEnemies) ensureLiveEnemyVisible(e);
+          updateParticles(dt); updateCutsceneCamera(dt); updateIntroCutscene(dt);
+        }
+        return { t: cutscene.phaseT, phase: cutscene.phase, dark: darkWaveActive, ahead: cutscene.ahead, behind: cutscene.behind };
+      },
+      filmFrame: () => { renderScene(); return { picture: renderer.domElement.toDataURL("image/jpeg", .85), black: +(cutscene.blackEl?.style.opacity || 0) }; },
       skipCutscene: () => { requestCutsceneSkip(); return cutscene.phase; },
       // Distance between the camera's world position and the expected TP camera
       // world position (resolver local → world via pitch). ~0 after a clean landing.
@@ -25857,6 +26240,45 @@ async function spawnEnemies(wave, options: any = {}) {
         renderer.setRenderTarget(null);
         renderer.render(scene, eye);
         return renderer.domElement.toDataURL("image/jpeg", .9);
+      },
+      /**
+       * Films a face in the real scene, stepping the real body updates: 'player' or a worker's name, and [[seconds, what], ...] with
+       * what = spot (a worker notices you and calls out), hurt, shout, aim, relax, dead. `around` is degrees off the way the head faces, `lift` metres above it. Pause first (pauseForAnimationReview).
+       */
+      filmFace: (who: string, script: [number, string][], { seconds = 3, fps = 20, around = 25, away = .75, lift = -.02, from = 0 } = {}) => {
+        const own = who === "player", enemy = own ? null : enemies.find(e => e.alive && e.mesh.userData.clonedGhost?.worker === who);
+        if (!own && !enemy) throw new Error(`Spawn ${who} first`);
+        const root = own ? thirdPerson.root : enemy.mesh, face = own ? thirdPerson.face : enemy.mesh.userData.clonedGhost.body.face, shots: string[] = [];
+        const eye = new THREE.PerspectiveCamera(28, camera.aspect, .02, 400), at = new THREE.Vector3(), p = new THREE.Vector3();
+        let head = null; root.traverse(o => { if (o.isBone && /Head$/.test(o.name)) head = o; });
+        const todo = [...script], move = { f: 0, s: 0, sprinting: false, jumping: false }, visible = root.visible;
+        let aiming = 0, wanted = 0, dead = false, clock = 0, facing = 0;
+        if (enemy) { resetCrewBody(enemy); enemy.aggroed = !script.some(k => k[1] === "spot"); enemy.goalX = enemy.mesh.position.x - Math.sin(enemy.mesh.rotation.y) * 9; enemy.goalZ = enemy.mesh.position.z - Math.cos(enemy.mesh.rotation.y) * 9; }
+        for (let i = 0; i < Math.round(seconds * 60); i++, clock += 1 / 60) {
+          while (todo.length && todo[0][0] <= clock) {
+            const what = todo.shift()[1];
+            if (what === "shout") { if (own) player.meleeTimer = .34; else face.shout(1.6); }
+            else if (what === "hurt") { if (own) player.hp = Math.max(30, player.hp - 25); else Object.assign(enemy, { hitSerial: (enemy.hitSerial || 0) + 1, hitDirX: Math.sin(root.rotation.y), hitDirZ: Math.cos(root.rotation.y), hitPower: .8, hitX: .15, hitZ: 0, hitY: 1.25, hitHigh: false }); }
+            else if (what === "dead") dead = true;
+            else if (what === "spot") { enemy.aggroed = true; face.shout(1.6); }
+            else wanted = what === "aim" ? 1 : 0;
+          }
+          aiming += (wanted - aiming) * .16;
+          if (own) { viewState.ads = aiming; updateThirdPersonCharacter(1 / 60, move); player.meleeTimer = Math.max(0, player.meleeTimer - 1 / 60); }
+          else if (dead) updateCrewFall(enemy.mesh.userData.clonedGhost, 1 / 60);
+          else updateClonedGhostVisual(enemy, 1 / 60, 0, 0, 9, true);
+          if (clock < from || i % Math.round(60 / fps)) continue;
+          root.visible = true; root.updateMatrixWorld(true); p.setFromMatrixPosition(head.matrixWorld); p.y += .06;
+          if (!shots.length) at.copy(p); else at.lerp(p, .35);
+          const gaze = new THREE.Vector3(0, 0, 1).transformDirection(head.matrixWorld), want = Math.atan2(gaze.x, gaze.z) + THREE.MathUtils.degToRad(around);
+          facing = shots.length ? facing + Math.atan2(Math.sin(want - facing), Math.cos(want - facing)) * .12 : want;
+          const turn = facing;
+          eye.position.set(at.x + Math.sin(turn) * away, at.y + lift, at.z + Math.cos(turn) * away); eye.lookAt(at);
+          renderer.setRenderTarget(null); renderer.render(scene, eye);
+          shots.push(renderer.domElement.toDataURL("image/jpeg", .92));
+        }
+        root.visible = visible;
+        return shots;
       },
       slowTime: () => {
         slowTime.refill();
@@ -26535,7 +26957,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }),
   });
   setMenuPanel("root"); // highlights Continue when there is a save
-  installScenePicker(audio, () => bootComplete && game.state === "menu" && !!overlay && !overlay.classList.contains("hidden") && overlay.dataset.mode !== "pause" && !net?.active);
+  installScenePicker(audio, () => bootComplete && game.state === "menu" && !!overlay && !overlay.classList.contains("hidden") && overlay.dataset.mode !== "pause" && !net?.active, watchCutscene);
   applyPrefStyles();
   applyDevicePrefs();
   onPrefs(applyDevicePrefs);
