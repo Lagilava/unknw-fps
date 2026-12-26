@@ -59,6 +59,7 @@ import { SURFACE_IMPACTS, getImpactSurface, normalizeImpactSurface, drawImpactDe
 import { celestialPlates } from "./modules/celestial_plates.js";
 import { celestialKind, createCelestialFX } from "./modules/celestial_fx.js";
 import { createVestMotion } from "./modules/vest_motion.js";
+import { createTurnInPlace } from "./modules/turn_in_place.js";
 import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
 import { createTronSpawn } from "./modules/tron_spawn.js";
 import { createSiteCrew } from "./modules/site_crew.js";
@@ -6447,6 +6448,7 @@ function createLightningEffect() {
     thirdPerson.rightHand = findRightHandBone(model);
     thirdPerson.leftHand  = findLeftHandBone(model);
     thirdPerson.aimBones  = findArmBones(model);
+    thirdPerson.turning = createTurnInPlace(THREE, root, model);
     thirdPerson.vestMotion = createVestMotion(model, thirdPerson.aimBones);
     fitReceiverPack(model, yardKit);
     showArmsOnly = splitArms(THREE, model);
@@ -6637,7 +6639,7 @@ function createLightningEffect() {
   }
 
   function clearThirdPersonAimOffsets() {
-    if (!thirdPerson.aimOffsets?.length) return;
+    if (!thirdPerson.aimOffsets?.length) { thirdPerson.turning?.restore(); return; }
     // Undo in REVERSE application order. Offsets are applied with premultiply, so
     // a bone that got A then B this frame holds B·A·clip; its inverse is
     // A⁻¹·B⁻¹, i.e. remove B before A. Undoing forward instead leaves the
@@ -6652,6 +6654,7 @@ function createLightningEffect() {
       aimOffsetPool.push(applied);
     }
     thirdPerson.aimOffsets.length = 0;
+    thirdPerson.turning?.restore(); // laid on first, so it comes off last
   }
 
   // Apply a world-space pitch rotation to a single bone additively on top of whatever the
@@ -7829,7 +7832,8 @@ function createLightningEffect() {
     if (thirdPerson.cutsceneAction === "fallenIdle") thirdPerson.root.position.y -= 0.62;
     thirdPerson.root.position.addScaledVector(recoilForward, -bodyRecoilBack);
     thirdPerson.root.position.y += Math.min(0.055, bodyRecoilBack * 0.35);
-    thirdPerson.root.rotation.y = yaw.rotation.y + bodyRecoilYaw;
+    // All three angles: putting a saved quaternion back (untiltRig) can leave x and z at half a turn.
+    thirdPerson.root.rotation.set(0, yaw.rotation.y + bodyRecoilYaw, 0);
     if (thirdPerson.model) {
       // Recoil rocks the whole body. The aim lean does not belong here: it tilted the
       // feet through the floor, so it bends the spine instead (see the aim lean below).
@@ -8036,6 +8040,11 @@ function createLightningEffect() {
     if(animationLabMode) thirdPerson.authoredLegQuats=Object.fromEntries(
       ['leftUpLeg','leftLeg','leftFoot','rightUpLeg','rightLeg','rightFoot'].map(name=>
         [name,thirdPerson.aimBones[name]?.quaternion.toArray()]));
+    // Standing and looking round: the feet hold, then step round after the aim.
+    if (thirdPerson.turning && !animationLabMode) {
+      const step = thirdPerson.turning.update(dt, !movingNow && !airborneNow && player.grounded && player.hp > 0 && !player.pvpDead && !thirdPerson.cutsceneAction);
+      if (step && !cutscene.active && game.state === "playing") sfxTurnStep(step);
+    }
     // Aim lean: the torso follows the aim from the waist up, by the clone's 0.18.
     // The hips and legs stay exactly as the clip left them, so the feet stay planted.
     applyWorldPitchToBone(thirdPerson.aimBones?.spine, -limitWeaponElevation(pitch.rotation.x) * 0.18);
@@ -11725,6 +11734,10 @@ async function spawnEnemies(wave, options: any = {}) {
     if (surface === "concrete" && ambience.rain > .4 && !sheltered(yaw.position.x, yaw.position.z)) audio.play(`step_water_${gait}`, { volume: volume * .45 * ambience.rain, pan, jitter: .08 });
     else if (surface === "concrete" && indoors > .5) audio.play(`step_dirt_${gait}`, { volume: sprinting ? .16 : .11, pan, jitter: .08 });
     if (Math.random() < (sprinting ? .5 : .2)) audio.play("gear", { volume: sprinting ? .22 : .12, priority: .2 });
+  }
+  /** A foot set down again while turning on the spot: a scuff, well under a stride. */
+  function sfxTurnStep(strength) {
+    audio.play(`step_${stepSurface()}_walk`, { volume: .2 * strength, jitter: .08, room: indoors * .18, priority: .25, gap: .09 });
   }
   function sfxJump(landed = false) {
     if (landed) {
@@ -22273,6 +22286,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     const runtime: any = createHumanoidEnemyActions(model);
     runtime.model = model;
+    runtime.turning = createTurnInPlace(THREE, root, model);
     runtime.rightHand = findRightHandBone(model);
     runtime.leftHand = findLeftHandBone(model);
     runtime.aimPitch = 0;
@@ -22966,7 +22980,9 @@ async function spawnEnemies(wave, options: any = {}) {
               ? 1.05
               : 1.0;
       }
+      avatar.runtime.turning?.restore();
       avatar.runtime.mixer?.update(dt);
+      avatar.runtime.turning?.update(dt, !moving && !move.jumping && !avatar.dead);
       avatar.runtime.netAimPitch = avatar.runtime.netPitch;
       const remotePoseDist = Math.max(1, Math.abs(avatar.runtime.netCamY - avatar.root.position.y) + 8);
       updateClonedGhostWeaponPose({ mesh: avatar.root, ranged: { range: 24 }, visualLean: 0 }, dt, remotePoseDist, true);
@@ -24707,6 +24723,16 @@ async function spawnEnemies(wave, options: any = {}) {
             (window as any).__rbAnimRecorder?.(elapsed, thirdPerson);
           };
           try {
+            // { seconds, count, turn, look: [[time, yaw], ...] } films one view while the aim is swung about over a still floor.
+            if (options.seconds) {
+              const look = options.look || [[0, 0]];
+              return captureAnimationStrip(thirdPerson.root, dt => {
+                const at = elapsed + dt, i = Math.max(1, look.findIndex(k => k[0] >= at) < 0 ? look.length - 1 : look.findIndex(k => k[0] >= at));
+                const [a, b] = [look[i - 1] || look[0], look[i] || look[0]];
+                yaw.rotation.y = initialYaw + THREE.MathUtils.lerp(a[1], b[1], clamp((at - a[0]) / Math.max(1e-6, b[0] - a[0]), 0, 1));
+                advance(dt); options.onFrame?.(elapsed, thirdPerson);
+              }, { forward: -1, world: true, attachments: () => [thirdPerson.weapon?.gun, thirdPerson.reloadClip], ...options });
+            }
             if (landing) while (elapsed < air - .05) advance(1/60);
             return captureAnimationReview(thirdPerson.root, advance, `${currentGun}-${state}`, -1,
               landing ? .45 : move.jumping ? air : reviewDuration,
