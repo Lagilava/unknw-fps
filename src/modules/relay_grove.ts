@@ -3,7 +3,7 @@ import type * as Three from "three";
 export const RELAY_RADIUS = 3.5;
 const TAU = Math.PI * 2;
 const ROOTS = 10;
-const STEPS = 24;
+const STEPS = 20;
 const ROWS = 10;
 
 // Two atlas batches + one ground ribbon. No transparent sorting per fork,
@@ -37,7 +37,7 @@ export function createRelayGrove(T: typeof Three, lite: boolean) {
   const anchors = Array.from({length: ROOTS}, (_, i) => {
     const angle = i * TAU / ROOTS;
     return { x: Math.cos(angle) * RELAY_RADIUS, z: Math.sin(angle) * RELAY_RADIUS,
-      height: 3.45 + .78 * Math.sin(i * 3.71 + .8), phase: i * 2.39996, cycle: -1, period: 1.55 + .19 * (i % 6) };
+      height: [3.7, 1.45, 2.8, 1.9, 4.2, 2.3, 1.5, 3.6, 1.75, 2.85][i], phase: i * 2.39996, cycle: -1, period: 1.55 + .19 * (i % 6) };
   });
   const stride = (ROWS + 1) * 2;
   const sheets = [0, 1].map(sheet => {
@@ -85,18 +85,19 @@ export function createRelayGrove(T: typeof Three, lite: boolean) {
     }
     return { x: Math.cos(angle), z: Math.sin(angle), foot, angle };
   });
-  // Reuse the ground batch for a broken streak towards the eye and tiny
+  // Reuse the ground batch for a soft pool of light and tiny
   // ballistic sparks. Draw only the original strip outside the detail range.
   const stripCount = indices.length;
   const base = segments * widths.length;
   const sparks = lite ? 1 : 4;
-  const perRoot = 9 + sparks * 3;
+  const perRoot = 17 + sparks * 3;
   for (let i = 0; i < ROOTS; i++) {
     const v = base + i * perRoot;
-    for (let k = v; k < v + 6; k += 3) {
-      indices.push(k,k+1,k+3, k+1,k+4,k+3, k+1,k+2,k+4, k+2,k+5,k+4);
+    for (let j = 0; j < 8; j++) {
+      const a = v + 1 + j, b = v + 1 + (j + 1) % 8;
+      indices.push(v,a,b, a,b,a+8, b,b+8,a+8);
     }
-    for (let j = v + 9; j < v + perRoot; j += 3) indices.push(j,j+1,j+2);
+    for (let j = v + 17; j < v + perRoot; j += 3) indices.push(j,j+1,j+2);
   }
   const ring = batch("Relay ground arcs", base + ROOTS * perRoot, indices, null);
   let time = 0, nextTick = 0, lastCharge = 0, lingering = 0;
@@ -122,7 +123,7 @@ export function createRelayGrove(T: typeof Three, lite: boolean) {
     const gain = 1 + charge * .48 + .35 * surge;
     const detail = dist < (lite ? 12 : 20);
     ring.geometry.setDrawRange(0, detail ? indices.length : stripCount);
-    const r = contested ? 2.5 : .66, g = contested ? 1.04 : 1.42, b = contested ? .115 : 3.4;
+    const r = contested ? 2.5 : .19, g = contested ? 1.04 : .94, b = contested ? .115 : 3.4;
     for (let i = 0; i < ROOTS; i++) {
       if (far && i % 2) continue;
       const a = anchors[i], sheet = sheets[i % 2];
@@ -139,18 +140,22 @@ export function createRelayGrove(T: typeof Three, lite: boolean) {
       const fade = Math.min(1, Math.max(0, (range - 1.15) / 2.6));
       const wave = time * 7 + a.phase;
       const pulse = .84 + .11 * Math.sin(wave) + .05 * Math.sin(wave * 2.41);
-      const power = gain * pulse * restrike * fade * (.45 + .55 * Math.min(1, dist / 6)) * (i % 2 ? 1.42 : 1);
+      // Let the back of the circle read through the foreground forks.
+      const nearSide = Math.max(0, (eye.x*a.x + eye.z*a.z) / (RELAY_RADIUS * Math.max(1, dist)));
+      const power = gain * pulse * restrike * fade * (.65 + .35 * Math.min(1, dist / 6))
+        * (1 - .73 * nearSide ** 4) * (i % 2 ? 1.23 : .92);
       const height = a.height * (.97 + .03 * Math.sin(wave * .38) + .09 * charge + .47 * surge);
       for (let row = 0; row <= ROWS; row++) {
         const h = row / ROWS;
-        const width = height / (1 + .62 * surge) * (.15 + .345 * Math.min(1, h * 1.95)) * .82;
-        const sway = h * (.12 * Math.sin(wave + h * 5) + .035 * Math.sin(3 * wave - h * 13));
+        const width = height / (1 + .62 * surge) * (.15 + .345 * Math.min(1, h * 1.95)) * .67;
+        const spread = 1 + h * h * height * (.052 + .032 * Math.sin(a.phase)) * (1 - surge);
+        const sway = h * (.04 * Math.sin(wave + h * 5) + .035 * Math.sin(3 * wave - h * 13));
         const y = height * h - .029;
         const k = j + 2 * row;
-        sheet.position.setXYZ(k, a.x + rx * (sway - width), y, a.z + rz * (sway - width));
-        sheet.position.setXYZ(k+1, a.x + rx * (sway + width), y, a.z + rz * (sway + width));
+        sheet.position.setXYZ(k, a.x * spread + rx * (sway - width), y, a.z * spread + rz * (sway - width));
+        sheet.position.setXYZ(k+1, a.x * spread + rx * (sway + width), y, a.z * spread + rz * (sway + width));
         const front = Math.max(0, 1 - Math.abs(h - surge * 1.25) * 4);
-        const intensity = power * (1 + 2.1 * front * Math.min(1, surge * 8)) * (1 + .18 * Math.sin(wave * 2 - h * 9));
+        const intensity = power * (1 - .9 * h ** 4) * (1 + 2.1 * front * Math.min(1, surge * 8)) * (1 + .18 * Math.sin(wave * 2 - h * 9));
         sheet.color.setXYZ(k, r * intensity, g * intensity, b * intensity);
         sheet.color.setXYZ(k+1, r * intensity, g * intensity, b * intensity);
       }
@@ -177,22 +182,18 @@ export function createRelayGrove(T: typeof Three, lite: boolean) {
       const a = anchors[i], start = base + i * perRoot;
       const dx = eye.x - a.x, dz = eye.z - a.z;
       const range = Math.max(.01, Math.hypot(dx, dz));
-      const ux = dx / range, uz = dz / range;
       const hot = gain * Math.min(1, range * .65) * (.8 + .2 * Math.sin(time * 17 + a.phase));
-      const length = Math.min(1.2, range * .36) * (.8 + .16 * Math.cos(a.phase));
-      for (let row = 0; row < 3; row++) {
-        const k = start + row * 3;
-        const d = length * (row === 1 ? .27 : row * .5);
-        const w = .08 + row * .065;
-        const x = a.x + ux * d, z = a.z + uz * d;
-        const light = hot * (row === 0 ? .85 : row === 1 ? .14 : 0);
-        ring.position.setXYZ(k, x - uz*w, 0, z + ux*w);
-        ring.position.setXYZ(k+1, x, 0, z);
-        ring.position.setXYZ(k+2, x + uz*w, 0, z - ux*w);
-        ring.color.setXYZ(k+1, light*r*.35, light*g*.5, light*b);
+      ring.position.setXYZ(start, a.x, 0, a.z);
+      ring.color.setXYZ(start, hot*r, hot*g, hot*b);
+      for (let j = 0; j < 8; j++) {
+        const k = start + 1 + j;
+        const x = Math.cos(j * TAU / 8), z = Math.sin(j * TAU / 8);
+        ring.position.setXYZ(k, a.x + .14*x, 0, a.z + .14*z);
+        ring.position.setXYZ(k+8, a.x + .46*x, 0, a.z + .46*z);
+        ring.color.setXYZ(k, hot*r*.035, hot*g*.04, hot*b*.05);
       }
       for (let n = 0; n < sparks; n++) {
-        const k = start + 9 + 3 * n;
+        const k = start + 17 + 3 * n;
         const seed = a.phase + n * 1.73;
         const t = (time * (1.4 + n * .29) + seed) % 1;
         const angle = seed * 3.11 + Math.floor(time * (1.4 + n * .29) + seed) * 2.4;
