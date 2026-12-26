@@ -36,10 +36,10 @@ interface Weather {
 
 const BASE: Weather = {
   name: "GOLDEN CYCLE",
-  sunAz: -39, sunEl: 17, sunColor: 0xffc386, sun: 4.6,
-  zenith: 0x2f6296, mid: 0x86aac2, horizon: 0xd8b48e, glow: 0xffb469, glowPower: 0.7,
-  cloudLit: 0xffe3bf, cloudShade: 0x8f94a8, clouds: 0.85, overcast: 0, stars: 0,
-  env: 1.0, haze: 0.0042, mist: 0.012, shaft: 1,
+  sunAz: -39, sunEl: 30, sunColor: 0xffcf98, sun: 5.6,
+  zenith: 0x2a5f9c, mid: 0x7fa9c9, horizon: 0xb9bdbd, glow: 0xffb469, glowPower: 0.6,
+  cloudLit: 0xffecd2, cloudShade: 0x8794b0, clouds: 0.85, overcast: 0, stars: 0,
+  env: 1.0, haze: 0.0034, mist: 0.008, shaft: 1,
   wet: 0.22, rain: 0, wind: 0.25,
   motes: 0.5, moteColor: 0xffd9a0, moteSize: 0.022, moteFall: 0.05, sheets: 0,
   night: 0.12, storm: 0, lines: 0.75, lineColor: 0x56dcff, lattice: 0.35,
@@ -70,10 +70,10 @@ export const WEATHER: Weather[] = [
     cloudLit: 0xffbd7c, cloudShade: 0x5b5f7e, clouds: 0.95, env: 0.95,
     haze: 0.0038, mist: 0.024, wet: 0.95, wind: 0.15, motes: 0.25, night: 0.4, lines: 1.05, lattice: 0.4 },
   { ...BASE, name: "DUST STORM",
-    sunAz: -20, sunEl: 34, sunColor: 0xffad5e, sun: 1.7,
-    zenith: 0x4d5a68, mid: 0x8c7a63, horizon: 0xa07c55, glow: 0xffb765, glowPower: 0.6,
+    sunAz: -20, sunEl: 34, sunColor: 0xffb066, sun: 3.4,
+    zenith: 0x46586c, mid: 0x7d7a74, horizon: 0x927c66, glow: 0xffb765, glowPower: 0.6,
     cloudLit: 0xc9a273, cloudShade: 0x54504c, clouds: 0.7, overcast: 0.8, env: 0.95,
-    haze: 0.0098, mist: 0.045, shaft: 0.45, wet: 0, wind: 1,
+    haze: 0.0082, mist: 0.034, shaft: 0.6, wet: 0, wind: 1,
     motes: 1, moteColor: 0xe0a465, moteSize: 0.026, moteFall: 0.35, sheets: 1,
     night: 0.5, lines: 1.8, lineColor: 0x5fe0ff, lattice: 0.15 },
   { ...BASE, name: "NIGHT CYCLE",
@@ -89,10 +89,10 @@ export const WEATHER: Weather[] = [
     haze: 0.0092, mist: 0.045, shaft: 0.1, wet: 1, rain: 1, wind: 0.95, motes: 0,
     night: 1, storm: 1, lines: 2, lattice: 0.4 },
   { ...BASE, name: "ASHFALL",
-    sunAz: -34, sunEl: 13, sunColor: 0xff5a30, sun: 3.0,
-    zenith: 0x33282e, mid: 0x67443c, horizon: 0x9a5a44, glow: 0xff5a26, glowPower: 1.2,
+    sunAz: -34, sunEl: 21, sunColor: 0xff6236, sun: 4.4,
+    zenith: 0x2a2b36, mid: 0x4c464c, horizon: 0x7a5148, glow: 0xff5a26, glowPower: 1.2,
     cloudLit: 0xb0644a, cloudShade: 0x2c2328, clouds: 1, overcast: 0.75, env: 1.7,
-    haze: 0.0085, mist: 0.03, shaft: 0.8, wet: 0.1, wind: 0.3,
+    haze: 0.0072, mist: 0.024, shaft: 0.8, wet: 0.1, wind: 0.3,
     motes: 1, moteColor: 0xb8aaa4, moteSize: 0.034, moteFall: 0.55, night: 0.7, lines: 1.6, lineColor: 0xff6a3c, lattice: 0.4 },
   { ...BASE, name: "WHITEOUT",
     sunAz: -39, sunEl: 26, sunColor: 0xfff0dc, sun: 1.9,
@@ -145,6 +145,9 @@ export function installArenaFog(THREE: typeof ThreeTypes) {
       fogFactor = 1.0 - (1.0 - fogFactor) * exp(-min(max(rbI, 0.0), 1.6));
       float rbS = max(dot(rbDir, rbFogSun.xyz), 0.0);
       vec3 rbAir = fogColor + rbFogGlow.rgb * (rbFogSun.w * (0.75 * pow(rbS, 14.0) + 0.3 * rbS * rbS * rbS));
+      #ifdef RB_AIR_SHADE
+        rbAir *= RB_AIR_SHADE;
+      #endif
       gl_FragColor.rgb = mix(gl_FragColor.rgb, rbAir, fogFactor);
     }
   #endif`;
@@ -526,6 +529,8 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     const lens = scene.userData.streetLampLens;
     if (lens) lens.emissiveIntensity = .25 + 5 * Math.max(0, s.night - .3);
     for (const [mat, day, night] of scene.userData.nightGlow || []) mat.emissiveIntensity = day + (night - day) * s.night;
+    // The site's floodlights come on with the dusk, in step with their baked light (street_light.ts).
+    scene.userData.siteFloods?.(dark ? 0 : Math.max(0, s.night - .2) / .8, .08 + 6 * s.haze + s.mist);
     (beams.material as any).uniforms.uTint.value.copy(s.lineColor).lerp(s.sunColor, .45).multiplyScalar(.2 * Math.max(0, s.night - .3));
     const sun = (window as any).__extSun;
     if (sun) {
@@ -621,6 +626,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
       if (on) {
         set4(fogMist, .02, .5, .45, 0); fogSun.w = 0;
         atmo.lines.value.w = 0; atmo.state.value.w = 0; atmo.state.value.y = 0;
+        scene.userData.siteFloods?.(0, 0);
       } else apply();
       motes.visible = false;
       shield.visible = beams.visible = !on;

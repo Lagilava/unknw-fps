@@ -139,12 +139,16 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   paving, stone and plaster). `weatherSurface` turns the paving scan's moss to dirt, wears the road paint and patches the plaster.
   - Blender kits and cars have flat vertex colours: `dressProps(THREE, root)` paints wear on any material named `Enamel*` / `Alloy*`,
     `dressProp(THREE, material, 'coach')` does car paint. Call it when a new kit loads, before it is cloned or lit.
-- **The street's baked light** (`modules/street_light.ts`, `assets/world/street-light.bin`): three volumes
-  over the street hold open sky per spot, shop-window glow, and sunlight coming back off the walls (one per
+- **The map's baked light** (`modules/street_light.ts`, `assets/world/street-light.bin`): three volumes
+  over the street and the building site hold open sky per spot, shop-window glow, and sunlight coming back off the walls (one per
   wave, blended on a wave change). `useStreet` in `environment.js` reads them, for the world
   (`lightStreet`, called at the end of `buildExteriorPlayArea`) and for characters (`shadeActor`). No
   lights and no draws. Off on low-end devices and WebGPU; a missing file just leaves the plain light.
-  - **Move a building, awning or lit window and it must be baked again** (~3 min):
+  - The site takes only the bounced sun and the lamps from it (its sky shade is `interior-sky.png`).
+  - **Floodlights** (`SITE_FLOODS` in `environment.js`): fittings on the crane, walls and posts that come on with the dusk
+    (`scene.userData.siteFloods`). Their light and shadows are in the bake; none is a real light. Off in a blackout.
+  - A flat, one-colour wave means sun, haze and sky share a hue: keep `horizon` (the haze) cooler than `sunColor`.
+  - **Move a building, awning, lit window or floodlight, or change a wave's sun angle, and it must be baked again** (~5 min; 128 rays):
     `node src/scripts/export-street.cjs /tmp/street`, then `python3 src/scripts/bake-street-light.py /tmp/street`.
   - The grid numbers live in the bake script and in `RB_STREET_UNIFORMS` / `streetFragment`: change both.
   - Strength: `floor` / `lift` in the `useStreet(...)` calls, sun and window gains in `street_light.ts`.

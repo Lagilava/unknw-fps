@@ -70,7 +70,6 @@ const out = process.argv[2] || '/tmp/street';
         for (let i = 0; i < n; i += 3) {
           const id = [0, 1, 2].map(c => I ? I.getX(i + c) : i + c), xyz = [];
           for (const c of id) { v.fromBufferAttribute(P, c).applyMatrix4(m4); xyz.push(v.x, v.y, v.z); }
-          if (Math.max(xyz[2], xyz[5], xyz[8]) < 60) continue;
           const u = id.map(c => U ? U.getX(c) : 0), w = id.map(c => U ? U.getY(c) : 0);
           let e = [0, 0, 0], a = [mat.color.r, mat.color.g, mat.color.b];
           if (mat.userData.rooms) {
@@ -90,7 +89,7 @@ const out = process.argv[2] || '/tmp/street';
     const suns = [];
     for (let w = 0; w <= 9; w++) { weather.setWave(w, true); suns.push(weather.sunDir.toArray()); }
     window.__rows = new Float32Array(rows);
-    return { suns, count: window.__rows.length / 16, names };
+    return { suns, floods: RoomBreachEnvironment.SITE_FLOODS, count: window.__rows.length / 16, names };
   });
   const f = fs.openSync(out + '.tris', 'w'), CH = 1 << 20;
   for (let at = 0; at < info.count * 16; at += CH) {

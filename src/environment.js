@@ -365,11 +365,12 @@
       float rbSkyVis = mix(min(1., rbSite2.r * RB_SKY_FACE), 1., step(5.02, vRbWorld.y));
     #endif
     // Never quite black: enemies have to read against the darkest corner.
-    rbSkyVis = .2 + .8 * rbSkyVis;
+    rbSkyVis = .25 + .75 * rbSkyVis;
     reflectedLight.indirectDiffuse *= rbSkyVis;
     reflectedLight.indirectSpecular *= rbSkyVis;
     float rbUnder = 1. - smoothstep(4.9, 5.3, vRbWorld.y);
-    reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1., .70, .42) * (rbSite2.g * rbLamp * rbUnder * 1.5);
+    #define RB_AIR_SHADE mix(1., .72 + .28 * rbSite2.r, rbUnder) // the haze is only as bright as the sky it can see
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1., .72, .45) * (rbSite2.g * rbLamp * rbUnder * 4.4);
   `;
   function patchSky(shader, faceGain) {
     shader.uniforms.rbSky = siteSky; shader.uniforms.rbLamp = siteLamp; shader.uniforms.rbSkyOrigin = siteSkyOrigin; shader.uniforms.rbSkySize = siteSkySize;
@@ -377,7 +378,60 @@
       shader.fragmentShader.replace("#include <aomap_fragment>", RB_SKY_FRAGMENT);
   }
 
-  // The street's baked light. `sky` holds an average (alpha) and a direction (rgb) per spot; `lamp`
+  // The site's floodlights: where each hangs, what it points at. No real lights: their light and its
+  // shadows are baked (bake-street-light.py reads this list), so bake again after changing it. The
+  // one without a post is the light tower already in the set.
+  const WARM = [1, .74, .44], WHITE = [1, .9, .74];
+  const SITE_FLOODS = [
+    { at: [.6, 15, 3.4], to: [5, 0, 30], color: WHITE, power: 45 }, { at: [-1.4, 15, 2.4], to: [-32, 0, 14], color: WHITE, power: 45 },
+    { at: [1.4, 15, 2.4], to: [34, 0, 16], color: WHITE, power: 45 }, { at: [0, 15, .6], to: [0, 0, -26], color: WHITE, power: 28 },
+    { at: [-18, 6.4, 38.9], to: [-18, 0, 54], color: WARM, power: 24, post: 0 },
+    { at: [-47.2, 10.6, 50], to: [-34, 0, 66], color: WARM, power: 30, post: 1.6 }, { at: [47.2, 10.6, 28], to: [30, 0, 42], color: WARM, power: 30, post: 1.6 },
+    { at: [-12.4, 9.5, 71.6], to: [-2, 0, 90], color: WARM, power: 30, post: 4.5 }, { at: [23.6, 9.5, 71.6], to: [34, 0, 88], color: WARM, power: 26, post: 4.5 },
+    { at: [-35.6, 9.5, 95.6], to: [-46, 0, 108], color: WARM, power: 26, post: 4.5 }, { at: [24.4, 9.5, 95.6], to: [14, 0, 112], color: WARM, power: 30, post: 4.5 },
+  ];
+  /** Posts, lamp heads, lit glass and the beams that show in wet or dusty air: four draws. */
+  function buildSiteFloods(THREE, scene) {
+    const Z = new THREE.Vector3(0, 0, 1), q = new THREE.Quaternion(), m = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), all = [];
+    const steel = new THREE.MeshStandardMaterial({ color: 0x23272a, roughness: .55, metalness: .5 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x9a9a92, emissive: 0xffd9a0, emissiveIntensity: 0, roughness: .25 });
+    const make = (name, geometry, material, list, place) => {
+      const mesh = new THREE.InstancedMesh(geometry, material, list.length);
+      list.forEach((f, i) => { place(f); mesh.setMatrixAt(i, m); });
+      mesh.name = `Site floodlights / ${name}`; mesh.userData.noInstancing = true; mesh.frustumCulled = false; scene.add(mesh); all.push(mesh);
+      return mesh;
+    };
+    const turned = (f, off, scale = one) => {
+      const at = new THREE.Vector3(...f.at), way = new THREE.Vector3(...f.to).sub(at).normalize();
+      m.compose(at.addScaledVector(way, off), q.setFromUnitVectors(Z, way), scale);
+    };
+    const hung = SITE_FLOODS.filter((f) => f.post !== 0), posts = SITE_FLOODS.filter((f) => f.post);
+    make("heads", new THREE.BoxGeometry(1.15, .62, .26), steel, hung, (f) => turned(f, -.2));
+    make("posts", new THREE.CylinderGeometry(.05, .07, 1, 8), steel, posts, (f) => m.compose(new THREE.Vector3(f.at[0], f.at[1] - f.post / 2 - .1, f.at[2]), q.identity(), new THREE.Vector3(1, f.post, 1)));
+    make("glass", new THREE.PlaneGeometry(1.02, .5), glass, hung, (f) => turned(f, -.065));
+    // A beam is a cone with its narrow end in the lamp; it thins with distance and at its rim.
+    const cone = new THREE.CylinderGeometry(.35, 1, 1, 24, 1, true); cone.rotateX(-Math.PI / 2); cone.translate(0, 0, .5);
+    const air = new THREE.ShaderMaterial({
+      uniforms: { uGain: { value: 0 } }, transparent: true, depthWrite: false, side: THREE.FrontSide, blending: THREE.AdditiveBlending, fog: false,
+      vertexShader: `varying float vH; varying vec3 vN, vV; varying vec3 vC;
+        void main() { vH = position.z; vC = instanceColor; vec4 p = modelMatrix * instanceMatrix * vec4(position, 1.);
+          vN = mat3(instanceMatrix) * vec3(position.xy / max(length(position.xy), 1e-3), 0.); vV = cameraPosition - p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }`,
+      fragmentShader: `varying float vH; varying vec3 vN, vV; varying vec3 vC; uniform float uGain;
+        void main() { float f = abs(dot(normalize(vN), normalize(vV))), near = smoothstep(1., 7., length(vV));
+          gl_FragColor = vec4(vC * uGain * f * f * f * pow(1. - vH, 2.2) * near, 1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    const beams = make("beams", cone, air, SITE_FLOODS, (f) => turned(f, 0, new THREE.Vector3(5.5, 5.5, 16)));
+    SITE_FLOODS.forEach((f, i) => beams.setColorAt(i, new THREE.Color(...f.color)));
+    beams.renderOrder = 3;
+    for (const mesh of all.slice(0, 2)) mesh.castShadow = mesh.receiveShadow = true;
+    /** 0..1 how brightly they burn, and how much of it the air shows. */
+    scene.userData.siteFloods = (on, haze) => { glass.emissiveIntensity = on * 9; air.uniforms.uGain.value = on * haze; beams.visible = on > 0; };
+  }
+
+  // The baked light of the street and the site. `sky` holds an average (alpha) and a direction (rgb) per spot; `lamp`
   // and `sun` hold a colour in their lower half and its direction in the upper half. The numbers
   // are the grid of src/scripts/bake-street-light.py. Sampling happens a little off the surface.
   const RB_STREET_UNIFORMS = `
@@ -391,14 +445,17 @@
     }
   `;
   const streetFragment = (floor, lift) => `
-    if (rbStreetAmount.x > 0. && vRbStreet.z > 119.) {
+    if (rbStreetAmount.x > 0.) {
       vec3 sN = inverseTransformDirection(normal, viewMatrix), sP = vRbStreet + sN * .32;
-      float sIn = smoothstep(119., 124., vRbStreet.z) * (1. - smoothstep(231., 234., vRbStreet.z)) * (1. - smoothstep(73.5, 76., abs(vRbStreet.x))) * (1. - smoothstep(30., 38., vRbStreet.y));
-      vec3 sAt = vec3((sP.x + 76.) / 152., (sP.z - 118.) / 116., (log(max(sP.y - .12, 0.) / 3.16 + 1.) / .105 + .5) / 26.);
+      float sIn = smoothstep(-44., -42., vRbStreet.z) * (1. - smoothstep(231., 234., vRbStreet.z)) * (1. - smoothstep(73.5, 76., abs(vRbStreet.x))) * (1. - smoothstep(30., 38., vRbStreet.y));
+      vec3 sAt = vec3((sP.x + 76.) / 152., (sP.z + 44.) / 278., (log(max(sP.y - .12, 0.) / 3.16 + 1.) / .105 + .5) / 26.);
+      float sOut = sIn * smoothstep(119., 124., vRbStreet.z); // the site has its own, finer sky shade
+      if (sOut > 0.) {
       vec4 sSky = (texture(rbStreetSky, sAt) * 255. - 2.) / 252.;
       float sSeen = max(sSky.a + dot(sSky.rgb * 2. - 1., sN), 0.) / (.5 + .5 * sN.y + .175 * (1. - sN.y));
-      sSeen = mix(1., ${floor.toFixed(2)} + ${(1 - floor).toFixed(2)} * pow(min(sSeen, 1.1), 1.6) * ${lift.toFixed(2)}, sIn * rbStreetAmount.x);
+      sSeen = mix(1., ${floor.toFixed(2)} + ${(1 - floor).toFixed(2)} * pow(min(sSeen, 1.1), 1.6) * ${lift.toFixed(2)}, sOut * rbStreetAmount.x);
       reflectedLight.indirectDiffuse *= sSeen; reflectedLight.indirectSpecular *= sSeen;
+      }
       vec3 sExtra = rbStreetPair(rbStreetSun, sAt, sN) * rbStreetSunColor;
       if (rbStreetAmount.y > 0.) sExtra += rbStreetPair(rbStreetLamp, sAt, sN) * rbStreetAmount.y;
       reflectedLight.indirectDiffuse += material.diffuseColor * sExtra * sIn;
@@ -573,7 +630,7 @@
       float rbVis = mix(1., .3 + .7 * rbSite.r, rbUnder);
       reflectedLight.indirectDiffuse *= rbVis;
       reflectedLight.indirectSpecular *= rbVis;
-      reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1., .70, .42) * (rbSite.g * rbLamp * rbUnder * 1.5);
+      reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1., .72, .45) * (rbSite.g * rbLamp * rbUnder * 3.4);
     }
   `;
   const actorMaterials = new WeakSet();
@@ -2646,6 +2703,7 @@
       group.add(out);
     }
     scene.add(group);
+    if (!window.__mobileMode && !renderer.isWebGPURenderer) buildSiteFloods(THREE, scene);
     scene.userData.interiorLampMaterial = materials.lamp;
     const extras = gltf.scene.userData || {};
     for (const [minX, maxX, minZ, maxZ, minY, maxY] of extras.colliders || []) scene.userData.propColliders.push({ minX, maxX, minZ, maxZ, minY, maxY });
@@ -2951,6 +3009,7 @@
     buildLevel,
     installInteriorSet,
     roofedAt,
+    SITE_FLOODS,
     shadeActor,
     dressProp,
     dressProps,
