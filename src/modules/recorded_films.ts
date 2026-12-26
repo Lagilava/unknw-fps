@@ -62,6 +62,7 @@ export function createRecordedFilms(canvas: HTMLCanvasElement, device: { level: 
         url = URL.createObjectURL(data.type.startsWith("video/") ? data : new Blob([data], { type: "video/mp4" })); held = name;
         const v = screenVideo();
         v.src = url; v.load();
+        await new Promise((shown, broken) => { v.addEventListener("loadeddata", shown, { once: true }); v.addEventListener("error", broken, { once: true }); });
         return true;
       } catch (_) { return false; }
     })();
