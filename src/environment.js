@@ -438,6 +438,13 @@
     beams.renderOrder = 3;
     for (const mesh of all.slice(0, 2)) mesh.castShadow = mesh.receiveShadow = true;
     /** 0..1 how brightly they burn, and how much of it the air shows. */
+    /** Puts single lamps out (by their place in SITE_FLOODS); an empty list lights them all again. */
+    scene.userData.siteFloodsOut = (list) => {
+      for (const [mesh, floods, off, size] of [[all[2], hung, -.065, one], [beams, SITE_FLOODS, 0, new THREE.Vector3(5.5, 5.5, 16)]]) {
+        floods.forEach((f, i) => { turned(f, off, list.includes(SITE_FLOODS.indexOf(f)) ? new THREE.Vector3(1e-5, 1e-5, 1e-5) : size); mesh.setMatrixAt(i, m); });
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+    };
     scene.userData.siteFloods = (on, haze) => { glass.emissiveIntensity = on * 9; air.uniforms.uGain.value = on * haze; beams.visible = on > 0; };
   }
 

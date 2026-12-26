@@ -54,8 +54,8 @@ export const WEATHER: Weather[] = [
     env: 0.95, haze: 0.0048, mist: 0.02, wet: 0.7, night: 0.85, lines: 1.5, lattice: 0.42, motes: 0.5, moteColor: 0xffa777 },
   BASE,
   { ...BASE, name: "VIOLET HOUR",
-    sunAz: -58, sunEl: 8, sunColor: 0xff8566, sun: 3.2,
-    zenith: 0x1f3263, mid: 0x67547f, horizon: 0xb98a92, glow: 0xff7d62, glowPower: 1.2,
+    sunAz: -58, sunEl: 8, sunColor: 0xffa384, sun: 3.2,
+    zenith: 0x1f3263, mid: 0x5f6480, horizon: 0x9d96a3, glow: 0xff9474, glowPower: 0.75,
     cloudLit: 0xffa090, cloudShade: 0x4c3f6c, clouds: 0.95, stars: 0.25,
     env: 1.3, haze: 0.0044, mist: 0.016, wet: 0.35, night: 0.75, lines: 1.35, lattice: 0.38, moteColor: 0xff9fb4 },
   { ...BASE, name: "RAIN",
@@ -65,8 +65,8 @@ export const WEATHER: Weather[] = [
     haze: 0.0082, mist: 0.03, shaft: 0.15, wet: 1, rain: 0.85, wind: 0.55, motes: 0,
     night: 0.6, lines: 1.5, lattice: 0.25 },
   { ...BASE, name: "AFTERGLOW",
-    sunAz: -128, sunEl: 9, sunColor: 0xff9a4a, sun: 4.2,
-    zenith: 0x1b4478, mid: 0x6f8598, horizon: 0xd98f5c, glow: 0xff8a38, glowPower: 0.8,
+    sunAz: -128, sunEl: 9, sunColor: 0xffae6e, sun: 4.2,
+    zenith: 0x1b4478, mid: 0x6c859c, horizon: 0xb3a193, glow: 0xff9c58, glowPower: 0.6,
     cloudLit: 0xffbd7c, cloudShade: 0x5b5f7e, clouds: 0.95, env: 0.95,
     haze: 0.0038, mist: 0.024, wet: 0.95, wind: 0.15, motes: 0.25, night: 0.4, lines: 1.05, lattice: 0.4 },
   { ...BASE, name: "DUST STORM",
@@ -83,15 +83,15 @@ export const WEATHER: Weather[] = [
     haze: 0.0052, mist: 0.03, shaft: 0.35, wet: 0.6, wind: 0.15,
     motes: 0.6, moteColor: 0x7fe4ff, moteSize: 0.018, moteFall: -0.12, night: 1, lines: 2.1, lattice: 0.5 },
   { ...BASE, name: "THUNDERSTORM",
-    sunAz: -50, sunEl: 50, sunColor: 0x9dbbe0, sun: 1.1,
-    zenith: 0x0d1524, mid: 0x1c2c3e, horizon: 0x2f4a5c, glow: 0x4f7088, glowPower: 0.2,
-    cloudLit: 0x4b6478, cloudShade: 0x0f1826, clouds: 1, overcast: 1, env: 2.7,
+    sunAz: -50, sunEl: 50, sunColor: 0xb0c2d8, sun: 1.1,
+    zenith: 0x11161f, mid: 0x232e3a, horizon: 0x3a4a55, glow: 0x58707f, glowPower: 0.2,
+    cloudLit: 0x56646f, cloudShade: 0x0f1826, clouds: 1, overcast: 1, env: 2.7,
     haze: 0.0092, mist: 0.045, shaft: 0.1, wet: 1, rain: 1, wind: 0.95, motes: 0,
     night: 1, storm: 1, lines: 2, lattice: 0.4 },
   { ...BASE, name: "ASHFALL",
-    sunAz: -34, sunEl: 21, sunColor: 0xff6236, sun: 4.4,
-    zenith: 0x2a2b36, mid: 0x4c464c, horizon: 0x7a5148, glow: 0xff5a26, glowPower: 1.2,
-    cloudLit: 0xb0644a, cloudShade: 0x2c2328, clouds: 1, overcast: 0.75, env: 1.7,
+    sunAz: -34, sunEl: 21, sunColor: 0xff8a62, sun: 4.4,
+    zenith: 0x2a2b36, mid: 0x474a52, horizon: 0x685853, glow: 0xff6a3a, glowPower: 0.7,
+    cloudLit: 0xa06e5c, cloudShade: 0x2c2328, clouds: 1, overcast: 0.75, env: 1.7,
     haze: 0.0072, mist: 0.024, shaft: 0.8, wet: 0.1, wind: 0.3,
     motes: 1, moteColor: 0xb8aaa4, moteSize: 0.034, moteFall: 0.55, night: 0.7, lines: 1.6, lineColor: 0xff6a3c, lattice: 0.4 },
   { ...BASE, name: "WHITEOUT",
@@ -357,9 +357,11 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   let current = weatherFor(0);
   const from = make(current), to = make(current), now = make(current);
   const CHANGE_SECONDS = 6;
-  let progress = 1, dark = false, time = 0, sweep = 9;
+  let progress = 1, dark = false, time = 0, sweep = 9, ringSpeed = 1 / 3.2, announced = false;
   let street: StreetLight | null = null, previous = current;
-  const lightStreet = () => street?.set(WEATHER.indexOf(previous), WEATHER.indexOf(current), progress, now.sunColor as any, now.sun, now.night, dark);
+  /** What a blackout leaves of the weather, and how many of the lamps are still lit (0..1) while its opening plays. */
+  let night = { lines: 0, rain: 0, storm: 0, beams: false }, lamps = 1;
+  const lightStreet = () => street?.set(WEATHER.indexOf(previous), WEATHER.indexOf(current), progress, now.sunColor as any, now.sun, .2 + (now.night - .2) * lamps, dark);
   const sunDir = new THREE.Vector3();
 
   // ── Sky ──
@@ -530,7 +532,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     if (lens) lens.emissiveIntensity = .25 + 5 * Math.max(0, s.night - .3);
     for (const [mat, day, night] of scene.userData.nightGlow || []) mat.emissiveIntensity = day + (night - day) * s.night;
     // The site's floodlights come on with the dusk, in step with their baked light (street_light.ts).
-    scene.userData.siteFloods?.(dark ? 0 : Math.max(0, s.night - .2) / .8, .08 + 6 * s.haze + s.mist);
+    scene.userData.siteFloods?.(dark || !lamps ? 0 : Math.max(0, s.night - .2) / .8, .08 + 6 * s.haze + s.mist);
     (beams.material as any).uniforms.uTint.value.copy(s.lineColor).lerp(s.sunColor, .45).multiplyScalar(.2 * Math.max(0, s.night - .3));
     const sun = (window as any).__extSun;
     if (sun) {
@@ -576,10 +578,11 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   }
 
   // ── Lightning ──
+  const falling = () => dark ? night.rain : now.rain;
   let flash = 0, nextFlash = 4, strikes = 0, restrike = 0;
   function updateLightning(dt: number) {
     flash = Math.max(0, flash - dt * 5.5);
-    if (!dark && now.storm > .5) {
+    if ((dark ? night.storm : now.storm) > .5) {
       nextFlash -= dt;
       if (nextFlash <= 0) {
         nextFlash = 5 + Math.random() * 9; flash = 1; strikes++; restrike = Math.random() < .6 ? .13 : 0;
@@ -600,7 +603,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     announce(wave: number, facing: number) {
       drawHolo(wave, current.name);
       holoAz = facing; holoClear = false;
-      sweep = 0;
+      sweep = 0; ringSpeed = 1 / 3.2; announced = true;
     },
     /** Sweep to a wave's weather. `instant` skips the change (menu, first wave, tests). */
     setWave(wave: number, instant = false) {
@@ -616,29 +619,44 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
         previous = current; current = next; weather.name = next.name;
         progress = 0;
       }
+      lamps = 1;
       if (instant) { progress = 1; copy(now, to, to, 0); mixEnvironment(1); apply(); rain.settle(now.rain); }
     },
     /** Baked light for the street (street_light.ts), once it has loaded. */
     setStreet(light: StreetLight | null) { street = light; lightStreet(); },
+    /** For the opening of a blackout: change something about the weather that is on, dim its sky, put lamps out. */
+    stage(over: Partial<Record<"stars" | "haze" | "mist", number>>, level = 1, lampsLit = 1) {
+      copy(now, to, to, 0); Object.assign(now, over); lamps = lampsLit;
+      for (const k of ["zenith", "mid", "horizon", "glow", "cloudLit", "cloudShade", "sunColor", "moteColor"] as const) (now as any)[k].multiplyScalar(level);
+      now.env *= level; now.night *= level;
+      apply();
+    },
+    /** A ring runs down the dome, from overhead to the horizon, in `seconds`. */
+    ring(seconds: number) { sweep = 0; announced = false; ringSpeed = 1 / seconds; },
+    strike(az: number) { flash = 1; strikes++; restrike = .13; nextFlash = 9; skyU.uFlashAz.value = az; },
+    /** 0..1: how much of a lightning flash is in the sky now. */
+    get flash() { return flash * flash; },
     /** Blackout on or off. The game owns the lights while it is on. */
-    setDark(on: boolean) {
-      dark = on; lightStreet();
+    setDark(on: boolean, left = { lines: 0, rain: 0, storm: 0, beams: false }) {
+      dark = on; night = left; lightStreet();
       if (on) {
         set4(fogMist, .02, .5, .45, 0); fogSun.w = 0;
-        atmo.lines.value.w = 0; atmo.state.value.w = 0; atmo.state.value.y = 0;
+        atmo.lines.value.w = left.lines; atmo.state.value.w = 0; atmo.state.value.y = left.rain;
         scene.userData.siteFloods?.(0, 0);
       } else apply();
       motes.visible = false;
-      shield.visible = beams.visible = !on;
+      shield.visible = !on; beams.visible = !on || left.beams;
+      if (on && left.beams) (beams.material as any).uniforms.uTint.value.setRGB(.10, .17, .21);
     },
     update(dt: number, eye: ThreeTypes.Vector3, camera?: ThreeTypes.Camera) {
       time += dt;
       fogGlow.w = time;
       skyU.uTime.value = time; fall.uTime.value = time; fall.uEye.value.copy(eye);
       atmo.state.value.z = time;
-      sweep += dt / 3.2; skyU.uSweep.value = sweep;
+      sweep += dt * ringSpeed; skyU.uSweep.value = sweep;
+      if (sweep > 3) ringSpeed = 1 / 3.2;
       const h = sweep * 3.2; // seconds since the wave began
-      const seen = !dark && h < 7.5 ? Math.min(1, Math.max(0, (h - .4) * 1.6)) * Math.min(1, (7.5 - h) * .8) * (Math.sin(h * 61) > .96 ? .4 : 1) : 0;
+      const seen = !dark && announced && h < 7.5 ? Math.min(1, Math.max(0, (h - .4) * 1.6)) * Math.min(1, (7.5 - h) * .8) * (Math.sin(h * 61) > .96 ? .4 : 1) : 0;
       billboard.visible = seen > 0;
       if (seen > 0) {
         if (!holoClear) { // step aside if the crane mast stands in front of it
@@ -667,9 +685,9 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
         (motes.material as any).uniforms.uVel.value.set(.12 + to.wind * to.wind * 7, -to.moteFall, .08 + to.wind * to.wind * 3);
         motes.visible = now.motes > .01 || now.sheets > .01;
       }
-      rain.update(dt, time, eye, camera, dark ? 0 : now.rain, to.wind, rainTint, dark ? 0 : now.night, skyU.uFlash.value);
-      weather.wind = dark ? .3 : Math.min(1, gust); weather.rain = dark ? 0 : now.rain; weather.dust = dark ? 0 : now.sheets;
-      weather.night = dark ? 1 : now.night; weather.storm = dark ? 0 : now.storm; weather.lightning = strikes;
+      rain.update(dt, time, eye, camera, falling(), to.wind, rainTint, dark ? 0 : now.night, skyU.uFlash.value);
+      weather.wind = dark && !night.storm ? .3 : Math.min(1, gust); weather.rain = falling(); weather.dust = dark ? 0 : now.sheets;
+      weather.night = dark ? 1 : now.night; weather.storm = dark ? night.storm : now.storm; weather.lightning = strikes;
     },
     sunDir,
     /** Strength of the light shafts in the post pass. */
