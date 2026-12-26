@@ -27,6 +27,7 @@ import { installArmory, installBriefing, showCoach } from "./modules/screens";
 import { installArchive } from "./modules/archive";
 import { installMenuShell } from "./modules/menu_shell";
 import * as juno from "./modules/juno";
+import { installScenePicker } from "./modules/scene_picker";
 import { recordWaveCleared, recordRunEnd } from "./modules/career";
 import { createWeaponHud } from "./modules/weapon_hud";
 import { AIM_PROFILES, getWeaponAdsFov, createAimSight } from "./modules/weapon_ads";
@@ -25871,6 +25872,7 @@ async function spawnEnemies(wave, options: any = {}) {
       multiplayer: !!net?.active,
     }),
   });
+  installScenePicker(audio, () => bootComplete && game.state === "menu" && !!overlay && !overlay.classList.contains("hidden") && overlay.dataset.mode !== "pause" && !net?.active);
   applyPrefStyles();
   applyDevicePrefs();
   onPrefs(applyDevicePrefs);
