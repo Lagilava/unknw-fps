@@ -6,7 +6,10 @@ import { photo, visitPhoto } from "./menu_photos";
 import { MEMORIES } from "./lore_data";
 import { archiveProgress } from "./archive";
 import { loadCareer } from "./career";
+import { latestSave } from "./save_game";
+import { savedWhen, savePhoto } from "./save_screen";
 import { prefs, onPrefs, DIFFICULTY } from "./player_prefs";
+import { LAST_WEEK } from "./juno";
 import { bow, punchCard, escapeHtml as escape } from "./ferry_ui";
 
 export interface RunSnapshot {
@@ -19,9 +22,11 @@ interface ShellHooks { run: () => RunSnapshot; onMove?: () => void; }
 
 /** `stock` is the card colour; the screen a ticket opens is printed on the same card. */
 const ENTRIES: Record<string, { label: string; sub: string; stock: string; desc: string; photo?: string }> = {
+  continueBtn: { label: "Continue", sub: "", stock: "yellow", desc: "Carry on from your last save, with everything you had." },
   startBtn: { label: "Enter the Grid", sub: "Alone", stock: "yellow", photo: "juno_1", desc: "One wave is one week. Last all 52 and the show pays the rent." },
   resumeBtn: { label: "Resume", sub: "Back in", stock: "yellow", desc: "Go back to where you were standing." },
-  restartBtn: { label: "Restart", sub: "Wave one", stock: "white", desc: "Give up this run and start again from the first wave." },
+  restartBtn: { label: "Restart", sub: "Wave one", stock: "white", desc: "Start again from the first wave. Your last save is kept." },
+  savesBtn: { label: "Load a game", sub: "Saves", stock: "blue", desc: "Every run you have kept. The game also saves itself each time you clear a wave." },
   multiplayerBtn: { label: "Multiplayer", sub: "With friends", stock: "orange", photo: "clone", desc: "Fight the waves together, or each other. One of you hosts, the rest type in the code." },
   intelBtn: { label: "Archive", sub: "Story", stock: "pink", photo: "vey", desc: "Voice messages, letters and logs, and the people in them." },
   loadoutBtn: { label: "Armory", sub: "Weapons", stock: "green", photo: "rifle", desc: "The pistol you start with, and the guns the mystery box can give you." },
@@ -73,17 +78,36 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
   const pause = el("section", "mm-pause");
   left.append(pass, ticket, pause);
 
+  // Continue only exists while there is something to continue, and then it is the big one.
+  const syncSaves = () => {
+    const save = latestSave(), paused = overlay.dataset.mode === "pause";
+    for (const [id, shown] of [["continueBtn", !!save && !paused], ["savesBtn", !!save || paused]] as const) {
+      const item = document.getElementById(id);
+      if (item && item.classList.contains("hidden-menu") === shown) item.classList.toggle("hidden-menu", !shown);
+    }
+    list.classList.toggle("has-save", !!save && !paused);
+    const text = (selector: string, value: string) => { const node = list.querySelector(selector); if (node && node.textContent !== value) node.textContent = value; };
+    text("#continueBtn .ov-nav-sub", save ? `Wave ${save.cleared + 1}` : "");
+    text("#startBtn .ov-nav-text", save ? "New game" : ENTRIES.startBtn.label);
+    text("#startBtn .ov-nav-sub", save ? "Wave one" : ENTRIES.startBtn.sub);
+    text("#savesBtn .ov-nav-text", paused ? "Save or load" : ENTRIES.savesBtn.label);
+  };
+
   const syncTicket = () => {
     const active = list.querySelector<HTMLElement>(".ov-nav-item.active-nav");
     const id = active?.id || "startBtn";
     const entry = ENTRIES[id] || ENTRIES.startBtn;
     ticket.dataset.stock = entry.stock;
-    ticket.querySelector("h2")!.textContent = entry.label;
+    const save = id === "continueBtn" || id === "startBtn" ? latestSave() : null;
+    ticket.querySelector("h2")!.textContent = id === "startBtn" && save ? "New game" : entry.label;
     const over = ticket.querySelector<HTMLElement>(".mm-over")!;
-    if (over.dataset.of !== id) { over.dataset.of = id; over.innerHTML = entry.photo ? photo(entry.photo) : entry.label[0]; }
+    const print = id === "continueBtn" && save ? savePhoto(save) : entry.photo;
+    if (over.dataset.of !== id + print) { over.dataset.of = id + print; over.innerHTML = print ? photo(print) : entry.label[0]; }
     if (desc) desc.textContent = entry.desc;
     let rows: [string, string | number][] = [];
-    if (id === "startBtn") {
+    if (id === "continueBtn" && save) {
+      rows = [["Wave", `${save.cleared + 1} of ${LAST_WEEK}`], ["Score", save.score.toLocaleString()], ["Saved", savedWhen(save.at)]];
+    } else if (id === "startBtn") {
       const career = loadCareer();
       rows = [["Difficulty", prefs.difficulty], ["Best wave cleared", career.bestWaveCleared || "None yet"]];
     } else if (id === "intelBtn") {
@@ -136,7 +160,7 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
 
   const visible = () => !overlay.classList.contains("hidden");
   const syncAll = () => {
-    syncTicket(); syncPass(); syncQuit();
+    syncSaves(); syncTicket(); syncPass(); syncQuit();
     const paused = overlay.dataset.mode === "pause";
     if (tagline) tagline.textContent = paused ? "Paused" : TAGLINE;
     const quit = document.querySelector("#quitBtn .ov-nav-text");
@@ -148,6 +172,7 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
   // Opening or closing the menu, or switching main/pause, re-reads everything.
   new MutationObserver(syncAll).observe(overlay, { attributes: true, attributeFilter: ["class", "data-mode", "data-panel"] });
   window.addEventListener("rb:career", syncAll);
+  window.addEventListener("rb:saves", syncAll);
   onPrefs(() => { syncTicket(); syncPass(); });
   syncAll();
   pass.addEventListener("click", () => { hooks.onMove?.(); document.getElementById("intelBtn")?.click(); });

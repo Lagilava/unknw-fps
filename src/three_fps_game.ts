@@ -29,6 +29,8 @@ import { installMenuShell } from "./modules/menu_shell";
 import * as juno from "./modules/juno";
 import { installScenePicker } from "./modules/scene_picker";
 import { recordWaveCleared, recordRunEnd } from "./modules/career";
+import { autosave, countUp, finishRun, latestSave, markCounted, type SavedRun } from "./modules/save_game";
+import { installSaveScreen } from "./modules/save_screen";
 import { createWeaponHud } from "./modules/weapon_hud";
 import { AIM_PROFILES, getWeaponAdsFov, createAimSight } from "./modules/weapon_ads";
 import { WEAPON_SIGHTS, fitSights, setSightFront, splitArms } from "./modules/weapon_sights";
@@ -454,6 +456,8 @@ declare module "three" {
     stateQuitBtn,
     startBtn,
     resumeBtn,
+    continueBtn,
+    savesBtn,
     restartBtn,
     loadoutBtn,
     loadoutPanel,
@@ -1748,6 +1752,9 @@ declare module "three" {
   let introPlayedThisSession = false;
   // Story state, declared early: the HUD and the frame loop reach it during boot.
   let junoHeard = 0; // waves whose visit has been played this run
+  let runId = "", checkpoint: SavedRun | null = null; // this run's name, and the moment a save of it goes back to
+  let setAside = false; // picked up from an older save: the newer autosave moves aside instead of being replaced
+  let counted = { kills: 0, seconds: 0, again: false }; // what an earlier death of this run already put in the lifetime record
   let yearOver = false; // the last wave of the year has been cleared
   let storyPrologue: (() => boolean) | null = null;
   const surrender = { idle: 0, still: 0, pleaded: 0, shots: 0 };
@@ -12382,7 +12389,7 @@ async function spawnEnemies(wave, options: any = {}) {
   document.addEventListener("click", event => {
     const button = (event.target as HTMLElement)?.closest?.("button, .ov-nav-item, [role=button]");
     if (!button || game.state === "playing") return;
-    if (button.id === "startBtn") audio.play("ui_start", { volume: .7 * prefs.uiVolume / 100 });
+    if (button.id === "startBtn" || button.id === "continueBtn") audio.play("ui_start", { volume: .7 * prefs.uiVolume / 100 });
     else if (!/back/i.test(button.id + button.className)) audio.play("ui_select", { volume: .5 * prefs.uiVolume / 100 });
   }, true);
 
@@ -15269,6 +15276,15 @@ async function spawnEnemies(wave, options: any = {}) {
     updateHUD(0);
   }
 
+  function grantPerk(def) {
+    player.perkTier = (player.perkTier || 0) + 1;
+    if (def.id === "overcharge") player.perkDamageMul = 1.3;
+    else if (def.id === "vitality") { player.maxHp += 50; player.hp = player.maxHp; }
+    else if (def.id === "aegis") player.perkDamageResist = 0.25;
+    else if (def.id === "adrenaline") player.perkSpeedMul = 1.15;
+    else if (def.id === "stim") player.perkRegen = 2; // hp/sec
+  }
+
   function tryBuyPerk() {
     if (!perkMachineState.active) return;
     const tier = player.perkTier || 0;
@@ -15280,12 +15296,7 @@ async function spawnEnemies(wave, options: any = {}) {
       return;
     }
     player.xp -= def.cost;
-    player.perkTier = tier + 1;
-    if (def.id === "overcharge") player.perkDamageMul = 1.3;
-    else if (def.id === "vitality") { player.maxHp += 50; player.hp = player.maxHp; }
-    else if (def.id === "aegis") player.perkDamageResist = 0.25;
-    else if (def.id === "adrenaline") player.perkSpeedMul = 1.15;
-    else if (def.id === "stim") player.perkRegen = 2; // hp/sec
+    grantPerk(def);
     cameraFX.shake = Math.min(1, cameraFX.shake + 0.4);
     sfxPerkPurchase(tier);
     addKillFeed(`PERK ACQUIRED: ${def.name}`);
@@ -15378,6 +15389,7 @@ async function spawnEnemies(wave, options: any = {}) {
     player.meleeCooldown = 0;
     player.meleeTimer = 0; // knife hides next updateKnifeVisual tick
     resetStory();
+    newRun();
     if (slowTime.active) sfxSlowTime(false);
     slowTime.reset();
     slowGesture = -1;
@@ -15738,13 +15750,14 @@ async function spawnEnemies(wave, options: any = {}) {
     loadout: loadoutBtn,
     intel: intelBtn,
     multiplayer: multiplayerBtn,
+    saves: savesBtn,
     quit: quitBtn,
   });
 
   function setMenuPanel(panelName = "root") {
-    const known = ["root", "briefing", "settings", "loadout", "intel", "quit"];
+    const known = ["root", "briefing", "settings", "loadout", "intel", "saves", "quit"];
     const nextPanel = known.includes(panelName) ? panelName : "root";
-    const navItems = [startBtn, resumeBtn, restartBtn, loadoutBtn, briefingBtn, settingsBtn,
+    const navItems = [continueBtn, startBtn, resumeBtn, savesBtn, restartBtn, loadoutBtn, briefingBtn, settingsBtn,
                       intelBtn, multiplayerBtn, quitBtn].filter(Boolean);
 
     if (panelName === "multiplayer") {
@@ -15768,7 +15781,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const owner = MENU_PANEL_OWNER()[nextPanel];
     if (owner) owner.classList.add("active-nav");
     else if (game.state === "paused") resumeBtn?.classList.add("active-nav");
-    else startBtn?.classList.add("active-nav");
+    else (latestSave() ? continueBtn : startBtn)?.classList.add("active-nav");
 
     syncHaloNavDescription();
     if (quitStatus && nextPanel === "quit") quitStatus.textContent = "";
@@ -16242,6 +16255,7 @@ async function spawnEnemies(wave, options: any = {}) {
     try {
       await waitFrame();
       const needsFreshMission = missionHasRunState();
+      const primed = game.startTime === 0; // the wave-one enemies made at boot, not what an earlier run left behind
       const needsFreshSinglePlayerStart = !needsFreshMission && !net?.active && game.wave === 1 && enemies.length === 0;
       if (needsFreshMission || needsFreshSinglePlayerStart) {
         resetPlayer({ setStartTime: false });
@@ -16258,7 +16272,7 @@ async function spawnEnemies(wave, options: any = {}) {
       } else if (isCoopGuest()) {
         // Guests receive enemies from the host; clear any locally-primed wave.
         clearAllEnemiesForCoop();
-      } else if (game.wave === 1 && enemies.length > 0) {
+      } else if (primed && game.wave === 1 && enemies.length > 0) {
         resetPlayer({ setStartTime: false });
         activatePrimedFirstWave();
       } else if (needsFreshMission || game.wave === 1) {
@@ -17711,6 +17725,132 @@ async function spawnEnemies(wave, options: any = {}) {
     surrender.idle = surrender.still = surrender.pleaded = 0;
   }
 
+  // ── Saved games ──────────────────────────────────────────────────────
+  // One checkpoint per wave, taken when it is cleared. Saving by hand writes that checkpoint, never
+  // the fight you are in, so nobody can save half a wave and be paid for it twice. Solo only.
+  function newRun() {
+    runId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    checkpoint = null;
+    setAside = false;
+    counted = { kills: 0, seconds: 0, again: false };
+  }
+
+  function captureRun(cleared: number): SavedRun {
+    const guns: SavedRun["guns"] = {};
+    for (const [type, g] of Object.entries(allGuns)) guns[type] = { mag: g.mag, ammo: g.ammo, level: gunUpgradeLevels[type] || 0, owned: ownsWeapon(type) };
+    return {
+      run: runId, at: Date.now(), cleared, heard: junoHeard, counted: { ...counted },
+      score: game.score, xp: player.xp, perks: player.perkTier || 0,
+      kills: player.totalKills, shots: player.shotsFired, hits: player.shotsHit, seconds: (performance.now() - game.startTime) / 1000,
+      gun: currentGun, guns,
+      flame: { owned: keptFlame.owned, out: keptFlame.out, level: flameLevel },
+      x: yaw.position.x, z: yaw.position.z, yaw: yaw.rotation.y,
+    };
+  }
+
+  function keepRun(cleared: number, tell = true) {
+    if (net?.active) return;
+    checkpoint = captureRun(cleared);
+    const kept = autosave(checkpoint, setAside);
+    setAside = false;
+    if (!kept) addKillFeed("COULD NOT SAVE: BROWSER STORAGE IS FULL OR BLOCKED");
+    else if (tell) addKillFeed("GAME SAVED");
+  }
+
+  /** Puts a checkpoint back over a freshly reset player. */
+  function restoreRun(save: SavedRun) {
+    runId = save.run;
+    checkpoint = save;
+    counted = { ...save.counted };
+    junoHeard = save.heard;
+    game.wave = save.cleared;
+    game.score = save.score;
+    game.startTime = performance.now() - save.seconds * 1000;
+    player.xp = save.xp;
+    player.totalKills = save.kills;
+    player.shotsFired = surrender.shots = save.shots;
+    player.shotsHit = save.hits;
+    for (const def of PERK_DEFS.slice(0, save.perks)) grantPerk(def);
+    player.hp = player.maxHp;
+    flameLevel = Math.min(save.flame.level, MAX_FLAME_LEVEL);
+    for (const [type, kept] of Object.entries(save.guns)) {
+      const gun = allGuns[type];
+      if (!gun) continue; // a gun the game no longer has
+      if (kept.owned) grantWeapon(type);
+      gunUpgradeLevels[type] = Math.min(kept.level, MAX_PACK_LEVEL);
+      applyGunUpgradeStats(type);
+      gun.mag = Math.min(kept.mag, gun.magSize);
+      gun.ammo = kept.ammo;
+      for (const cache of [firstPersonWeaponCache, thirdPersonWeaponCache]) {
+        const model = cache.get(type);
+        if (model) applyGunPackVisual(model, gunUpgradeLevels[type]);
+      }
+    }
+    if (GUN_SPECS[save.gun] && ownsWeapon(save.gun)) switchGun(save.gun, { fromBox: true });
+    keptFlame.owned = save.flame.owned;
+    keptFlame.out = save.flame.owned && save.flame.out;
+    keptFlame.fuel = keptFlame.owned ? 1 : 0;
+    syncIncineratorModel();
+    // The map may have changed since the save was made: never put anyone inside a wall.
+    if (!wallAtWorldRadius(save.x, save.z, 0.6) && !propBlocksAt(save.x, save.z, 0.6)) {
+      yaw.position.set(save.x, PLAYER_H, save.z);
+      yaw.rotation.y = save.yaw;
+      ai.playerPrevX = save.x;
+      ai.playerPrevZ = save.z;
+    }
+    updatePerkHud();
+    updateWeaponSlots();
+    updateScoreHud();
+  }
+
+  /** Continue, Load and "try again": from the menu, the pause screen or the death screen. */
+  async function loadRun(save: SavedRun | null) {
+    if (!save || !bootComplete || net?.active || !["menu", "paused", "dead"].includes(game.state)) return;
+    const older = save === checkpoint ? setAside : latestSave()?.at !== save.at;
+    const from = game.state;
+    game.state = "transition";
+    syncGameplayBodyClass();
+    setOverlayMode("main");
+    overlay?.classList.add("hidden");
+    stateOverlay?.classList.remove("active");
+    showTransitionCover();
+    requestCanvasPointerLock();
+    // Paused while the flamethrower question was open: let the old wave notice that it is over.
+    if (from === "paused" && game.transitioning) game.state = "menu";
+    while (game.transitioning) await waitFrame();
+    game.state = "transition";
+    game.transitioning = game.waveSpawning = true;
+    try {
+      clearArenaEffects();
+      recycleEnemiesToPool(enemies.splice(0, enemies.length).map(enemy => { unregisterEnemy(enemy); return enemy; }));
+      resetPlayer();
+      restoreRun(save);
+      setAside = older;
+      const next = save.cleared + 1;
+      const weather = next % 10 === 0 ? save.cleared : next; // a blackout begins in the light of the wave before
+      arenaWeather?.setWave(weather, true);
+      applyWaveLighting(weather);
+      if (prefs.storyToasts && juno.messageFor(save.cleared) && save.heard < save.cleared) {
+        // Saved with somebody still waiting at the window.
+        juno.expect(save.cleared);
+        hideTransitionCover();
+      }
+      if (await seeJuno(save.cleared)) {
+        if (junoHeard !== save.heard) keepRun(save.cleared, false);
+        await startWaveAfter();
+      }
+      if (!cutscene.active) hideTransitionCover();
+      syncClickToPlay?.();
+      renderMinimap(performance.now());
+    } catch (err) {
+      console.error("Loading a save failed:", err);
+      hideTransitionCover();
+      quitToMenu();
+    } finally {
+      game.waveSpawning = game.transitioning = false;
+    }
+  }
+
   async function nextWave() {
     if (isCoopGuest()) return; // host drives wave progression in co-op
     if (game.state !== "playing" || game.waveSpawning || game.transitioning) return;
@@ -17746,45 +17886,12 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       recordWaveCleared(game.wave);
       if (game.wave >= juno.LAST_WEEK && gameMode !== "pvp") { await finishYear(); return; }
+      keepRun(game.wave);
       // She has been waiting. The wave does not start until you have gone back in.
+      const heard = junoHeard;
       if (!(await seeJuno(game.wave))) return;
-      game.wave++;
-      if (prefs.storyToasts && gameMode !== "pvp") juno.expect(game.wave);
-      refuelKeptFlamethrower();
-      slowTime.refill();
-      addKillFeed(`WAVE ${game.wave} INCOMING`);
-      // A blackout that opens with its cutscene keeps the world lit until the cutscene
-      // turns the power off on camera; only fall back to an instant switch without one.
-      const deferDark = game.wave % 10 === 0 && game.wave >= 10 && devVal("cutscenes", "blackoutEnabled", true);
-      if (game.wave % 10 === 0) {
-        addKillFeed("INCINERATOR ONLINE — UNLIMITED FUEL");
-        addKillFeed("BLACKOUT — THEY HUNT FASTER. ×2 XP.");
-        announce("vo_wave_start_final"); // the ominous announcer read
-      }
-      if (!deferDark) applyWaveLighting(game.wave, true);
-      const waveAmmoBonus = 24 + Math.min(26, game.wave * 2);
-      for (const gun of Object.values(allGuns)) gun.ammo = Math.min(gun.ammo + waveAmmoBonus, 240);
-      player.hp = player.maxHp;
-      // Preserve the player position and the route they chose between encounters.
-      updateHUD(0);
-      await new Promise(resolve => setTimeout(resolve, 220));
-      await waitFrame();
-      await spawnEnemies(game.wave, { smooth: true, minDistance: 20 });
-      ensureAllLiveEnemiesVisible();
-      // Blackout wave: the fire sky (applyWaveLighting above) + enemies now
-      // exist — run the local-only intro cutscene. Non-blocking: gameplay state
-      // flips to "playing" below; the cutscene freezes input/AI via its flag.
-      if (game.wave % 10 === 0) {
-        if (!startBlackoutCutscene() && deferDark) applyWaveLighting(game.wave, true);
-      }
-      // A blackout has already been announced, and its cutscene carries its own score.
-      if (!cutscene.active) { if (!juno.speaking()) announce('vo_wave_start'); audio.music.stinger("sting_wave"); }
-      game.waveStartTime = performance.now();
-      game.state = "playing";
-      if (!net?.active || gameMode === "coop") player.waveInvulnerabilityTimer = game.wave <= 2 ? 6 : 5;
-      addKillFeed(`WAVE SHIELD ACTIVE — ${player.waveInvulnerabilityTimer} SECONDS`);
-      syncGameplayBodyClass();
-      updateHUD(0);
+      if (junoHeard !== heard) keepRun(game.wave, false); // so trying again does not play the visit again
+      await startWaveAfter();
     } catch (err) {
       console.error("Wave transition failed:", err);
       game.state = "playing";
@@ -17793,6 +17900,47 @@ async function spawnEnemies(wave, options: any = {}) {
       game.waveSpawning = false;
       game.transitioning = false;
     }
+  }
+
+  /** From a cleared wave to the next one being fought. Callers hold `game.transitioning`. */
+  async function startWaveAfter() {
+    game.wave++;
+    if (prefs.storyToasts && gameMode !== "pvp") juno.expect(game.wave);
+    refuelKeptFlamethrower();
+    slowTime.refill();
+    addKillFeed(`WAVE ${game.wave} INCOMING`);
+    // A blackout that opens with its cutscene keeps the world lit until the cutscene
+    // turns the power off on camera; only fall back to an instant switch without one.
+    const deferDark = game.wave % 10 === 0 && game.wave >= 10 && devVal("cutscenes", "blackoutEnabled", true);
+    if (game.wave % 10 === 0) {
+      addKillFeed("INCINERATOR ONLINE — UNLIMITED FUEL");
+      addKillFeed("BLACKOUT — THEY HUNT FASTER. ×2 XP.");
+      announce("vo_wave_start_final"); // the ominous announcer read
+    }
+    if (!deferDark) applyWaveLighting(game.wave, true);
+    const waveAmmoBonus = 24 + Math.min(26, game.wave * 2);
+    for (const gun of Object.values(allGuns)) gun.ammo = Math.min(gun.ammo + waveAmmoBonus, 240);
+    player.hp = player.maxHp;
+    // Preserve the player position and the route they chose between encounters.
+    updateHUD(0);
+    await new Promise(resolve => setTimeout(resolve, 220));
+    await waitFrame();
+    await spawnEnemies(game.wave, { smooth: true, minDistance: 20 });
+    ensureAllLiveEnemiesVisible();
+    // Blackout wave: the fire sky (applyWaveLighting above) + enemies now
+    // exist — run the local-only intro cutscene. Non-blocking: gameplay state
+    // flips to "playing" below; the cutscene freezes input/AI via its flag.
+    if (game.wave % 10 === 0) {
+      if (!startBlackoutCutscene() && deferDark) applyWaveLighting(game.wave, true);
+    }
+    // A blackout has already been announced, and its cutscene carries its own score.
+    if (!cutscene.active) { if (!juno.speaking()) announce('vo_wave_start'); audio.music.stinger("sting_wave"); }
+    game.waveStartTime = performance.now();
+    game.state = "playing";
+    if (!net?.active || gameMode === "coop") player.waveInvulnerabilityTimer = game.wave <= 2 ? 6 : 5;
+    addKillFeed(`WAVE SHIELD ACTIVE — ${player.waveInvulnerabilityTimer} SECONDS`);
+    syncGameplayBodyClass();
+    updateHUD(0);
   }
 
   function updateStreak() {
@@ -17964,7 +18112,10 @@ async function spawnEnemies(wave, options: any = {}) {
     game.state = kind;
     syncGameplayBodyClass();
     game.elapsedTime = (performance.now() - game.startTime) / 1000;
-    recordRunEnd({ kills: player.totalKills, seconds: game.elapsedTime, died: kind === "dead" });
+    recordRunEnd({ kills: player.totalKills - counted.kills, seconds: game.elapsedTime - counted.seconds, died: kind === "dead", again: counted.again });
+    if (kind === "won") finishRun(runId);
+    else markCounted(runId);
+    if (checkpoint) countUp(checkpoint);
     if (stopped) {
       // Let the fall finish; a restart meanwhile calls it off.
       const run = game.startTime, over = () => game.state === kind && game.startTime === run;
@@ -17993,6 +18144,7 @@ async function spawnEnemies(wave, options: any = {}) {
       accuracy,
       shots: player.shotsFired,
       time: timeStr,
+      retryWave: kind === "dead" && !net?.active && checkpoint ? checkpoint.cleared + 1 : undefined,
     });
   }
 
@@ -24726,6 +24878,24 @@ async function spawnEnemies(wave, options: any = {}) {
   let mobileDiagErr = "";
   if (mobileDiag) mobileDiag.style.display = "block";
 
+  /** Everything a run leaves in the air and on the ground. */
+  function clearArenaEffects() {
+    particleFX?.clear();
+    armourDebris?.clear();
+    flameJetFX?.clearResidue();
+    abilityImpacts?.clear();
+    bulletMarks?.clear();
+    celestialFX.clear();
+    for (const t of tracers) recycleTracer(t);
+    tracers.length = 0;
+    for (const dn of damageNumbers) recycleDamageNumber(dn);
+    damageNumbers.length = 0;
+    for (const effect of lightningEffects) recycleLightningEffect(effect);
+    lightningEffects.length = 0;
+    pendingEnemyDeaths.length = 0;
+    clearDeathVisuals();
+  }
+
   async function restartGame() {
     if (game.transitioning) return;
     game.transitioning = true;
@@ -24734,24 +24904,7 @@ async function spawnEnemies(wave, options: any = {}) {
     game.waveSpawning = false;
     showTransitionCover(); // hide the world/HUD until the restart terminal/intro (or gameplay) takes over
     try {
-      particleFX?.clear();
-      armourDebris?.clear();
-      flameJetFX?.clearResidue();
-      abilityImpacts?.clear();
-      bulletMarks?.clear();
-      celestialFX.clear();
-
-      for (const t of tracers) {
-        recycleTracer(t);
-      }
-      tracers.length = 0;
-      for (const dn of damageNumbers) recycleDamageNumber(dn);
-      damageNumbers.length = 0;
-      for (const effect of lightningEffects) recycleLightningEffect(effect);
-      lightningEffects.length = 0;
-      pendingEnemyDeaths.length = 0;
-      clearDeathVisuals();
-
+      clearArenaEffects();
       resetPlayer();
       await spawnEnemies(1, { smooth: true, minDistance: 8, preferVisible: true });
       ensureAllLiveEnemiesVisible();
@@ -25825,6 +25978,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
 
     if ((game.state === "dead" || game.state === "won" || game.state === "waveclear") && code === "Space") {
+      if (game.state === "dead" && checkpoint && !net?.active) { void loadRun(checkpoint); return; }
       restartGame();
       requestCanvasPointerLock();
       return;
@@ -26171,6 +26325,7 @@ async function spawnEnemies(wave, options: any = {}) {
   installSettingsScreen();
   installSettingsTabs(document.getElementById("settingsPanel"));
   installResultScreen(stateOverlay);
+  document.getElementById("stateRetryBtn")?.addEventListener("click", () => void loadRun(checkpoint));
   installArmory(document.getElementById("loadoutPanel"));
   installBriefing(document.getElementById("briefingPanel"), () => inputBindings);
   // The licence of one of the sound libraries asks for this line (assets/audio/CREDITS.md).
@@ -26181,6 +26336,18 @@ async function spawnEnemies(wave, options: any = {}) {
   document.getElementById("opt-vol-world")?.closest(".set-page")?.append(soundCredit);
   installIntelRecords();
   installArchive(document.getElementById("intelPanel"), { onMove: sfxMenuMove });
+  installSaveScreen(document.getElementById("savesPanel"), {
+    current: () => game.state === "paused" ? checkpoint : null,
+    paused: () => game.state === "paused",
+    multiplayer: () => !!net?.active,
+    gunName: gun => GUN_SPECS[gun]?.name || "Weapon",
+    load: save => void loadRun(save),
+  });
+  if (continueBtn) continueBtn.onclick = () => {
+    if (net?.active) setMenuPanel("saves"); // it says why not
+    else void loadRun(latestSave());
+  };
+  if (savesBtn) savesBtn.onclick = () => setMenuPanel("saves");
   installMenuShell(overlay, {
     onMove: sfxMenuMove,
     run: () => ({
@@ -26197,6 +26364,7 @@ async function spawnEnemies(wave, options: any = {}) {
       multiplayer: !!net?.active,
     }),
   });
+  setMenuPanel("root"); // highlights Continue when there is a save
   installScenePicker(audio, () => bootComplete && game.state === "menu" && !!overlay && !overlay.classList.contains("hidden") && overlay.dataset.mode !== "pause" && !net?.active);
   applyPrefStyles();
   applyDevicePrefs();

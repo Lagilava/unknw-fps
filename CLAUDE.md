@@ -46,6 +46,7 @@ Room breach fps11/
 │   │   ├── ferry_ui.ts                        ← Shared UI drawings: ship's bow, boat, ten-wave punch card
 │   │   ├── music_director.ts                   ← Reactive score: layers, stingers, cutscene cues
 │   │   ├── ambience.ts                         ← Weather, wind and things that happen by themselves
+│   │   ├── save_game.ts / save_screen.ts       ← Saved games: storage, and the sheet that lists them
 │   │   ├── settings.ts                         ← Persistent localStorage settings
 │   │   ├── dev_engine.ts                       ← Developer preset engine (schema, presets, resolve/apply)
 │   │   ├── dev_presets.ts                      ← Built-in preset library for the dev console
@@ -476,7 +477,17 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
   `shot('kerb', 3)` for a cutaway. In game, the backquote prompt `wave 4` jumps through a visit, and `wave 53` plays the finale.
 - **F9 on the main menu** lists every scene to play one or all in a row (`modules/scene_picker.ts`; Backspace in a scene goes back to it). The menu
   does not advertise it, because the list gives the story away.
-- There is no save: a year is one sitting of 52 waves.
+- A year need not be one sitting: see "Saved games".
+
+### Saved games
+
+Solo only. A save is a **checkpoint at a cleared wave**; loading starts the next wave. Saving by hand (pause → Save or load, three
+slots) writes that same checkpoint, so nobody is paid twice for half a wave.
+- `modules/save_game.ts` stores them (`rb-saves-v1`; bad data is repaired or ignored), `modules/save_screen.ts` is the sheet.
+  `nextWave` → `keepRun` (once at the clear, again after a visit); `loadRun` → `resetPlayer`, `restoreRun`, `startWaveAfter`.
+- **Anything new that a run earns must go into `captureRun`, `restoreRun` and `readable`**, or it is lost on loading.
+- Another run's autosave moves to "Previous run" when a new one first saves. Dying offers the wave again; clearing week 52 clears the autosave.
+- `npm run test:saves` runs the real capture and restore without a browser.
 
 ### Story beats in the world
 
