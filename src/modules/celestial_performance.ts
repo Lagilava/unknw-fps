@@ -9,6 +9,8 @@
 // front. `out` lifts an arm away from the body on either side. Wings: open - folds them behind, + brings them round
 // the front; lift + raises the tips.
 
+import type { HitRegion } from "./combat_impact";
+
 export type DroneKind = "warden" | "seraph" | "cherub";
 
 const CHANNELS = [
@@ -142,13 +144,27 @@ const HABITS: Record<DroneKind, [Score[], Score[]]> = {
     [[0, "waveA", 1.2], [.6, "waveB", 1.8], [.9, "waveA", 1.8], [1.2, "waveB", 1.8], [1.5, "waveA", 1.8], [1.9, "", .8], [2.8, "", 1]],
   ], [[[0, "limp", 3], [.35, "snap", 4.4], [.75, "", 1], [1.2, "", 1]], [[0, "peek", 2], [.5, "", 1], [1, "", 1]]]],
 };
-const REEL: Score = [[0, "reel", 3], [.3, "guard", .55], [.85, "", .8], [1.4, "", 1]];
+const REEL: Score = [[0, "reel", 3], [.36, "guard", .55], [.85, "", .8], [1.4, "", 1]];
+const REEL_LEFT: Score = [[0, "reelLeft", 3], [.36, "guard", .55], [.85, "", .8], [1.4, "", 1]];
+/** The fastest a joint may be thrown, in radians (or metres) a second: a burst adds up, but never folds the body over. */
+const MOST_KICK = 15;
+/** The same pose seen in a mirror: left and right change places. */
+function mirrored(pose: Part): Part {
+  const out: Part = {};
+  for (const [name, value] of Object.entries(pose) as Array<[Channel, number]>) {
+    const swapped = name === "lHandZ" ? name : name.replace(/^([lr])(?=[A-Z])/, side => side === "l" ? "r" : "l") as Channel;
+    out[swapped] = /^(px|turn|bank|spine[YZ]|chest[YZ]|head[YZ])$/.test(name) ? -value : value;
+  }
+  return out;
+}
 /** Comes down out of the air folded up, and opens as it stops. */
 const ENTER: Record<DroneKind, Score> = {
   warden: [[0, "clash", 3], [.62, "land", 2.4], [1.05, "wide", 1.5], [1.6, "", .8], [2.4, "", 1]],
   seraph: [[0, "coil", 3], [.62, "land", 2.4], [1.05, "arrive", 1.6], [1.6, "", .8], [2.4, "", 1]],
   cherub: [[0, "coil", 3], [.62, "land", 2.4], [1.05, "arrive", 1.6], [1.6, "", .8], [2.4, "", 1]],
 };
+/** Where a short circuit shows when it is badly hurt. */
+const FAULTS: HitRegion[] = ["head", "armL", "armR", "shoulderL", "chest"];
 const ENTER_HEIGHT = 2.6, ENTER_SECONDS = .72;
 const ARRIVE: Score = [[0, "arrive", 4.2], [.26, "arrive", 1], [.42, "", .85], [1, "", 1]];
 
@@ -177,7 +193,7 @@ export interface DroneInput {
 }
 
 export function createDronePerformance(kind: DroneKind) {
-  const poses = POSES[kind];
+  const poses: Record<string, Part> = { ...POSES[kind], reelLeft: mirrored(POSES[kind].reel) };
   const size = CHANNELS.length;
   const at = Object.fromEntries(CHANNELS.map((c, i) => [c, i])) as Record<Channel, number>;
   const x = new Float64Array(size), v = new Float64Array(size), goal = new Float64Array(size), stance = new Float64Array(size);
@@ -187,7 +203,7 @@ export function createDronePerformance(kind: DroneKind) {
   // Each drone runs a little fast or slow, so no two breathe together.
   let tempo = 1, offset = 0, score: Score | null = null, scoreTime = 0, beat = 0;
   let wasWinding = false, wasOut = false, wasEmp = false, wasBarrage = false, wasChannel = false, hammer = 0, stiff = 1;
-  let wasAggroed = false, habitIn = 3, pressure = 0, other = false, entering = 0, reeling = 0;
+  let wasAggroed = false, habitIn = 3, pressure = 0, other = false, entering = 0, dodgeIn = 0, shock = 0;
   // Whole turns (a dodge roll, a knocked top) go round once and come back to nothing, outside the springs.
   let turnAxis: Channel | null = null, turnTime = 0, turnLength = 1, turnWay = 1;
   /** Moves worth hearing: the game empties this list and plays them (`playBodyCue`). */
@@ -200,7 +216,7 @@ export function createDronePerformance(kind: DroneKind) {
     tempo = .9 + Math.random() * .2; offset = Math.random() * 60;
     score = null; scoreTime = 0; hammer = 0; stiff = 1; glitch = 0; glitchIn = 1 + Math.random() * 3; spin = 0; spinSpeed = .12;
     wasWinding = wasOut = wasEmp = wasBarrage = wasChannel = false;
-    wasAggroed = other = false; habitIn = 2 + Math.random() * 4; pressure = entering = reeling = 0; turnAxis = null;
+    wasAggroed = other = false; habitIn = 2 + Math.random() * 4; pressure = entering = dodgeIn = shock = 0; turnAxis = null;
     x.set(arrays.idle); v.fill(0);
   }
   reset();
@@ -221,20 +237,49 @@ export function createDronePerformance(kind: DroneKind) {
   const ease = (n: number) => { const c = clamp(n, 0, 1); return c * c * (3 - 2 * c); };
   const play = (s: Score) => { score = s; scoreTime = 0; };
 
-  /** A knock from outside. (hx, hz) is the way the bullet travels in the body's frame, `high` a hit on the head. */
-  function strike(hx: number, hz: number, power: number, high: boolean) {
-    const kick = (c: Channel, amount: number) => { v[at[c]] += amount * power; };
-    kick("px", hx * 1.5); kick("pz", hz * 1.7); kick("bow", hz * 1.5); kick("bank", -hx * 1.6);
-    kick("spineX", hz * 3); kick("chestY", hx * 3.6); kick("chestZ", -hx * 2.4);
-    // The head is thrown with a head shot and left behind by a body shot.
-    kick("headX", hz * (high ? 9 : -3.5)); kick("headZ", -hx * (high ? 7 : -3)); kick("headY", hx * (high ? 5 : -2));
-    kick("lArm", -hz * 5); kick("lOut", 3.5); kick("lElbow", -4); kick("rArm", -hz * 4); kick("rOut", 2.6); kick("rElbow", -3);
-    kick("wingOpen", -hz * 3.4); kick("wingLift", 3); kick("fan", 5);
-    pressure = Math.min(4, pressure + power);
-    if (wasWinding || wasOut || wasEmp || wasBarrage || wasChannel || entering > 0) return;
-    // A heavy round sends it reeling. The Seraph rolls round some of the rest, and the Cherub is spun like a top.
-    if (power > 1.25 && reeling <= 0) { play(REEL); cue("reel"); reeling = 2.2; if (kind === "cherub") wholeTurn("turn", hx, .8); }
-    else if (kind === "seraph" && pressure > 1.2 && Math.random() < .3) { wholeTurn("bank", -hx || 1, .62); cue("dodge"); }
+  /**
+   * A knock from outside. (hx, hz) is the way the round travels in the body's frame. Only the part it lands on is
+   * thrown; the rest follows through the springs. `power` .3 is one light round, 1.4 a shotgun at arm's length.
+   */
+  function strike(hx: number, hz: number, power: number, region: HitRegion = "chest", broke = false) {
+    const kick = (c: Channel, amount: number) => { const i = at[c]; v[i] = clamp(v[i] + amount * power, -MOST_KICK, MOST_KICK); };
+    // The whole body gives a little, whatever was hit.
+    kick("px", hx * 1.7); kick("pz", hz * 2.1); kick("bank", -hx * 1.8); kick("fan", 5);
+    if (region === "head") {
+      kick("headX", hz * 15); kick("headY", hx * 9); kick("headZ", -hx * 11); kick("chestX", hz * 3); kick("spineX", hz * 2.2);
+      kick("lOut", 2.4); kick("rOut", 2.4);
+    } else if (region === "shoulderL" || region === "shoulderR") {
+      // Off centre: that shoulder goes back and the other comes round, with the head left behind.
+      const s = region === "shoulderL" ? 1 : -1, arm = s > 0 ? "l" : "r";
+      kick("chestY", -s * hz * 9 + hx * 2); kick("spineY", -s * hz * 4); kick("chestZ", -s * 4); kick("headY", s * hz * 6);
+      kick(`${arm}Arm` as Channel, -hz * 12); kick(`${arm}Out` as Channel, 6); kick(`${arm}Elbow` as Channel, -7); kick("wingOpen", -hz * 4); kick("turn", -s * hz * 1.6);
+    } else if (region === "armL" || region === "armR") {
+      const s = region === "armL" ? 1 : -1, arm = s > 0 ? "l" : "r";
+      kick(`${arm}Arm` as Channel, -hz * 22); kick(`${arm}Out` as Channel, 5 + s * hx * 8); kick(`${arm}Twist` as Channel, 5); kick(`${arm}Elbow` as Channel, -11); kick("chestY", -s * hz * 3.4);
+      if (s > 0) kick("lHand", 9); else kick("rHand", 9);
+    } else if (region === "core") {
+      // Folds round the blow, arms and head thrown forward by it, and the lights stutter.
+      kick("pz", hz * 1.6); kick("spineX", -hz * 7); kick("chestX", -hz * 5); kick("headX", -hz * 7); kick("lArm", hz * 7); kick("rArm", hz * 6); kick("lOut", 5); kick("rOut", 5);
+      kick("wingOpen", hz * 5); kick("fan", -11); kick("py", -1.4); shock = Math.max(shock, Math.min(1, .35 + power * .5));
+    } else if (region === "lower") {
+      kick("bow", -hz * 5); kick("bank", -hx * 4); kick("spineX", hz * 5); kick("headX", hz * 3); kick("py", .8); kick("lOut", 4); kick("rOut", 4);
+    } else {
+      // Square in the chest: driven back and pressed down, the head late.
+      kick("bow", hz * 2); kick("spineX", hz * 5.5); kick("chestX", hz * 3); kick("chestY", hx * 4.4); kick("chestZ", -hx * 3); kick("headX", -hz * 5); kick("headZ", hx * 3); kick("py", -1);
+      kick("lArm", -hz * 6.5); kick("lOut", 4); kick("lElbow", -4.6); kick("rArm", -hz * 5.4); kick("rOut", 3.2); kick("rElbow", -3.8); kick("wingOpen", -hz * 4.4); kick("wingLift", 3.4);
+    }
+    pressure = Math.min(4, pressure + power * .85);
+    if (broke) {
+      // It loses its footing: thrown away from the side the round came in on, and whatever it was doing is over.
+      const left = region === "shoulderL" || region === "armL" || (region !== "shoulderR" && region !== "armR" && hx < 0);
+      play(left ? REEL_LEFT : REEL); cue("reel"); shock = 1; beat = 0; wasWinding = false;
+      kick("pz", hz * 2.2); kick("px", hx * 2.2);
+      if (kind === "cherub") wholeTurn("turn", hx, .8);
+      return;
+    }
+    if (wasWinding || wasOut || wasEmp || wasBarrage || wasChannel || entering > 0 || score === REEL || score === REEL_LEFT) return;
+    // The Seraph rolls round some of what does not stop it.
+    if (kind === "seraph" && pressure > 1.2 && dodgeIn <= 0 && Math.random() < .3) { wholeTurn("bank", -hx || 1, .62); cue("dodge"); dodgeIn = 1.4; }
   }
 
   function update(dt: number, input: DroneInput): Pose {
@@ -295,10 +340,10 @@ export function createDronePerformance(kind: DroneKind) {
     }
 
     // ── Under fire it covers up, and when left alone it has habits ──────────
-    pressure = Math.max(0, pressure - dt * .85); reeling = Math.max(0, reeling - dt);
+    pressure = Math.max(0, pressure - dt * .85); dodgeIn = Math.max(0, dodgeIn - dt); shock = Math.max(0, shock - dt * 1.9);
     const acting = input.windUp >= 0 || input.barrage || input.channel > 0 || input.empCharge > 0 || input.phaseOut > .5;
     if (!acting && !score) mix("guard", ease((pressure - 1.1) / 1.4) * .9);
-    if (pressure > 1.7 && !guarding) { guarding = true; if (reeling <= 0) cue("guard"); } else if (pressure < .5) guarding = false;
+    if (pressure > 1.7 && !guarding) { guarding = true; if (score !== REEL && score !== REEL_LEFT) cue("guard"); } else if (pressure < .5) guarding = false;
     if (input.aggroed && !wasAggroed && !acting && entering <= 0 && !input.staged) { play(NOTICE[kind]); cue("notice"); habitIn = 5 + Math.random() * 4; }
     wasAggroed = input.aggroed;
     habitIn -= dt;
@@ -372,7 +417,7 @@ export function createDronePerformance(kind: DroneKind) {
     if (input.hurt > 0) {
       add("bank", .09 * input.hurt); add("headZ", -.16 * input.hurt); add("spineX", .1 * input.hurt); add("lArm", .16 * input.hurt); add("lElbow", .3 * input.hurt); add("wingLift", -.14 * input.hurt);
       glitchIn -= dt;
-      if (glitchIn <= 0) { glitch = .12 + Math.random() * .16; glitchIn = .7 + Math.random() * 2.4 / Math.max(.2, input.hurt); strike(Math.random() - .5, Math.random() - .5, .7, Math.random() < .5); }
+      if (glitchIn <= 0) { glitch = .12 + Math.random() * .16; glitchIn = .7 + Math.random() * 2.4 / Math.max(.2, input.hurt); strike(Math.random() - .5, Math.random() - .5, .5, FAULTS[Math.floor(Math.random() * FAULTS.length)]); }
       if (glitch > 0) { glitch -= dt; const j = Math.sin(t * 97) * .16 * input.hurt; add("chestY", j); add("headX", -j); add("lElbow", j * 2); }
     }
 
@@ -402,5 +447,7 @@ export function createDronePerformance(kind: DroneKind) {
 
   // Elbows only bend one way, whatever the springs say.
   const elbow = (angle: number) => Math.min(.04, Math.max(-2.35, angle));
-  return { cues, update, strike, reset, enter, elbow, get spin() { return spin; } };
+  return { cues, update, strike, reset, enter, elbow, get spin() { return spin; },
+    /** 0..1: how badly the last blow upset its power. */
+    get shock() { return shock; } };
 }

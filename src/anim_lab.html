@@ -17,6 +17,7 @@ import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATI
 import { createStormWarden } from './modules/storm_warden.js';
 import { celestialPlates } from './modules/celestial_plates.js';
 import { fitModel } from './modules/model_fit.js';
+import { resolveImpact, newStability, stepStability } from './modules/combat_impact.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1;
@@ -62,7 +63,7 @@ async function actor(kind) {
   rig.add(body.root); rig.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(body.root), c = box.getCenter(new THREE.Vector3());
   body.root.position.set(-c.x, body.root.position.y - box.min.y, -c.z);
-  mesh.userData.builtHeight = box.max.y - box.min.y;
+  mesh.userData.kind = kind; mesh.userData.builtHeight = box.max.y - box.min.y;
   rig.scale.set(...(kind === 'seraph' ? [.9, 1.12, .88] : kind === 'cherub' ? [1.08, .9, 1.04] : [1.02, 1, 1.01]));
   fitModel(mesh, 'angel');
   return { kind, mesh, body, name: NAMES[kind] };
@@ -72,6 +73,15 @@ async function actor(kind) {
 const walk = v => (e) => { e.vz = v; e.locoState = Math.abs(v) > 1.5 ? 'run' : 'walk'; };
 const once = (e, key, t, at, fn) => { if (t >= at && !e['_' + key]) { e['_' + key] = true; fn(); } };
 const hit = (e, x, z, part = 'torso', power = 1) => { e.hitFlash = part === 'head' ? 1 : .62; e.hitDirX = x; e.hitDirZ = z; e.hitHigh = part === 'head'; e.hitX = part === 'leftLeg' ? -.12 : .12; e.hitZ = 0; e.hitY = /Leg/.test(part) ? .5 : 1.3; e.hitPower = power; e.hitSerial = (e.hitSerial || 0) + 1; };
+// One real shot: the weapon's own profile, on the part it is aimed at. `share` is how much of a shotgun blast lands.
+const SPOTS = { shoulderL: [.6, .3], shoulderR: [-.6, .3], core: [0, .05], chest: [.3, -.1], head: [0, .6], armL: [.7, -.2], armR: [-.7, -.2], lower: [0, -.7] };
+const PARTS = { head: 'head', armL: 'leftArm', armR: 'rightArm', lower: 'pelvis' };
+const shot = (e, weapon, region, x = 0, z = -1, share = 1) => {
+  const [left, up] = SPOTS[region], impact = resolveImpact({ enemyId: 0, kind: e.mesh.userData.kind, weapon, damage: share * 100, fullDamage: region === 'head' ? 50 : 100, part: PARTS[region] ?? 'torso',
+    left, up, dirX: x, dirZ: z, critical: region === 'head' }, e.stability ||= newStability(e.mesh.userData.kind));
+  Object.assign(e, { impact, hitFlash: .7, hitSerial: (e.hitSerial || 0) + 1, hitDirX: impact.dirX, hitDirZ: impact.dirZ, hitHigh: region === 'head', hitX: left, hitY: 1.9 + up, hitZ: .3, hitPower: impact.impulse });
+};
+const shots = (weapon, region, { every = .1, n = 1, x = .1, z = -1, share = 1 } = {}) => (e, t) => { for (let i = 0; i < n; i++) once(e, 's' + i, t, .3 + i * every, () => shot(e, weapon, region, x, z, share)); };
 const cast = (at, wind) => (e, t) => {
   e.aiPhase = 'anchor';
   if (t >= at && t < at + wind) { e.lightningWindUpDuration = wind; e.lightningWindUp = at + wind - t; e.attackPulse = Math.max(0, 1.2 - (t - at) * 2.35); }
@@ -110,6 +120,10 @@ const MOVES = {
     pressure: [2.6, (e, t) => { e.aggroed = e._was ??= true; for (let i = 0; i < 9; i++) once(e, 'h' + i, t, .3 + i * .13, () => hit(e, i % 2 ? .4 : -.4, -.9, 'torso', .7)); }],
     heavy: [1.8, (e, t) => { once(e, 'h', t, .3, () => hit(e, .5, -.85, 'torso', 1.8)); }],
     habits: [16, () => {}],
+    rifleShoulderL: [1.2, shots('rifle', 'shoulderL', { n: 4 })], rifleShoulderR: [1.2, shots('rifle', 'shoulderR', { n: 4 })],
+    pistol: [1.2, shots('pistol', 'chest')], shotgun: [1.4, shots('shotgun', 'chest', { share: .8 })], shotgunShoulder: [1.4, shots('shotgun', 'shoulderL', { share: .8 })],
+    sniperHead: [1.4, shots('sniper', 'head')], sniperCore: [1.4, shots('sniper', 'core')], sniperArm: [1.4, shots('sniper', 'armR')],
+    broken: [2.2, shots('shotgun', 'chest', { n: 3, every: .34 })], burst: [3, shots('rifle', 'chest', { n: 26, every: .075 })],
     fly: [2.6, (e, t) => { e.aiPhase = 'hunt'; e.vz = t > .4 && t < 1.8 ? 3.6 : 0; }],
     strafe: [3, (e, t) => { e.aiPhase = 'orbit'; e.vx = t % 3 < 1.5 ? 2.4 : -2.4; }],
     hit: [1.4, (e, t) => { once(e, 'h', t, .3, () => hit(e, .5, -.85, 'torso', 1)); }],
@@ -139,6 +153,7 @@ function start(a) {
 // Everyone travels along +z. The drones are built facing it and the zombie facing away, so it is turned.
 function step(a, move, dt) {
   const e = a.e, was = e.yaw;
+  if (e.stability) stepStability(e.stability, a.kind, dt);
   a.t += dt; e.isAttacking = e.isAttacking && a.t < (e._fireEnd ??= a.t + .4);
   move(e, a.t, dt);
   const c = Math.cos(e.yaw), s = Math.sin(e.yaw), k = 1 - Math.exp(-6 * dt);

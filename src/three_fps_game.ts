@@ -73,6 +73,8 @@ import { inPlaceClip, trackNode } from "./modules/anim_inplace";
 import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS } from "./modules/zombie_assets.js";
 import { LANDMARKS } from "./modules/landmarks.js";
 import { buildSkyline } from "./modules/skyline.js";
+import { bodyKind, IMPACT_PROFILES, newStability, resolveImpact, stepStability, WEAPON_IDS } from "./modules/combat_impact";
+import type { BodyAction, CombatImpact, ImpactWeapon } from "./modules/combat_impact";
 import { createSlowTime, SLOW_AFTER_WAVE, SLOW_SECONDS } from "./modules/slow_time";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
 import { createEnemyNav } from "./modules/enemy_nav";
@@ -10880,6 +10882,9 @@ function createLightningEffect() {
       hitKnockX: 0,
       hitKnockZ: 0,
       hitFlash: 0,
+      hitSerial: 0,
+      stability: newStability(bodyKind(type.name), Math.random()),
+      impact: null,
       meleeWindUp: -1,
       lightningWindUp: 0,
       verticalLift: 0,
@@ -11006,6 +11011,8 @@ function createLightningEffect() {
     enemy.lightningWindUp = 0;
     enemy.hitFlash = 0;
     enemy.hitSerial = 0;
+    enemy.stability = newStability(bodyKind(type.name), Math.random());
+    enemy.impact = null;
     enemy.deathVisualRemaining = 0;
     enemy.verticalLift = 0;
     enemy.liftTimer = 0.65 + Math.random() * 1.6;
@@ -11517,40 +11524,113 @@ async function spawnEnemies(wave, options: any = {}) {
   };
   const viewState: any = { ads: 0, lookBack: 0 };
 
-  function applyEnemyHitFeedback(enemy, damage, headshot, dirX = 0, dirZ = 0, options: any = {}) {
-    if (!enemy || !enemy.alive) return;
-    const len = Math.hypot(dirX, dirZ) || 1;
-    const nx = dirX / len;
-    const nz = dirZ / len;
-    const weaponHit = currentGun === GUNS.SHOTGUN
-      ? { stagger: 0.24, knock: 4.8, shake: 0.09 }
-      : currentGun === GUNS.SNIPER
-        ? { stagger: 0.34, knock: 6.2, shake: 0.07 }
-        : { stagger: 0.115, knock: 2.1, shake: 0.035 };
-    const damageT = clamp01(damage / Math.max(1, enemy.maxHp * 0.42));
-    const headshotBonus = headshot ? 1.35 : 1;
+  // ── Hits on enemies (modules/combat_impact.ts) ─────────────────────────────
+  const impactContactTmp = new THREE.Vector3();
+  const impactChestTmp = new THREE.Vector3();
+  /** What it is in the middle of: that decides how easily it is knocked out of it. */
+  function enemyAction(enemy): BodyAction {
+    if (enemy.lightningWindUp > 0 || enemy.empWindUp > 0) return "windUp";
+    if (enemy.barrageActive) return "barrage";
+    if (enemy.megaBlastTimer > 0) return "channel";
+    return "none";
+  }
+  /** Ends whatever it was casting and takes its warnings off the ground. For a broken stance, and for a death. */
+  function dropEnemyAbilities(enemy) {
+    for (const key of ["telegraphRing", "sanctuaryRing", "empRing", "blinkRing"]) {
+      if (enemy[key]) { fadeTelegraphRing(enemy[key]); enemy[key] = null; }
+    }
+    if (enemy.barrageQueue) { for (const s of enemy.barrageQueue) fadeTelegraphRing(s.ring); enemy.barrageQueue.length = 0; }
+    enemy.barrageActive = false;
+    enemy.lightningWindUp = 0;
+    enemy.empWindUp = 0;
+    enemy.sanctR = 0;
+    if (enemy.megaBlastTimer > 0) hideMegaBlast(enemy);
+  }
+  /** Its footing went. The host decides this; everyone sees it through the body's own reaction. */
+  function staggerEnemy(enemy) {
+    if (enemy.isProxy) return;
+    const emp = enemy.empWindUp > 0, channel = enemy.megaBlastTimer > 0;
+    dropEnemyAbilities(enemy);
+    if (channel && enemy.megaBlast) enemy.megaBlastCooldown = enemy.megaBlast.cooldown ?? 8;
+    const pause = enemy.stability.staggered + .35;
+    if (enemy.lightning) enemy.lightningStreamTimer = Math.max(enemy.lightningStreamTimer || 0, pause);
+    if (emp && enemy.emp) enemy.empCooldown = Math.max(enemy.empCooldown || 0, enemy.emp.cooldown * .5);
+    if (enemy.meleeWindUp >= 0) enemy.meleeWindUp = -1;
+    enemy.attackCooldown = Math.max(enemy.attackCooldown || 0, pause);
+    if (enemy.ranged) enemy.rangedCooldown = Math.max(enemy.rangedCooldown || 0, pause);
+    enemy.lungeBoost = 0;
+  }
 
-    enemy.hitStagger = Math.max(enemy.hitStagger || 0, weaponHit.stagger * (0.65 + damageT) * headshotBonus);
-    enemy.hitKnockX = (enemy.hitKnockX || 0) + nx * weaponHit.knock * (0.35 + damageT) * headshotBonus;
-    enemy.hitKnockZ = (enemy.hitKnockZ || 0) + nz * weaponHit.knock * (0.35 + damageT) * headshotBonus;
-    enemy.hitFlash = Math.max(enemy.hitFlash || 0, headshot ? 1 : 0.62);
+  /**
+   * One confirmed hit, after its damage has been taken off. Everything that answers to it (the body, the armour,
+   * sparks, sound, the camera) reads the CombatImpact this returns; nothing here changes damage or kills.
+   * options: weapon, part, point, normal, share (of a full hit), melee, remote (someone else's shot: no kick here).
+   */
+  function applyEnemyHitFeedback(enemy, damage, headshot, dirX = 0, dirZ = 0, options: any = {}): CombatImpact | null {
+    if (!enemy || !enemy.alive) return null;
+    const kind = bodyKind(enemy.typeName);
+    const weapon: ImpactWeapon = options.weapon || (options.melee ? "melee" : currentGun);
+    const profile = IMPACT_PROFILES[weapon] || IMPACT_PROFILES.rifle;
+    enemy.stability ||= newStability(kind, Math.random());
+    // The contact in the body's own frame. Drones face +z, the people and the dead face -z.
+    const chest = getEnemyHitCenter(enemy, impactChestTmp), point = options.point || null;
+    const c = Math.cos(enemy.mesh.rotation.y), s = Math.sin(enemy.mesh.rotation.y);
+    const ox = point ? point.x - chest.x : 0, oz = point ? point.z - chest.z : 0;
+    const left = (ox * c - oz * s) * (enemy.angelModel ? 1 : -1), up = point ? point.y - chest.y : 0;
+    const impact = resolveImpact({
+      enemyId: enemy.netId ?? enemy.mesh.id, kind, weapon, damage,
+      fullDamage: options.share > 0 ? damage / options.share / (headshot ? 2 : 1) : damage,
+      part: options.part, point, normal: options.normal || null, left, up, dirX, dirZ,
+      critical: !!headshot, fatal: enemy.hp <= 0, action: enemyAction(enemy), time: performance.now(),
+    }, enemy.stability);
+    enemy.impact = impact;
+
+    const hold = { light: .1, medium: .2, heavy: .34, major: Math.max(.6, enemy.stability.staggered) }[impact.level];
+    enemy.hitStagger = Math.max(enemy.hitStagger || 0, hold);
+    enemy.hitKnockX = (enemy.hitKnockX || 0) + impact.dirX * impact.knock;
+    enemy.hitKnockZ = (enemy.hitKnockZ || 0) + impact.dirZ * impact.knock;
+    enemy.hitFlash = Math.max(enemy.hitFlash || 0, headshot ? 1 : profile.flash);
     // What the body answers to: which way it was pushed, how hard, and where on it.
-    enemy.hitSerial = (enemy.hitSerial || 0) + 1;
-    enemy.hitDirX = nx;
-    enemy.hitDirZ = nz;
-    enemy.hitPower = Math.min(2, (0.45 + damageT * 0.9) * (options.melee ? 1.2 : currentGun === GUNS.SNIPER ? 1.5 : currentGun === GUNS.SHOTGUN ? 1.3 : 0.85));
-    enemy.hitHigh = !!headshot;
-    enemy.hitX = options.point ? options.point.x - enemy.mesh.position.x : 0;
-    enemy.hitZ = options.point ? options.point.z - enemy.mesh.position.z : 0;
-    enemy.hitY = options.point ? options.point.y - enemy.mesh.position.y : 1.25;
-    if(enemy.mesh.userData.wardenAnim) {
-      const contact=options.point ?? getEnemyHitCenter(enemy,celestialContact);
-      celestialFX.burst(celestialKind(enemy.typeName),'hit',contact,headshot?.62:.43);
+    if (weapon !== "flame") {
+      enemy.hitSerial = (enemy.hitSerial || 0) + 1;
+      enemy.hitDirX = impact.dirX;
+      enemy.hitDirZ = impact.dirZ;
+      // The people and the dead lose their footing at 1.25: only a real break may take them there.
+      enemy.hitPower = enemy.angelModel ? impact.impulse : impact.broke ? Math.max(1.45, impact.impulse) : Math.min(1.2, impact.impulse * .62);
+      enemy.hitHigh = !!headshot;
+      enemy.hitX = point ? point.x - enemy.mesh.position.x : 0;
+      enemy.hitZ = point ? point.z - enemy.mesh.position.z : 0;
+      enemy.hitY = point ? point.y - enemy.mesh.position.y : 1.25;
+    }
+    if (impact.broke) staggerEnemy(enemy);
+    if (enemy.mesh.userData.wardenAnim && weapon !== "flame") {
+      const contact = point ?? impactContactTmp.copy(chest);
+      celestialFX.burst(celestialKind(enemy.typeName), "hit", contact, headshot ? .62 : .34 + Math.min(.2, impact.impulse * .12));
     }
     enemy.attackPulse = Math.max(enemy.attackPulse, headshot ? 0.72 : 0.48);
 
-    cameraFX.shake = Math.min(1, cameraFX.shake + weaponHit.shake * (headshot ? 1.2 : 1));
+    if (!options.remote) cameraFX.shake = Math.min(1, cameraFX.shake + profile.camera * Math.sqrt(impact.share) * (headshot ? 1.2 : 1));
     spawnDamageNumber(enemy, damage, { headshot, melee: !!options.melee, point: options.point });
+    return impact;
+  }
+  /** The part of a hit that travels to the host: enough to answer it the same way there. */
+  function packImpact(enemy, weapon: ImpactWeapon, dirX: number, dirZ: number, share: number, part = null, point = null) {
+    const length = Math.hypot(dirX, dirZ) || 1, p = enemy.mesh.position, cm = (v: number) => Math.round(v * 100) / 100;
+    return { w: WEAPON_IDS.indexOf(weapon), d: [cm(dirX / length), cm(dirZ / length)], s: cm(share), p: part || undefined,
+      c: point ? [cm(point.x - p.x), cm(point.y - p.y), cm(point.z - p.z)] : undefined };
+  }
+  /** Reads it back. It only ever steers the look of a hit and its stability, and every number is checked. */
+  function readImpact(enemy, msg) {
+    const num = (v, limit) => Math.max(-limit, Math.min(limit, finiteNumber(v, 0)));
+    const d = Array.isArray(msg.d) ? msg.d : [], c = Array.isArray(msg.c) ? msg.c : null;
+    return {
+      dirX: num(d[0], 1), dirZ: num(d[1], 1),
+      options: {
+        remote: true, weapon: WEAPON_IDS[finiteNumber(msg.w, -1)] || "rifle", share: Math.max(.06, num(msg.s, 1)),
+        part: typeof msg.p === "string" ? msg.p.slice(0, 12) : null,
+        point: c ? new THREE.Vector3(enemy.mesh.position.x + num(c[0], 2), enemy.mesh.position.y + num(c[1], 4), enemy.mesh.position.z + num(c[2], 2)) : null,
+      },
+    };
   }
 
   // ══ Sound ═══════════════════════════════════════════════════════════════════
@@ -12871,7 +12951,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!enemy.barrageQueue) enemy.barrageQueue = [];
     const dist = Math.hypot(px - enemy.mesh.position.x, pz - enemy.mesh.position.z);
 
-    if (!enemy.barrageActive && enemy.aggroed && enemy.barrageCooldown <= 0 && dist > 7 && dist < 26) {
+    if (!enemy.barrageActive && enemy.aggroed && enemy.stability.staggered <= 0 && enemy.barrageCooldown <= 0 && dist > 7 && dist < 26) {
       enemy.barrageActive = true;
       enemy.barrageSpawned = 0;
       enemy.barrageSpawnTimer = 0.35; // beat between the rise and the first ring
@@ -16480,16 +16560,16 @@ async function spawnEnemies(wave, options: any = {}) {
   /** Route flame damage through the same co-op path the other weapons use. */
   function applyFlameDamage(target, damage, dir) {
     if (isCoopGuest() && target.isProxy) {
-      net.send({ t: "hit", id: myNetId, seq: nextNetSeq(), sentAt: Math.round(performance.now()), i: target.netId, dmg: damage, hs: false });
+      net.send({ t: "hit", id: myNetId, seq: nextNetSeq(), sentAt: Math.round(performance.now()), i: target.netId, dmg: damage, hs: false, ...packImpact(target, "flame", dir?.x || 0, dir?.z || 0, 1) });
       target.hp = Math.max(0, target.hp - damage);
       target.aggroed = true;
-      applyEnemyHitFeedback(target, damage, false, dir?.x || 0, dir?.z || 0);
+      applyEnemyHitFeedback(target, damage, false, dir?.x || 0, dir?.z || 0, { weapon: "flame" });
       if (target.hp <= 0 && !target._optimisticDead) { target._optimisticDead = true; setEnemyAlive(target, false); }
       return;
     }
     target.hp -= damage;
     target.aggroed = true;
-    applyEnemyHitFeedback(target, damage, false, dir?.x || 0, dir?.z || 0);
+    applyEnemyHitFeedback(target, damage, false, dir?.x || 0, dir?.z || 0, { weapon: "flame" });
     if (target.hp <= 0) killEnemy(target);
   }
 
@@ -16959,8 +17039,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const pendingDamage = new Map();
     const pendingHeadshot = new Set();
     const pendingHitDir = new Map();
-    // Where each enemy was first struck this shot — damage numbers pop from there.
-    const pendingHitPoint = new Map();
+    // Where each enemy was struck this shot: the round that counts most (a head over a body) speaks for the shot.
+    const pendingHitPoint = new Map(), pendingHitPart = new Map(), pendingHitNormal = new Map();
     let shotHitEnemy = false;
     let shotHitHead = false;
     const surfaceImpacts = new Set<ImpactSurface>();
@@ -16994,7 +17074,7 @@ async function spawnEnemies(wave, options: any = {}) {
       for (const enemy of liveEnemies) {
         const d = getEnemyShotDistance(enemy, raycaster.ray.origin, raycaster.ray.direction, shotRange, currentGun, shotHitInfoTmp);
         if (pierceHits && d < wallDist && d <= shotRange) {
-          pierceHits.push({ enemy, part: shotHitInfoTmp.part });
+          pierceHits.push({ enemy, part: shotHitInfoTmp.part, at: d, normal: shotHitInfoTmp.normal.clone() });
         }
         if (d < bestEnemyDist) {
           bestEnemyDist = d;
@@ -17016,6 +17096,9 @@ async function spawnEnemies(wave, options: any = {}) {
           hd.x += raycaster.ray.direction.x;
           hd.z += raycaster.ray.direction.z;
           pendingHitDir.set(hit.enemy, hd);
+          pendingHitPoint.set(hit.enemy, raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, hit.at));
+          pendingHitPart.set(hit.enemy, hit.part);
+          pendingHitNormal.set(hit.enemy, hit.normal);
         }
       }
 
@@ -17066,7 +17149,11 @@ async function spawnEnemies(wave, options: any = {}) {
       const hitPoint = specPhys.pierce
         ? enemyHitPointTmp.copy(raycaster.ray.origin).addScaledVector(raycaster.ray.direction, bestEnemyDist)
         : tracerEnd;
-      if (!pendingHitPoint.has(enemy)) pendingHitPoint.set(enemy, hitPoint.clone());
+      if (!pendingHitPoint.has(enemy) || (isHeadshot && pendingHitPart.get(enemy) !== "head")) {
+        pendingHitPoint.set(enemy, hitPoint.clone());
+        pendingHitPart.set(enemy, bestEnemyPart);
+        pendingHitNormal.set(enemy, shotBestNormalTmp.clone());
+      }
       shotHitEnemy = true;
       if (isHeadshot) shotHitHead = true;
       if (!enemy.angelModel) {
@@ -17096,19 +17183,23 @@ async function spawnEnemies(wave, options: any = {}) {
       }
     }
 
+    const fullShot = gunState.damage * (player.perkDamageMul || 1);
     for (const [enemy, damage] of pendingDamage) {
       if (!enemy.alive) continue;
+      const hitDir = pendingHitDir.get(enemy) || { x: 0, z: 0 }, critical = pendingHeadshot.has(enemy);
+      const share = Math.min(1, damage / Math.max(1, fullShot * (critical ? 2 : 1)));
+      const contact = { weapon: currentGun, share, part: pendingHitPart.get(enemy), point: pendingHitPoint.get(enemy), normal: pendingHitNormal.get(enemy) };
       // Co-op guest: forward hit to authoritative host AND apply optimistic local feedback
       // so the enemy visually reacts immediately rather than waiting 83ms for the next snapshot.
       if (isCoopGuest() && enemy.isProxy) {
-        net.send({ t: "hit", id: myNetId, seq: nextNetSeq(), sentAt: Math.round(performance.now()), i: enemy.netId, dmg: damage, hs: pendingHeadshot.has(enemy) });
+        net.send({ t: "hit", id: myNetId, seq: nextNetSeq(), sentAt: Math.round(performance.now()), i: enemy.netId, dmg: damage, hs: critical,
+          ...packImpact(enemy, currentGun, hitDir.x, hitDir.z, share, contact.part, contact.point) });
         enemy.hp = Math.max(0, enemy.hp - damage);
         enemy.aggroed = true;
         enemy.attackPulse = Math.max(enemy.attackPulse, 0.35);
-        const hitDir = pendingHitDir.get(enemy);
         // (applyEnemyHitFeedback spawns the damage number — a second direct
         // spawnDamageNumber here used to stack two on every guest hit.)
-        applyEnemyHitFeedback(enemy, damage, pendingHeadshot.has(enemy), hitDir?.x || 0, hitDir?.z || 0, { point: pendingHitPoint.get(enemy) });
+        applyEnemyHitFeedback(enemy, damage, critical, hitDir.x, hitDir.z, contact);
         if (enemy.hp <= 0 && !enemy._optimisticDead) {
           enemy._optimisticDead = true;
           setEnemyAlive(enemy, false);
@@ -17119,8 +17210,7 @@ async function spawnEnemies(wave, options: any = {}) {
       enemy.hp -= damage;
       enemy.aggroed = true;
       enemy.attackPulse = Math.max(enemy.attackPulse, 0.35);
-      const hitDir = pendingHitDir.get(enemy);
-      applyEnemyHitFeedback(enemy, damage, pendingHeadshot.has(enemy), hitDir?.x || 0, hitDir?.z || 0, { point: pendingHitPoint.get(enemy) });
+      applyEnemyHitFeedback(enemy, damage, critical, hitDir.x, hitDir.z, contact);
       if (enemy.hp <= 0) {
         enemy.killHeadshot = pendingHeadshot.has(enemy);
         if (currentGun === GUNS.SNIPER) {
@@ -17218,7 +17308,8 @@ async function spawnEnemies(wave, options: any = {}) {
       hitAny = true;
       // Co-op guest: forward to host AND apply optimistic local feedback.
       if (isCoopGuest() && enemy.isProxy) {
-        net.send({ t: "hit", id: myNetId, seq: nextNetSeq(), sentAt: Math.round(performance.now()), i: enemy.netId, dmg: MELEE_DAMAGE, hs: false });
+        net.send({ t: "hit", id: myNetId, seq: nextNetSeq(), sentAt: Math.round(performance.now()), i: enemy.netId, dmg: MELEE_DAMAGE, hs: false,
+          ...packImpact(enemy, "melee", enemyShotDirTmp.x, enemyShotDirTmp.z, 1) });
         enemy.hp = Math.max(0, enemy.hp - MELEE_DAMAGE);
         enemy.aggroed = true;
         enemy.attackPulse = Math.max(enemy.attackPulse, 0.5);
@@ -17265,13 +17356,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!enemy.alive) return;
     setEnemyAlive(enemy, false);
     deactivateEnemyRuntimeLights(enemy);
-    // Died mid-ability: drop any telegraph rings it was holding.
-    if (enemy.telegraphRing) { fadeTelegraphRing(enemy.telegraphRing); enemy.telegraphRing = null; }
-    if (enemy.sanctuaryRing) { fadeTelegraphRing(enemy.sanctuaryRing); enemy.sanctuaryRing = null; }
-    if (enemy.empRing) { fadeTelegraphRing(enemy.empRing); enemy.empRing = null; }
-    if (enemy.blinkRing) { fadeTelegraphRing(enemy.blinkRing); enemy.blinkRing = null; }
-    if (enemy.barrageQueue) { for (const s of enemy.barrageQueue) fadeTelegraphRing(s.ring); enemy.barrageQueue.length = 0; }
-    enemy.barrageActive = false;
+    dropEnemyAbilities(enemy);
     // Physics-debris burst on death was removed — the shared box-shaped Rapier
     // chunks read as ugly clutter flying out of the enemy, not a death effect.
     // The pool (spawnDebrisBurst) is still here, unused, if this is revisited
@@ -17327,6 +17412,7 @@ async function spawnEnemies(wave, options: any = {}) {
       enemy.deathQueued = false;
       // Dead entities are already excluded from gameplay; finish their visual.
       deactivateEnemyRuntimeLights(enemy);
+      dropEnemyAbilities(enemy);
       beginEnemyDeathVisual(enemy);
       game.killed++;
       updateObjective();
@@ -19894,6 +19980,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
       enemy.hitStagger = Math.max(0, (enemy.hitStagger || 0) - dt);
       enemy.hitFlash = Math.max(0, (enemy.hitFlash || 0) - dt * 5.2);
+      stepStability(enemy.stability, bodyKind(enemy.typeName), dt);
       const knockSpeed = Math.hypot(enemy.hitKnockX || 0, enemy.hitKnockZ || 0);
       if (knockSpeed > 0.02) {
         tryMoveEnemy(enemy, (enemy.hitKnockX || 0) * dt, (enemy.hitKnockZ || 0) * dt);
@@ -20146,7 +20233,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // short untelegraphed lateral hop, leaving a fizzing afterimage where it stood.
       if (enemy.typeName === "Blink Seraph" && !megaBlasting && (enemy.blinkHold || 0) <= 0 && enemy.teleportCooldown > 0.5) {
         enemy.feintCooldown = Math.max(0, (enemy.feintCooldown || 0) - dt);
-        if ((enemy.hitFlash || 0) > 0.1 && enemy.feintCooldown <= 0) {
+        if ((enemy.hitFlash || 0) > 0.1 && enemy.feintCooldown <= 0 && enemy.stability.staggered <= 0) {
           const baseAng = Math.atan2(enemy.mesh.position.z - pz, enemy.mesh.position.x - px);
           for (let i = 0; i < 6; i++) {
             const side = i % 2 === 0 ? 1 : -1;
@@ -20173,7 +20260,7 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       // NULL FIELD: 0.6s wind-up — an expanding teal ring at the Cherub's feet is
       // the countdown; escape its radius before it fills to dodge the blast+debuff.
-      if (!megaBlasting && enemy.emp && enemy.aggroed && enemy.empCooldown <= 0) {
+      if (!megaBlasting && enemy.emp && enemy.aggroed && enemy.empCooldown <= 0 && enemy.stability.staggered <= 0) {
         if ((enemy.empWindUp || 0) > 0) {
           enemy.empWindUp = Math.max(0, enemy.empWindUp - dt);
           if (enemy.empRing) {
@@ -20199,13 +20286,6 @@ async function spawnEnemies(wave, options: any = {}) {
         updateWardenBarrage(enemy, dt, px, pz, enemyTarget);
         if (game.state !== "playing") return;
       }
-      // Heavy hit stagger cancels the lightning wind-up
-      if ((enemy.hitStagger || 0) > 0.55 && enemy.lightningWindUp > 0) {
-        enemy.lightningWindUp = 0;
-        enemy.lightningStreamTimer = Math.max(enemy.lightningStreamTimer || 0, 0.45);
-        if (enemy.telegraphRing) { fadeTelegraphRing(enemy.telegraphRing); enemy.telegraphRing = null; } // stagger interrupts the cast
-      }
-
       // Simple lightning strike on a fixed cooldown (no rage stream spam).
       // Guard the deref: melee enemies (e.g. Zombie) have no `lightning` object.
       const _lightningRange  = enemy.lightning ? enemy.lightning.range : 0;
@@ -20217,7 +20297,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const _maxCooldown     = enemy.lightning?.cooldown || 4.0;       // out-of-range clamp = full cooldown
 
       if (!megaBlasting && enemy.lightning && enemy.aggroed && los && dist <= _lightningRange) {
-        if (enemy.lightningStreamTimer <= 0 && (enemy.hitStagger || 0) < 0.35) {
+        if (enemy.lightningStreamTimer <= 0 && enemy.stability.staggered <= 0) {
           if (!enemy.lightningWindUp) {
             enemy.lightningWindUp = _windUpDuration;
             enemy.lightningWindUpDuration = _windUpDuration;
@@ -20556,7 +20636,7 @@ async function spawnEnemies(wave, options: any = {}) {
             // Seraph / Cherub (and any future brained type).
             advanceMul = enemy.aiAdvanceMul;
           }
-          const staggerMul = 1 - Math.min(0.74, enemy.hitStagger || 0);
+          const staggerMul = enemy.stability.staggered > 0 ? .1 : 1 - Math.min(0.74, enemy.hitStagger || 0);
           const lateral = strafeAmount * enemy.strafeDir + zigzag + orbitAmount;
           let rawVelX = (fx * enemy.speed * speedWave * rushBoost * advanceMul + sx * lateral) * staggerMul;
           let rawVelZ = (fz * enemy.speed * speedWave * rushBoost * advanceMul + sz * lateral) * staggerMul;
@@ -22798,7 +22878,8 @@ async function spawnEnemies(wave, options: any = {}) {
       target.hp -= hitDamage;
       target.aggroed = true;
       target.attackPulse = Math.max(target.attackPulse || 0, 0.35);
-      applyEnemyHitFeedback(target, hitDamage, !!msg.hs, 0, 0);
+      const told = readImpact(target, msg);
+      applyEnemyHitFeedback(target, hitDamage, !!msg.hs, told.dirX, told.dirZ, told.options);
       if (target.hp <= 0) {
         target.killHeadshot = !!msg.hs;
         killEnemy(target, id);
@@ -23489,6 +23570,7 @@ async function spawnEnemies(wave, options: any = {}) {
       proxy.visualSpeed = dampValue(proxy.visualSpeed || 0, Math.hypot(proxy.mesh.position.x - prevX, proxy.mesh.position.z - prevZ) / Math.max(0.001, dt), 7.5, dt);
       proxy.visualTurn = dampValue(proxy.visualTurn || 0, turned / Math.max(0.001, dt), 7.5, dt);
       proxy.hitFlash = Math.max(0, (proxy.hitFlash || 0) - dt * 5.2);
+      stepStability(proxy.stability, bodyKind(proxy.typeName), worldDt);
       proxy.goalX = yaw.position.x;
       proxy.goalZ = yaw.position.z;
       proxy.locoState = null;
@@ -24852,6 +24934,35 @@ async function spawnEnemies(wave, options: any = {}) {
         return { surface: shotSurface(hit, impactNormalTmp), distance: hit.distance, object: hit.object.name };
       },
       stepFx: (seconds: number) => { for (let t = 0; t < seconds; t += 1 / 60) { updateLightningEffects(1 / 60); updateBulletHoles(1 / 60); particleFX?.update(1 / 60); } },
+      /** Steps the fight by hand (enemies, effects, falls) while the page's own loop is paused. */
+      stepCombat: (seconds: number, dt = 1 / 60) => {
+        for (let t = 0; t < seconds - 1e-6; t += dt) {
+          game.frame++;
+          flushPendingEnemyDeaths(1);
+          updateLightningEffects(dt); updateTelegraphRings(dt);
+          if (isCoopGuest()) updateCoopProxies(dt, dt); else updateEnemies(dt);
+          updateParticles(dt); updateDamageNumbers(dt); processEnemyRemovals(1, dt); updateTracers(dt); updateCameraFX(dt);
+        }
+      },
+      /** One real hit from the camera on a named part of enemy `index`: head, torso, leftArm, pelvis... */
+      strikeEnemy: (index: number, weapon: ImpactWeapon, part = "torso", damage = 50, { share = 1, aside = 0, up = 0 } = {}) => {
+        const enemy = enemies.filter(e => e.alive)[index];
+        if (!enemy) return null;
+        scene.updateMatrixWorld(true);
+        const volume = enemy.mesh.userData.hitVolumes?.find(v => v.name === part), at = new THREE.Vector3(), eye = camera.getWorldPosition(new THREE.Vector3());
+        if (volume?.from) at.setFromMatrixPosition(volume.from.matrixWorld).lerp(new THREE.Vector3().setFromMatrixPosition(volume.to.matrixWorld), .5);
+        else if (volume) (volume.bone || enemy.mesh).localToWorld(at.copy(volume.a).lerp(volume.b, .5));
+        else getEnemyHitCenter(enemy, at);
+        const dir = at.clone().sub(eye).normalize();
+        at.addScaledVector(new THREE.Vector3(-dir.z, 0, dir.x).normalize(), aside); at.y += up;
+        dir.copy(at).sub(eye).normalize();
+        const info = { part: null, normal: new THREE.Vector3() }, far = getEnemyShotDistance(enemy, eye, dir, 100, GUNS.RIFLE, info);
+        const point = Number.isFinite(far) ? eye.clone().addScaledVector(dir, far) : at;
+        enemy.hp -= damage;
+        const impact = applyEnemyHitFeedback(enemy, damage, info.part === "head", dir.x, dir.z, { weapon, share, part: info.part, point, normal: info.normal });
+        if (enemy.hp <= 0) killEnemy(enemy);
+        return impact && { ...impact, point: point.toArray(), hp: enemy.hp, stability: { ...enemy.stability } };
+      },
       renderDroneReview: () => {
         // Camera-locked sky domes reposition in onBeforeRender. One settling
         // render lets their world matrices catch a large review-camera jump.

@@ -884,11 +884,12 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
 
     // ── Hit reaction: underdamped flinch spring driven by enemyRef.hitFlash ──
     const hitFlash = enemyRef?.hitFlash || 0;
-    const struck = hitFlash > prevHitFlash + 0.04;
+    // A burst keeps the flash lit, so its rounds are counted by serial.
+    const struck = (enemyRef?.hitSerial || 0) > hitSerial || (!(enemyRef?.hitSerial > 0) && hitFlash > prevHitFlash + 0.2);
     if (struck) {
-      flinchVel += 5 + hitFlash * 7;   // impulse; spring below snaps then settles
+      flinchVel = Math.min(14, flinchVel + 3 + hitFlash * 6);   // impulse; spring below snaps then settles
       flinchSide = -flinchSide;        // alternate jerk direction per hit
-      crownWobbleVel += flinchSide * 2.2; // halo kicked by the impact too
+      crownWobbleVel = clamp(crownWobbleVel + flinchSide * 2.2, -9, 9); // halo kicked by the impact too
     }
     prevHitFlash = hitFlash;
     // Integrate impacts at a stable step even on distant, throttled rigs.
@@ -992,7 +993,8 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     if (struck) {
       const known = serial !== hitSerial, a = Math.random() * 6.28;
       const wx = known ? enemyRef.hitDirX || 0 : Math.sin(a), wz = known ? enemyRef.hitDirZ || 0 : Math.cos(a);
-      performance.strike(wx * cos - wz * sin, wx * sin + wz * cos, clamp(known ? enemyRef.hitPower || 1 : .8, .35, 2), !!enemyRef.hitHigh);
+      const impact = known ? enemyRef.impact : null;
+      performance.strike(wx * cos - wz * sin, wx * sin + wz * cos, clamp(known ? enemyRef.hitPower || 1 : .5, .2, 2), impact?.region ?? (enemyRef.hitHigh ? "head" : "chest"), !!impact?.broke);
     }
     hitSerial = serial;
     const thrown = enemyRef?.barrageActive ? enemyRef.barrageSpawned || 0 : 0;
@@ -1036,8 +1038,11 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     }
 
     // ── Energy glow ─────────────────────────────────────────────────────────
-    const glow = clamp01(0.78 + 0.19 * Math.sin(reactorPulsePhase) + charge * 0.6 + attackFireFlash * 0.5);
-    energyMats.forEach((m) => { if (!m.userData.isRodTip && !m.userData.isVisor) m.opacity = damp(m.opacity, glow, 10, dt); });
+    // A blow to the core browns the lights out for a moment.
+    const brownOut = performance.shock * (.55 + .45 * Math.sin(elapsed * 61) * Math.sin(elapsed * 23));
+    if (rig.reactorCore && brownOut > .01) rig.reactorCore.scale.multiplyScalar(1 - brownOut * .55);
+    const glow = clamp01((1 - brownOut * .8) * (0.78 + 0.19 * Math.sin(reactorPulsePhase) + charge * 0.6 + attackFireFlash * 0.5));
+    energyMats.forEach((m) => { if (!m.userData.isRodTip && !m.userData.isVisor) m.opacity = damp(m.opacity, glow, brownOut > .05 ? 34 : 10, dt); });
     rig.rods.forEach((r) => { if (r.tipMat) r.tipMat.opacity = damp(r.tipMat.opacity, glow, 10, dt); });
     // Visor slit: quick-pulses on attacks/EMP (fast attack, slower settle).
     const visorTarget = clamp01(0.55 + charge * 0.5 + attackFireFlash * 1.4 + empFlash * 1.2 + Math.abs(flinch) * 0.3);

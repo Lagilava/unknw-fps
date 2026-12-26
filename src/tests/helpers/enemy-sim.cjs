@@ -117,7 +117,7 @@ async function createSim({ seed = 1 } = {}) {
   const player = { x: 0, z: 0, vx: 0, vz: 0 };
   const live = [];
   const scope = Object.assign(Object.create(null), {
-    ...loadModule("modules/enemy_nav.ts"),
+    ...loadModule("modules/enemy_nav.ts"), ...loadModule("modules/combat_impact.ts"),
     THREE, Math: math, Number, Object, Array, Map, Set, Infinity, NaN, undefined, Float32Array, Int16Array, console,
     performance: { now: () => clock * 1000 }, slowTime: { get clock() { return clock; }, scale: 1 },
     window: world.window, scene: { userData: { propColliders: world.props } },
@@ -166,4 +166,4 @@ async function createSim({ seed = 1 } = {}) {
   };
 }
 
-module.exports = { createSim };
+module.exports = { createSim, loadModule };
