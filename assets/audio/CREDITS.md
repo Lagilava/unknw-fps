@@ -13,6 +13,10 @@ and processed them.
 
 The game shows this credit under Settings → Audio. Keep it there while any of these sounds ship.
 
+## Made for this game
+
+The drones' armour (`armor_*`, `core_burst_*`, `wreck_land_*`) is synthesised from nothing by `build-armor.py`.
+
 ## Public domain (CC0)
 
 | Library | Used for |

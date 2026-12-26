@@ -60,6 +60,9 @@ import { createBulletMarks, defineSurfaceHits, emitSurfaceHit } from "./modules/
 import { SURFACE_IMPACTS, getImpactSurface, normalizeImpactSurface, drawImpactDecal, type ImpactSurface } from "./modules/surface_impacts";
 import { celestialPlates } from "./modules/celestial_plates.js";
 import { celestialKind, createCelestialFX } from "./modules/celestial_fx.js";
+import { createArmourDebris } from "./modules/armor_debris.js";
+import { defineArmourFX, emitPlateHit } from "./modules/armor_fx.js";
+import { FINISHES } from "./modules/drone_finish.js";
 import { createVestMotion } from "./modules/vest_motion.js";
 import { createTurnInPlace } from "./modules/turn_in_place.js";
 import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
@@ -4360,6 +4363,7 @@ function createLightningEffect() {
     if (celestialContact.distanceToSquared(yaw.position) > 40 * 40) return;
     strikeFX.gather(celestialContact.x, celestialContact.y, celestialContact.z, getLightningTint(enemy).ring, Math.min(dt, .05), 1.5, lowEndMode ? 24 : 60);
   }
+  let armourDebris: ReturnType<typeof createArmourDebris> | null = null;
   function prewarmEffectPools() {
     // The two Points layers are permanent scene members and always visible (an
     // empty layer draws zero pixels because dead slots are parked off-screen),
@@ -4373,6 +4377,8 @@ function createLightningEffect() {
     });
     defineBlastDebris(particleFX);
     defineSurfaceHits(particleFX);
+    defineArmourFX(particleFX);
+    armourDebris = createArmourDebris(THREE, scene, () => 0, sfxDebrisLand);
     if (rendererBackend === "webgpu") {
       abilityImpacts = createAbilityImpacts(THREE, scene, lowEndMode ? 6 : 12, rendererBackend);
     } else {
@@ -10170,6 +10176,7 @@ function createLightningEffect() {
       const warden = createStormWarden(THREE, mergeGeometries, {
         plates: celestialPlates[type.name] ?? celestialPlates["Storm Warden"],
         kind: type.variant === "blink" ? "seraph" : type.variant === "null" ? "cherub" : "warden",
+        blocked: (x, z) => wallAtWorldRadius(x, z, .1),
         palette: { accent: type.color || 0x4fc3ff, accent2: type.emissive || 0x66d4ff, accent3: 0xb266ff },
       });
       const siegeModel = warden.root;
@@ -10268,8 +10275,10 @@ function createLightningEffect() {
       // existing `mixer` contract so all the per-frame `userData.mixer.update(dt)`
       // call sites (gameplay + warmup) drive it with zero further changes.
       root.userData.wardenAnim = warden;
+      warden.onDeath = (event, at) => droneDeathBeat(root.userData.enemyRef, event, at);
       root.userData.mixer = { update: (dt) => {
         warden.update(dt,root.userData.enemyRef);
+        if (warden.fault) armourFault(root.userData.enemyRef, warden.fault);
         celestialFX.charge(warden.rig.reactorCore,root.userData.enemyRef);
         gatherCharge(warden.rig.reactorCore,root.userData.enemyRef,dt);
       }};
@@ -11558,15 +11567,83 @@ async function spawnEnemies(wave, options: any = {}) {
       enemy.hitY = point ? point.y - enemy.mesh.position.y : 1.25;
     }
     if (impact.broke) staggerEnemy(enemy);
+    if (weapon !== "flame" && !enemy.isProxy && isCoopHost()) enemy.netHit = { until: performance.now() + 140,
+      data: { n: enemy.hitSerial, b: options.by || myNetId, h: headshot ? 1 : 0, ...packImpact(enemy, weapon, impact.dirX, impact.dirZ, impact.share, options.part, point) } };
     if (enemy.mesh.userData.wardenAnim && weapon !== "flame") {
       const contact = point ?? impactContactTmp.copy(chest);
       celestialFX.burst(celestialKind(enemy.typeName), "hit", contact, headshot ? .62 : .34 + Math.min(.2, impact.impulse * .12));
     }
     enemy.attackPulse = Math.max(enemy.attackPulse, headshot ? 0.72 : 0.48);
+    if (enemy.mesh.userData.wardenAnim && weapon !== "flame") woundArmour(enemy, impact, profile, options, chest);
 
     if (!options.remote) cameraFX.shake = Math.min(1, cameraFX.shake + profile.camera * Math.sqrt(impact.share) * (headshot ? 1.2 : 1));
-    spawnDamageNumber(enemy, damage, { headshot, melee: !!options.melee, point: options.point });
+    if (!options.quiet) spawnDamageNumber(enemy, damage, { headshot, melee: !!options.melee, point: options.point });
     return impact;
+  }
+  const woundPointTmp = new THREE.Vector3(), woundDirTmp = new THREE.Vector3(), woundNormalTmp = new THREE.Vector3(), woundSegA = new THREE.Vector3(), woundSegB = new THREE.Vector3();
+  const droneColours = (enemy) => { const look = FINISHES[celestialKind(enemy.typeName)]; return { plate: look.dark, trim: look.gold }; };
+  const lightAt = (at) => darkWaveActive ? .12 : sheltered(at.x, at.z) ? .55 : 1;
+  /** One round on a drone's armour: the mark it leaves, the sparks, what it knocks off, and the plate giving way. */
+  function woundArmour(enemy, impact: CombatImpact, profile, options, chest) {
+    const armour = enemy.mesh.userData.wardenAnim.armour, seen = options.point;
+    woundPointTmp.copy(seen || chest);
+    // The player's own rounds come from the eye; a teammate's direction arrives flat.
+    if (seen && !options.remote && !options.melee) woundDirTmp.copy(seen).sub(camera.getWorldPosition(woundDirTmp));
+    else woundDirTmp.set(impact.dirX, 0, impact.dirZ);
+    if (woundDirTmp.lengthSq() < 1e-6) woundDirTmp.set(0, 0, 1);
+    woundDirTmp.normalize();
+    if (!seen) woundPointTmp.addScaledVector(woundDirTmp, -.45);
+    if (options.normal) woundNormalTmp.copy(options.normal); else woundNormalTmp.copy(woundDirTmp).negate();
+    // The bone whose hit area the round is nearest to carries the wound.
+    let bone = null, near = Infinity;
+    for (const volume of enemy.mesh.userData.hitVolumes || []) {
+      if (!volume.bone || (options.part && volume.name !== options.part)) continue;
+      volume.bone.localToWorld(woundSegA.copy(volume.a)); volume.bone.localToWorld(woundSegB.copy(volume.b));
+      const far = woundSegA.add(woundSegB).multiplyScalar(.5).distanceToSquared(woundPointTmp);
+      if (far < near) { near = far; bone = volume.bone; }
+    }
+    if (!bone) return;
+    const share = Math.max(.1, impact.share);
+    const lost = armour.hit(woundPointTmp, woundDirTmp, bone, profile.wound * Math.sqrt(share), profile.woundSize * (.7 + .3 * share), Math.max(0, enemy.hp), enemy.maxHp);
+    if (particleFX && profile.sparks > 0) emitPlateHit(particleFX, woundPointTmp, woundNormalTmp, woundDirTmp, profile.sparks, lightAt(woundPointTmp));
+    if (lost && !impact.fatal) breakArmour(enemy, woundPointTmp, woundNormalTmp, woundDirTmp, lost, !options.remote);
+    else if (Math.random() < profile.fragments * share) armourDebris?.burst(woundPointTmp, woundNormalTmp, woundDirTmp, profile.fragments > .4 ? 2 : 1, droneColours(enemy), { speed: 2.4, size: .09 });
+  }
+  /** A plate gives way. It has its own sound, so it is known without looking. */
+  function breakArmour(enemy, at, normal, dir, stage, own) {
+    particleFX?.emit("plate:break", at, normal, { intensity: .7 + stage * .12, light: lightAt(at) });
+    armourDebris?.burst(at, normal, dir, lowEndMode ? 3 : 4 + stage, droneColours(enemy), { speed: 3.2 + stage * .3, size: .15 + stage * .015, vx: enemy.smoothVelX || 0, vz: enemy.smoothVelZ || 0 });
+    sfxArmourBreak(at, stage);
+    if (!own) return;
+    // Felt a little, seen on the crosshair: the player's round did that.
+    cameraFX.shake = Math.min(1, cameraFX.shake + .05);
+    pushCrosshairKick(.08);
+  }
+  const FAULT_UP = new THREE.Vector3(0, 1, 0), faultAt = new THREE.Vector3();
+  /** Open wiring shorts out: an arc, a thread of smoke, now and then a crackle. */
+  function armourFault(enemy, fault) {
+    if (!enemy?.alive) return;
+    faultAt.set(fault.x, fault.y, fault.z);
+    if (faultAt.distanceToSquared(yaw.position) > 32 * 32) return;
+    particleFX?.emit("plate:fault", faultAt, FAULT_UP, { intensity: fault.strong ? 1.2 : .7, light: lightAt(faultAt) });
+    sfxArmourFault(faultAt, fault.strong);
+  }
+  /** The two beats of a drone's end: the core goes, and what is left hits the ground. */
+  function droneDeathBeat(enemy, event, at) {
+    if (!enemy) return;
+    const kind = celestialKind(enemy.typeName), light = lightAt(at);
+    if (event === "core") {
+      const size = kind === "warden" ? 1.15 : kind === "seraph" ? .8 : .95;
+      particleFX?.emit("core:burst", at, FAULT_UP, { intensity: size, scale: size, light });
+      particleFX?.emit("core:energy", at, FAULT_UP, { intensity: size, color: enemy.hitTint });
+      celestialFX.burst(kind, "release", at, 1.1 * size);
+      woundDirTmp.set(enemy.hitDirX || 0, 0, enemy.hitDirZ || 0);
+      armourDebris?.burst(at, FAULT_UP, woundDirTmp, lowEndMode ? 5 : kind === "warden" ? 12 : 9, droneColours(enemy), { speed: 3.6 * size, size: .15, vx: (enemy.smoothVelX || 0) * .8, vz: (enemy.smoothVelZ || 0) * .8 });
+      sfxCoreBurst(at, kind);
+    } else {
+      particleFX?.emit("wreck:land", at, FAULT_UP, { light });
+      sfxWreckLand(at, kind);
+    }
   }
   /** The part of a hit that travels to the host: enough to answer it the same way there. */
   function packImpact(enemy, weapon: ImpactWeapon, dirX: number, dirZ: number, share: number, part = null, point = null) {
@@ -11719,9 +11796,32 @@ async function spawnEnemies(wave, options: any = {}) {
 
   // ── Hits ───────────────────────────────────────────────────────────────────
   /** Your shot landed: a dry tick for the hand, and the wound where it happened. */
-  function sfxHit(flesh = true, at = null) {
+  function sfxHit(flesh = true, at = null, weapon: ImpactWeapon = currentGun, critical = false) {
     audio.play("hit_tick", { volume: .3, gap: .03 });
+    if (!flesh && at) return sfxArmourHit(at, weapon, critical);
     audio.play(flesh ? "hit_flesh" : "hit_armor", { at: at ? pointAt(at.x, at.y, at.z) : undefined, volume: .7, near: 9, gap: .03 });
+  }
+  /** A round on a drone, by weapon: the slap of it, and the plate ringing on after a heavy one. */
+  function sfxArmourHit(at, weapon: ImpactWeapon, critical = false) {
+    const p = IMPACT_PROFILES[weapon] || IMPACT_PROFILES.rifle, where = pointAt(at.x, at.y, at.z);
+    audio.play("hit_armor", { at: where, volume: p.volume, rate: p.pitch, near: 9, gap: .035, priority: .6 });
+    if (p.volume > .7 || critical) audio.play("armor_ring", { at: where, volume: .35 + p.volume * .3, rate: p.pitch * (critical ? 1.3 : 1), near: 9, gap: .16, delay: .015, priority: .55 });
+  }
+  /** Three things in this order: the crack, the plate coming away, the current behind it. */
+  function sfxArmourBreak(at, stage: number) {
+    audio.play("armor_break", { at: pointAt(at.x, at.y, at.z), volume: .85 + stage * .05, rate: 1.06 - stage * .05, near: 12, carry: true, gap: .08, priority: .85 });
+  }
+  function sfxArmourFault(at, strong: boolean) {
+    audio.play("armor_fault", { at: pointAt(at.x, at.y, at.z), volume: strong ? .5 : .32, jitter: .14, near: 6, carry: true, gap: .22, priority: .4 });
+  }
+  function sfxDebrisLand(x: number, y: number, z: number, size: number) {
+    audio.play("armor_debris", { at: pointAt(x, y + .1, z), volume: Math.min(.55, .2 + size * 2), rate: 1.25 - size * 1.6, jitter: .12, near: 6, gap: .05, priority: .3 });
+  }
+  function sfxCoreBurst(at, kind) {
+    audio.play("core_burst", { at: pointAt(at.x, at.y, at.z), volume: 1, rate: kind === "warden" ? .9 : kind === "seraph" ? 1.24 : 1.08, near: 14, carry: true, gap: .06, priority: .85 });
+  }
+  function sfxWreckLand(at, kind) {
+    audio.play("wreck_land", { at: pointAt(at.x, at.y + .2, at.z), volume: kind === "warden" ? .9 : .65, rate: kind === "warden" ? .92 : 1.15, near: 9, carry: true, gap: .06, priority: .6 });
   }
   function sfxHeadshotPing() { audio.play("headshot", { volume: .5, gap: .06 }); }
   function sfxKill() { audio.play("kill_tick", { volume: .55, gap: .05, priority: .8 }); }
@@ -13732,6 +13832,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // every other live particle (the old approach flickered visibly).
     particleFX.setBudget(lowEndMode ? (game.wave >= 6 ? 0.35 : 0.55) : 1);
     particleFX.update(dt);
+    armourDebris?.update(dt);
   }
 
   function updateDamageNumbers(dt) {
@@ -17120,10 +17221,10 @@ async function spawnEnemies(wave, options: any = {}) {
         // the plate's surface normal and tinted to that angel's energy colour.
         // It used to be one generic blue burst for the first pellet only, fired
         // back up the ray from wherever the (misplaced) capsule was.
-        armorImpacts++;
+        if (!armorImpacts++ && !shotHitFlesh) shotEnemyImpactTmp.copy(hitPoint);
         const multiPellet = (gunState.pellets || 1) > 1;
         particleFX?.emit(isHeadshot ? "enemyArmorHeadshot" : "enemyArmorHit", hitPoint, shotBestNormalTmp, {
-          intensity: multiPellet ? 0.55 : currentGun === GUNS.SNIPER ? 1.35 : 1,
+          intensity: multiPellet ? 0.4 : currentGun === GUNS.SNIPER ? 1.1 : .65,
           scale: multiPellet ? 0.72 : currentGun === GUNS.SNIPER ? 1.2 : 1,
           color: enemy.hitTint,
         });
@@ -17131,7 +17232,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
 
     if (shotHitEnemy) {
-      sfxHit(shotHitFlesh, shotEnemyImpactTmp);
+      sfxHit(shotHitFlesh, shotEnemyImpactTmp, currentGun, shotHitHead);
       showHitMarker(shotHitHead ? "head" : "body");
       if (shotHitFlesh) {
         impactNormalTmp.copy(raycaster.ray.direction).multiplyScalar(-1);
@@ -17399,6 +17500,10 @@ async function spawnEnemies(wave, options: any = {}) {
     enemy.deathVisualRemaining = enemy.mesh.userData.wardenAnim ? 3.1 : enemy.mesh.userData.zombieAnim ? ZOMBIE_FALL_SECONDS + 1.6 : 3.2;
     sfxEnemyVoice(enemy, "death", 0.95);
     enemy.landed = false;
+    // Whoever was running keeps going as they fall, and a heavy round carries them its own way.
+    const shove = enemy.mesh.userData.clonedGhost ? .9 : enemy.mesh.userData.zombieAnim ? .7 : 0;
+    enemy.fallVX = Math.max(-4, Math.min(4, (enemy.smoothVelX || 0) * .75)) + (enemy.hitDirX || 0) * (enemy.hitPower || 0) * shove;
+    enemy.fallVZ = Math.max(-4, Math.min(4, (enemy.smoothVelZ || 0) * .75)) + (enemy.hitDirZ || 0) * (enemy.hitPower || 0) * shove;
     if (enemy.mesh.userData.clonedGhost) {
       // Whoever is nearest says so.
       const near = (e) => Math.hypot(e.mesh.position.x - enemy.mesh.position.x, e.mesh.position.z - enemy.mesh.position.z);
@@ -17409,7 +17514,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const zombie = enemy.mesh.userData.zombieAnim;
     const warden = enemy.mesh.userData.wardenAnim;
     if (zombie) zombie.setDead(true, enemy);
-    else if (warden) warden.setDead();
+    else if (warden) warden.setDead(true, enemy);
     else if (enemy.mesh.userData.clonedGhost) {
       setHumanoidEnemyAction(enemy, 'death', 0.08);
       const action = enemy.mesh.userData.clonedGhost.activeAction;
@@ -17452,6 +17557,14 @@ async function spawnEnemies(wave, options: any = {}) {
         const ghost = enemy.mesh.userData.clonedGhost;
         if (ghost) updateCrewFall(ghost, dt);
         else enemy.mesh.userData.mixer?.update(dt);
+        if (!enemy.mesh.userData.wardenAnim) {
+          const slide = Math.exp(-(enemy.landed ? 9 : 3.2) * dt), at = enemy.mesh.position;
+          enemy.fallVX *= slide; enemy.fallVZ *= slide;
+          if (Math.abs(enemy.fallVX) + Math.abs(enemy.fallVZ) > .05) {
+            if (!enemyBlockedAt(enemy, at.x + enemy.fallVX * dt, at.z)) at.x += enemy.fallVX * dt; else enemy.fallVX = 0;
+            if (!enemyBlockedAt(enemy, at.x, at.z + enemy.fallVZ * dt)) at.z += enemy.fallVZ * dt; else enemy.fallVZ = 0;
+          }
+        }
         if (!enemy.landed && !enemy.mesh.userData.wardenAnim) {
           const hips = enemy.mesh.userData.hipsBone ??= findHips(enemy.mesh);
           if (hips && hips.matrixWorld.elements[13] - enemy.mesh.position.y < .38) { enemy.landed = true; sfxBodyFall(enemy); }
@@ -17731,10 +17844,10 @@ async function spawnEnemies(wave, options: any = {}) {
         0,
         enemy.mesh.position.z - yaw.position.z
       ).normalize();
-      const metalEnemy = !!enemy.angelModel;
-      const deathKind = metalEnemy ? "enemyDeathMetal" : (headshot ? "headshot" : "enemyDeath");
+      // A drone's end is drawn by the drone itself (droneDeathBeat), for everyone who can see it.
+      if (enemy.angelModel) return;
       getEnemyHitCenter(enemy, enemyHitCenterTmp);
-      spawnImpactParticles(enemyHitCenterTmp, impactNormalTmp, headshot ? 7 : 5, deathKind);
+      spawnImpactParticles(enemyHitCenterTmp, impactNormalTmp, headshot ? 7 : 5, headshot ? "headshot" : "enemyDeath");
     }
   }
 
@@ -22834,7 +22947,8 @@ async function spawnEnemies(wave, options: any = {}) {
       target.hp -= hitDamage;
       target.aggroed = true;
       target.attackPulse = Math.max(target.attackPulse || 0, 0.35);
-      const told = readImpact(target, msg);
+      const told: any = readImpact(target, msg);
+      told.options.by = id;
       applyEnemyHitFeedback(target, hitDamage, !!msg.hs, told.dirX, told.dirZ, told.options);
       if (target.hp <= 0) {
         target.killHeadshot = !!msg.hs;
@@ -23318,6 +23432,8 @@ async function spawnEnemies(wave, options: any = {}) {
         lb: +(e.lungeBoost || 0).toFixed(2),
         vl: +(e.verticalLift || 0).toFixed(2),
         mb: e.netMegaBlast || null,
+        // The last hit, for a moment, so everyone sees teammates' rounds land. Each client plays it once.
+        hi: e.netHit && now < e.netHit.until ? e.netHit.data : undefined,
         // Visual state only; clients never use this to deal ability damage.
         av: [e.lightningWindUp || 0, e.lightningWindUpDuration || 0.34,
           e.empWindUp || 0, e.phaseOut || 0, e.megaBlastTimer || 0, e.barrageActive ? 1 : 0],
@@ -23429,6 +23545,13 @@ async function spawnEnemies(wave, options: any = {}) {
       proxy.lungeBoost = Math.max(proxy.lungeBoost || 0, s.lb || 0);
       proxy.verticalLift = s.vl || 0;
       proxy.netMegaBlast = s.mb || null;
+      if (s.hi && typeof s.hi === "object" && Number.isFinite(s.hi.n) && s.hi.n > (proxy.netHitSeen || 0)) {
+        proxy.netHitSeen = s.hi.n;
+        if (s.hi.b !== myNetId) {
+          const told = readImpact(proxy, s.hi);
+          applyEnemyHitFeedback(proxy, 1, !!s.hi.h, told.dirX, told.dirZ, { ...told.options, quiet: true });
+        }
+      }
       const ability = Array.isArray(s.av) ? s.av : [];
       const visualValue = (i, max) => Number.isFinite(ability[i]) ? Math.max(0, Math.min(max, ability[i])) : 0;
       proxy.lightningWindUp = visualValue(0, 2);
@@ -24537,6 +24660,7 @@ async function spawnEnemies(wave, options: any = {}) {
     showTransitionCover(); // hide the world/HUD until the restart terminal/intro (or gameplay) takes over
     try {
       particleFX?.clear();
+      armourDebris?.clear();
       flameJetFX?.clearResidue();
       abilityImpacts?.clear();
       bulletMarks?.clear();
@@ -24928,6 +25052,17 @@ async function spawnEnemies(wave, options: any = {}) {
         const impact = applyEnemyHitFeedback(enemy, damage, info.part === "head", dir.x, dir.z, { weapon, share, part: info.part, point, normal: info.normal });
         if (enemy.hp <= 0) killEnemy(enemy);
         return impact && { ...impact, point: point.toArray(), hp: enemy.hp, stability: { ...enemy.stability } };
+      },
+      enemyMesh: (index: number) => enemies.filter(e => e.alive)[index]?.mesh ?? null,
+      enemyMaxHp: (index: number) => enemies.filter(e => e.alive)[index]?.maxHp ?? 0,
+      cameraWorld: () => camera.getWorldPosition(new THREE.Vector3()).toArray(),
+      /** A picture through the game's own pipeline from any spot. */
+      photographAt: (from: number[], to: number[], fov = 45) => {
+        const eye = new THREE.PerspectiveCamera(fov, camera.aspect, .05, 480); eye.layers.mask = camera.layers.mask;
+        eye.position.fromArray(from); eye.lookAt(to[0], to[1], to[2]); eye.updateMatrixWorld(true);
+        if (cinematicRenderPass && composer) { const own = cinematicRenderPass.camera; cinematicRenderPass.camera = eye; composer.render(); cinematicRenderPass.camera = own; }
+        else renderer.render(scene, eye);
+        return renderer.domElement.toDataURL("image/jpeg", .9);
       },
       renderDroneReview: () => {
         // Camera-locked sky domes reposition in onBeforeRender. One settling

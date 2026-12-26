@@ -2,6 +2,7 @@ import { createDronePerformance } from './celestial_performance.js';
 import type { DroneKind } from './celestial_performance.js';
 import { finishCrystal, finishPlate, measurePlate, shadePlates } from './drone_finish.js';
 import type { FinishKind } from './drone_finish.js';
+import { armourUniforms, createArmourDamage } from './armor_damage.js';
 
 // The Storm Warden — procedural skinned enemy character.
 //
@@ -66,9 +67,10 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
 
   // ── Materials (per instance) ────────────────────────────────────────────────
   const kind: FinishKind = options.kind ?? "warden";
+  const hurt = armourUniforms(THREE, accent.clone().lerp(new THREE.Color(0xffffff), .15));
   const metal = (slot) => {
     const m = new THREE.MeshStandardMaterial();
-    finishPlate(THREE, m, kind, slot);
+    finishPlate(THREE, m, kind, slot, hurt);
     return m;
   };
 
@@ -695,6 +697,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   let _captured = false;
   const sepParts = [];
   let deathParts = null;
+  let fault = null, shorted = 0;
   let trails, smoke, impactTime=-1;
   const burstOrigin=new THREE.Vector3(), impactOrigin=new THREE.Vector3();
   function beginBurst() {
@@ -749,7 +752,18 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   const deathPoint=new THREE.Vector3(),deathScale=new THREE.Vector3();
   const deathParentQ=new THREE.Quaternion();
   const deathEuler=new THREE.Euler();
-  function startDeath() {
+  // What each kind does when its core goes. `hold`: how long the parts hang together or in the air before the field lets
+  // go of them. `carry`: how much of its own flight they keep. `throwOf`: how much of the last round they take.
+  const FALLS = {
+    warden: { hold: .34, stagger: .16, carry: .8, throwOf: 1.5, burst: 1.5, lift: 1.1 },
+    seraph: { hold: 0, stagger: .07, carry: 1.15, throwOf: 2.1, burst: .8, lift: .9 },
+    cherub: { hold: .16, stagger: .85, carry: .5, throwOf: .9, burst: .45, lift: .1 },
+  };
+  const deathDrift = new THREE.Vector3(), deathShove = new THREE.Vector3();
+  let deathHold = 0, coreGone = false;
+  /** The game listens here: 'core' when the reactor goes, 'ground' when the wreck lands. */
+  let onDeath: ((event: 'core' | 'ground', at: any) => void) | null = null;
+  function startDeath(enemyRef = null) {
     if(dead)return;
     if(!_captured)captureParts();
     dead=true;deadTime=0;
@@ -757,18 +771,34 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     beginBurst();
     // Simulate in metres/world space: enemy variants have different rig scales.
     // Parent parts are applied first; children keep their own world trajectory.
+    const fall=FALLS[kind], speed=Math.hypot(velX,velZ), keep=speed>6 ? 6/speed : 1;
+    const impulse=clamp(enemyRef?.hitPower ?? .8,.4,2);
+    deathDrift.set(velX*keep*fall.carry,0,velZ*keep*fall.carry);
+    deathShove.set(enemyRef?.hitDirX || 0,0,enemyRef?.hitDirZ || 0).multiplyScalar(impulse*fall.throwOf);
+    deathHold=fall.hold;coreGone=false;
+    const struck={head:rig.head,shoulderL:rig.shoulderL,shoulderR:rig.shoulderR,armL:rig.shoulderL,armR:rig.shoulderR,lower:rig.pelvis}[enemyRef?.impact?.region] ?? rig.chest;
     const objects=[rig.pelvis,rig.chest,...sepParts.map(p=>p.obj),...[...wings.values()].map(w=>w.bone)];
     deathParts=objects.map((obj,i)=>({obj,position:obj.getWorldPosition(new THREE.Vector3()),
       quaternion:obj.getWorldQuaternion(new THREE.Quaternion()).normalize(),
       localPosition:obj.position.clone(),localQuaternion:obj.quaternion.clone(),
       bounds:new THREE.Box3(),corners:[],
-      velocity:new THREE.Vector3(Math.sin(i*2.4)*1.2,.3+(i%3)*.15,Math.cos(i*2.4)*1.2),
-      spin:new THREE.Vector3(.7+(i%3)*.3,(i%2?1:-1)*1.2,.5),settled:false}));
+      velocity:new THREE.Vector3(Math.sin(i*2.4)*fall.burst,(.3+(i%3)*.2)*fall.lift,Math.cos(i*2.4)*fall.burst),
+      spin:new THREE.Vector3(.7+(i%3)*.3,(i%2?1:-1)*1.2,.5),settled:false,
+      // The plates let go one after another, outermost first; pelvis and chest go last.
+      wait:fall.hold+(i<2 ? fall.stagger*.7 : Math.random()*fall.stagger)}));
     const owner=new Map(deathParts.map(p=>[p.obj,p]));
     for(const {bone,index,side} of wings.values()) {
       const part=deathParts.find(p=>p.obj===bone);
       part.velocity.set(side*(.78+index*.24),.28+index*.21,-.35-index*.25).applyQuaternion(part.quaternion);
       part.spin.set(2+index*.54,side*1.4,side*(1.9+index*.3));
+    }
+    // The round and the flight go into every part, most into the one that was hit. Heavy parts take the least.
+    for(const p of deathParts) {
+      const share=p.obj===rig.pelvis || p.obj===rig.chest ? (p.obj===struck ? .95 : .6) : p.obj===struck ? 1.7 : .75+Math.random()*.5;
+      p.velocity.add(deathDrift).addScaledVector(deathShove,share);
+      if(p.obj===struck){p.velocity.y+=.5*impulse;p.wait*=.35;}
+      // Tumble over in the direction of travel.
+      p.spin.x+=p.velocity.z*.55;p.spin.z-=p.velocity.x*.55;
     }
     const boneOwners=skeleton.bones.map(bone=>{
       for(let node=bone;node;node=node.parent)if(owner.has(node))return owner.get(node);
@@ -870,7 +900,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     const isSeraph = tn === "Blink Seraph";
     const isCherub = tn === "Null Cherub";
 
-    if (!alive && !dead) startDeath();
+    if (!alive && !dead) startDeath(enemyRef);
     if (dead) { _updateDead(dt); return; }
 
     // ── Ability stance blends (anticipation → release, keyed off existing AI
@@ -1037,9 +1067,12 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       rig.crown.rotation.z += crownWobble; // halo wobble on hard turns / hits
     }
 
+    fault = armour.update(dt);
     // ── Energy glow ─────────────────────────────────────────────────────────
     // A blow to the core browns the lights out for a moment.
-    const brownOut = performance.shock * (.55 + .45 * Math.sin(elapsed * 61) * Math.sin(elapsed * 23));
+    if (fault) shorted = fault.strong ? 1 : .6;
+    shorted = damp(shorted, 0, 7, dt);
+    const brownOut = Math.max(performance.shock, shorted) * (.55 + .45 * Math.sin(elapsed * 61) * Math.sin(elapsed * 23));
     if (rig.reactorCore && brownOut > .01) rig.reactorCore.scale.multiplyScalar(1 - brownOut * .55);
     const glow = clamp01((1 - brownOut * .8) * (0.78 + 0.19 * Math.sin(reactorPulsePhase) + charge * 0.6 + attackFireFlash * 0.5));
     energyMats.forEach((m) => { if (!m.userData.isRodTip && !m.userData.isVisor) m.opacity = damp(m.opacity, glow, brownOut > .05 ? 34 : 10, dt); });
@@ -1112,21 +1145,35 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   }
 
   function _updateDead(dt) {
-    deadTime += dt;
+    deadTime += dt; fault = null; armour.cool(dt);
     if (armorFlashOn) setArmorFlash(0);
     if (!_captured) captureParts();
-    const t = clamp01(deadTime / 1.4);
-    // reactor swells then implodes
+    const t = clamp01(deadTime / 1.4), swell = Math.max(.12, deathHold);
+    // The core swells, stutters, then goes.
     if (rig.reactorCore) {
-      const rs = deadTime < .18 ? 1 + deadTime*10 : Math.max(0,2.8-(deadTime-.18)*10);
+      const rs = deadTime < swell ? 1 + deadTime/swell*1.7 + Math.sin(deadTime*90)*.3 : Math.max(0,2.8-(deadTime-swell)*10);
       rig.reactorCore.scale.setScalar(Math.max(0, rs));
     }
+    if (!coreGone && deadTime >= swell) { coreGone = true; burstOrigin.copy(deathParts?.[1]?.position ?? burstOrigin); onDeath?.('core', burstOrigin); }
     if (rig.faceCore) rig.faceCore.scale.setScalar(Math.max(0, 1 - t * 1.5));
     for(const p of deathParts || []) {
       const steps=Math.ceil(dt*120);
       for(let step=0;step<steps && !p.settled;step++) {
         const h=dt/steps;
+        if(p.wait>0) {
+          // Still held: the whole body drifts on, sags as the lift fails and shakes.
+          p.wait-=h;
+          const fail=deathHold>0 ? Math.min(1,deadTime/deathHold) : 1, shake=kind==='cherub' ? .5 : 1.1;
+          p.position.x+=(deathDrift.x*.8+deathShove.x*.35+Math.sin(deadTime*71+p.position.y*9)*shake*fail)*h;
+          p.position.y-=(kind==='cherub' ? .15 : .9)*fail*h;
+          p.position.z+=(deathDrift.z*.8+deathShove.z*.35+Math.cos(deadTime*63+p.position.y*9)*shake*fail)*h;
+          continue;
+        }
         p.velocity.y-=9.81*h;p.position.addScaledVector(p.velocity,h);
+        // A wall stops a piece instead of swallowing it.
+        if(step===0 && options.blocked?.(p.position.x+Math.sign(p.velocity.x)*.12,p.position.z+Math.sign(p.velocity.z)*.12)) {
+          p.position.addScaledVector(p.velocity,-h*2);p.velocity.x*=-.25;p.velocity.z*=-.25;
+        }
         deathParentQ.setFromEuler(deathEuler.set(p.spin.x*h,p.spin.y*h,p.spin.z*h));
         p.quaternion.premultiply(deathParentQ).normalize();
         if(p.resting) p.quaternion.slerp(p.resting,1-Math.exp(-12*h));
@@ -1139,6 +1186,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
           if(heavy && impactTime<0 && p.velocity.y<-.85) {
             impactTime=deadTime;
             impactOrigin.set(p.position.x,floor+.025,p.position.z);
+            onDeath?.('ground',impactOrigin);
           }
           if(!p.resting && (wings.has(p.obj.name) || heavy || p.obj===rig.shoulderL || p.obj===rig.shoulderR)) {
             const normal=deathPoint.set(0,0,1).applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(p.shape)).applyQuaternion(p.quaternion);
@@ -1173,8 +1221,8 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     rig.arcLines?.forEach(({ mat }) => { mat.opacity = 0; });
   }
 
-  function setDead(v = true) {
-    if(v){startDeath();return;}
+  function setDead(v = true, enemyRef = null) {
+    if(v){startDeath(enemyRef);return;}
     dead = false;
     if (!v) {
       for(const p of deathParts || []) {
@@ -1197,6 +1245,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       barrageCount = 0; channelBlend = 0; empFlash = 0; prevEmpT = 0; arrivalWhip = 0; prevPhaseOut = 0;
       lastX = NaN; velX = velZ = accX = accZ = lastLift = climb = 0;
       performance?.reset();
+      armour.reset(); fault = null; shorted = 0;
       reseed();
       if (baseY !== null) warden.position.y = baseY + HOVER_BASE;
       for (const p of sepParts) { p.obj.position.set(p.bx, p.by, p.bz); p.obj.rotation.set(p.rx, p.ry, p.rz); }
@@ -1209,6 +1258,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       for (const { bone } of wings.values()) bone.scale.setScalar(1);
     }
   }
+  const armour = createArmourDamage(THREE, body, hurt);
   function dispose() {
     trails?.geometry.dispose();
     warden.traverse((o) => { if (o.isMesh && o !== body) o.geometry?.dispose?.(); });
@@ -1217,5 +1267,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     rig.arcLines?.forEach(({ arcLine }) => arcLine.geometry?.dispose?.());
   }
 
-  return { root: warden, rig, skeleton, body, update, setDead, dispose };
+  return { root: warden, rig, skeleton, body, armour, update, setDead, dispose,
+    /** The wiring shorted out this frame: where, or null. */
+    get fault() { return fault; }, set onDeath(listener) { onDeath = listener; } };
 }

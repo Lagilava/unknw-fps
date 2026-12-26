@@ -9,6 +9,9 @@
 // One small sheet (assets/textures/drones/plate.webp, bake-drone-plate.py) supplies scratches, stains and crackle.
 // No lights and no extra draws. WebGL only: WebGPU ignores the shader part and shows the plain colours.
 
+import { armourUniforms, MAX_WOUNDS } from "./armor_damage";
+import type { ArmourUniforms } from "./armor_damage";
+
 export type FinishKind = "warden" | "seraph" | "cherub";
 export type PlateSlot = "dark" | "steel" | "scorch" | "gold";
 
@@ -28,22 +31,25 @@ const SURFACE: Record<PlateSlot, { id: number; roughness: number; metalness: num
 let sheet: any = null;
 const VERTEX = /* glsl */`
   attribute vec4 plateEdge, plateShade; attribute vec3 plateSoft; attribute vec2 plateUv;
-  varying vec4 vPlEdge, vPlShade; varying vec3 vPlSoft; varying vec2 vPlUv;
+  varying vec4 vPlEdge, vPlShade; varying vec3 vPlSoft, vPlBind; varying vec2 vPlUv;
 `;
 const VERTEX_BODY = /* glsl */`#include <skinnormal_vertex>
   vec3 plSoft = plateSoft;
   #ifdef USE_SKINNING
     plSoft = (skinMatrix * vec4(plSoft, 0.)).xyz;
   #endif
-  vPlEdge = plateEdge; vPlShade = plateShade; vPlSoft = normalMatrix * plSoft; vPlUv = plateUv;`;
+  vPlEdge = plateEdge; vPlShade = plateShade; vPlSoft = normalMatrix * plSoft; vPlUv = plateUv; vPlBind = position;`;
 const VARYINGS = /* glsl */`
   varying vec4 vPlEdge, vPlShade; varying vec3 vPlSoft; varying vec2 vPlUv;
   float plEdge() { return max(min(min(vPlEdge.x, vPlEdge.y), min(vPlEdge.z, vPlEdge.w)), 0.); }
 `;
 // PLATE_FILL: the bodies hang in front of a bright sky, so they get more of its light than the maths gives. Without it they go black.
 const PARS = /* glsl */`${VARYINGS}
+  varying vec3 vPlBind;
+  uniform vec4 plWounds[${MAX_WOUNDS}], plWoundNow[${MAX_WOUNDS}], plHurt; uniform vec3 plGlow;
   #define PLATE_FILL 1.5
   uniform sampler2D plSheet; uniform vec3 plBare; uniform vec4 plLook; // chips, pearl, patina, crackle
+  float plHurtHeat(float n) { return .35 + n; }
   float plLine(float d, float w, float px) { return (1. - smoothstep(w, w + px * 1.2, abs(d))) * min(1., w * 2.2 / px); }
 `;
 const BODY = /* glsl */`#include <normal_fragment_maps>
@@ -67,8 +73,26 @@ const BODY = /* glsl */`#include <normal_fragment_maps>
     float cut = max(border * (.35 + .65 * near), max(barbs * .8, spine) * near);
     float crack = plLook.w * broad.b * near;
 
+    // Wounds (armor_damage.ts): soot and scrapes round the place, then a ragged hole with the wiring behind it.
+    float soot = 0., hole = 0., lip = 0., hot = 0., scrape = 0.;
+    if (plHurt.x > .5) {
+      float ragged = (broad.g - .5) * 1.1 + (fine.g - .5) * .7;
+      for (int i = 0; i < ${MAX_WOUNDS}; i++) {
+        if (float(i) >= plHurt.x) break;
+        vec3 away = vPlBind - plWounds[i].xyz; float r = length(away) / plWounds[i].w;
+        if (r > 3.4) continue;
+        float deep = plWoundNow[i].x, edge = deep * 1.7 - .62, d = r + ragged * .55;
+        soot = max(soot, (1. - smoothstep(.45, 1.7 + deep * 1.6, r + ragged * .9)) * min(1., .5 + deep * .9));
+        hole = max(hole, 1. - smoothstep(edge - .07, edge + .03, d));
+        lip = max(lip, step(.0, edge) * (1. - smoothstep(.0, .3, abs(d - edge - .14))));
+        // Scrapes run out from where the round struck.
+        scrape = max(scrape, (1. - smoothstep(.9, 2.6, r)) * smoothstep(.66, .78, fine.r + broad.r * .12) * min(1., deep * 2.6));
+        hot = max(hot, plWoundNow[i].y * (1. - smoothstep(.0, .55, abs(d - max(edge, 0.) - .06))));
+      }
+    }
+
     // Relief of all that, as a slope of the surface.
-    float tall = -cut * carve * .0045 - crack * carve * .002 + (fine.r - .5) * .0008 * near + feather * carve * (barb - .5) * .003;
+    float tall = -cut * carve * .0045 - crack * carve * .002 + (fine.r - .5) * .0008 * near + feather * carve * (barb - .5) * .003 - hole * .016 + lip * .004;
     vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
     float det = dot(sx, r1) * faceDirection;
     vec3 slope = sign(det) * (dFdx(tall) * r1 + dFdy(tall) * r2);
@@ -122,11 +146,22 @@ const BODY = /* glsl */`#include <normal_fragment_maps>
       #endif
       c = mix(c, vec3(.10, .34, .27) * (.6 + .8 * fine.g), bloom * .85); rough = mix(rough, .93, bloom); metal *= 1. - bloom;
     #endif
+    if (plHurt.x > .5) {
+      c = mix(c, vec3(.018, .016, .015), soot * (.74 + .24 * broad.g)); rough = mix(rough, .92, soot * .8); metal *= 1. - soot * .7;
+      float bareEdge = max(scrape * .55 * (1. - soot * .75), lip * .7) * (1. - hole);
+      c = mix(c, plBare * (.55 + .5 * fine.g), bareEdge); rough = mix(rough, .3, bareEdge); metal = mix(metal, .9, bareEdge);
+      // Behind the plate: dark ribs, a lit bus line and small lamps. Shifted by the view, so it sits deeper than the surface.
+      vec2 inside = vPlUv - normalize(vViewPosition).xy * .035;
+      float rib = smoothstep(.32, .5, abs(fract(inside.y * 26.) - .5)), run = 1. - smoothstep(.05, .13, abs(fract(inside.x * 15. + floor(inside.y * 26.) * .37) - .5));
+      float lamp = run * (1. - rib) * step(.35, fract(sin(dot(floor(vec2(inside.x * 15., inside.y * 26.)), vec2(12.99, 78.23))) * 43758.5));
+      c = mix(c, vec3(.022, .024, .028) + rib * vec3(.05, .052, .06), hole); rough = mix(rough, .55, hole); metal = mix(metal, .6, hole);
+      totalEmissiveRadiance += hole * lamp * plGlow * 1.5 * plHurt.z + hot * hot * (1. - hole * .5) * vec3(1.5, .42, .08) * plHurtHeat(broad.g);
+    }
     diffuseColor.rgb = c; roughnessFactor = clamp(rough, .12, 1.); metalnessFactor = clamp(metal, 0., 1.);
   }`;
 
 /** Dress one armour material. Call before it is first compiled. */
-export function finishPlate(THREE: any, material: any, kind: FinishKind, slot: PlateSlot) {
+export function finishPlate(THREE: any, material: any, kind: FinishKind, slot: PlateSlot, hurt: ArmourUniforms = armourUniforms(THREE, new THREE.Color(0x66ccff))) {
   if (!sheet) {
     sheet = new THREE.TextureLoader().load("../assets/textures/drones/plate.webp");
     sheet.wrapS = sheet.wrapT = THREE.RepeatWrapping; sheet.anisotropy = 8; sheet.name = "Drone plate";
@@ -134,7 +169,7 @@ export function finishPlate(THREE: any, material: any, kind: FinishKind, slot: P
   const look = FINISHES[kind], surface = SURFACE[slot];
   material.color.setHex(look[slot]); material.roughness = surface.roughness; material.metalness = surface.metalness;
   material.userData.finish = kind;
-  const own = { plSheet: { value: sheet }, plBare: { value: new THREE.Color(look.bare) }, plLook: { value: new THREE.Vector4(look.chips, look.pearl, look.patina, look.crackle) } };
+  const own = { plSheet: { value: sheet }, plBare: { value: new THREE.Color(look.bare) }, plLook: { value: new THREE.Vector4(look.chips, look.pearl, look.patina, look.crackle) }, ...hurt };
   material.customProgramCacheKey = () => `drone-plate-${surface.id}`;
   material.onBeforeCompile = (shader: any) => {
     Object.assign(shader.uniforms, own);
