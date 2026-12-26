@@ -75,6 +75,7 @@ Room breach fps11/
 │   │   ├── body_moves.ts                       ← Dodge roll, slide and crouch: the rules, and laying the recordings on the body
 │   │   ├── body_rig.ts                        ← Joint maths and springs shared by the solved bodies
 │   │   ├── crew_body.ts                       ← The clones' acting on top of the player's clips
+│   │   ├── face.ts / face_clips.ts            ← Moving faces, played from recordings of real people
 │   │   ├── zombie_character.ts                 ← Skinned Mixamo zombie controller (clip layering)
 │   │   ├── zombie_assets.ts                    ← Zombie model/animation asset list
 │   │   ├── arena_weather.ts                    ← Weather per wave: sky dome, fog, rain, env light, lightning
@@ -863,6 +864,8 @@ cannot be judged from one still: film it as a strip.
   kneeling to fire (`enemy.kneels`), spotting you, recoil, flinches, reloads, a trade's habits on patrol. Order each frame:
   `restore` → mixer → `save` → `update` → weapon fit → `hands`. While `body.free`, the weapon fit leaves the left hand
   alone. A reload also stops him shooting (`rangedCooldown`). Co-op guests run the same `updateClonedGhostVisual`.
+- **Faces** (`modules/face.ts`, `docs/faces.md`): the player and the groundworker, as a test. Real recordings drive 23 shapes stored in their GLBs. After
+  rebuilding either model run `src/scripts/face/build-faces.py player|groundworker` again; `npm run test:faces` checks. Film one with `__rbTest.filmFace(...)`.
 - **Joint maths is shared** in `modules/body_rig.ts` (turn, two-joint reach, springs, pose keeper). Use it for a new body.
 - **Entrances**: `enemy.enters` (set in `spawnEnemies`, never on wave one, which the intro cuts to) makes a zombie get up
   off the ground, a drone drop in, a clone rise from a knee. The body clears the flag.

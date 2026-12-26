@@ -4,10 +4,12 @@
 // update() for the body -> the weapon fit puts the gun in the right hand -> hands() for a left hand that is doing
 // something else (reloading, pointing, wiping a brow). While `free` is true the weapon fit must leave that hand alone.
 import { clamp, createBodyRig, createSprings, ease, follow } from "./body_rig";
+import { createFace } from "./face";
 
 type V3 = [number, number, number];
 export const RELOAD_SECONDS = 1.7;
 const SPOT_SECONDS = 1.05;
+const FACE_METRES = 22;
 const KNEEL_DROP = .5;                                  // share of the hips' height lost on one knee
 
 /** What they do with a free hand when nothing is happening: left-hand keys over 0..1, a nod, a turn and a lean. */
@@ -48,7 +50,7 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
   const { save, restore } = rig.keeper([hips, ...spine, neck, head, shoulder, ...[...legs, right, left].flatMap(l => l ? [l.a, l.b, l.c] : [])].filter(Boolean), hips);
   const A = new THREE.Vector3(), out = new THREE.Vector3(), T = new THREE.Vector3(), hint = new THREE.Vector3(), seat = new THREE.Vector3();
   const footAt = [new THREE.Vector3(), new THREE.Vector3()], footQ = [new THREE.Quaternion(), new THREE.Quaternion()], tilt = new THREE.Quaternion(), toe = new THREE.Vector3();
-  const inverse = new THREE.Matrix4();
+  const inverse = new THREE.Matrix4(), face = createFace(model);
   let size = 1, tall = 1;                                // tall: this worker against the 1.65 m body the numbers are for
 
   const [HX, HY, HZ, TILT, ROLL, BEND, SIDE, TWIST, NOD, SHAKE, LEG_R, LEG_L, KICK] = Array.from({ length: 13 }, (_, i) => i);
@@ -66,7 +68,7 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
   /** (hx, hz): the way the bullet travels in the body's frame. (atX, atY): where it went in, metres right and up. */
   function hurt(hx: number, hz: number, power: number, atX: number, atY: number) {
     const leg = atY < .8, high = atY > 1.45;
-    power *= 1.7; stagger = Math.max(stagger, power > 1.9 || leg ? .75 : .3); cover = Math.min(1, cover + .5); habit = null;
+    face.hurt(power); power *= 1.7; stagger = Math.max(stagger, power > 1.9 || leg ? .75 : .3); cover = Math.min(1, cover + .5); habit = null;
     v[HX] += hx * power * 1.8; v[HZ] += hz * power * 2.2;
     if (leg) { v[HY] -= power * 1.8; v[atX >= 0 ? LEG_R : LEG_L] += 8 * power; v[TILT] += 3 * power; v[ROLL] -= Math.sign(atX || 1) * 2.4 * power; return; }
     v[BEND] += hz * power * (high ? 5 : -7.5);           // hit in the body he folds over it; in the head it goes back
@@ -168,6 +170,11 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
     if (low > .01 || x[KICK]) turn(right.a, low * .42 - clamp(x[KICK], -.2, .5) * .25, 0, 0);
     right.a.updateWorldMatrix(false, true);
     handWeight = Math.max(habit?.hand ? held : 0, calling, swap);
+
+    // ── Face: only near enough to read, and the eyes get there before the head does ──
+    if (input.distance > FACE_METRES) face.rest();
+    else face.update(dt, { aim: ready * (input.sees ? .8 : .45) * (1 - swap), strain: clamp(x[KICK] * 1.6, 0, 1), wounds: input.wounds, breath: input.wounds * .6,
+      lookLeft: seen * (input.bearing - lookY), lookDown: seen * -lookX * .3 + swap * .3 });
   }
 
   /** After the gun is in his hand. `magazine` is the gun's own clip: it goes with the hand that changes it. */
@@ -213,6 +220,7 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
 
   /** Death keeps only the knock: springs on the spine and head while the clip falls. */
   function dying(dt: number, amount: number) {
+    face.update(dt, { dead: true });
     if (!whole || amount <= 0) return;
     springs(dt); rig.begin();
     for (const s of spine) { turn(s, clamp(x[BEND], -.8, .9) * amount / 3, clamp(x[TWIST], -1, 1) * amount / 3, clamp(x[SIDE], -.6, .6) * amount / 3); s.updateWorldMatrix(false, true); }
@@ -221,11 +229,11 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
   }
   /** `entering`: up off one knee as the wave begins. */
   function reset(entering = false) {
-    clear(); kneel = entering ? 1 : 0; lean = bank = lookY = lookX = ready = cover = spot = stagger = handWeight = pushF = pushR = lastForward = lastRight = 0;
+    clear(); face.reset(); kneel = entering ? 1 : 0; lean = bank = lookY = lookX = ready = cover = spot = stagger = handWeight = pushF = pushR = lastForward = lastRight = 0;
     wasAggroed = false; habit = null; reload = -1; habitIn = 1 + Math.random() * 4;
   }
   return {
-    save, restore, update, hands, hurt, shot, startReload, act, dying, reset, whole, habits: HABIT_NAMES,
+    save, restore, update, hands, hurt, shot, startReload, act, dying, reset, whole, face, habits: HABIT_NAMES,
     /** The left hand is off the gun. */
     get free() { return handWeight > .01; },
     get reloading() { return reload >= 0; },
