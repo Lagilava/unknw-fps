@@ -1083,6 +1083,13 @@ Rules:
   The third-person camera's four collision probes cost ~9 ms/frame this way.
   `resolveThirdPersonCameraPosition` now marches the MAP grid instead
   (`firstWallHitDistance` → `wallAtWorldRadius`). Per-shot raycasts are fine.
+- **Graphics levels** (`modules/graphics_level.ts`; Settings → Video → Graphics level: Auto, Very low, Low, Medium, High). First-time players
+  get `suitableLevel` from their chip; players from before the levels keep what they had (`formerLevel`). The level is the whole device
+  profile, read once at the start, so a change reloads (from pause: next start). It clears the separate switches (`LEVEL_SWITCHES`).
+  On Auto a game that stays under 40 fps starts one level lower next time (`lowerAuto`); a chosen level is never moved.
+  - Very low sets `window.__rbLite` before any surface is written (`environment.js` must read it lazily): no bumps, grain, wet surfaces
+    or highlights on rough walls. See it with `map_photo.html?level=lowest`. Medium and High must keep the full picture.
+  - Test: `npm run test:graphics`.
 - Adaptive render scale recovers above **57** fps, not 61: `requestAnimationFrame`
   is vsync-capped at ~60, so the old `> 61` test never fired and the scale only
   ever ratcheted **down** — one hitch left the game permanently at min resolution.

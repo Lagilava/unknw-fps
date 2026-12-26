@@ -29,6 +29,7 @@
     "test:sound": "node --test src/tests/audio/sound-bank.test.cjs",
     "test:crowd-sound": "node --test src/tests/audio/crowd.test.cjs",
     "test:smart-resolution": "node --test src/tests/smart-resolution.test.cjs",
+    "test:graphics": "node --test src/tests/graphics-level.test.cjs src/tests/perf/performance-governor.test.cjs",
     "test:moves": "node --test src/tests/body-moves.test.cjs",
     "test:faces": "node --test src/tests/faces.test.cjs",
     "test:turning": "node --test src/tests/turn-in-place.test.cjs",

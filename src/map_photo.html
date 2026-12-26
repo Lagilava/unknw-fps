@@ -3,20 +3,22 @@
 <title>UNKNW — map material review</title>
 <style>body{margin:0;background:#111;color:#eee;font:13px system-ui}canvas{display:block}nav{position:fixed;top:16px;left:16px;display:flex;gap:8px;z-index:2}button{background:#14202be8;color:#fff;border:1px solid #657485;padding:10px 16px;border-radius:4px;cursor:pointer}#status{position:fixed;bottom:14px;left:18px;padding:8px;background:#14202be8}body.clean nav,body.clean #status{display:none}</style>
 <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/":"/node_modules/three/"}}</script>
-<script src="./environment.js"></script><script src="./exterior_map.js"></script>
+<script>if(new URLSearchParams(location.search).get("level")==="lowest")window.__rbLite=true; // before the surfaces are written
+</script><script src="./environment.js"></script><script src="./exterior_map.js"></script>
 </head><body><nav id="views"></nav><div id="status">Building map and loading photographic textures…</div>
 <script type="module">
 import * as THREE from 'three';
 import { installStandardToneMapping, createGradeShader, applyLook, CINEMATIC_LOOK } from './modules/color_grade.ts';
 import { installArenaFog } from './modules/arena_weather.ts';
+import { installLiteShading } from './modules/graphics_level.ts';
 import { hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from './modules/render_savings.ts';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 window.GLTFLoader = GLTFLoader;
 const renderer = new THREE.WebGLRenderer({preserveDrawingBuffer:true});
 renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
-installStandardToneMapping(THREE);installArenaFog(THREE);skipIdleLights(THREE);hardwareShadows(THREE);renderer.toneMapping=THREE.CustomToneMapping;renderer.toneMappingExposure=1.12;
-renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+installStandardToneMapping(THREE);installArenaFog(THREE);skipIdleLights(THREE);hardwareShadows(THREE);if(window.__rbLite)installLiteShading(THREE);renderer.toneMapping=THREE.CustomToneMapping;renderer.toneMappingExposure=1.12;
+renderer.shadowMap.enabled=!window.__rbLite;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 const shadows=keepStillShadows(THREE,renderer);
 document.body.append(renderer.domElement);
 const scene=new THREE.Scene();const camera=new THREE.PerspectiveCamera(58,innerWidth/innerHeight,.1,700);
@@ -30,10 +32,10 @@ buildSkyline(THREE,scene);
 const hdr=await new RGBELoader().loadAsync('../assets/hdri/kloppenheim_06_puresky_2k.hdr');
 hdr.mapping=THREE.UVMapping;hdr.generateMipmaps=false;hdr.minFilter=hdr.magFilter=THREE.LinearFilter;hdr.wrapS=THREE.RepeatWrapping;
 const { createArenaWeather } = await import('./modules/arena_weather.ts');
-const weather=createArenaWeather(THREE,scene,renderer,hdr,{lowEnd:false});
+const weather=createArenaWeather(THREE,scene,renderer,hdr,{lowEnd:!!window.__rbLite});
 const { loadStreetLight } = await import('./modules/street_light.ts');
 // ?bake=0 leaves out the street's baked light, to compare.
-const street=new URLSearchParams(location.search).get('bake')==='0'?null:await loadStreetLight(THREE,env.atmo);weather.setStreet(street);env.soakWorld(THREE,scene);console.log('roofs',JSON.stringify(weather.captureRoofs()));
+const street=new URLSearchParams(location.search).get('bake')==='0'||window.__rbLite?null:await loadStreetLight(THREE,env.atmo);weather.setStreet(street);env.soakWorld(THREE,scene);console.log('roofs',JSON.stringify(weather.captureRoofs()));
 // The game's own passes in Cinematic Mode, so what you judge here is what ships.
 const { EffectComposer } = await import('three/examples/jsm/postprocessing/EffectComposer.js');
 const { RenderPass } = await import('three/examples/jsm/postprocessing/RenderPass.js');

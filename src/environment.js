@@ -368,9 +368,10 @@
     }
     shader.uniforms.rbGrain = grainMap;
   }
-  const RB_GRAIN_GLSL = `
+  const grainGLSL = () => `
     uniform sampler2D rbGrain;
     vec3 rbGrainAt(vec3 p, vec3 n, float size) {
+      ${window.__rbLite ? "return vec3(0.);" : ""}
       vec3 a = abs(n);
       return texture2D(rbGrain, (a.y > .6 ? p.xz * mat2(.8, -.6, .6, .8) : vec2(a.x > a.z ? p.z : p.x, p.y)) / size).rgb - vec3(.5);
     }
@@ -641,6 +642,7 @@
     if (soaked.has(material)) return;
     soaked.add(material);
     shareSurfaceMap(THREE, material);
+    if (window.__rbLite) return; // the lowest graphics level: rain falls, but nothing gets wet close up
     if (!atmo.rain.top.value) { atmo.rain.top.value = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); atmo.rain.top.value.needsUpdate = true; }
     const prev = material.onBeforeCompile, key = `${material.customProgramCacheKey()}|rb-wet-${kind}`;
     material.customProgramCacheKey = () => key;
@@ -890,7 +892,7 @@
       useLattice(THREE, shader);
       useGrain(THREE, shader);
       useAtmo(shader);
-      shader.fragmentShader = `#define RB_KIND ${kindId}\n#define RB_WALL_H ${WALL_H.toFixed(2)}\n${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${RB_GRAIN_GLSL}\n` +
+      shader.fragmentShader = `#define RB_KIND ${kindId}\n#define RB_WALL_H ${WALL_H.toFixed(2)}\n${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${grainGLSL()}\n` +
         shader.fragmentShader.replace("#include <map_fragment>", `
           #include <map_fragment>
           vec3 rbN = normalize(vRbNormal);
@@ -1049,7 +1051,7 @@
       useLattice(THREE, shader);
       useAtmo(shader);
       useGrain(THREE, shader);
-      shader.fragmentShader = `${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${RB_RAIN_GLSL}\n${RB_GRAIN_GLSL}\nuniform sampler2D rbSiteMap;\nuniform highp sampler2D rbBroadMap;\nuniform vec2 rbSiteOrigin;\nuniform vec2 rbSiteSize;\n` +
+      shader.fragmentShader = `${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${RB_RAIN_GLSL}\n${grainGLSL()}\nuniform sampler2D rbSiteMap;\nuniform highp sampler2D rbBroadMap;\nuniform vec2 rbSiteOrigin;\nuniform vec2 rbSiteSize;\n` +
         shader.fragmentShader.replace("#include <map_fragment>", `
           vec4 rbBroad = textureLod(rbBroadMap, (vRbWorld.xz - rbSiteOrigin) / rbSiteSize, 0.);
           #ifdef USE_MAP
@@ -3124,7 +3126,7 @@
     soakWorld,
     wetnessAt,
     atmo,
-    atmoGLSL: { lines: RB_ATMO_GLSL, use: useAtmo, grain: RB_GRAIN_GLSL, useGrain, noise: RB_LATTICE_GLSL, useNoise: useLattice },
+    atmoGLSL: { lines: RB_ATMO_GLSL, use: useAtmo, get grain() { return grainGLSL(); }, useGrain, noise: RB_LATTICE_GLSL, useNoise: useLattice },
     setInteriorLamps,
     applyDevOverrides,
     applyPhotographicMaterial,

@@ -8,6 +8,7 @@ import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
 import { loadStreetLight } from "./modules/street_light";
 import { createGpuClock, createSmartResolution, createUpscalePass, installTextureDetail, setTextureDetail } from "./modules/upscale";
+import { chooseGraphics, deviceProfileNow, installLiteShading, levelName, lowerAuto } from "./modules/graphics_level";
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
@@ -104,7 +105,7 @@ import { gunSlot, perkFlag } from "./modules/hud_icons";
 import { audio, type Voice, type VolumeCategory } from "./modules/audio_engine";
 import { createAmbience } from "./modules/ambience";
 import { GUN_VOICES, VOICE_LINES, type StepSurface, type VoiceLine } from "./modules/sound_bank";
-import { KEY_LAYOUT, loadSettings, savedKeybindings, saveSettings } from "./modules/settings.js";
+import { KEY_LAYOUT, SETTINGS_STORAGE_KEY, loadSettings, savedKeybindings, saveSettings } from "./modules/settings.js";
 import { createGLTFLoader as createConfiguredGLTFLoader } from "./modules/three_loaders.js";
 import {
   fitModel,
@@ -192,32 +193,9 @@ declare module "three" {
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timeoutId));
   }
 
-  function getDevicePerformanceProfile() {
-    const cores = navigator.hardwareConcurrency || 4;
-    // deviceMemory is only exposed on secure contexts (localhost / HTTPS).
-    // When undefined (LAN http:// origin) treat it as "not a constraint" rather
-    // than defaulting to 4 GB which would silently downgrade LAN players to medium.
-    const memoryRaw = navigator.deviceMemory;
-    const memoryKnown = typeof memoryRaw === "number";
-    const memory = memoryKnown ? memoryRaw : 8; // assume capable when API unavailable
-    const mobile = /Mobi|Android|iPhone|iPad/.test(navigator.userAgent);
-
-    if (mobile) {
-      // Phones (incl. 4 GB RAM): the most aggressive profile. No post-FX, no
-      // shadows, low DPR + render scale. Gameplay is identical to desktop; only
-      // the rendering budget is trimmed so it holds a smooth frame rate.
-      return { tier: "low", mobile: true, antialias: false, maxDpr: 0.92, startScale: 0.82, minScale: 0.6, maxScale: 1.0, cinematic: false };
-    }
-    if (cores <= 4 || (memoryKnown && memory <= 4)) {
-      return { tier: "low", mobile: false, antialias: false, maxDpr: 0.95, startScale: 0.66, minScale: 0.36, maxScale: 0.82, cinematic: true };
-    }
-    if (cores >= 8 && memory >= 8) {
-      return { tier: "high", mobile: false, antialias: true, maxDpr: 1.55, startScale: 1, minScale: 0.62, maxScale: 1.1, cinematic: true };
-    }
-    return { tier: "medium", mobile: false, antialias: true, maxDpr: 1.25, startScale: 0.92, minScale: 0.54, maxScale: 1, cinematic: true };
-  }
-
-  const deviceProfile = getDevicePerformanceProfile();
+  // What the machine gets, or what the player asked for (modules/graphics_level.ts).
+  const deviceProfile = deviceProfileNow(!!loadSettings());
+  (window as any).__rbLite = deviceProfile.lite; // environment.js writes its surfaces by it
   const lowEndMode = deviceProfile.tier === "low";
   let performanceModeEnabled = lowEndMode;
   const mobileMode = !!deviceProfile.mobile;
@@ -584,7 +562,7 @@ declare module "three" {
     if ('toneMapping' in renderer) {
       // WebGL: the game's own look (modules/color_grade.ts). WebGPU can't take a custom tone map.
       const ownLook = rendererBackend === "webgl" && installStandardToneMapping(THREE);
-      if (rendererBackend === "webgl") { installArenaFog(THREE); skipIdleLights(THREE); hardwareShadows(THREE); installTextureDetail(THREE); } // before any material compiles
+      if (rendererBackend === "webgl") { installArenaFog(THREE); skipIdleLights(THREE); hardwareShadows(THREE); installTextureDetail(THREE); if (deviceProfile.lite) installLiteShading(THREE); } // before any material compiles
       renderer.toneMapping = ownLook ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
     }
     if ('toneMappingExposure' in renderer) renderer.toneMappingExposure = baseToneMappingExposure;
@@ -1859,14 +1837,14 @@ declare module "three" {
     // Cinematic Mode (Settings > Video). ON by default; a player's choice is saved as
     // savedSettings.cinematic. It adds the film grade and bloom on top of
     // the standard look, which is always on. See modules/color_grade.ts.
-    enabled: savedSettings?.cinematic ?? !performanceModeEnabled,
+    enabled: savedSettings?.cinematic ?? (deviceProfile.cinematic && !performanceModeEnabled),
   };
   // FXAA (cheap post-process AA, ~0.1ms) is independent of cinematic FX — it
   // needs the composer too, so ensureCinematicComposer() is shared by both and
   // builds itself whenever either is enabled. WebGPU has no composer here, so
   // this only ever applies on the WebGL path (native MSAA covers WebGPU).
   const antialiasState: any = {
-    enabled: savedSettings?.antialiasing ?? !performanceModeEnabled,
+    enabled: savedSettings?.antialiasing ?? (deviceProfile.antialias && !performanceModeEnabled),
   };
   // Resolved Cinematic Mode tuning. applyDevCinematic() overlays the "cinematic"
   // dev-console category on top; `look` is what the grade pass gets.
@@ -2531,7 +2509,7 @@ declare module "three" {
     if (!Number.isFinite(dt) || dt <= 0 || dt > 0.25 || document.hidden) {
       quality.sampleTimer = 0;
       quality.smoothDt = 1 / 60;
-      _governorStrikes = 0;
+      governorStrikes = 0;
       _autoFallbackStrikes = 0;
       return;
     }
@@ -2633,23 +2611,22 @@ declare module "three" {
     });
   }
 
-  // Resolution is player-controlled, so sustained low FPS must be handled at
-  // the selected scale rather than waiting for a floor we no longer approach.
-  // Offer a non-blocking Settings hint after several slow samples, once per player.
-  // Respects the dev override:
-  // quality.shadows "on"/"off" pins shadows and disables the governor for them.
-  let _governorStrikes = 0;
-  let _shadowPerformanceAsked = false;
+  // Still slow after the upscaler has done what it can? On Auto the next start gets a lower graphics level, and the
+  // shadows go now. A level the player chose is never changed, only pointed out, once.
+  let governorStrikes = 0, governorDone = false;
   function maybePerfGovernor() {
-    if (!devVal("quality", "autoPerfGovernor", true)) return;
-    if (devVal("quality", "shadows", "auto") !== "auto") return; // explicit on/off wins
-    if (game.state !== "playing") { _governorStrikes = 0; return; }
-    if (savedSettings?.performanceHintSeen || _shadowPerformanceAsked || !renderer.shadowMap?.enabled || cutscene.active) return;
-    if (quality.lastFps < 48) _governorStrikes++;
-    else _governorStrikes = Math.max(0, _governorStrikes - 1);
-    if (_governorStrikes >= 4) {
-      _shadowPerformanceAsked = true;
-      flashPerfNotice("Low frame rate — enable Performance Mode in Settings to reduce shadows and animation cost");
+    if (governorDone || !devVal("quality", "autoPerfGovernor", true)) return;
+    if (game.state !== "playing" || cutscene.active || !overlay?.classList.contains("hidden")) { governorStrikes = 0; return; }
+    const shrunk = !upscalePass?.enabled || quality.scale <= 0.68;
+    governorStrikes = quality.lastFps < 40 && shrunk ? governorStrikes + 1 : Math.max(0, governorStrikes - 1);
+    if (governorStrikes < 10) return;
+    governorDone = true;
+    const next = lowerAuto();
+    if (next) {
+      if (devVal("quality", "shadows", "auto") === "auto" && savedSettings?.shadows === undefined) setShadowsEnabled(false);
+      flashPerfNotice(`The game is running slowly here. Graphics will be ${levelName(next)} next time you open it. You can change this in Settings.`);
+    } else if (deviceProfile.level !== "lowest" && !savedSettings?.performanceHintSeen) {
+      flashPerfNotice("The game is running slowly here. A lower graphics level in Settings, Video will help.");
       saveSettings({ performanceHintSeen: true });
     }
   }
@@ -2662,15 +2639,14 @@ declare module "three" {
       t.id = "perf-notice-toast";
       t.style.cssText =
         "position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:99999;" +
-        "font:600 11px ui-monospace,monospace;letter-spacing:.06em;color:#ffd45a;" +
-        "background:rgba(20,14,4,.9);border:1px solid rgba(255,212,90,.4);padding:6px 14px;" +
-        "border-radius:999px;pointer-events:none;transition:opacity .3s;";
+        "font:600 16px/1.4 var(--grot);color:var(--ink);background:var(--white);padding:10px 16px;max-width:92vw;" +
+        "pointer-events:none;transition:opacity .3s;";
       document.body?.appendChild(t);
     }
     t.textContent = text;
     t.style.opacity = "1";
     clearTimeout(t._timer);
-    t._timer = setTimeout(() => { if (t) t.style.opacity = "0"; }, 3500);
+    t._timer = setTimeout(() => { if (t) t.style.opacity = "0"; }, 7000);
   }
 
   function recoverFromFrameHitch(rawDt) {
@@ -16073,35 +16049,14 @@ async function spawnEnemies(wave, options: any = {}) {
     const syncs: Array<() => void> = [];
 
     // ── Video ──────────────────────────────────────────────────────────────
-    // Bundles the existing individual levers rather than adding a parallel
-    // "low quality" code path elsewhere — toggling it just drives the same
-    // setters the other rows use, so it can never drift out of sync with them.
-    let performanceModeOn = performanceModeEnabled;
-    syncs.push(bindSettingChoice("opt-perfmode",
-      () => (performanceModeOn ? "on" : "off"),
-      value => {
-        performanceModeOn = value === "on";
-        performanceModeEnabled = performanceModeOn;
-        setShadowsEnabled(!performanceModeOn);
-        saveSettings({ shadows: !performanceModeOn });
-        saveSettings({ performanceMode: performanceModeOn });
-        if (performanceModeOn) {
-          setUserRenderScaleCap(0.65);
-          setUserAntialiasing(false);
-          if (cinematicState.enabled && cinematicCheckbox) {
-            cinematicCheckbox.checked = false;
-            cinematicCheckbox.dispatchEvent(new Event("change"));
-          }
-        } else {
-          setUserRenderScaleCap(1);
-          setUserAntialiasing(true);
-          if (!cinematicState.enabled && cinematicCheckbox) {
-            cinematicCheckbox.checked = true;
-            cinematicCheckbox.dispatchEvent(new Event("change"));
-          }
-        }
-        syncSettingsControls();
-      }));
+    // The level is chosen in settings_screen.ts. It decides what gets built, so it takes a fresh start: at once from
+    // the main menu, next time from a paused run.
+    document.getElementById("settingsPanel")!.addEventListener("rb-graphics", (event: any) => {
+      chooseGraphics(event.detail, SETTINGS_STORAGE_KEY);
+      const paused = overlay?.dataset.mode === "pause", note = document.getElementById("settings-note");
+      if (note) note.textContent = paused ? "The new graphics level starts the next time you open the game." : "Reloading with the new graphics level…";
+      if (!paused) setTimeout(() => window.location.reload(), 260);
+    });
 
     if (!mobileMode) document.querySelector<HTMLElement>('#opt-renderer [data-value="webgpu"]')?.remove();
     syncs.push(bindSettingChoice("opt-renderer", currentRendererPref, value => {
@@ -16177,14 +16132,13 @@ async function spawnEnemies(wave, options: any = {}) {
 
     // ── Reset ──────────────────────────────────────────────────────────────
     document.getElementById("settingsResetBtn")?.addEventListener("click", () => {
-      performanceModeOn = false;
-      performanceModeEnabled = false;
-      setShadowsEnabled(true);
-      saveSettings({ shadows: true, subtitles: true, cameraMotionScale: 1, invertY: false, toggleAds: false, keybindings: {}, keyLayout: KEY_LAYOUT });
+      performanceModeEnabled = lowEndMode;
+      setShadowsEnabled(!lowEndMode);
+      saveSettings({ shadows: !lowEndMode, subtitles: true, cameraMotionScale: 1, invertY: false, toggleAds: false, keybindings: {}, keyLayout: KEY_LAYOUT });
       subtitlesEnabled = true; cameraMotionScale = 1; invertY = false; toggleAds = false;
       for (const key of Object.keys(inputBindings)) delete inputBindings[key];
       syncBindingLabels();
-      saveSettings({ performanceMode: false });
+      saveSettings({ performanceMode: lowEndMode });
       setUserRenderScaleCap(1);
       setUserBrightness(1);
       setUserContrast(1);
@@ -16193,14 +16147,14 @@ async function spawnEnemies(wave, options: any = {}) {
       setMasterVolume(1);
       for (const cat of AUDIO_CATEGORIES) setCategoryVolume(cat, 1);
       setMuteWhenUnfocused(false);
-      setUserAntialiasing(true);
+      setUserAntialiasing(!lowEndMode);
       if (perfOverlay.visible) perfOverlay.toggle();
       if (hud.sensSlider) {
         hud.sensSlider.value = "1.0";
         hud.sensSlider.dispatchEvent(new Event("input"));
       }
-      if (cinematicCheckbox && !cinematicState.enabled) {
-        cinematicCheckbox.checked = true;
+      if (cinematicCheckbox && cinematicState.enabled === lowEndMode) {
+        cinematicCheckbox.checked = !lowEndMode;
         cinematicCheckbox.dispatchEvent(new Event("change"));
       }
       // Renderer preference is deliberately NOT reset — it is a device
