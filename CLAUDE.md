@@ -1193,6 +1193,14 @@ Backend is chosen in the renderer-selection block (~line 280) and is **device-aw
 - Diagnostics: `window.__rbDraws()` logs per-group draw counts; `src/tests/perf/perf-probe.spec.cjs`
   dumps the steady-state breakdown.
 
+## Surfaces that share a place (z-fighting)
+
+- Two faces in one plane flicker. Give the one that belongs on top a higher `layerSurface(material, level)`
+  (`RoomBreachEnvironment`, 0 to 5): trim over wall, glass over trim, signs over all. Decals and bullet holes sit above every level.
+  The depth-first pass takes negative offsets only; the ground keeps its positive one.
+- Same material on same material cannot be sorted that way: move one apart. `separate()` in `build-interior-set.py` does it for the site set (5 mm).
+- Never hash an exact normal in a surface shader (`rbFace`): on round things it is noise per pixel that crawls with the camera.
+
 ## Anti-aliasing (read before touching the composer)
 
 - The WebGL canvas is created with `antialias: false` **on purpose**: post FX render

@@ -144,6 +144,14 @@
     material.needsUpdate = true;
     return material;
   }
+  /** Which surface is in front where two materials share a plane or nearly do: the higher level wins, at any distance.
+   *  Without it the depth buffer cannot tell them apart and they flicker (z-fighting). A level is 3 of its smallest steps. */
+  function layerSurface(material, level) {
+    material.polygonOffset = level > 0;
+    material.polygonOffsetFactor = -.05 * level; material.polygonOffsetUnits = -3 * level;
+    return material;
+  }
+
   function constructionMaterial(THREE, renderer, kind, repeatX = 1, repeatY = 1) {
     useSiteSky(THREE);
     let source = constructionTextureCache.get(kind);
@@ -394,7 +402,7 @@
   function buildSiteFloods(THREE, scene) {
     const Z = new THREE.Vector3(0, 0, 1), q = new THREE.Quaternion(), m = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), all = [];
     const steel = new THREE.MeshStandardMaterial({ color: 0x23272a, roughness: .55, metalness: .5 });
-    const glass = new THREE.MeshStandardMaterial({ color: 0x9a9a92, emissive: 0xffd9a0, emissiveIntensity: 0, roughness: .25 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x9a9a92, emissive: 0xffd9a0, emissiveIntensity: 0, roughness: .25 }); layerSurface(glass, 1);
     const make = (name, geometry, material, list, place) => {
       const mesh = new THREE.InstancedMesh(geometry, material, list.length);
       list.forEach((f, i) => { place(f); mesh.setMatrixAt(i, m); });
@@ -810,7 +818,7 @@
   const RB_KIND_ID = { formwork: 0, block: 1, plywood: 2 };
   function patchConstructionSurface(THREE, material, kind) {
     const kindId = RB_KIND_ID[kind] ?? 0;
-    material.customProgramCacheKey = () => `rb-construction-2-${kindId}`;
+    material.customProgramCacheKey = () => `rb-construction-3-${kindId}`;
     material.onBeforeCompile = (shader) => {
       patchWorldVertex(shader);
       useGrain(THREE, shader);
@@ -834,7 +842,9 @@
             vec2 rbCell = vec2(floor(rbU), floor(vRbWorld.y / 2.));
             float rbAmp = RB_KIND == 2 ? .2 : .14;
           #endif
-          vec2 rbFace = rbN.xz * 31.7;
+          // Whole numbers only: a hash of the exact normal is a different number at every pixel of a
+          // round pipe, and it crawls as the camera moves.
+          vec2 rbFace = floor(rbN.xz + .5) * 31.7;
           float rbTone = 1. + (rbHash12(rbCell + rbFace + .5) - .5) * rbAmp;
           vec3 rbTint = mix(vec3(.985, 1., 1.02), vec3(1.035, 1., .95), rbHash12(rbCell.yx + rbFace + 7.3));
           // Broad mottling (metres) and fine speckle, both non-repeating.
@@ -928,7 +938,7 @@
             vec2 rbH = rbLine(vRbWorld.y - (RB_WALL_H - .42), .016) * step(.3, rbHash12(vec2(floor(rbU / 12.), 2.) + rbFace));
             vec2 rbV = rbLine(rbU - (rbBay + .5) * 4., .014) * step(.8, rbId) * step(vRbWorld.y, RB_WALL_H - .41);
             float rbHi = max(rbRun(rbU, rbHash12(rbFace + 1.7)) * step(rbV.x, .01), rbRun(vRbWorld.y * 3., rbId) * rbV.x);
-            vec2 rbG = max(rbH, rbV) * rbSide * step(vRbWorld.y, RB_WALL_H + .1);
+            vec2 rbG = max(rbH, rbV) * step(.97, max(abs(rbN.x), abs(rbN.z))) * step(vRbWorld.y, RB_WALL_H + .1);
             float rbR = rbRing(vRbWorld.xz);
             totalEmissiveRadiance += rbLines.rgb * rbLines.w * (rbG.x * (.9 + 5. * rbHi + 7. * rbR) + rbG.y * (.012 + .10 * rbR) * diffuseColor.rgb * 9.);
           }
@@ -1826,7 +1836,7 @@
     const northZ = mapToWorld(0, 0).z; // wall cell centres at z = -38
 
     // Temporary plywood enclosure in the existing collision openings.
-    const glassMat = constructionMaterial(THREE, renderer, "plywood", 10, 1.15);
+    const glassMat = layerSurface(constructionMaterial(THREE, renderer, "plywood", 10, 1.15), 1);
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x725234, roughness: .92, metalness: 0 });
     frameMat.userData.impactSurface = "wood";
     const sillMat = frameMat;
@@ -1841,7 +1851,7 @@
     const paneH   = WALL_H - 0.52;
     const paneY   = paneH * 0.5 + 0.28;
     const glassZ  = northZ;          // same z-centre as the wall cells we removed
-    const frameZ  = northZ - 0.01;  // frames sit just outside the glass
+    const frameZ  = northZ - 0.08;  // the frames are behind the boards, clear of their face
 
     for (const grp of windowGroups) {
       const xStart = mapToWorld(grp.startCol, 0).x - CELL * 0.5;
@@ -2286,7 +2296,7 @@
     geo.computeBoundingSphere();
     const mat = new THREE.MeshStandardMaterial({
       map: buildDecalAtlas(THREE, renderer), transparent: true, depthWrite: false, roughness: .9, metalness: 0,
-      envMapIntensity: .25, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+      envMapIntensity: .25, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -18,
     });
     mat.name = "Construction / site marks";
     const mesh = new THREE.Mesh(geo, mat);
@@ -2425,7 +2435,7 @@
     applyPhotographicMaterial(THREE, renderer, darkMetal, 'metal');
     darkMetal.userData.impactSurface = "metal";
     const timber = constructionMaterial(THREE, renderer, "plywood", 1, .12);
-    const footing = constructionMaterial(THREE, renderer, "block", 1, .25);
+    const footing = layerSurface(constructionMaterial(THREE, renderer, "block", 1, .25), 1);
     const routeMat = new THREE.MeshStandardMaterial({ color: 0xdacba7, roughness: 1, metalness: 0, transparent: true, opacity: 0.48, polygonOffset: true, polygonOffsetFactor: -2 });
     const cautionMat = new THREE.MeshStandardMaterial({ color: 0xdba539, roughness: .95, metalness: 0 });
 
@@ -2676,6 +2686,7 @@
     const lamp = new THREE.MeshStandardMaterial({ color: 0xfff1d6, emissive: 0xffc27a, emissiveIntensity: 2.4, roughness: .4 });
     const set = { paint, wood, earth, cast, block, ply, sign, net, lamp };
     for (const [name, material] of Object.entries(set)) material.name = `Interior set / ${name}`;
+    for (const [level, names] of [[block, ply], [paint, wood], [sign, lamp, net]].entries()) for (const material of names) layerSurface(material, level + 1);
     return set;
   }
 
@@ -2807,9 +2818,9 @@
 
     const facadeMat = new THREE.MeshStandardMaterial({ map: facadeTex, roughness: 0.88, metalness: 0.04, color: 0xd0d4d8 });
     const roofMat   = new THREE.MeshStandardMaterial({ map: roofTex,   roughness: 0.95, metalness: 0.02, color: 0xb0b2b4 });
-    const parapetMat= new THREE.MeshStandardMaterial({ map: facadeTex, roughness: 0.90, metalness: 0.02, color: 0xc8ccd0 });
-    const winMat = constructionMaterial(THREE, renderer, "plywood", 1, .4);
-    const darkMat   = new THREE.MeshStandardMaterial({ roughness: 0.60, metalness: 0.55, color: 0x303438 });
+    const parapetMat= new THREE.MeshStandardMaterial({ map: facadeTex, roughness: 0.90, metalness: 0.02, color: 0xc8ccd0 }); layerSurface(parapetMat, 1);
+    const winMat = layerSurface(constructionMaterial(THREE, renderer, "plywood", 1, .4), 2);
+    const darkMat   = new THREE.MeshStandardMaterial({ roughness: 0.60, metalness: 0.55, color: 0x303438 }); layerSurface(darkMat, 3);
 
     function box(w, h, d, x, y, z, mat) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -2873,7 +2884,7 @@
       const spacing = w / count;
       for (let i = 0; i < count; i++) {
         const wx = cx - w * 0.5 + spacing * (i + 0.5);
-        box(spacing * 0.65, winH, FACE_D + 0.02, wx, winY, FACE_Z, winMat);
+        box(spacing * 0.65, winH, FACE_D + 0.002, wx, winY, FACE_Z, winMat); // flush: a proud edge caught the sun as a broken dotted line
       }
     }
 
@@ -3013,6 +3024,7 @@
     roofedAt,
     SITE_FLOODS,
     shadeActor,
+    layerSurface,
     dressProp,
     dressProps,
     lightStreet,

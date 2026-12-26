@@ -849,6 +849,41 @@ def check():
     assert not blocked & {(1, 1), (MW - 2, MH - 2), (1, MH - 2), (MW - 2, 1), (17, 1)}, 'spawn cell blocked'
     for x, z, r in ((3, 30, 2.), (0, 22, 4.)): assert not any(x + r > c[0] and x - r < c[1] and z + r > c[2] and z - r < c[3] for c in COLLIDERS), (x, z)
 
+SKIN = .005
+def separate():
+    """Parts laid against each other can end up with two faces in exactly the same place, and the picture then
+    flickers between them. Find those faces and lift the smaller one SKIN off the larger."""
+    from embreex import rtcore_scene as rt
+    from embreex.mesh_construction import TriangleMesh
+    pick = np.random.default_rng(7)
+    for turn in range(16):
+        T, own, where = [], [], []
+        for b in (b for k, b in BUFS.items() if k.split('.')[0] not in ('net', 'lamp')):
+            base = 0
+            for j, (p, i) in enumerate(zip(b.p, b.i)): T.append(p[i - base]); own += [len(where)] * len(i); where.append((b, j, i - base)); base += len(p)
+        T, own = np.concatenate(T), np.array(own); first = np.r_[0, np.cumsum([len(w[2]) for w in where])]
+        g = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); size = np.linalg.norm(g, axis=1) / 2; n = g / np.maximum(size * 2, 1e-12)[:, None]
+        # A face is every triangle of one part that lies in one plane.
+        key = np.column_stack([own, np.round(n * 200), np.round((T[:, 0] * n).sum(1) * 2000)]).astype(np.int64)
+        face = np.unique(key, axis=0, return_inverse=True)[1].ravel(); area = np.bincount(face, size)
+        t = np.repeat(np.arange(len(T)), np.clip((size * 150).astype(int), 1, 400) * (size > 1e-5)); r = np.sort(pick.random((len(t), 2)), 1)
+        w = np.column_stack([r[:, 0], r[:, 1] - r[:, 0], 1 - r[:, 1]]) * .94 + .02; q = (T[t] * w[:, :, None]).sum(1)
+        scene = rt.EmbreeScene(); TriangleMesh(scene, T.astype(np.float32)); h = .0015
+        hit = scene.run((q + n[t] * h).astype(np.float32), (-n[t]).astype(np.float32), dists=np.full(len(t), h * 2, np.float32), output=1)['primID']
+        ok = (hit >= 0) & (own[hit] != own[t]) & ((n[hit] * n[t]).sum(1) > .9995)
+        pairs = np.unique(np.column_stack([face[t[ok]], face[hit[ok]]]), axis=0); print(f'{len(pairs)} pairs of faces in the same place')
+        if not len(pairs): return
+        meets = {}
+        for a, c in pairs.tolist(): meets.setdefault(a, set()).add(c); meets.setdefault(c, set()).add(a)
+        level = {}
+        for f in sorted(meets, key=lambda f: -area[f]):
+            taken = {level[o] for o in meets[f] if o in level}; level[f] = next(k for k in range(99) if k not in taken)
+        order = np.argsort(face, kind='stable'); start = np.searchsorted(face[order], np.arange(len(area) + 1))
+        for f, k in level.items():
+            if not k: continue
+            tri = order[start[f]:start[f + 1]]; b, j, i = where[own[tri[0]]]
+            b.p[j] = b.p[j].copy(); b.p[j][np.unique(i[tri - first[own[tri[0]]]])] += n[tri[0]] * SKIN * k
+
 SCENE = None
 def init_scene(tris):
     global SCENE
@@ -945,4 +980,5 @@ if __name__ == '__main__':
     wall_pour(-18, 66); site_office(18, 66); steel_frame(-30, 90); hoist(30, 90); ring(); gates(); lamps(); props(); starters()
     for x in (-18, 18): rebar_cage(x, 42, WALL_H, 3.2, 2.2, 5)
     check()
+    separate()
     if '--check' not in sys.argv: export(bake())
