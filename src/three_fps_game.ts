@@ -18988,7 +18988,7 @@ async function spawnEnemies(wave, options: any = {}) {
   // each on its own slow drift, leaning into the way they face. Nothing here may land.
   function poseIntroChoir(dt, sinceCut) {
     (intro.choir || []).forEach((w, i) => {
-      try { w.update?.(dt, { alive: true, aggroed: true }); } catch (err) { /* pose-only actors */ }
+      try { w.update?.(dt, { alive: true, aggroed: true, staged: true }); } catch (err) { /* pose-only actors */ }
       const drift = sinceCut * 1.5 + i * 2.1;
       w.root.position.y += 0.08 * Math.sin(drift) - 0.15;
       w.root.rotation.order = "YXZ";

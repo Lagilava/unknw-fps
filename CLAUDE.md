@@ -736,6 +736,7 @@ cannot be judged from one still: film it as a strip.
   off the ground, a drone drop in, a clone rise from a knee. The body clears the flag.
 - **Drone scores** (`celestial_performance.ts`) are timed poses: `NOTICE`, `HABITS`, `REEL`, `ENTER`, `RELEASE_B`. They replace
   the stance only, so breath and gaze keep running on a held pose. `wholeTurn` is for rolls and spins.
+  The intro's Wardens pass `staged: true`, which turns reactions and habits off.
 - **Hit areas of zombies and clones run between joints** (`JOINT_AREAS`, `followBones`), so they kneel, leap and lie down
   with the body. The radii are still the measured ones.
 - Film a clone in the `?test=1` game: `reviewAnimation("Cloned Ghost:welder", "reload", { seconds: 1.7, count: 12, turn: -.8 })`;

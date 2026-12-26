@@ -153,6 +153,8 @@ const ENTER_HEIGHT = 2.6, ENTER_SECONDS = .72;
 const ARRIVE: Score = [[0, "arrive", 4.2], [.26, "arrive", 1], [.42, "", .85], [1, "", 1]];
 
 export interface DroneInput {
+  /** An actor in a cutscene: no reactions or habits of its own. */
+  staged?: boolean;
   time: number;
   /** Ground velocity and its change in the body's own frame: x to its left, z forward. m/s and m/s². */
   vx: number; vz: number; ax: number; az: number;
@@ -292,10 +294,10 @@ export function createDronePerformance(kind: DroneKind) {
     pressure = Math.max(0, pressure - dt * .85); reeling = Math.max(0, reeling - dt);
     const acting = input.windUp >= 0 || input.barrage || input.channel > 0 || input.empCharge > 0 || input.phaseOut > .5;
     if (!acting && !score) mix("guard", ease((pressure - 1.1) / 1.4) * .9);
-    if (input.aggroed && !wasAggroed && !acting && entering <= 0) { play(NOTICE[kind]); habitIn = 5 + Math.random() * 4; }
+    if (input.aggroed && !wasAggroed && !acting && entering <= 0 && !input.staged) { play(NOTICE[kind]); habitIn = 5 + Math.random() * 4; }
     wasAggroed = input.aggroed;
     habitIn -= dt;
-    if (habitIn <= 0) {
+    if (habitIn <= 0 && !input.staged) {
       const list = HABITS[kind][input.aggroed ? 1 : 0];
       if (!score && !acting && pressure < .4) {
         play(list[Math.floor(Math.random() * list.length)]);
