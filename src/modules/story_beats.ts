@@ -5,6 +5,8 @@ import { BEATS, type Beat } from "./lore_data";
 
 const FOUND_KEY = "rb-story-found-v1";
 const REACH = 2.6;
+/** An open one stays open a little further than that, so that shifting your feet does not close it. */
+const LEAVE = 3.8;
 
 export function foundBeats(): Set<string> {
   try { return new Set(JSON.parse(localStorage.getItem(FOUND_KEY) || "[]")); } catch (_) { return new Set(); }
@@ -76,6 +78,7 @@ export function createStoryBeats(THREE: any, scene: any, addCollider?: (x: numbe
   const group = new THREE.Group();
   group.name = "StoryBeats";
   const wood = new THREE.MeshStandardMaterial({ color: 0x4a3a28, roughness: 0.9 });
+  const holders = new Map<Beat, any>();
   for (const beat of BEATS) {
     const [w, h] = SIZE[beat.look];
     const map = new THREE.CanvasTexture(paint(beat));
@@ -100,7 +103,7 @@ export function createStoryBeats(THREE: any, scene: any, addCollider?: (x: numbe
       post.position.set(0, -beat.at[1] / 2, 0);
       holder.add(post);
     }
-    group.add(holder);
+    group.add(holder); holders.set(beat, holder);
   }
   scene.add(group);
 
@@ -117,16 +120,20 @@ export function createStoryBeats(THREE: any, scene: any, addCollider?: (x: numbe
   const state = {
     prompt: "",
     get active() { return !!near; },
-    update(x: number, z: number, playing: boolean) {
+    /** `cleared` is how many waves are behind you: some of these only turn up later. */
+    update(x: number, z: number, playing: boolean, cleared: number) {
       near = null;
       if (!playing) { state.prompt = ""; if (reading) close(); return; }
       let best = REACH;
       for (const beat of BEATS) {
+        const here = beat.wave <= cleared, holder = holders.get(beat);
+        if (holder.visible !== here) holder.visible = here;
         const d = Math.hypot(x - beat.at[0], z - beat.at[2]);
-        if (d < best) { best = d; near = beat; }
+        if (here && d < (beat === reading ? LEAVE : best)) { best = beat === reading ? 0 : d; near = beat; }
       }
       if (reading && near !== reading) close();
-      state.prompt = !near ? "" : reading ? "PRESS E: PUT IT DOWN" : `PRESS E: LOOK AT ${near.title.toUpperCase()}`;
+      // Nothing is picked up, so nothing is put down: one press reads it, and walking away is the end of it.
+      state.prompt = !near || reading ? "" : `PRESS E: ${near.words.length && near.id !== "drawing" ? "READ" : "LOOK AT"} ${near.title.toUpperCase()}`;
     },
     interact() {
       if (!near) return;
@@ -136,9 +143,13 @@ export function createStoryBeats(THREE: any, scene: any, addCollider?: (x: numbe
       try { localStorage.setItem(FOUND_KEY, JSON.stringify([...found])); } catch (_) {}
       card.textContent = "";
       const add = (tag: string, text: string) => { const el = document.createElement(tag); el.textContent = text; card.append(el); };
-      add("small", `${near.place} · ${found.size} of ${BEATS.length} found`);
       add("strong", near.title);
-      for (const line of near.text) add("p", line);
+      add("p", near.about);
+      for (const line of near.words) {
+        if (typeof line !== "string") add("p", `${line[0]}:`);
+        add("q", typeof line === "string" ? line : line[1]);
+      }
+      add("small", `Walk away to close. ${found.size} of ${BEATS.length} found.`);
       card.hidden = false;
     },
   };

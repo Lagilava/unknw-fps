@@ -42,7 +42,8 @@ Room breach fps11/
 │   │   ├── asset_paths.ts                      ← Texture/model URL constants
 │   │   ├── sound_bank.ts                       ← What sounds exist: takes, buses, announcer lines, per-gun voices
 │   │   ├── audio_engine.ts                     ← `audio`: Web Audio graph, 3D voices, rooms, ducking
-│   │   ├── hud_icons.ts                       ← HUD heart, perk flags and gun rack (+ relay upload glitch)
+│   │   ├── hud_icons.ts                       ← HUD heart, perk flags and gun rack 
+│   │   ├── relay_glitch.ts                    ← The HUD tearing apart while you stand in the relay
 │   │   ├── ferry_ui.ts                        ← Shared UI drawings: ship's bow, boat, ten-wave punch card
 │   │   ├── music_director.ts                   ← Reactive score: layers, stingers, cutscene cues
 │   │   ├── ambience.ts                         ← Weather, wind and things that happen by themselves
@@ -392,10 +393,13 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
 - `modules/hud_icons.ts` draws the HUD's pictures: the heart by the health number, perks as signal flags on a
   halyard (a new perk needs a `PERK_FLAGS` entry), and every carried gun on a rack up the right edge, the one in
   hand painted yellow. The guns are drawn from the weapon models: rerun `src/scripts/render-weapon-icons.cjs`, then
-  `ink-weapon-icons.py`, when a gun changes. While a relay uploads, `#hud[data-uploading]` glitches the lettering.
+  `ink-weapon-icons.py`, when a gun changes. Standing in
+  the relay, contested or not, tears the whole HUD apart in bursts (`modules/relay_glitch.ts`). The user asked for it strong;
+  the middle of the screen stays clear and the health and ammo figures stay true.
 - **Printed photographs** (`modules/menu_photos.ts`, `assets/textures/menu/`) are the menus' only pictures of guns,
   machines and people: the game's own models as one-ink halftone masks, so they print in the card's text colour.
-  Rerun `photograph-menu.cjs`, then `print-menu-photos.py` (both in `src/scripts/`) when a model changes. Vey and
+  Rerun `photograph-menu.cjs`, then `print-menu-photos.py` (both in `src/scripts/`) when a model changes. **When the drones change, rerun
+  it and the loading screen's `grid` shot**: both take the game's drones from `src/scripts/studio-drone.mjs` (the user spotted old ones). Vey and
   Mrs. Adeyemi are models only for this; build them first (see the script's header) and do not commit their GLBs.
 - Menu words are plain sentences a first-time teen player understands: no "render scale", "PvP FFA", "operator".
 - Water belongs to the death screen only. A waterline over the game for health was tried and removed
@@ -506,7 +510,8 @@ slots) writes that same checkpoint, so nobody is paid twice for half a wave.
 ### Story beats in the world
 
 Readable props (notes, plates, the tally, the brown door) are `BEATS` in `modules/lore_data.ts`
-(text, position, facing); `modules/story_beats.ts` paints and places them and runs the E-to-read card.
+(position, facing, `about` in plain words, `words` as written on it, and the `wave` it turns up after); `modules/story_beats.ts` paints and
+places them. E reads one, walking away closes it: nothing is picked up, so never say "put it down" (that confused players).
 Found ones are kept in `rb-story-found-v1` and listed on the Archive's Found tab. Place a new one
 flat against a real wall (check it in `map_photo.html`).
 
@@ -873,7 +878,7 @@ cannot be judged from one still: film it as a strip.
 - A blocked axis zeroes that velocity component (no running in place against
   walls, no stored knockback). pvpDead / cutscene zero the momentum.
 - **Dodge roll, slide, crouch** (`modules/body_moves.ts`; keys chosen by the user): Shift + Space with A, D or S rolls (straight ahead
-  stays the sprint jump), Shift + C crouches while C is held, and at a sprint it slides first. Plain C still looks back. Nothing hurts in the
+  stays the sprint jump), Shift + C crouches while C is held, and at a sprint it slides first. Plain C does nothing. Nothing hurts in the
   first half of a roll (`moves.safe`); no firing or aiming in it. Slide and crouch keep the gun on the aim. Enemies aim lower at a low player.
   - The camera drops with the body and pulls back (`moveBack`), or the player never sees the move. A roll pressed too early waits (`rollWaits`).
   - The roll is a recorded person (CMU 127_23); slide and crouch are clips of the Universal Animation Library (Quaternius, CC0). All fitted by
@@ -888,6 +893,11 @@ cannot be judged from one still: film it as a strip.
 - **Weight** (`trail*`): the camera keeps its old speed for a moment on starts, stops, turns and jumps. It moves; the aim never lags.
   Sprint sits lower and further back, looking up comes closer, X changes shoulder (`cameraFX.side`), and `BOOM_WHISKERS` plus a
   look-ahead ease the boom in before a wall. Test: `node --test src/tests/movement-camera.test.mjs`.
+- **Looking back** (hold V; melee is Q): `updateLookBack` / `swingLookBack` turn the whole boom about the player, past the shoulder it is on,
+  so the player stays in the picture with what follows them behind. The aim does not turn with it: anything that shoots, hits or points an arm
+  asks `aimEye` / `getAimCursorDirectionWorld`, never the camera. Firing or aiming brings the view home.
+- **Moving an action to another default key** needs a new `KEY_LAYOUT` and a step in `savedKeybindings` (`modules/settings.ts`), or saved keys end
+  up on the wrong action. Test: `node --test src/tests/keybindings.test.mjs`.
 - Clones hop on a real parabola under the same gravity (`CLONE_HOP_HEIGHT`).
 
 ## View Mode (third-person only)

@@ -35,7 +35,7 @@ function rig({ wall = () => false, aimView = 'shoulder' } = {}) {
     GUN_SPECS: { rifle: { adsInSpeed: 12, adsOutSpeed: 12, adsFov: 60 } },
     AIM_PROFILES: { rifle: { view: [.56, .03, .74] } }, prefs: { camShoulder: 100, camDistance: 100, aimView },
     flameEquipped: () => false, aimingGun: () => 'rifle', devVal: (_group, _key, value) => value, cinematicState: { enabled: false }, userFovOffset: 0,
-    getWeaponAdsFov: v => v, adsLookScale: 1, cameraMotionScale: 1, hud: {}, cinematicPass: null, crosshair: { recoilX: 0, recoilY: 0, kick: 0 },
+    getWeaponAdsFov: v => v, adsLookScale: 1, aimPose: { on: false, p: new THREE.Vector3(), q: new THREE.Quaternion() }, cameraMotionScale: 1, hud: {}, cinematicPass: null, crosshair: { recoilX: 0, recoilY: 0, kick: 0 },
     shouldUseFirstPersonAdsView: () => false, unifiedFirstPersonBodyActive: () => false,
     applyViewModeVisibility() {}, updateAimSight() {}, scopedRange: () => 0, tiltRig() {},
     PLAYER_H: 1.65, THIRD_PERSON_CAMERA_HEIGHT: -.86, THIRD_PERSON_SHOULDER_X: .36, THIRD_PERSON_SHOULDER_Y: -.52,
@@ -131,4 +131,50 @@ test('every gun has a recoil of its own', () => {
   const guns = Object.values(RECOIL_FEEL);
   assert.equal(guns.length, 9);
   assert.equal(new Set(guns.map(g => `${g.climb}/${g.recover}`)).size, 9);
+});
+
+// ── Looking back ────────────────────────────────────────────────────────────
+const viewDir = r => { r.yaw.updateMatrixWorld(true); return r.camera.getWorldDirection(new THREE.Vector3()); };
+const viewAt = r => { r.yaw.updateMatrixWorld(true); return r.camera.getWorldPosition(new THREE.Vector3()); };
+
+test('looking back swings the camera round the player and home again, the same at every frame rate', () => {
+  const half = [];
+  for (const fps of [30, 60, 144]) {
+    const r = rig(); r.run(.5, undefined, fps);
+    const before = viewAt(r);
+    r.keys.add('KeyV');
+    let last = 0, fastest = 0;
+    r.run(1, () => { fastest = Math.max(fastest, r.view.lookBack - last); assert.ok(r.view.lookBack >= last); last = r.view.lookBack; }, fps);
+    assert.ok(viewDir(r).z > .97, 'the view faces behind');
+    assert.ok(viewAt(r).z < -1, 'from in front of the player, so they are in the picture');
+    r.keys.clear(); r.run(.1, undefined, fps); half.push(r.view.lookBack);
+    r.run(1.4, undefined, fps);
+    assert.equal(r.view.lookBack, 0);
+    assert.ok(viewAt(r).distanceTo(before) < .001 && viewDir(r).z < -.99);
+  }
+  assert.ok(Math.max(...half) - Math.min(...half) < .02, `${half}`);
+});
+
+test('the swing starts softly and the camera never comes near the body', () => {
+  const r = rig(); r.run(.5); r.keys.add('KeyV');
+  let last = 0; const steps = [];
+  r.run(.6, () => { steps.push(r.view.lookBack - last); last = r.view.lookBack; const at = viewAt(r); assert.ok(Math.hypot(at.x, at.z) > 1); });
+  assert.ok(steps[1] < Math.max(...steps) * .7);
+});
+
+test('the aim stays ahead while looking back, and firing or aiming brings the view home', () => {
+  for (const button of ['down', 'aiming']) {
+    const r = rig(); r.pitch.rotation.x = -.3; r.run(.5); r.keys.add('KeyV'); r.run(1);
+    assert.ok(Math.abs(viewDir(r).y) < .3, 'the view levels out behind');
+    const aim = new THREE.Vector3(0, 0, -1).applyQuaternion(r.pitch.getWorldQuaternion(new THREE.Quaternion()).multiply(r.aimPose.q));
+    assert.ok(aim.z < -.9 && aim.y < -.25);
+    r.mouse[button] = true; r.run(.6);
+    assert.ok(viewDir(r).z < -.9);
+  }
+});
+
+test('a wall ahead of the player shortens the look back instead of being looked through', () => {
+  const r = rig({ wall: (x, z) => z < -1 }); r.run(.5); r.keys.add('KeyV');
+  r.run(1, () => assert.ok(viewAt(r).z > -1));
+  assert.ok(viewDir(r).z > .97);
 });

@@ -86,7 +86,7 @@ const PLACES = [
 ];
 const KEYS: [string, string[]][] = [
   ["Move", ["KeyW", "KeyA", "KeyS", "KeyD"]], ["Sprint", ["ShiftLeft"]], ["Jump", ["Space"]], ["Slide and crouch", ["ShiftLeft", "KeyC"]], ["Roll (with A, D or S)", ["ShiftLeft", "Space"]], ["Fire / aim", ["Left click", "Right click"]],
-  ["Reload", ["KeyR"]], ["Use", ["KeyE"]], ["Slow time", ["KeyG"]], ["Melee", ["KeyV"]], ["Change shoulder", ["KeyX"]], ["Pause", ["Esc"]],
+  ["Reload", ["KeyR"]], ["Use", ["KeyE"]], ["Slow time", ["KeyG"]], ["Melee", ["KeyQ"]], ["Look back", ["KeyV"]], ["Change shoulder", ["KeyX"]], ["Pause", ["Esc"]],
 ];
 
 export const keyName = (bindings: Record<string, string>, code: string) =>
@@ -116,7 +116,7 @@ export function installBriefing(panel: HTMLElement | null, bindings: () => Recor
 
 // ── First-run coach card ────────────────────────────────────────────────────
 /** Left off the first-run card, which has to be read mid-fight (slow time is not earned yet). The Briefing lists them all. */
-const OBVIOUS = new Set(["Jump", "Fire / aim", "Pause", "Slow time"]);
+const OBVIOUS = new Set(["Look back", "Jump", "Fire / aim", "Pause", "Slow time"]);
 export function showCoach(bindings: Record<string, string>, relaySeconds: number) {
   document.getElementById("mission-help")?.remove(); // the cutscene may have left an empty one
   const el = document.createElement("div");

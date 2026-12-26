@@ -55,17 +55,18 @@ def grey_of(image):
 
 OUT.mkdir(parents=True, exist_ok=True)
 for name in GUNS + MACHINES:
+    if not (SRC / f"{name}.png").exists(): continue  # only what was photographed this time
     shot = Image.open(SRC / f"{name}.png").convert("RGBA")
-    width = 960 if name in GUNS else 480
+    width = 960 if name in GUNS else 640
     shot = shot.resize((width, round(width * shot.height / shot.width)), Image.LANCZOS)
     if name in GUNS: shot = shot.crop((-8, -8, shot.width + 8, shot.height + 8))
     shape = np.asarray(shot.getchannel("A"), dtype="float32") / 255
-    ink = tone(grey_of(shot), shape, gamma=.62 if name in GUNS else .75)
+    ink = tone(grey_of(shot), shape, gamma=.62 if name in GUNS else .7, bite=.9 if name in GUNS else 1.3)
     edge = shape - nd.grey_erosion(shape, 5)
-    save(name, screen(np.clip(np.maximum(ink, edge), 0, 1), 5 if name in GUNS else 6))
+    save(name, screen(np.clip(np.maximum(ink, edge), 0, 1), 5))
 
-empty = Image.open(SRC / "empty.png").convert("RGB")
-for name, (cx, top, wide) in FACES.items():
+empty = Image.open(SRC / "empty.png").convert("RGB") if (SRC / "empty.png").exists() else None
+for name, (cx, top, wide) in FACES.items() if empty else ():
     shot = Image.open(SRC / f"{name}.png").convert("RGB")
     apart = np.abs(np.asarray(shot, dtype="int16") - np.asarray(empty, dtype="int16")).max(2)
     solid = nd.binary_fill_holes(np.pad(nd.binary_closing(apart > 14, iterations=3), ((0, 1), (0, 0)), constant_values=True))[:-1]
