@@ -4,6 +4,7 @@ import { SLOW_SECONDS } from './slow_time';
 import { RELAY_UPLOAD_SECONDS } from './gameplay_pacing';
 import { BOAT } from './ferry_ui';
 import { HEART, HUD_ICON_CSS } from './hud_icons';
+import { createRelayGlitch, RELAY_GLITCH_CSS } from './relay_glitch';
 
 const RELAY_RADIUS = 3.5; // metres; the same circle the upload itself uses
 
@@ -165,8 +166,9 @@ export function createGameHud(doc = document) {
       #hud.combat-hud #hp-val { font-size:52px; }
       body.touch-device #hud.combat-hud #bottom-hud { bottom:0; left:100px; right:100px; }
     }
-  ` + HUD_ICON_CSS;
+  ` + HUD_ICON_CSS + RELAY_GLITCH_CSS;
   doc.head.append(style);
+  const glitch = createRelayGlitch(root);
   return (state: GameHudState) => {
     const pvp = String(state.pvp); if (root.dataset.pvp !== pvp) root.dataset.pvp = pvp;
     const ratio = state.hp / Math.max(1, state.maxHp);
@@ -188,8 +190,8 @@ export function createGameHud(doc = document) {
       ? `Objective ${Math.round(state.objectiveDistance!)} m`
       : state.nearestHostile !== undefined ? `Nearest ${Math.round(state.nearestHostile)} m` : 'Chart');
     root.dataset.relay = String(relay);
-    const uploading = String(relay && !state.contested && state.hp > 0 && (state.objectiveDistance ?? Infinity) <= RELAY_RADIUS);
-    if (root.dataset.uploading !== uploading) root.dataset.uploading = uploading;
+    const inRelay = relay && !state.pvp && state.hp > 0 && (state.objectiveDistance ?? Infinity) <= RELAY_RADIUS;
+    glitch(inRelay ? { progress: state.relayProgress! / RELAY_UPLOAD_SECONDS, contested: !!state.contested } : null);
     root.dataset.blackout = String(!!state.blackout);
     setTextIfChanged(eyebrow, state.pvp ? 'MULTIPLAYER' : relay ? state.contested ? 'RELAY CONTESTED' : 'SECURE THE RELAY' : state.blackout ? 'BLACKOUT' : 'SITE STATUS');
     setTextIfChanged(remaining, relay ? `${Math.floor(state.relayProgress!)} of ${RELAY_UPLOAD_SECONDS} s` : `${Math.max(0, state.total - state.killed)} left`);

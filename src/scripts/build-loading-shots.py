@@ -141,7 +141,7 @@ def grid():
     player(here + Vector((0, .2, 0)), look_up=-9)
     # Two of them, hanging in the sun.
     dark = paint("warden", (.05, .045, .04), .35, .7)
-    for x, y, z, size in ((-6.2, 24, 3.7, 3.5), (6.2, 24, 3.7, 3.5)):
+    for x, y, z, size in ((-6.2, 24, 3.0, 3.5), (6.2, 24, 3.0, 3.5)):
         root, parts, _ = bring("warden.glb", here + Vector((x, y, z)), 0, size)
         for m in parts: m.data.materials.clear(); m.data.materials.append(dark)
     lamp("SUN", (0, 0, 0), (0, -1, -.30), (1, .66, .36), 7, 2.0)

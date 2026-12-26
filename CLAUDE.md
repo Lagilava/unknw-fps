@@ -42,7 +42,8 @@ Room breach fps11/
 │   │   ├── asset_paths.ts                      ← Texture/model URL constants
 │   │   ├── sound_bank.ts                       ← What sounds exist: takes, buses, announcer lines, per-gun voices
 │   │   ├── audio_engine.ts                     ← `audio`: Web Audio graph, 3D voices, rooms, ducking
-│   │   ├── hud_icons.ts                       ← HUD heart, perk flags and gun rack (+ relay upload glitch)
+│   │   ├── hud_icons.ts                       ← HUD heart, perk flags and gun rack 
+│   │   ├── relay_glitch.ts                    ← The HUD tearing apart while you stand in the relay
 │   │   ├── ferry_ui.ts                        ← Shared UI drawings: ship's bow, boat, ten-wave punch card
 │   │   ├── music_director.ts                   ← Reactive score: layers, stingers, cutscene cues
 │   │   ├── ambience.ts                         ← Weather, wind and things that happen by themselves
@@ -392,10 +393,13 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
 - `modules/hud_icons.ts` draws the HUD's pictures: the heart by the health number, perks as signal flags on a
   halyard (a new perk needs a `PERK_FLAGS` entry), and every carried gun on a rack up the right edge, the one in
   hand painted yellow. The guns are drawn from the weapon models: rerun `src/scripts/render-weapon-icons.cjs`, then
-  `ink-weapon-icons.py`, when a gun changes. While a relay uploads, `#hud[data-uploading]` glitches the lettering.
+  `ink-weapon-icons.py`, when a gun changes. Standing in
+  the relay, contested or not, tears the whole HUD apart in bursts (`modules/relay_glitch.ts`). The user asked for it strong;
+  the middle of the screen stays clear and the health and ammo figures stay true.
 - **Printed photographs** (`modules/menu_photos.ts`, `assets/textures/menu/`) are the menus' only pictures of guns,
   machines and people: the game's own models as one-ink halftone masks, so they print in the card's text colour.
-  Rerun `photograph-menu.cjs`, then `print-menu-photos.py` (both in `src/scripts/`) when a model changes. Vey and
+  Rerun `photograph-menu.cjs`, then `print-menu-photos.py` (both in `src/scripts/`) when a model changes. **When the drones change, rerun
+  it and the loading screen's `grid` shot**: both take the game's drones from `src/scripts/studio-drone.mjs` (the user spotted old ones). Vey and
   Mrs. Adeyemi are models only for this; build them first (see the script's header) and do not commit their GLBs.
 - Menu words are plain sentences a first-time teen player understands: no "render scale", "PvP FFA", "operator".
 - Water belongs to the death screen only. A waterline over the game for health was tried and removed

@@ -66,20 +66,6 @@ export const HUD_ICON_CSS = `
   /* Phones on their side have no height for a stack, and pick guns from their own buttons. */
   @media(max-height:500px) { #hud.combat-hud #perk-row { flex-direction:row; padding:0; } #hud.combat-hud #perk-row::before,#weapon-slots { display:none; } }
 
-  /* The relay's signal bleeds into the HUD while you hold the upload: the lettering splits red
-     and green, and every couple of seconds a block slips sideways for a few frames. */
-  #hud.combat-hud[data-uploading="true"] { --lift:-2px 0 rgba(255,64,48,.8),2px 0 rgba(48,240,214,.8),0 1px 3px rgba(5,18,15,.95),0 0 12px rgba(5,18,15,.5); }
-  #hud.combat-hud[data-uploading="true"] :is(#center-hud,#hp-val,#hp-heart,#wallet-readout,#equipment-readout,#perk-row,#weapon-val,.weapon-meter,#ammo-val,#weapon-slots,#minimap-canvas) { animation:hudSlip 2.3s steps(1) infinite; }
-  #hud.combat-hud[data-uploading="true"] :is(#hp-val,#weapon-slots,.weapon-meter) { animation-duration:3.1s; animation-delay:-1.2s; }
-  #hud.combat-hud[data-uploading="true"] :is(#ammo-val,#perk-row,#wallet-readout,#minimap-canvas) { animation-duration:2.7s; animation-delay:-.5s; }
-  @keyframes hudSlip {
-    0%,100% { translate:0 0; clip-path:none; }
-    61% { translate:-5px 0; clip-path:polygon(-20% -20%,120% -20%,120% 34%,-20% 34%,-20% 42%,120% 42%,120% 120%,-20% 120%); }
-    63% { translate:4px 1px; clip-path:none; }
-    65% { translate:0 0; }
-    82% { translate:3px 0; clip-path:polygon(-20% -20%,120% -20%,120% 66%,-20% 66%,-20% 73%,120% 73%,120% 120%,-20% 120%); }
-    84% { translate:0 0; clip-path:none; }
-  }
-  .rb-reduce-motion #hud.combat-hud :is(#hp-heart,#center-hud,#hp-val,#wallet-readout,#equipment-readout,#perk-row,#weapon-val,.weapon-meter,#ammo-val,#weapon-slots,#minimap-canvas) { animation:none!important; }
-  @media (prefers-reduced-motion:reduce) { #hud.combat-hud :is(#hp-heart,#center-hud,#hp-val,#wallet-readout,#equipment-readout,#perk-row,#weapon-val,.weapon-meter,#ammo-val,#weapon-slots,#minimap-canvas) { animation:none!important; } }
+  .rb-reduce-motion #hud.combat-hud #hp-heart { animation:none!important; }
+  @media (prefers-reduced-motion:reduce) { #hud.combat-hud #hp-heart { animation:none!important; } }
 `;
