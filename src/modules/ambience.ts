@@ -1,6 +1,6 @@
 // UNKNW: the sound of the place when nobody is making any. Loops are mixed by zone, weather and time
 // of day; on top of them single things happen by themselves, each somewhere in particular: the
-// crane turns, the scaffold rings in a gust, a train goes under the street, somebody hums behind a door.
+// crane turns, the scaffold rings in a gust, a train goes under the street, somebody sings behind a door.
 //
 // Weather comes from the arena (`window.__rbWeather`, all 0..1 plus a `lightning` counter). Without it,
 // each wave still gets a plausible sky of its own.

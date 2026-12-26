@@ -1,9 +1,11 @@
 """Records every line that singer.py is waiting for, with SoulX-Singer (Apache 2.0) on the CPU.
 
 `python sing-takes.py <takes folder> <SoulX-Singer repo> <weights folder> [part/of parts]`
-About two seconds of work per second of song. The voices in `singer-voices/` are Juno's own from the story, an
+About three seconds of work per second of song. Lines with words are checked by a speech recogniser (faster-whisper)
+and sung again until they are understood. The voices in `singer-voices/` are Juno's own from the story, an
 invented voice that belongs to nobody; never use a recording of a real person here.
 """
+import difflib
 import json
 import sys
 import time
@@ -12,9 +14,12 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from singer import PHONEMES, text_of
+from spoken import spoken
+
 RATE, FRAME = 24000, 480
 HERE = Path(__file__).resolve().parent
-PHONEMES = {"la": "en_L-AA1", "da": "en_D-AA1", "loo": "en_L-UW1", "na": "en_N-AA1", "oo": "en_UW1", "mm": "en_M"}
 LOWEST, HIGHEST = 52, 76  # outside this she is sung in the next octave and moved afterwards
 SHORTEST = .4  # nobody can sing less; shorter notes are cut from one of these
 LEAD, TAIL = .3, .4
@@ -61,14 +66,15 @@ def singer_model(repo, weights):
 
 def score_of(notes):
     """Notes in seconds to the model's score: no overlaps, every gap a rest."""
-    items, at = [("<SP>", LEAD, 0, 1)], 0
+    items, at, phoneme = [("<SP>", LEAD, 0, 1)], 0, None
     for k, (start, midi, length, word) in enumerate(notes):
         end = min(start + length, notes[k + 1][0]) if k + 1 < len(notes) else start + length
         if k + 1 < len(notes) and notes[k + 1][0] - end < .09:
             end = notes[k + 1][0]  # joined up, as anyone sings
         if start - at > .001:
             items.append(("<SP>", round(start - at, 3), 0, 1))
-        items.append((PHONEMES[word], round(end - start, 3), midi, 2))
+        phoneme = phoneme if word == "~" else "en_" + PHONEMES[word]
+        items.append((phoneme, round(end - start, 3), midi, 3 if word == "~" and items[-1][0] == phoneme else 2))
         at = end
     return items + [("<SP>", TAIL, 0, 1)]
 
@@ -92,6 +98,16 @@ def off_pitch(y, notes):
         v = v[v > 0]
         out.append(float(69 + 12 * np.log2(np.median(v) / 440) - midi) if len(v) else None)
     return out
+
+
+def misheard(ears, y, words):
+    """How many of the words a listener would miss."""
+    import librosa
+    said = spoken(text_of(words))
+    parts, _ = ears.transcribe(librosa.resample(y.astype(np.float32), orig_sr=RATE, target_sr=16000), beam_size=5, condition_on_previous_text=False)
+    heard = " ".join(part.text for part in parts).replace("rowin'", "rowing").replace("rowan", "rowing")  # how it spells her accent
+    match = difflib.SequenceMatcher(None, said, spoken(heard), autojunk=False)
+    return len(said) - sum(block.size for block in match.get_matching_blocks()), heard.strip()
 
 
 def finished(y, notes):
@@ -120,6 +136,8 @@ def main(folder, repo, weights, part="0/1"):
             row["left"] -= size
         else:
             jobs.append([(path, want)])
+    from faster_whisper import WhisperModel
+    ears = WhisperModel("Systran/faster-whisper-small.en", device="cpu", compute_type="int8")
     sing = singer_model(repo, weights)
     for job in jobs[index::parts]:
         clock, notes, starts, at = time.time(), [], [], 0
@@ -138,24 +156,27 @@ def main(folder, repo, weights, part="0/1"):
         if low >= HIGHEST:
             octaves = -1
         sung = [[a, m + 12 * octaves, d, w] for a, m, d, w in notes]
+        words = [w for *_note, w in notes]
+        lyric = bool(text_of(words))
         best = None
-        for attempt in range(3):  # she gets three goes at a line before a wrong note is kept
+        for attempt in range(6 if lyric else 3):  # she gets more goes before a wrong note or an unclear word is kept
             y = sing(job[0][1]["voice"], score_of(sung), job[0][1]["seed"] + 100 * attempt,
-                     10 if job[0][1]["voice"] == "juno_23" else 6)  # the crowd behind her needs less polish
+                     16 if lyric else 10 if job[0][1]["voice"] == "juno_23" else 6)  # the crowd behind her needs less polish
             off = off_pitch(y, sung)
             wrong = sum(d is None or abs(d) > .7 for d in off)
-            if best is None or wrong < best[0]:
-                best = wrong, y
-            if wrong <= len(off) * .08:
+            missed, heard = misheard(ears, y, words) if lyric else (0, "")
+            if best is None or wrong + 2 * missed < best[0]:
+                best = wrong + 2 * missed, y, f"{wrong} off pitch, {missed} words missed: {heard}"
+            if wrong <= len(off) * .08 and not missed:
                 break
-        wrong, y = best
+        _score, y, report = best
         if octaves:
             y = moved(y, octaves)
         for (path, want), start in zip(job, starts):
             end = start + want["notes"][-1][0] + want["notes"][-1][2] + LEAD + TAIL
             piece = finished(y[int(start * RATE):int(end * RATE)], want["notes"])
             sf.write(path.with_suffix(".wav"), piece.astype(np.float32), RATE)
-        print(f"{job[0][1]['voice']} {len(notes)} notes, {len(y) / RATE:.1f} s, {wrong} off pitch, {time.time() - clock:.0f} s", flush=True)
+        print(f"{job[0][1]['voice']} {len(notes)} notes, {len(y) / RATE:.1f} s, {time.time() - clock:.0f} s, {report}", flush=True)
 
 
 if __name__ == "__main__":

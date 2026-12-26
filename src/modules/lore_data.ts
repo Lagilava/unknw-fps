@@ -106,7 +106,7 @@ export const CHAPTERS: Chapter[] = [
     about: "Twenty-seven years after you left. Juno writes in her diary about the argument you had on the Sunday before you went, and about the song she was singing.",
     text: [
       "I came in singing. You were at the table with all the bills. I'd got as far as the last line when you said I was a weight round your neck. I stopped. A few days later you were gone.",
-      "It's only the song I made up when I was little, for the nights you worked late. Who's that rowing in the dark? One more crossing, one more mark. Cold black water, wind and foam. And then there's one more line.",
+      "It's only the song I made up when I was little, for the nights you worked late. Oh, who's that rowing in the dark, with one more crossing, one more mark? It's cold black water, wind and rain and foam. And then there's one more line.",
       "I've never sung that last line since. It feels as if finishing the song means you're not coming back to hear it.",
       "I'm 44. I've been angry with you for longer than I ever lived with you. I'm going to go in on Wednesday and finish it.",
     ],
