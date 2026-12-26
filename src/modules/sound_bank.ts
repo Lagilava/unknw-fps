@@ -30,19 +30,20 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
     dry: 3, equip: 2, flame_ignite: 2, flame_release: 2, flame_roar: 0, flame_hiss: 0, flame_pilot: 0,
   },
   voices: {
-    zombie_idle: 6, zombie_attack: 4, zombie_hurt: 4, zombie_death: 3,
-    warden_attack: 3, warden_hurt: 3, warden_death: 2, warden_loop: 0,
-    warden_idle: 3, warden_move: 3, warden_charge: 0, warden_fire: 2,
-    seraph_idle: 3, seraph_attack: 3, seraph_hurt: 3, seraph_death: 1, seraph_loop: 0,
-    seraph_move: 3, seraph_charge: 0, seraph_fire: 2,
-    cherub_idle: 3, cherub_attack: 3, cherub_hurt: 3, cherub_death: 1, cherub_loop: 0,
-    cherub_move: 3, cherub_charge: 0, cherub_fire: 2, drone_fizzle: 2,
-    ghost_idle: 3, ghost_hurt: 3, ghost_death: 3,
+    zombie_idle: 8, zombie_attack: 6, zombie_hurt: 6, zombie_death: 5, zombie_scream: 4, zombie_chase: 4,
+    zombie_leap: 3, zombie_rise: 3, zombie_sniff: 2, zombie_burn: 2,
+    ...Object.fromEntries(["warden", "seraph", "cherub"].flatMap(d => [
+      [`${d}_idle`, 4], [`${d}_attack`, 4], [`${d}_hurt`, 4], [`${d}_death`, 2], [`${d}_loop`, 0], [`${d}_enter`, 0], [`${d}_notice`, 2],
+      [`${d}_guard`, 2], [`${d}_reel`, 2], [`${d}_move`, 3], [`${d}_charge`, 0], [`${d}_fire`, 2]])),
+    drone_fizzle: 2,
+    // The site crew: one voice each, the same six workers as in site_crew.ts.
+    ...Object.fromEntries(["rigger", "groundworker", "welder", "sprayer", "foreman", "carpenter"].flatMap(w => [
+      [`crew_${w}_spot`, 3], [`crew_${w}_reload`, 2], [`crew_${w}_down`, 0], [`crew_${w}_push`, 0], [`crew_${w}_idle`, 3], [`crew_${w}_hurt`, 3], [`crew_${w}_death`, 2]])),
     player_hurt: 3, player_death: 1, breath_loop: 0, heartbeat: 0,
   },
   world: {
     ...Object.fromEntries(SURFACES.flatMap(s => [[`step_${s}_walk`, 5], [`step_${s}_run`, 5], [`land_${s}`, 2]])),
-    jump: 3, step_zombie: 4, gear: 4, cloth: 4,
+    jump: 3, step_zombie: 6, zombie_swing: 4, body_fall: 4, body_slap: 2, body_bones: 3, gear: 4, cloth: 4,
     hit_concrete: 5, hit_metal: 5, hit_wood: 5, hit_brick: 5, hit_glass: 5, hit_dirt: 5, hit_rubber: 5, hit_water: 5, ricochet: 5, hit_flesh: 5, hit_armor: 5,
     headshot: 3, whizz: 5, swing: 3, melee_hit: 3,
     explosion: 3, explosion_far: 3, blast_metal: 0, fire_burn: 0,
@@ -57,7 +58,7 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
     city_train: 0, city_dog: 2, city_siren: 0, city_chime: 0, dark_mop: 0, dark_call: 3, door_song: 0, thunder_near: 3,
   },
   cinema: {
-    cine_riser: 0, cine_whoosh: 0, cine_boom: 0, cine_teleport: 0, cine_grab: 0, cine_servo: 0, cine_hover: 0, cine_rez: 0, cine_tinnitus: 0,
+    cine_boom: 0, cine_grid: 0, cine_air: 0, cine_teleport: 0, cine_hover: 0, cine_rez: 0, cine_tinnitus: 0,
   },
   ui: { ui_hover: 0, ui_select: 0, ui_back: 0, ui_open: 0, ui_start: 0, kill_tick: 0, hit_tick: 0, radio: 3, type: 5 },
 };

@@ -22,8 +22,12 @@ test("every sound the game plays by name exists", async () => {
   const game = fs.readFileSync("src/three_fps_game.ts", "utf8");
   const wanted = new Set([...game.matchAll(/audio\.play\(\s*"(\w+)"/g)].map(m => m[1]));
   for (const [, name] of game.matchAll(/\bcry\("(\w+)"/g)) wanted.add(name);
-  for (const kind of ["warden", "seraph", "cherub"]) for (const part of ["loop", "move", "charge", "fire"]) wanted.add(`${kind}_${part}`);
-  for (const kind of ["warden", "seraph", "cherub", "zombie", "ghost"]) for (const part of ["idle", "hurt", "death"]) wanted.add(`${kind}_${part}`);
+  for (const kind of ["warden", "seraph", "cherub"]) for (const part of ["loop", "move", "charge", "fire", "attack", "enter", "notice", "guard", "reel"]) wanted.add(`${kind}_${part}`);
+  for (const kind of ["warden", "seraph", "cherub", "zombie"]) for (const part of ["idle", "hurt", "death"]) wanted.add(`${kind}_${part}`);
+  for (const part of ["attack", "scream", "chase", "leap", "rise", "sniff", "burn"]) wanted.add(`zombie_${part}`);
+  const { CREW } = await manifest("site_crew");
+  for (const worker of CREW) for (const part of ["spot", "reload", "down", "push", "idle", "hurt", "death"]) wanted.add(`crew_${worker}_${part}`);
+  for (const [, name] of game.matchAll(/\bworld\("(\w+)"/g)) wanted.add(name);
   const ambience = fs.readFileSync("src/modules/ambience.ts", "utf8");
   for (const [, name] of ambience.matchAll(/"((?:amb|site|city|dark|door|thunder)_\w+)"/g)) wanted.add(name);
   for (const [, kind] of game.matchAll(/playSpell\("(\w+)"/g)) wanted.add(`pw_${kind}`);

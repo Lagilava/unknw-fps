@@ -12,9 +12,13 @@ interface Line { who: string; wave?: number; quote?: number[]; say: [string, num
 export const LINE = LINES as unknown as Record<LineId, Line>;
 const SUNG = "♪";
 /** What a sung bar reads as: nobody should have to hear it to know what happened. */
-const SINGS: Partial<Record<LineId, string>> = { juno_2: "She hums the song, and stops before the last line.", juno_9: "Let go the oars, you're home." };
+/** The words, each with the second she starts them (sing-story.py). */
+const SINGS: Partial<Record<LineId, Array<[number, string]>>> = {
+  juno_2: [[0, "Oh, who's that rowing in the dark?"], [5.8, "It's cold black water, wind and rain and foam."]],
+  juno_9: [[0, "It's cold black water, wind and rain and foam."], [7.4, "Let go the oars, you're home."]],
+};
 /** The whole message as text, for the archive. */
-export const textOf = (id: LineId) => LINE[id].say.map(([phrase]) => phrase === SUNG ? `(${SINGS[id]})` : phrase).join(" ");
+export const textOf = (id: LineId) => LINE[id].say.map(([phrase]) => phrase === SUNG ? `(She sings: ${SINGS[id]!.map(([, words]) => words).join(" ")})` : phrase).join(" ");
 /** One or two sentences of it, for the menu and the death screen. */
 export const quoteOf = (id: LineId) => (LINE[id].quote || [0]).map(i => LINE[id].say[i][0]).join(" ");
 
@@ -39,7 +43,7 @@ const SCENES: Partial<Record<LineId, Scene>> = {
   // Furious. Stands well back, comes at the glass, then can't look.
   juno_1: { look: { who: "juno_20", grey: 0, coat: RED }, from: { near: -.5, yaw: .5, x: -.05, angry: .5, sad: 0 }, cues: [
     [0, { yaw: .1, angry: .6 }, 4], [1, { yaw: .3, near: -.3, angry: .4, sad: .3 }, 2], [2, { yaw: 0, near: 0, brows: .3, angry: .6 }, 4], [3, { near: .3, pitch: -.04, angry: .95, brows: 0 }, 6], [4, { near: .55, x: 0, angry: .8, sad: .3 }, 2.5], [5, { near: .65, angry: .1, sad: .8, cry: .2 }, 1.6], [6, { near: .2, yaw: .45, pitch: .12, angry: .2, sad: .6, cry: 0 }, 2], [7, { yaw: 0, pitch: 0, angry: .8, brows: .2 }, 6], [7, { near: -.3, yaw: .75, x: -.10, angry: .2, sad: .9, cry: .35 }, 1.6, 3.4]] },
-  // End of a night shift. Hums without noticing, notices, stops.
+  // End of a night shift. Sings without noticing, notices, stops.
   juno_2: { look: { who: "juno_23", grey: 0, coat: [.10, .17, .15] }, from: { near: 0, pitch: .16, roll: .08, sad: .35 }, cues: [
     [0, { pitch: .04, roll: 0 }], [1, { yaw: -.15, pitch: .06, smile: .15 }, 2], [2, { yaw: 0, pitch: 0, near: .3, smile: .2, sad: .3 }, 2], [3, { yaw: .4, brows: .2, smile: 0 }, 3], [3, { yaw: 0, near: .6, brows: .35, sad: .3 }, 2.5, 2.4], [4, { near: .45, sad: .5, smile: .1, brows: 0 }, 1.6], [5, { yaw: .3, pitch: .14, smile: .45, angry: .15, sad: .1 }, 4], [5, { yaw: .1, pitch: .06, smile: .3, angry: 0 }, 2, 2.6], [6, { yaw: .55, pitch: .18, roll: .07, near: .3, smile: .15, sad: .3 }, 1.2], [7, { yaw: 0, roll: 0, pitch: .12, smile: 0, sad: .8 }, 3], [8, { pitch: 0, near: .6, smile: .3, sad: .5, hand: 1, handX: .19, handY: 1.46 }, 2]] },
   // Tells you what nobody else will, and enjoys the last bit until she doesn't.
@@ -150,7 +154,7 @@ function openScene(audio: StoryAudio, room: "visit_room" | "visit_bus" | null) {
       const t = (now - playing.started) / 1000, line = LINE[playing.id], cues = line.cues || [];
       const at = cues.findIndex(([a, b], i) => t >= a && t < Math.min(b + .55, cues[i + 1]?.[0] ?? 1e9));
       const speakingNow = at >= 0 && t < cues[at][1];
-      caption(at >= 0 ? line.say[at][0] : "", playing.id);
+      caption(at >= 0 ? line.say[at][0] : "", playing.id, at >= 0 ? t - cues[at][0] : 0);
       stage?.to(speakingNow ? { talk: .25 + .55 * Math.abs(Math.sin(t * 9.1) * Math.sin(t * 5.3)) } : { talk: 0 }, playing.rate);
       for (const cue of playing.cues) {
         if (playing.done.has(cue) || t < (cues[cue[0]]?.[0] ?? 0) + (cue[3] || 0) - (cue[3] ? 0 : .25)) continue;
@@ -161,8 +165,8 @@ function openScene(audio: StoryAudio, room: "visit_room" | "visit_bus" | null) {
     }
     stage?.draw(dt, fade); // black film is still film: dust and scratches run over the cards
   };
-  const caption = (text: string, id?: LineId) => {
-    const shown = text === SUNG ? `♪ ${SINGS[id!] || ""}` : text;
+  const caption = (text: string, id?: LineId, into = 0) => {
+    const shown = text === SUNG ? `♪ ${SINGS[id!]!.filter(([from]) => into >= from).at(-1)![1]}` : text;
     if (id) cap.dataset.who = LINE[id].who;
     if (shown) { if (cap.textContent !== shown) cap.textContent = shown; cap.classList.toggle("sung", text === SUNG); }
     cap.classList.toggle("on", !!shown);

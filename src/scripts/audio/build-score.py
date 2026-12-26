@@ -2,7 +2,7 @@
 
   python src/scripts/audio/build-score.py <sources> [piece ...]
 
-A song, a building site and a grid: a wordless voice (singer.py), struck and bowed scaffolding, a
+A song, a building site and a grid: a voice (singer.py), struck and bowed scaffolding, a
 sampled orchestra (VSCO 2 Community Edition, CC0) and analogue-style synthesizers built here (unison
 saws through a ladder filter, gated and pumped by the kick). Centred on D, eleven eighths to the bar.
 The fight is scored by ten chapters, one per wave (see CHAPTERS); each is a set of loops that start
@@ -21,7 +21,7 @@ import numpy as np
 import pedalboard as pb
 
 from audiolib import *
-from singer import AGES, sing
+from singer import AGES, LYRIC, sing
 
 SRC = Path(sys.argv[1])
 SUNG = str(SRC / "sung")
@@ -319,7 +319,8 @@ def lead(notes, bpm_beat, seconds, glide=.06, bright=2600):
 #
 # The song is Juno's: what the operator's sister was singing the evening they snapped at her. It is
 # sung, by a voice, not played. It always breaks off a bar and a half before the end, in every wave, in
-# the menu and when the run is lost, until wave 9, where she finishes it. In wave 10 the things in
+# the menu and when the run is lost, until wave 9, where she finishes the tune. Its words are LYRIC in
+# singer.py; the last line's words belong to the story and are never sung here. In wave 10 the things in
 # the dark sing it instead.
 #
 # The number is eleven, and it is only a rhythm (the story no longer uses it). Every bar has eleven
@@ -467,19 +468,26 @@ def robot(notes, seconds):
     return fade(out * 1.6, .05, .45)
 
 
-WORDS = ["la", "da", "loo", "la", "na", "oo"]
+def lyric(notes):
+    """The words of the song on its own melody. Where the words stop (the last line, or any other tune) she holds a vowel."""
+    out = []
+    for cell in range(4):
+        size = sum(round(at) // (2 * EIGHTHS) == cell for at, *_note in notes)
+        fits = cell < len(LYRIC) and len(LYRIC[cell]) == size
+        out += LYRIC[cell] if fits else (["oo"] + ["~"] * size)[:size]
+    return out
 
 
-def sung(notes, eighth, seconds, manner="juno"):
-    """The song in a voice. notes: [(eighth, note name, eighths)]."""
+def sung(notes, eighth, seconds, manner="ooh", words=None):
+    """The song in a voice. notes: [(eighth, note name, eighths)]. Manners: "juno" and "crowd" sing the words, "ooh" and "choir" a vowel."""
+    words = words or (lyric(notes) if manner in ("juno", "crowd") else ["oo"] + ["~"] * (len(notes) - 1))
     part = []
-    for k, (at, name, length) in enumerate(notes):
-        m = n(name)
-        word = {"hum": "mm", "choir": "oo"}.get(manner) or ("oo" if length >= 6 else WORDS[k % len(WORDS)])
-        part.append((at * eighth, m, length * eighth * (.97 if length < 6 else .92), word))
-    if manner == "choir":  # the ones in the dark: many, low, and not together
+    for k, ((at, name, length), word) in enumerate(zip(notes, words, strict=True)):
+        ends = words[k + 1:k + 2] == ["oo"]  # a breath after the last word, or "foam, ooh" comes out as "foam moo"
+        part.append((at * eighth, n(name), length * eighth * (.6 if ends else .97 if length < 6 else .92), word))
+    if manner in ("choir", "crowd"):  # the ones in the dark: many, low, and not together
         x = np.zeros((round(seconds * SR), 2), np.float32)
-        for k, (shift, late) in enumerate(((-12, 0), (-12, .06), (-24, .03), (0, .09), (-5, .05))):
+        for k, (shift, late) in enumerate(((-12, 0), (-12, .06), (-24, .03), (0, .09), (-5, .05)) if manner == "choir" else ((-12, 0), (-12, .03), (0, .02))):
             take = sing(SUNG, [(a + late, m + shift, d, w) for a, m, d, w in part], seconds, AGES[k % 4], k)
             x += take * np.array([1 - .16 * k, .36 + .16 * k], np.float32) * db([0, -1, -2, -7, -8][k])
         return level(x, -11)
@@ -489,7 +497,7 @@ def sung(notes, eighth, seconds, manner="juno"):
 
 @lru_cache(maxsize=200)
 def chop(midi, seconds, word):
-    """One syllable of hers, caught by the grid and played like a key."""
+    """One vowel of hers, caught by the grid and played like a key."""
     x = sing(SUNG, [(0, midi, seconds, word)], seconds + .05)
     return fade(fx(x, pb.HighpassFilter(300), pb.Bitcrush(10), pb.Distortion(8), pb.HighShelfFilter(4000, 4, .7)) * .28, .001, .04)
 
@@ -547,13 +555,13 @@ def voice(s, name, notes, eighth, start, gain, octave=0):
     seconds = 8 * EIGHTHS * eighth
     if not notes:
         return
-    if name in ("juno", "hum", "choir"):
+    if name in ("juno", "ooh", "choir", "crowd"):
         line = phrased(notes)
         x = sung([(b, shifted(m, octave), d) for b, m, d, _loud in line], eighth, seconds, name)
         swell = np.interp(np.arange(len(x)) / SR / eighth, [b + d / 2 for b, _m, d, _loud in line], [loud for *_note, loud in line])
         x = x * db(-9 * (1 - swell))[:, None].astype(np.float32)
-        s.add(x, start, gain - 1, 0, -5 if name != "choir" else 0)
-        if name != "choir":  # her voice off the far walls: later, duller, to either side
+        s.add(x, start, gain - 1, 0, -5 if name in ("juno", "ooh") else 0)
+        if name in ("juno", "ooh"):  # her voice off the far walls: later, duller, to either side
             far = fx(x, pb.HighpassFilter(400), pb.LowpassFilter(2600))
             for k, g in ((3, -13), (6, -19)):
                 s.add(far, start + k * eighth, gain + g, .8 * (-1) ** k, -4)
@@ -582,7 +590,7 @@ def voice(s, name, notes, eighth, start, gain, octave=0):
             s.add(tube(m, .8, k % 3), at, gain + 1, PANS[name], -4)
         elif name == "chop":
             for j in range(min(int(beats), 4)):  # stuttered as long as the note lasts
-                echoed(s, chop(m, eighth * .9, ("da", "la")[j % 2]), at + j * eighth, gain - 3 * j, .3, -7, 3 * eighth, 1)
+                echoed(s, chop(m, eighth * .9, ("ah", "oo")[j % 2]), at + j * eighth, gain - 3 * j, .3, -7, 3 * eighth, 1)
         elif name == "harp":
             s.add(play("harp", m, long + 1.2, .5 + .4 * loud, 0, .6), at, gain, PANS[name], -4)
         elif name == "piano":
@@ -639,9 +647,9 @@ HEADS = "heads"  # the four notes the song starts with, answering in the second 
 # [, manner]); the manner names the phrases played ("2 3"; all four without), "under" for close harmony
 # below, "late" for a canon one bar behind, "later" for two.
 CHAPTERS = {
-    1: dict(  # Low sun. Somebody hums; the scaffold answers. Nearly nothing else.
+    1: dict(  # Low sun. Somebody sings; the scaffold answers. Nearly nothing else.
         e=.21, chords="Dm G C Am | Bb Gm Eb A", bed=[("tubes", "0..2..1..3.", .5), ("bowed",), ("pad", 250, 700)], kit="wake", bass=("held", 600, 5), engine="limp", peak=["brass", "tuba"],
-        parts=[("D4:1 F4:1 A4:1 B4:8 -:11 | D4:1 F4:1 A4:1 B4:3 D5:5 -:11 | E4:1 G4:1 B4:1 C5:8 -:11 | A4:3 F4:3 E4:5 -:11", [("hum", 2, 0)],
+        parts=[("D4:1 F4:1 A4:1 B4:8 -:11 | D4:1 F4:1 A4:1 B4:3 D5:5 -:11 | E4:1 G4:1 B4:1 C5:8 -:11 | A4:3 F4:3 E4:5 -:11", [("ooh", 2, 0)],
                 "-:11 D5:1 F5:1 A5:1 B5:8 | -:11 B5:3 A5:3 G5:5 | -:11 C6:3 G5:3 E5:5 | -:11 E5:3 C5:3 A4:5", [("piano", 1, 0), ("tube", -4, 0)]),
                ("D5:3 C5:3 Bb4:3 F4:2 G4:3 F4:6 -:2 | D5:3 Bb4:3 A4:3 G4:2 D4:9 -:2 | Eb5:3 D5:3 Bb4:3 G4:2 F4:3 G4:6 -:2 | A4:3 C#5:3 E5:3 C#5:2 A4:9 -:2", [("celli", 2, -1), ("piano", -3, 0), ("clarinet", 0, 0, "2 3"), ("bassoon", -2, -1, "2 3 under")]),
                (BROKEN, [("juno", 2, 0), ("piano", -1, 0), ("celli", -2, -1, "under"), ("oboe", -3, 0, "2 3 late")]),
@@ -673,7 +681,7 @@ CHAPTERS = {
         e=.27, chords="Dm Em Am F | Ebm Ebm Db A", bed=[("bowed",), ("pad", 160, 520), ("choir",)], kit="dust", bass=("dust", 700, 11), engine="limp", peak=["braam", "trem"],
         parts=[("D4:3 F4:3 A4:5 B4:11 | B4:3 A4:3 E4:5 G4:11 | E4:3 G4:3 B4:5 C5:11 | C5:3 A4:3 E4:5 F4:11", [("horns", 2, 0), ("bassoon", 0, -1, "under"), ("celli", 0, -1, "2 3")]),
                ("Bb4:9 Gb4:2 Eb4:11 | Gb4:9 Bb4:2 Eb5:11 | F5:9 Db5:2 Ab4:11 | E5:9 C#5:2 A4:11", [("oboe", 1, 0, "0 1"), ("violins", 1, 0, "2 3"), ("violas", 1, 0, "under"), ("celli", 1, -1, "2 3")]),
-               ("D4:1 F4:1 A4:1 B4:3 A4:3 E4:2 F4:3 D4:6 -:2 | E4:1 G4:1 A4:1 B4:3 D5:3 C5:2 A4:3 G4:6 -:2 | E4:1 G4:1 B4:1 C5:3 B4:3 G4:2 A4:3 F4:3 E4:3 D4:2 | F4:2 E4:1 C4:3 E4:3 A3:2 -:11", [("hum", 2, 0), ("piano", -2, 1, "late"), ("bell", 0, 1, "later")]),
+               ("D4:1 F4:1 A4:1 B4:3 A4:3 E4:2 F4:3 D4:6 -:2 | E4:1 G4:1 A4:1 B4:3 D5:3 C5:2 A4:3 G4:6 -:2 | E4:1 G4:1 B4:1 C5:3 B4:3 G4:2 A4:3 F4:3 E4:3 D4:2 | F4:2 E4:1 C4:3 E4:3 A3:2 -:11", [("juno", 2, 0), ("piano", -2, 1, "late"), ("bell", 0, 1, "later")]),
                ("Bb4:9 Gb4:2 Eb4:11 | Gb4:9 Bb4:2 Eb5:9 Gb5:2 | Ab5:9 F5:2 Db5:9 F5:2 | A5:9 E5:2 C#5:11", [("violins", 2, 0), ("horns", 2, 0), ("bones", 1, -1, "under"), ("organ", -5, 0)],
                 HEADS, [("celli", 2, -1), ("trumpet", 0, 0)])]),
     6: dict(  # Clear night. Everything climbs and nothing arrives.
@@ -709,7 +717,7 @@ CHAPTERS = {
         e=.24, chords="Dm Bo C Am | Bbm Gb Ebm A", bed=[("bowed",), ("choir",), ("pad", 120, 380), ("trem",)], kit="dark", bass=("dark", 900, 12), engine="stab", peak=[],
         parts=[("A4:1 F4:1 D4:1 C#4:3 D4:3 G4:2 F4:3 A4:6 -:2 | B4:1 F4:1 D4:1 C4:3 B3:3 D4:2 F4:3 B4:6 -:2 | G4:1 E4:1 C4:1 B3:3 C4:3 E4:2 D4:3 E4:3 G4:3 C5:2 | B4:2 C5:1 E5:3 C5:3 A4:2 -:11", [("choir", 5, 0), ("bassoon", -5, -1)]),
                ("Db5:6 Bb4:3 F4:2 Gb4:9 -:2 | Db5:6 Bb4:3 Gb4:2 F4:9 -:2 | Bb4:6 Gb4:3 Eb4:2 F4:9 -:2 | E4:6 A4:3 C#5:2 A4:9 -:2", [("celli", 2, -1), ("clarinet", 0, -1, "0 1"), ("horns", 1, -1, "2 3"), ("violas", -1, 0, "under")]),
-               (BROKEN, [("choir", 6, 0), ("juno", -5, 0), ("piano", -3, 1, "late"), ("celli", -2, -1, "later")]),
+               (BROKEN, [("crowd", 6, 0), ("juno", -5, 0), ("piano", -3, 1, "late"), ("celli", -2, -1, "later")]),
                ("Db5:6 Bb4:3 F4:2 Gb4:3 Bb4:3 Db5:5 | Gb5:6 Db5:3 Bb4:2 F4:3 Gb4:3 Bb4:5 | Eb5:6 Bb4:3 Gb4:2 F4:3 Gb4:3 Bb4:5 | E5:6 C#5:3 A4:2 C#5:9 -:2", [("violins", 2, 0), ("bones", 2, -1), ("horns", 1, 0, "under")],
                 HEADS, [("choir", 0, 0), ("trumpet", 0, 0)])]),
 }
@@ -825,7 +833,7 @@ def bed(c, name):
             for bar, at, root, chord in harmony(c):
                 tones = rungs(chord, n("D4"))
                 for k, soft in steps(args[0]):
-                    s.add(chop(tones[(k + bar) % 4], e * .85, ("da", "la", "na")[k % 3]), at + k * e, -12, .6 * (-1) ** k, -7, True)
+                    s.add(chop(tones[(k + bar) % 4], e * .85, ("ah", "oo", "ah")[k % 3]), at + k * e, -12, .6 * (-1) ** k, -7, True)
         elif layer == "shepard":
             s.add(endless(s.seconds), 0, -14, 0, -5)
     for i, at, length, root, chord in held_chords(c):
@@ -1019,7 +1027,7 @@ def peak(c, name):
         if "choirwall" in parts:
             for j, m in enumerate(close):
                 s.add(play("violins_trem", m + 12, bar_length, .8, bar, .5), at, -5, -.4 + .4 * j, -6)
-                x = sing(SUNG, [(0, m, bar_length, "la")], bar_length + .3, AGES[j], bar)
+                x = sing(SUNG, [(0, m, bar_length, "ah")], bar_length + .3, AGES[j], bar)
                 s.add(x, at, -13, .5 - .5 * j, -3)
         if "braam" in parts and bar % 2 == 0:
             s.add(braam(near(root, n("D1")), 1.6 * bar_length), at, -3, 0, -6)
@@ -1063,7 +1071,7 @@ def braam(midi, seconds, power=1.0):
 # --- Menu ----------------------------------------------------------------------------------
 
 def menu():
-    """Before anyone goes in: the tubes in the wind, a pad, and somebody humming who does not know you can hear."""
+    """Before anyone goes in: the tubes in the wind, a pad, and somebody singing who does not know you can hear."""
     c = dict(CHAPTERS[1], e=.29)
     e = c["e"]
     s = Score(BARS * EIGHTHS * e)
@@ -1080,7 +1088,7 @@ def menu():
         s.add(pad(voiced(chord, n("A2")), length, 260, 900 if i % 2 else 600, 1.6, 1.8), at, -12, 0, -4, True)
         s.add(play("bass", near(root, n("E1")), length, .3, i, 1.2), at, -3)
         s.add(bowed(near(root, n("D3")), round(length + 1.5, 3)), at, -7, .4, -2)
-    voice(s, "hum", tune(BROKEN), e, 0, 1, 0)
+    voice(s, "juno", tune(BROKEN), e, 0, 1, 0)
     voice(s, "celli", tune(c["parts"][1][0]), e, 8 * EIGHTHS * e, 0, -1)
     save_stem("menu", s.loop(), -22, 4)
 
@@ -1153,17 +1161,17 @@ def stingers():
         s.add(site("plate", 2), .6 + 9 * e, -4, -.3, -4)
 
     def wave_clear(s):
-        """The second line of it, hummed, over warm brass. A breath, not a fanfare."""
+        """The second line of it, over warm brass, broken off at "one more". A breath, not a fanfare."""
         e = .24
         for k, (at, chord, d) in enumerate(((0, "G", 6), (6, "Dm", 11))):
             tutti(s, at * e, chord, d * e, .5, -7 + k)
-        s.add(sung([(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3), (6, "D5", 3), (9, "C5", 2), (11, "A4", 6)], e, 4.6), 0, -7, 0, -4)
+        s.add(sung([(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3), (6, "D5", 3), (9, "C5", 2), (11, "A4", 6)], e, 4.6, "juno", LYRIC[1][:7]), 0, -7, 0, -4)
         for k, (at, m) in enumerate(((0, "D5"), (3, "B5"), (6, "D6"), (9, "C6"), (11, "A5"))):
             s.add(tube(n(m), .5, k % 3), at * e, -5, .4 * (-1) ** k, -2)
         s.add(drum("Percussion/Timpani/Timpani1_Hit_v3_rr1_Sum.wav", -3.43), 6 * e, 0, 0, -5)
 
     def fail(s):
-        """She sings the last line and stops where she always stops. The clock goes on, then it does not."""
+        """She sings the last line without its words and stops where she always stops. The clock goes on, then it does not."""
         hit(s, 0, 0)
         s.add(braam(n("D1"), 3.2), 0, -4, 0, -5)
         e = .33
@@ -1198,93 +1206,68 @@ def stingers():
 
 # --- Cutscene cues ----------------------------------------------------------------------------
 
-OSTINATO = [0, 0, 7, 0, 0, 7, 0, 0, 12, 0, 0, 7, 0, 12, 10, 7]
-
-
 def cue_intro():
+    """Held back on purpose. The first version hit every cut (risers, braams, cymbals, a run of notes at each flash)
+    and was called corny. Here one long line is played over the city, the strikes happen in silence, and there is one
+    blow on the landing and one at the end. The effects carry the events; the music carries what it feels like."""
     c = CUTS["intro"]
     s = Score(c["end"] + .3, 2.6)
-    # The grid draws itself: one machine arpeggio, no orchestra yet.
-    run_up(s, c["grid"], c["reveal"], [n("D3"), n("A3"), n("D4"), n("E4"), n("F4"), n("A4")], -13, 3500)
-    s.add(pad([n("D2"), n("A2")], c["reveal"], 90, 1700, .8, .05), 0, -9, 0, -8, True)
-    s.add(play("celli_trem", n("D2"), c["reveal"], .6, 0, .1), .2, -5, -.2)
-    swell_into(s, c["reveal"], 1.4, -5)
-    # The city resolves: the first real chord of the score.
-    hit(s, c["reveal"])
-    tutti(s, c["reveal"], "Dm", c["land"] - c["reveal"] - .1, 1, 0)
-    # The first four notes of the song (see JUNO), as a statement. The last is a wrong note until you know it.
-    for k, m in enumerate(("D4", "F4", "A4", "B4")):
-        s.add(play("horns", n(m), (.17, .17, .17, .8)[k], 1, k, .15 if k < 3 else .3), c["reveal"] + .19 * k, 5, -.2, -4)
-        s.add(tube(n(m) + 12, 1, k % 3), c["reveal"] + .19 * k, -1, .3, -4)
-    # The landscape: one long take over the city, so one long line over it, and room around it. Horns and high
-    # strings have the song, broad and unhurried; harp and a soft synth turn underneath like slow wheels.
-    e, start = .33, c["land"] + .1
-    s.add(pad([n("D2"), n("A2"), n("D3"), n("E3")], c["rez"][0] - c["land"] - .2, 600, 2600, .5, .4, 9), c["land"], -9, 0, -3, True)
-    for at, name, d in ((0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3), (6, "A4", 3), (9, "E4", 3.6)):
-        s.add(bow("horns", n(name), d * e, .55 + .05 * min(at, 6), at, .4), start + at * e, 3, -.2, -2)
-        s.add(bow("violins", n(name) + 12, d * e, .5, at, .4), start + at * e, -2, .3, -1)
-        s.add(bow("celli", n(name) - 12, d * e, .5, at, .4), start + at * e, -1, -.3, -3)
-    for bar, chord in enumerate((("D3", "A3", "D4", "F4", "A4", "D5"), ("G3", "B3", "D4", "G4", "B4", "D5"), ("A3", "C4", "E4", "A4", "C5", "E5"))):
-        for k, m in enumerate(chord):
-            at = start + (3 * bar + (k + 1) * .5) * e + (.15 if bar else 0)
-            s.add(play("harp", n(m), 1.4, .45, k % 2, .6), at, -2, .35, -3)
-            s.add(pluck(n(m) + 12, .5, 2200, k), at + .5 * e, -21, -.5, -3, True)
-    # Then the grid interrupts. Each Warden is struck, drawn, and made solid; the song does not get its last note.
-    swell_into(s, c["rez"][0], .9, -9)
-    for k, (struck, solid) in enumerate(zip(c["rez"], c["solid"])):
-        s.add(synth_kick(1.2), struck + .1, -3, 0, None)
-        s.add(play("violins_trem", n(("Ab5", "D5")[k]), solid - struck, .6, k, .05), struck, -8, .3 - .6 * k, -4)
-        run_up(s, struck + .15, solid, [n(x) + 12 * k for x in ("D3", "Ab3", "D4", "F4", "Ab4", "B4")], -13, 5000, 32)
-        hit(s, solid, -4 + 4 * k, k == 1)
-        for j, m in enumerate((("D3", "Ab3", "D4"), ("D3", "Ab3", "F4"))[k]):
-            s.add(play("bones_stac" if j < 2 else "horns_stac", n(m), .4, 1, j + k), solid, 2 + k, -.2 + .2 * j, -4)
-    s.add(play("celli_trem", n("D2"), c["wardens"] - c["rez"][0] - .1, .7, 0, .1), c["rez"][0], -3, -.2, -5)
-    swell_into(s, c["wardens"], 1.1, -4)
-    # The Wardens float in: they have no legs, so nothing in the music may sound like a footfall. One braam,
-    # then a low machine pulse too fast to be a step, over basses that climb and never land.
-    s.add(braam(n("D1"), 1.7), c["wardens"], -2, 0, -6)
-    glide, pulse = c["teleport"] - c["wardens"], .1
-    for k in range(int(glide / pulse)):
-        near, accent = k * pulse / glide, k % 11 in (0, 3, 6, 9)
-        s.add(bass_note(n("D1") + (near > .66), pulse * .9, 260 + 700 * near, .6 + .4 * accent, 6), c["wardens"] + k * pulse, -15 + 5 * near + 2 * accent, 0, -14, True)
-    s.add(pad([n("D2"), n("Ab2"), n("Eb3")], glide - .3, 200, 1500, 1.2, .25, 5), c["wardens"], -8, 0, -5, True)
-    s.add(play("celli_trem", n("D2"), glide - .2, .8, 1, .15), c["wardens"] + .2, -2, -.3, -5)
-    s.add(play("violins_trem", n("Eb5"), c["teleport"] - c["wardens"] - .2, .6, 0, .15), c["wardens"] + .2, -9, .3, -4)
-    # The column comes down: strings climb with it, everything stops when the operator lands.
-    for k, m in enumerate(("D3", "F3", "Ab3", "B3", "D4", "F4", "Ab4", "B4")):
-        s.add(play("violas_spic" if k < 4 else "violins_spic", n(m), .15, .7 + .03 * k, k), c["strike"] - .4 + k * (c["arrive"] - c["strike"] + .3) / 8, -4 + k * .5, -.4 + .1 * k, -5)
-    run_up(s, c["teleport"], c["arrive"], [n("D4"), n("F4"), n("Ab4"), n("B4")], -17, 5000, 32)
-    swell_into(s, c["arrive"], 1.3, -4)
-    hit(s, c["arrive"], 0)
-    for k, m in enumerate((n("D5"), n("A5"), n("E6"))):
-        s.add(play("violins", m if m < n("F6") else m - 12, 1.1, .35, k, .4), c["arrive"] + .05, -7 - k, -.4 + .4 * k, -2)
-    s.add(pad([n("D3"), n("A3"), n("E4")], c["sun"] - c["arrive"] - .14, 2400, 500, .01, .2), c["arrive"], -11, 0, -4, True)
-    # The operator stands up in the quiet, and she is there for four notes.
-    s.add(sung([(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3)], .19, 1.4), c["arrive"] + .12, -5, 0, -2)
-    # The Wardens out of the sun: low brass answers with the theme.
-    s.add(braam(n("Bb0") + 12, c["overhead"] - c["sun"] - .4, .8), c["sun"], -3, 0, -6)
-    for k, (dt, m, d) in enumerate(((0, "D3", 1.1), (1.1, "F3", .55), (1.65, "A3", .55), (2.2, "Bb3", .95))):
-        s.add(play("bones", n(m), d, 1, k, .15), c["sun"] + dt, 3, .2, -5)
-        s.add(play("horns", n(m), d, 1, k, .15), c["sun"] + dt, 2, -.2, -5)
-    s.add(pad([n("Bb1"), n("F2"), n("D3")], c["overhead"] - c["sun"] - .3, 250, 1800, .8, .25, 7), c["sun"], -8, 0, -4, True)
-    # Overhead: the race for the gun. The combat pulse starts here, already in tempo with the wave.
-    length, steps = c["settle"] - c["overhead"], 22
-    step = length / steps
-    for k in range(steps):
-        t, m = c["overhead"] + k * step, n("D2") + OSTINATO[k % 16]
-        s.add(play("celli_spic", m, .12, .6 + .4 * k / steps, k), t, -1 + k * .15, -.3, -7)
-        s.add(play("violas_spic", m + 12, .12, .6 + .4 * k / steps, k), t, -2 + k * .15, .3, -7)
-        s.add(bass_note(m - 12, step * .85, 500 + 65 * k, 1), t, -11 + k * .18, 0, -16, True)
-    for t, g in ((c["overhead"], -1), (c["grab"], 2)):
-        hit(s, t, g, t == c["grab"])
-    for k, m in enumerate(("D3", "A3", "D4")):
-        s.add(play("bones_stac" if k < 2 else "horns_stac", n(m), .3, 1, k), c["grab"], 3, -.2 + .2 * k, -5)
-    for k in range(6):
-        s.add(drum(f"Percussion/Snare2-HitSN_v7_rr{k % 2 + 1}_Sum.wav"), c["dive"] - .25 + k * .092, -12 + 2 * k, 0, -8)
-    swell_into(s, c["settle"], 1.1, -3)
-    hit(s, c["settle"], 1)
-    tutti(s, c["settle"], "Dm", c["end"] - c["settle"] - .1, 1, 0)
-    finish("cue_intro", s, c["end"] + .3, 2.6)
+
+    def held(name, notes, at, until, loud, gain, pan=0.0, rise=.8, fall=.6, wet=-3):
+        for k, note in enumerate(notes.split()):
+            s.add(fade(bow(name, n(note), until - at, loud, k, fall), rise, fall), at, gain, pan + .12 * k, wet)
+
+    # The grid draws itself in the dark. Under its hum, one length of steel starts to sing.
+    s.add(bowed(n("D2"), 5.2), c["grid"], -2, 0, -3)
+    # The city: low strings are simply there, a moment after the flash, never on it.
+    held("bass", "D2", c["reveal"] + .2, c["rez"][0], .4, 0, .1, 1.4, .08)
+    held("celli", "D3 A3", c["reveal"] + .3, c["land"] + 1.6, .4, -4, -.3, 1.6, 1.2)
+    # One horn has Juno's tune, broad, over chords that move only when it does.
+    e, start = .42, c["land"] + .3
+    line = [(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3), (6, "A4", (c["rez"][0] - start) / e - 6)]
+    for at, note, d in line:
+        cut_off = at == 6
+        s.add(bow("horns", n(note), d * e, .4 + .03 * at, at, .05 if cut_off else .35), start + at * e, -1, -.15, -1)
+    held("violas", "D3 G3", start + 3 * e - .3, start + 6 * e + .3, .45, -7, .15, .6, .6)
+    held("celli", "G2 B3", start + 3 * e - .3, start + 6 * e + .3, .45, -7, -.3, .6, .6)
+    held("violins", "D5", start + 3 * e, c["rez"][0], .3, -10, .3, 1.2, .05, -1)
+    held("violas", "C3 E3", start + 6 * e - .1, c["rez"][0], .5, -7, .15, .4, .05)
+    held("celli", "A2 A3", start + 6 * e - .1, c["rez"][0], .5, -7, -.3, .4, .05)
+    # The strikes cut the line off before its last note, and nothing answers them. Then something low is awake.
+    s.add(fade(play("celli_trem", n("D2"), c["wardens"] - c["rez"][1] - .3, .4, 0, .3), 1.6, .3), c["rez"][1] + .3, -5, -.2, -2)
+    s.add(fade(play("violins_trem", n("B5"), c["wardens"] - c["solid"][1], .2, 0, .3), .8, .3), c["solid"][1], -15, .3, 0)
+    # The Wardens hang there. Low brass a semitone apart, opening slowly; no beat, because nothing in the shot walks.
+    held("tuba", "D2", c["wardens"], c["teleport"], .55, -1, .1, 1.6, .04)
+    held("bones", "D2 Eb2 A2", c["wardens"] + .3, c["teleport"], .5, -5, .1, 2.0, .04)
+    s.add(fade(bowed(n("G#2"), c["teleport"] - c["wardens"]), 1.2, .05), c["wardens"], 0, -.3, -3)
+    held("bass", "D2", c["wardens"], c["teleport"], .6, -1, 0, .8, .04)
+    # The column falls through silence. The one blow of the scene is the landing, and then the room is empty.
+    s.add(drum(f"{V1}/bass/bdrum_fff_2.wav", -4), c["arrive"], 0, 0, -3)
+    s.add(fade(play("bass", n("D2"), 1.6, .7, 0, 1.0), .01, 1.0), c["arrive"], -1, 0, -3)
+    for k, note in enumerate(("D4", "F4", "A4", "B4")):  # the tune's first four notes, on a piano in another room
+        s.add(lp(play("piano", n(note), 2.4, .22, 0, 1.6), 2400), c["arrive"] + .3 + .36 * k, -6, -.1, 1)
+    # They take their places behind the machine. The chord they hang on, from nothing to too much.
+    for name, notes, gain, pan in (("horns", "D3 F3", -3, -.3), ("bones", "B2 G#2", -4, .2), ("celli", "D2 G#2", -2, -.3), ("violas", "F3 B3", -4, .2)):
+        for k, note in enumerate(notes.split()):
+            x = bow(name, n(note), c["grab"] - c["sun"], .8, k, .1)
+            s.add(x * np.linspace(.04, 1, len(x))[:, None].astype(np.float32) ** 1.5, c["sun"], gain, pan, -3)
+    # The run for the gun: short low strings in threes, close and dry. They stop for the pick-up, then come back faster.
+    for start, end, count, loud in ((c["overhead"], c["grab"] - .02, 9, .45), (c["grab"] + .22, c["settle"] - .16, 8, .75)):
+        step = (end - start) / count
+        for k in range(count):
+            accent = k % 3 == 0
+            power = loud + .25 * k / count
+            for name, note, gain, pan in (("celli_spic", "D2", 1, -.3), ("bass_spic", "D2", 0, .1), ("violas_spic", "D3", -3, .3)):
+                m = n(note) + (1 if k % 6 == 5 else 0)
+                s.add(play(name, m, .14, power, k), start + k * step, gain + (3 if accent else -2), pan, -9)
+            if accent:
+                s.add(drum(f"{V1}/other/ethnic/giant/mallet/EthnicLargeMallet_hit_ff_1.wav", -4), start + k * step, -12 + 8 * loud, 0, -7)
+    # Home, on the wave: a bare fifth, struck once and left to ring.
+    s.add(drum(f"{V1}/bass/bdrum_fff_2.wav", -2), c["settle"], 3, 0, -4)
+    for name, notes, gain in (("bass", "D2", 1), ("tuba", "D2", 0), ("bones", "D2 A2", -1), ("celli", "D2 A2", 0), ("horns", "D3 A3 D4", 0)):
+        for k, note in enumerate(notes.split()):
+            s.add(play(name, n(note), c["end"] - c["settle"] - .2, .9, k, 1.0), c["settle"], gain, -.2 + .15 * k, -4)
+    finish("cue_intro", s, c["end"] + .3, 2.6, -20, 1)
 
 
 def cue_blackout():
@@ -1293,7 +1276,7 @@ def cue_blackout():
     # Last light: the theme, warm and small.
     s.add(pad([n("Bb2"), n("F3"), n("A3"), n("D4")], c["close"] - c["wide"], 500, 1500, .5, .3), c["wide"], -10, 0, -4, True)
     evening = [(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3), (6, "A4", 3), (9, "E4", 5)]
-    s.add(sung(evening, .27, 3.8, "hum"), c["wide"], -4, 0, -2)
+    s.add(sung(evening, .27, 3.8, "juno", LYRIC[0][:6]), c["wide"], -4, 0, -2)
     for k, (at, m, d) in enumerate(evening):
         s.add(play("celli", n(m) - 12, d * .27, .5, k, .3), c["wide"] + at * .27, -1, -.2, -3)
     for k in range(int((c["close"] - c["wide"]) / (BEAT / 4))):
@@ -1337,8 +1320,8 @@ def cue_blackout():
     finish("cue_blackout", s, c["end"] + .2, 2.4)
 
 
-def finish(name, s, seconds, tail):
-    x = master(fade(s.render(.6)[:round((seconds + tail) * SR)], .001, tail), -17, 3)
+def finish(name, s, seconds, tail, target=-17, drive=3):
+    x = master(fade(s.render(.6)[:round((seconds + tail) * SR)], .001, tail), target, drive)
     save(OUT / f"{name}.ogg", x, 2, 6)
     print(f"  {name}: {len(x) / SR:.2f}s", flush=True)
 

@@ -855,7 +855,7 @@ Plain Web Audio, no library. Five files, each with one job:
   With nobody near, only a low bed plays, so the ambience is heard.
 - **`modules/ambience.ts`** — the place by itself: loops mixed by zone, wind gusts, weather and night
   (`window.__rbWeather`, or a sky per wave without it), and `HAPPENINGS`, single sounds in real
-  places (crane, scaffold, hoist, trains, dogs; a mop bucket and far voices in the dark). Juno hums behind the blue
+  places (crane, scaffold, hoist, trains, dogs; a mop bucket and far voices in the dark). Juno sings behind the blue
   door on Union Street. Diagnose with `window.__rbAmbience()`.
 - **`three_fps_game.ts` "Sound" section** — what each event plays. `updateSoundscape` (every frame:
   listener, ambience, heartbeat, score) and `updateEnemySounds` (10 Hz: hover loops, footfalls,
@@ -870,14 +870,20 @@ Rules:
 - **The intro ends on the real wave.** Shot C2 stops the two actors on the live wave-one enemies' spots behind the
   Pack-a-Punch, and the real ones are swapped in off camera at `INTRO_T_ZOOM`. Never stage them anywhere else after that.
 - **The angels have no legs.** Wardens float and glide: no footfalls, no ground shake, no drum on a walking beat, in
-  the intro or anywhere else (`poseIntroChoir`, `cine_hover`, the glide in `cue_intro`).
+  the intro or anywhere else (`poseIntroChoir`, `cine_hover`, the brass in `cue_intro`).
+- **The intro's sound holds back, and nobody sings in it** (both asked for: the first version was called corny). No risers,
+  braams, cymbal swells, zaps or interface sounds, and never a hit on a cut. Music and effects take turns: the strikes and
+  the column fall in near silence, there is one blow on the landing and one at the end. Effects are what you would hear
+  standing there (mains hum, wind, an arc, weight, cloth), built in `arrival` in `build-sfx.py`.
 - **Cutscene cues are cut to the shots.** `cue_intro` / `cue_blackout` are composed against `CUTS` in
   `src/scripts/audio/build-score.py`. Move a cut in the game and you must move it there and rebuild.
   `introSpots()` / `blackoutSpots()` hold the sound effects, on the cutscene clock.
-- **The score has two signatures; keep both in anything new.** The song: Juno's wordless tune (`JUNO` in
+- **The score has two signatures; keep both in anything new.** The song: Juno's tune (`JUNO` in
   `build-score.py`, first notes D F A B), sung by a singing model in her own story voice (see `singer.py` for
-  the three commands; `sing-takes.py` records). Never stretch spoken syllables onto notes again. Her tune has words in
-  the story, but the soundtrack stays wordless and never uses its last line. It
+  the three commands; `sing-takes.py` records). Never stretch spoken syllables onto notes again. **She sings real words
+  (`LYRIC` in `singer.py`, one line per two-bar phrase) or one held vowel, never filler syllables or a hummed "mm"**: players
+  heard "ma ma my can mime". `sing-takes.py` checks every line with a speech recogniser and sings it again until it is
+  understood. The words of the last line stay out of the soundtrack. The tune
   breaks off before its last bar everywhere except wave 9 and `sting_grid`. The number: eleven eighths to the
   bar, 3+3+3+2, everywhere but cutscenes and stingers. Around them: struck and bowed scaffolding, site
   percussion, Tron synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
@@ -895,6 +901,11 @@ Rules:
   occasional `ricochet`. A new surface needs its own `hit_` sound (`npm run test:sound` checks).
 - Announcer text lives once, in `VOICE_LINES`: subtitle and script. Change it → rerun `build-voice.py`.
 - Keep spells (`playSpell`) restrained: they repeat and carry long tails.
+- **Enemy voices and bodies** are built by `build-enemies.py` from CC0 recordings (ids in CREDITS.md). Moves drive the
+  sound: a body pushes what it just did onto `mesh.userData.cues` (leap, swing, reel, notice, enter, a habit's name) and
+  `playBodyCue` answers it, on hosts and guests alike. Give a new move a cue, never a timer. `sfxBodyFall` waits for the hips to land.
+- **The crew talk** (`crew_<worker>_<line>`, one voice per worker): `act-crew.py` records, `check-crew.py` checks the words and
+  picks takes. One speaks at a time (`crewSay`). They are site workers at work: no line may explain the clones or hint at a way out.
 - New sound: build it in `src/scripts/audio/build-sfx.py`, list it in `TAKES`, credit its source in
   `assets/audio/CREDITS.md`, run `npm run test:sound`. Diagnose in-game with `window.__rbAudio()`.
 

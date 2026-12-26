@@ -1084,6 +1084,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       channel: channelBlend > .02 && (enemyRef?.megaBlastTimer || 0) > 0 ? channelBlend : 0, empCharge, phaseOut,
       lookYaw, lookPitch, hurt: rageBlend,
     });
+    if (mesh && performance.cues.length) mesh.userData.cues = [...(mesh.userData.cues || []), ...performance.cues.splice(0)].slice(-8);
     warden.position.y = baseY + HOVER_BASE + separation * 0.18;
     rig.pelvis.position.set(pose.px, pelvisY + pose.py, pose.pz);
     rig.pelvis.rotation.set(pose.bow, pose.turn, pose.bank);
