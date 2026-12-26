@@ -1,7 +1,7 @@
 // UNKNW audio engine: one Web Audio graph for every sound in the game.
 //
-//   voice ─► bus (weapons / voices / world / cinema / music / ui) ─► duck ─► muffle ─► glue
-//     └────► room send ─► hall or street convolver ─────────────────────────►┘      ─► limiter ─► master
+//   dry: source -> spatial path -> category EQ -> mix compressor -> peak protection -> master
+//   wet: source -> category send -> hall/street -> filtered return -> same mix
 //
 // * Positional sounds go through an HRTF panner, so left / right / behind follow the CAMERA.
 //   Distance also darkens them, walls muffle them (`occlusion`), and they feed the room more.
@@ -51,7 +51,7 @@ export interface Voice {
   move(at: Point): void;
 }
 
-interface LiveVoice extends Voice { priority: number; startedAt: number; bus: SoundBus }
+interface LiveVoice extends Voice { priority: number; startedAt: number; bus: SoundBus; refresh(t: number): void; rank(): number }
 
 const BUSES: SoundBus[] = ["weapons", "voices", "world", "cinema", "ui", "music"];
 const HEARING_RANGE = 90;
@@ -60,6 +60,7 @@ const CARRY_RANGE = 170; // the building end to end
 export function createAudioEngine() {
   let ctx: AudioContext | null = null;
   let graph: ReturnType<typeof buildGraph> | null = null;
+  let spatialSerial = 0;
   let lite = false;
   let masterVolume = 1;
   const volumes: Record<VolumeCategory, number> = { weapons: 1, voices: 1, world: 1, music: .65 };
@@ -90,37 +91,91 @@ export function createAudioEngine() {
   }
 
   function buildGraph(ac: AudioContext) {
-    const gain = (value: number, to?: AudioNode) => { const g = ac.createGain(); g.gain.value = value; if (to) g.connect(to); return g; };
+    const gain = (value: number, to?: AudioNode) => {
+      const node = ac.createGain();
+      node.gain.value = value;
+      if (to) node.connect(to);
+      return node;
+    };
+    const filter = (type: BiquadFilterType, hz: number, db = 0, q = .707) => {
+      const f = ac.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = Math.min(hz, ac.sampleRate * .46);
+      f.gain.value = db;
+      // Web Audio uses dB for high/low-pass Q, linear Q for peaking filters.
+      f.Q.value = type === "peaking" ? q : 20 * Math.log10(q);
+      return f;
+    };
+    const compressor = (threshold: number, knee: number, ratio: number, attack: number, release: number) => {
+      const c = ac.createDynamicsCompressor();
+      c.threshold.value = threshold; c.knee.value = knee; c.ratio.value = ratio;
+      c.attack.value = attack; c.release.value = release;
+      return c;
+    };
     const master = gain(masterVolume, ac.destination);
-    // DynamicsCompressor adds make-up gain by itself; the trims after each stage take it back out.
-    const limiter = ac.createDynamicsCompressor();
-    limiter.threshold.value = -3; limiter.knee.value = 0; limiter.ratio.value = 20;
-    limiter.attack.value = .001; limiter.release.value = .09;
-    limiter.connect(gain(.82, master));
-    const glue = ac.createDynamicsCompressor();
-    glue.threshold.value = -16; glue.knee.value = 12; glue.ratio.value = 2.2;
-    glue.attack.value = .012; glue.release.value = .22;
-    glue.connect(gain(.62, limiter));
-    const muffle = ac.createBiquadFilter();
-    muffle.type = "lowpass"; muffle.frequency.value = 20000; muffle.Q.value = .5;
+    const limiter = compressor(-4, 1, 20, .001, .095);
+    const glue = compressor(-14, 10, 1.75, .018, .19);
+    // Leave isolated transients alone. Catch overs that escape the compressor
+    // during dense bursts with a smooth knee and a bounded output.
+    const safety = ac.createWaveShaper();
+    const curve = new Float32Array(4097);
+    for (let i = 0; i < curve.length; i++) {
+      const x = 2 * i / (curve.length - 1) - 1;
+      const excess = Math.abs(x) - .78;
+      curve[i] = excess <= 0 ? x : Math.sign(x) * (.78 + .15 * Math.tanh(excess / .15));
+    }
+    safety.curve = curve;
+    glue.connect(gain(.70)).connect(limiter).connect(gain(.81)).connect(safety).connect(master);
+    const muffle = filter("lowpass", 20000);
     muffle.connect(glue);
 
-    const bus = {} as Record<SoundBus, GainNode>;
-    const duck = {} as Record<SoundBus, GainNode>;
-    for (const name of BUSES) {
-      duck[name] = gain(1, name === "ui" ? glue : muffle);
-      bus[name] = gain(1, duck[name]);
-    }
-
-    // The room: one send, crossfaded between the concrete shell and the open street.
-    const send = gain(1);
-    const room = { hall: gain(0, muffle), street: gain(0, muffle) };
+    // Keep room wash out of the bass and soften reflected transients. The two
+    // original impulse responses are shared by every emitter.
+    const send = filter("highpass", 160);
+    const roomTone = filter("lowpass", 7400);
+    roomTone.connect(muffle);
+    const room = { hall: gain(0, roomTone), street: gain(0, roomTone) };
     const convolvers = {} as Record<"hall" | "street", ConvolverNode>;
     for (const kind of ["hall", "street"] as const) {
       convolvers[kind] = ac.createConvolver();
       convolvers[kind].connect(room[kind]);
     }
-    return { master, muffle, bus, duck, send, room, convolvers };
+
+    // Broad, small cuts leave space for movement and speech under sustained fire.
+    // Only shared buses get EQ. No compressors or analysers per emitter.
+    const bus = {} as Record<SoundBus, GainNode>;
+    const duck = {} as Record<SoundBus, GainNode>;
+    const roomBus = {} as Record<SoundBus, GainNode>;
+    const roomDuck = {} as Record<SoundBus, GainNode>;
+    for (const name of BUSES) {
+      duck[name] = gain(1);
+      bus[name] = gain(1, duck[name]);
+      roomDuck[name] = gain(1, send);
+      roomBus[name] = gain(1, roomDuck[name]);
+      const input = duck[name];
+      switch (name) {
+        case "weapons":
+          input.connect(filter("highpass", 35)).connect(filter("peaking", 310, -1.8))
+            .connect(filter("highshelf", 5900, -1)).connect(muffle);
+          break;
+        case "voices":
+          input.connect(filter("highpass", 55)).connect(filter("peaking", 1850, 1.3)).connect(muffle);
+          break;
+        case "world":
+          input.connect(filter("highpass", 42)).connect(filter("peaking", 370, -1.3)).connect(muffle);
+          break;
+        case "music":
+          input.connect(filter("peaking", 2200, -1.4)).connect(muffle);
+          break;
+        case "ui": input.connect(glue); break;
+        default: input.connect(muffle);
+      }
+    }
+    // Announcer lines retain the UI's immunity to concussion,
+    // without applying speech EQ to menu clicks, piano or ambience.
+    const speech = filter("highpass", 78);
+    speech.connect(filter("peaking", 2700, 1.6, .84)).connect(bus.ui);
+    return { master, limiter, glue, muffle, bus, duck, roomBus, roomDuck, send, room, convolvers, speech };
   }
 
   function busVolume(name: SoundBus) {
@@ -137,7 +192,11 @@ export function createAudioEngine() {
   function applyVolumes() {
     if (!ctx || !graph) return;
     graph.master.gain.setTargetAtTime(masterVolume, ctx.currentTime, .03);
-    for (const name of BUSES) graph.bus[name].gain.setTargetAtTime(busVolume(name), ctx.currentTime, .03);
+    for (const name of BUSES) {
+      for (const node of [graph.bus[name], graph.roomBus[name]]) {
+        node.gain.setTargetAtTime(busVolume(name), ctx.currentTime, .015);
+      }
+    }
   }
 
   async function fetchBuffer(url: string, rate?: number): Promise<AudioBuffer | null> {
@@ -206,9 +265,9 @@ export function createAudioEngine() {
     if (live.size < (lite ? 30 : 64)) return true;
     let weakest: LiveVoice | null = null;
     for (const v of live) {
-      if (!weakest || v.priority < weakest.priority || (v.priority === weakest.priority && v.startedAt < weakest.startedAt)) weakest = v;
+      if (!weakest || v.rank() < weakest.rank() || (v.rank() === weakest.rank() && v.startedAt < weakest.startedAt)) weakest = v;
     }
-    if (!weakest || weakest.priority > priority) return false;
+    if (!weakest || weakest.rank() > priority) return false;
     weakest.stop(.04);
     return true;
   }
@@ -216,10 +275,16 @@ export function createAudioEngine() {
   /** Air absorption and walls: how bright a sound still is when it reaches the listener. */
   function brightness(at: Point, carry = false, inSight = false) {
     const distance = Math.hypot(at.x - listener.x, at.y - listener.y, at.z - listener.z);
-    const blocked = occlusion && !inSight ? occlusion(at) : 0;
+    const blocked = occlusion && !inSight ? Math.max(0, Math.min(1, occlusion(at))) : 0;
     return { distance, blocked, cutoff: carry
       ? Math.max(1500, 18000 * Math.exp(-distance / 60) * (1 - .7 * blocked))
       : Math.max(500, 18000 * Math.exp(-distance / 32) * (1 - .82 * blocked)) };
+  }
+
+  // Preserve the caller's priority while breaking crowded fights in favour of
+  // nearby threats. Compare incoming and playing voices on the same scale.
+  function rank(priority: number, distance: number, carry?: boolean) {
+    return priority - Math.min(.22, Math.max(0, distance - 6) * (carry ? .0016 : .003));
   }
 
   function play(name: string, options: PlayOptions = {}): Voice | null {
@@ -233,7 +298,7 @@ export function createAudioEngine() {
     const heard = at ? brightness(at, carry, options.inSight) : null;
     if (heard && !loop && heard.distance > (carry ? CARRY_RANGE : HEARING_RANGE)) return null;
     const buffer = pickTake(name);
-    if (!buffer || !makeRoomFor(priority)) return null;
+    if (!buffer || !makeRoomFor(rank(priority, heard?.distance ?? 0, carry))) return null;
     lastStart.set(name, now);
 
     const jitter = options.jitter ?? (loop ? 0 : .025);
@@ -261,11 +326,13 @@ export function createAudioEngine() {
 
   /** Route any source through the same chain the bank uses (the car alarm is an oscillator). */
   function playSource(name: string, source: AudioScheduledSourceNode, options: PlayOptions & { duration: number }): Voice | null {
-    if (!ctx || !graph || !makeRoomFor(options.priority ?? .5)) return null;
+    if (!ctx || !graph) return null;
+    const heard = options.at ? brightness(options.at, options.carry, options.inSight) : null;
+    if (!makeRoomFor(rank(options.priority ?? .5, heard?.distance ?? 0, options.carry))) return null;
     const level = ctx.createGain();
     level.gain.value = options.volume ?? 1;
     source.connect(level);
-    const voice = connectVoice(name, source, level, options, options.bus ?? "world", options.at ? brightness(options.at, options.carry) : null, ctx.currentTime);
+    const voice = connectVoice(name, source, level, options, options.bus ?? "world", heard, ctx.currentTime);
     source.stop(ctx.currentTime + options.duration);
     return voice;
   }
@@ -278,9 +345,9 @@ export function createAudioEngine() {
     let air: BiquadFilterNode | null = null;
     if (options.at && heard) {
       air = ac.createBiquadFilter();
-      air.type = "lowpass"; air.frequency.value = heard.cutoff; air.Q.value = .4;
+      air.type = "lowpass"; air.frequency.value = heard.cutoff; air.Q.value = -3;
       panner = ac.createPanner();
-      panner.panningModel = lite || heard.distance > 45 ? "equalpower" : "HRTF";
+      panner.panningModel = lite || (heard.distance > 45 && !options.loop) ? "equalpower" : "HRTF";
       panner.distanceModel = "inverse";
       panner.refDistance = options.near ?? 4;
       panner.rolloffFactor = options.carry ? .7 : 1.1;
@@ -294,17 +361,45 @@ export function createAudioEngine() {
       level.connect(stereo);
       out = stereo;
     }
-    out.connect(g.bus[bus]);
-    // Farther sounds arrive mostly as room.
-    const wet = options.room ?? (heard ? Math.min(.8, .22 + heard.distance / 60) : 0);
+    // The game reuses a mutable point for many emitters. Own the coordinates,
+    // including for stationary voices when only the listener moves.
+    const point = options.at ? { x: options.at.x, y: options.at.y, z: options.at.z } : null;
+    const transmission = (blocked: number) => 1 - blocked * (options.carry ? .24 : .48);
+    const roomLevel = (distance: number, blocked: number) => options.room ??
+      Math.min(.64, .14 + .46 * distance / (distance + 19) + .12 * blocked);
+    const wet = heard ? roomLevel(heard.distance, heard.blocked) : (options.room ?? 0);
     let send: GainNode | null = null;
     if (wet > 0 && !lite) {
       send = ac.createGain();
-      send.gain.value = wet * busVolume(bus);
-      out.connect(send).connect(g.send);
+      send.gain.value = wet;
+      out.connect(send).connect(g.roomBus[bus]);
+    }
+    let path: GainNode | null = null;
+    if (heard) {
+      path = ac.createGain();
+      path.gain.value = transmission(heard.blocked);
+      out.connect(path).connect(g.bus[bus]);
+    } else {
+      out.connect(bus === "ui" && name.startsWith("vo_") ? g.speech : g.bus[bus]);
+    }
+    let distance = heard?.distance ?? 0;
+    let nextCheck = start + .04 + (spatialSerial++ % 11) * .006;
+    let lastX = listener.x, lastY = listener.y, lastZ = listener.z;
+    let moved = false;
+    function refresh(t: number) {
+      if (!point || !air || !path || t < nextCheck) return;
+      nextCheck = t + (lite ? .16 : distance > 35 ? .12 : .065);
+      if (!moved && lastX === listener.x && lastY === listener.y && lastZ === listener.z) return;
+      moved = false;
+      lastX = listener.x; lastY = listener.y; lastZ = listener.z;
+      const next = brightness(point, options.carry, options.inSight);
+      distance = next.distance;
+      air.frequency.setTargetAtTime(next.cutoff, t, .065);
+      path.gain.setTargetAtTime(transmission(next.blocked), t, .045);
+      if (send && options.room == null) send.gain.setTargetAtTime(roomLevel(distance, next.blocked), t, .09);
     }
 
-    let ended = false;
+    let ended = false, stopping = false;
     const speed = "playbackRate" in source ? (source as AudioBufferSourceNode).playbackRate : null;
     const arena = !!speed && ofTheArena(options, bus);
     let ownRate = speed ? speed.value / (arena ? tempo : 1) : 1;
@@ -312,9 +407,12 @@ export function createAudioEngine() {
     if (arena) slowed.add(follow);
     const voice: LiveVoice = {
       name, bus, priority: options.priority ?? .5, startedAt: ac.currentTime,
+      refresh,
+      rank: () => rank(options.priority ?? .5, distance, options.carry),
       get ended() { return ended; },
       stop(fade = .06) {
-        if (ended) return;
+        if (ended || stopping) return;
+        stopping = true;
         const t = ac.currentTime;
         level.gain.cancelScheduledValues(t);
         level.gain.setTargetAtTime(0, t, Math.max(.002, fade / 3));
@@ -322,26 +420,28 @@ export function createAudioEngine() {
         live.delete(voice);
         slowed.delete(follow);
       },
-      setVolume(volume, glide = .05) { if (!ended) level.gain.setTargetAtTime(volume, ac.currentTime, glide); },
+      setVolume(volume, glide = .05) { if (!ended && !stopping) level.gain.setTargetAtTime(volume, ac.currentTime, glide); },
       setRate(rate, glide = .05) {
         if (ended || !speed) return;
         ownRate = rate;
         speed.setTargetAtTime(rate * (arena ? tempo : 1), ac.currentTime, glide);
       },
       move(at) {
-        if (ended || !panner || !air) return;
+        if (ended || stopping || !panner || !point) return;
+        if (point.x === at.x && point.y === at.y && point.z === at.z) return;
+        point.x = at.x; point.y = at.y; point.z = at.z;
+        moved = true;
         const t = ac.currentTime;
         panner.positionX.setTargetAtTime(at.x, t, .03);
         panner.positionY.setTargetAtTime(at.y, t, .03);
         panner.positionZ.setTargetAtTime(at.z, t, .03);
-        air.frequency.setTargetAtTime(brightness(at, options.carry, options.inSight).cutoff, t, .12);
       },
     };
     source.onended = () => {
       ended = true;
       live.delete(voice);
       slowed.delete(follow);
-      source.disconnect(); level.disconnect(); air?.disconnect(); panner?.disconnect(); send?.disconnect();
+      source.disconnect(); level.disconnect(); air?.disconnect(); panner?.disconnect(); path?.disconnect(); send?.disconnect();
       if (out !== level && out !== panner) out.disconnect();
     };
     live.add(voice);
@@ -355,16 +455,38 @@ export function createAudioEngine() {
     return { stop() { for (const v of voices) v?.stop(.05); } };
   }
 
-  /** Hold `buses` down by `amount` (0..1), then let them come back. Never stacks. */
+  // Keep only non-dominated holds: a short shot cannot cancel a longer callout,
+  // and a quieter event cannot prolong the deepest part of a blast.
+  type Hold = { depth: number; until: number; release: number };
+  const holds = new Map<SoundBus, Hold[]>();
   function duck(buses: SoundBus[], amount: number, hold = .05, release = .25) {
     if (!ctx || !graph) return;
     const t = ctx.currentTime;
+    const clear = amount === 0 && hold === 0; // explicit end of a story scene
+    if (!clear && amount <= 0) return;
     for (const name of buses) {
-      const p = graph.duck[name].gain;
-      const target = Math.min(p.value, 1 - amount);
-      p.cancelScheduledValues(t);
-      p.setTargetAtTime(target, t, .008);
-      p.setTargetAtTime(1, t + .02 + hold, release);
+      const depth = Math.min(1, amount);
+      const until = t + .02 + Math.max(0, hold);
+      const list = holds.get(name) ?? [];
+      if (clear) list.length = 0;
+      else {
+        if (list.some(h => h.depth >= depth && h.until >= until)) continue;
+        for (let i = list.length - 1; i >= 0; i--) {
+          const h = list[i];
+          if (h.until <= t || (h.depth <= depth && h.until <= until)) list.splice(i, 1);
+        }
+        list.push({ depth, until, release: Math.max(.01, release) });
+        list.sort((a, b) => a.until - b.until);
+        holds.set(name, list);
+      }
+      for (const node of [graph.duck[name], graph.roomDuck[name]]) {
+        const p = node.gain;
+        p.cancelScheduledValues(t);
+        p.setTargetAtTime(list.length ? 1 - list[0].depth : 1, t, clear ? Math.max(.01, release) : .008);
+        for (let i = 0; i < list.length; i++) {
+          p.setTargetAtTime(1 - (list[i + 1]?.depth ?? 0), list[i].until, list[i].release);
+        }
+      }
     }
   }
 
@@ -379,7 +501,7 @@ export function createAudioEngine() {
   /** A blast close to the ears: the world goes under water and rings. */
   function concuss(strength: number) {
     if (!ctx || strength <= .05) return;
-    concussedUntil = ctx.currentTime + .4 + strength * 1.6;
+    concussedUntil = Math.max(concussedUntil, ctx.currentTime + .4 + strength * 1.6);
     applyMuffle(.015);
     play("cine_tinnitus", { volume: .3 * strength, bus: "ui", jitter: 0, gap: 2 });
   }
@@ -401,8 +523,10 @@ export function createAudioEngine() {
       (l as any).setPosition(state.position.x, state.position.y, state.position.z);
       (l as any).setOrientation(state.forward.x, 0, state.forward.z, 0, 1, 0);
     }
-    graph.room.hall.gain.setTargetAtTime(.55 * state.indoors, t, .3);
-    graph.room.street.gain.setTargetAtTime(.4 * (1 - state.indoors), t, .3);
+    for (const voice of live) voice.refresh(t);
+    const mix = Math.max(0, Math.min(1, state.indoors)) * Math.PI / 2;
+    graph.room.hall.gain.setTargetAtTime(.51 * Math.sin(mix), t, .16);
+    graph.room.street.gain.setTargetAtTime(.35 * Math.cos(mix), t, .16);
     vitality = Math.min(1, state.health / .35);
     applyMuffle(ctx.currentTime < concussedUntil ? .02 : .35);
   }
@@ -432,6 +556,7 @@ export function createAudioEngine() {
     setCategoryVolume(category: VolumeCategory, v: number) { volumes[category] = Math.max(0, Math.min(1, v)); applyVolumes(); },
     stats: () => ({
       state: ctx?.state ?? "off", loaded: buffers.size, total: SOUND_BANK.size, missing: [...missing],
+      mixReductionDb: graph?.glue.reduction ?? 0, peakReductionDb: graph?.limiter.reduction ?? 0,
       voices: [...live].map(v => v.name), muffleHz: Math.round(graph?.muffle.frequency.value ?? 0), music: music.stats(),
     }),
   };
