@@ -45,5 +45,6 @@ compressed-gas-leak-sfx, 100-cc0-sfx (water), 100-cc0-metal-and-wood-sfx (splint
 - **The site crew** (`bank/crew_*`): six invented voices by the same model from `act-crew.py`; their grunts are FSD50K recordings.
 - **Intro cutscene** (`bank/cine_grid`, `cine_air`, `cine_rez`, `cine_hover`, `cine_teleport`): synthesised in `build-sfx.py`,
   with the landing taken from `land_concrete_1.ogg`.
+- **Car alarm** (`bank/car_alarm.ogg`): synthesised in `build-sfx.py`, no recordings.
 - **Slow time** (`bank/slow_*.ogg`, `pack_*.ogg`): synthesised in `build-sfx.py`, no recordings.
 - **Room reverbs** (`bank/ir_*.ogg`): simulated with pyroomacoustics.

@@ -251,8 +251,19 @@ export function createMusicDirector(host: Host) {
     bedNode(ctx)?.gain.setTargetAtTime(bedLevel, now, cueWanted ? .12 : sting ? .15 : 1);
   }
 
+  /** The mixer was replaced under us: forget what was playing, and the next setScene starts it again. */
+  function reset() {
+    for (const p of [...leaving, ...playing]) try { p.source.stop(); } catch { /* its context is gone */ }
+    for (const shot of [sting, cue]) try { shot?.source.stop(); } catch { /* same */ }
+    playing = []; leaving = [];
+    bed = sting = cue = null;
+    wanted = ""; scene = "off";
+    startedAt = lastUpdate = rateAt = counted = 0;
+    rateFrom = rate;
+  }
+
   return {
-    preload, preloadBlackout, setRate, setScene, update, stinger, syncCue, releaseCue,
+    reset, preload, preloadBlackout, setRate, setScene, update, stinger, syncCue, releaseCue,
     stats: () => ({ scene, intensity: +intensity.toFixed(2), stems: playing.map(p => `${p.stem.file} ${p.gain.gain.value.toFixed(2)}`), sting: sting?.name ?? null, cue: cue?.name ?? null, loaded: [...ready.keys()] }),
   };
 }

@@ -1757,9 +1757,8 @@ declare module "three" {
   // While it screams every enemy brain steers toward the global soundLure instead
   // of the player. Cars register themselves via window.__extCarAlarms (exterior_map.js).
   const CAR_ALARM_DURATION = 10;
-  const HORN_PERIOD = .8;
+  const HORN_PERIOD = .8; // as in `car_alarm` (build-sfx.py)
   let alarmVoice: Voice | null = null;
-  let alarmBuffer: AudioBuffer | null = null;
   const CAR_ALARM_COOLDOWN = 30;
   let storyBeats: ReturnType<typeof createStoryBeats> | null = null;
   const carAlarmState = { nearCar: null, active: false, prompt: "", ringing: null, ringUntil: 0 };
@@ -15294,37 +15293,9 @@ async function spawnEnemies(wave, options: any = {}) {
     soundLure.until = 0;
   }
 
-  // Two detuned automotive horns with a short mechanical attack and ring-down.
-  // Cache a finite, non-looping sample so it ends even if the frame loop stalls.
-  function makeCarHorn(ctx: AudioContext) {
-    const rate = 24000;
-    const buffer = ctx.createBuffer(1, rate * CAR_ALARM_DURATION, rate);
-    const data = buffer.getChannelData(0);
-    const stride = Math.round(HORN_PERIOD * rate);
-    const reed = (p: number) => .5 * Math.sin(p) + .31 * Math.sin(2*p + .4)
-      + .14 * Math.sin(3*p) + .05 * Math.sin(5*p);
-    for (let i = 0; i < .39 * rate; i++) {
-      const t = i / rate;
-      const attack = 1 - Math.exp(-t / .009);
-      const release = Math.exp(-Math.max(0, t - .268) / .021);
-      const phase = 2 * Math.PI * (t - .0014 * (1 - Math.exp(-t / .018)) - .023 * Math.max(0, t - .268));
-      data[i] = attack * release * (.54 * reed(403 * phase) + .46 * reed(506 * phase));
-    }
-    for (let i = stride; i < data.length; i += stride) data.copyWithin(i, 0, stride);
-    return buffer;
-  }
-
   function playCarAlarmSound(car) {
     if (game.state !== "playing" || hostCoopPaused || document.hidden || !audio.running) return;
-    const ctx = audio.context;
-    if (!ctx) return;
-    const horn = ctx.createBufferSource();
-    horn.buffer = alarmBuffer ??= makeCarHorn(ctx);
-    // playSource owns both start and stop. Starting here would throw on its second start.
-    alarmVoice = audio.playSource("car_alarm", horn, {
-      at: pointAt(car.x, 1, car.z), volume: .22, near: 4, room: .07,
-      duration: CAR_ALARM_DURATION, priority: .8
-    });
+    alarmVoice = audio.play("car_alarm", { at: pointAt(car.x, 1, car.z), volume: .22, near: 4, room: .07, jitter: 0, priority: .8 });
   }
 
   document.addEventListener("visibilitychange", () => { if (document.hidden) silenceCarAlarm(); });
