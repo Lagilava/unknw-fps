@@ -63,6 +63,7 @@ Room breach fps11/
 │   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
 │   │   ├── drone_finish.ts                     ← The drones' lacquer, steel, gold and crystal
+│   │   ├── drone_motion.ts                     ← Plays the drones' Blender moves (choreography/)
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
 │   │   ├── time_gesture.ts                     ← Plays the reach to that device, animated in Blender
@@ -156,7 +157,8 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   - The site takes only the bounced sun and the lamps from it (its sky shade is `interior-sky.png`).
   - **Floodlights** (`SITE_FLOODS` in `environment.js`): fittings on the crane, walls and posts that come on with the dusk
     (`scene.userData.siteFloods`). Their light and shadows are in the bake; none is a real light. Off in a blackout.
-  - A flat, one-colour wave means sun, haze and sky share a hue: keep `horizon` (the haze) cooler than `sunColor`.
+  - A flat, one-colour wave means sun, haze and sky share a hue: keep `horizon` (the haze) cooler than `sunColor`. Dusk colour belongs to the sun, the clouds and
+    what the sun hits; `mid` and `horizon` stay near grey and `glowPower` under .8 (waves 2, 4 and 8 were calmed on request: "cartoony").
   - **Move a building, awning, lit window or floodlight, or change a wave's sun angle, and it must be baked again** (~5 min; 128 rays):
     `node src/scripts/export-street.cjs /tmp/street`, then `python3 src/scripts/bake-street-light.py /tmp/street`.
   - The grid numbers live in the bake script and in `RB_STREET_UNIFORMS` / `streetFragment`: change both.
@@ -634,7 +636,7 @@ once per enemy per frame returns its `mind`; `update` once per frame runs one sq
 
 - **One record per hit**: `applyEnemyHitFeedback` builds a `CombatImpact` (`modules/combat_impact.ts`) and the body, armour, sparks,
   sound and camera all read it. A gun's feel is `IMPACT_PROFILES`, a body's is `BODY_SPECS`. It never changes damage.
-- A heavy round that does not break a drone still rocks it part of the way into the reel (`rocked` in `celestial_performance.ts`). Stability runs out under fire and `staggerEnemy` drops what they were casting. Guests send the weapon, region and direction with a hit.
+- A heavy round that does not break a drone still rocks it part of the way into the reel (`rocking` in `celestial_performance.ts`). Stability runs out under fire and `staggerEnemy` drops what they were casting. Guests send the weapon, region and direction with a hit.
 - **Armour damage** (`armor_damage.ts`, shader in `drone_finish.ts`): up to 8 wounds per drone, in uniforms, plus wear by health
   stage. `armor_debris.ts` is one instanced draw. A drone taken from the pool must be `reset`.
 - Drone deaths are `FALLS` in `storm_warden.ts`; `onDeath` reports 'core' and 'ground' for sound and effects.
@@ -832,8 +834,14 @@ model finishes loading (~3 s) — it's absent very early in a session.
 
 See any of it without booting the game in `src/anim_lab.html` (`src/tests/static-server.cjs`, :8000). A move
 cannot be judged from one still: film it as a strip.
-- **Drones** (`modules/celestial_performance.ts`, used by `storm_warden.ts`): idle, flight, casts, hits and
-  death are acted in code on the rig's own bones. Shared by the intro's Wardens. Rigs face +z; no legs.
+- **The drones are animated in Blender** (asked for: "the animation work needs to be done on blender"). `choreography/drone_moves.py` holds 65 moves
+  as poses, `drones.py` builds the rigs, writes `Drone-Motion.blend` and `assets/models/drones/motion.json.gz` (15 s; see `choreography/README.md`).
+  Never add a pose in the code: change the move and export again. `modules/drone_motion.ts` plays the file, `modules/celestial_performance.ts` picks
+  the move (flight blend, then one action on top) and adds only what depends on the fight, by springs: hits, braking, looking, damage.
+  `putPose` in `storm_warden.ts` lays both on the bones. Shoulder armour, waist rings, skirt plates and claw fingers are bones too.
+  - Whoever shows a drone must `await loadDroneMotion()`, imported from `storm_warden` (one copy of the bank). Without the file the arms hang at rest.
+  - In a move's keys a hand part left out keeps its last place; `X` lands on that frame, `K` lets each part arrive in its own time.
+  - Shared by the intro's Wardens. Rigs face +z; no legs. The Seraph never turns right round (reported as a bug).
 - **The drones' surfaces** (`modules/drone_finish.ts`): no unwrapped textures. `measurePlate` measures every part when a suit is
   built (distance to hard edges, rounded normals, metres along the plate, cover), and the shader draws rims, wear, engraving and
   dirt on that. Colours and character per drone are `FINISHES`; `applyAngelDroneVariant` must not recolour the plates. Judge it in the game:
@@ -847,7 +855,7 @@ cannot be judged from one still: film it as a strip.
   They are GENERATED by `src/scripts/build-site-crew.py` (`--only welder` for one), then packed with
   `pack-weapons.mjs`; never hand-edit the GLBs. Nobody may wear the player's white helmet or orange vest.
   Hit volumes scale by height and girth. Review one in-game with `reviewAnimation("Cloned Ghost:welder", state)`.
-- **Real cloth** (`REAL` in `build-site-crew.py`, so far the foreman only, as a sample): shirt, trousers and vest are simulated in Blender
+- **Real cloth** (`REAL` in `build-site-crew.py`, all six workers; the foreman was the approved sample): shirt, trousers and what goes over them are simulated in Blender
   (`cloth_folds.py`) instead of the sine `folds`, painted with the `*_real` functions, and the red channel of the roughness map says what each
   texel wears so `wearThread` in `site_crew.ts` can add thread close up. Muted, worn colours; the hex dome and the glow stay, they are the show's set.
 - **The crew's acting** (`modules/crew_body.ts`) sits on the player's clips the way `zombie_body.ts` sits on the zombie's:
@@ -857,9 +865,7 @@ cannot be judged from one still: film it as a strip.
 - **Joint maths is shared** in `modules/body_rig.ts` (turn, two-joint reach, springs, pose keeper). Use it for a new body.
 - **Entrances**: `enemy.enters` (set in `spawnEnemies`, never on wave one, which the intro cuts to) makes a zombie get up
   off the ground, a drone drop in, a clone rise from a knee. The body clears the flag.
-- **Drone scores** (`celestial_performance.ts`) are timed poses: `NOTICE`, `HABITS`, `REEL`, `ENTER`, `RELEASE_B`. They replace
-  the stance only, so breath and gaze keep running on a held pose. `wholeTurn` is for rolls and spins.
-  The intro's Wardens pass `staged: true`, which turns reactions and habits off.
+- **The intro's Wardens** pass `staged: true`, which turns reactions and habits off.
 - **Hit areas of zombies and clones run between joints** (`JOINT_AREAS`, `followBones`), so they kneel, leap and lie down
   with the body. The radii are still the measured ones.
 - Film a clone in the `?test=1` game: `reviewAnimation("Cloned Ghost:welder", "reload", { seconds: 1.7, count: 12, turn: -.8 })`;
@@ -1006,11 +1012,13 @@ Rules:
   an instrument: `glow` (the soft synth lead), flute, horns.
 - **The score has two signatures; keep both in anything new.** The song: Juno's tune (`JUNO` in `build-score.py`, first
   notes D F A B). It breaks off before its last bar everywhere except wave 9, `sting_grid` and the way home (`story_home`). The number: eleven eighths to
-  the bar, 3+3+3+2, everywhere but cutscenes and stingers. Around them: struck and bowed scaffolding, site percussion, Tron
+  the bar, 3+3+3+2, everywhere but cutscenes, stingers and the blackout. Around them: struck and bowed scaffolding, site percussion, Tron
   synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
-- **The blackout is synthesizers only, like Tron** (asked for): `dark_base` (rolling bass and arpeggio), `dark_drive` (drum
-  machine, `reese` bass, gated wall), `w10_song` (`synthbrass` and leads) and `cue_blackout`. No orchestra, choir or
-  scaffolding in them. Leave them bright: the first draft was all sub and no arpeggio.
+- **The blackout is French house** ("a proper daft punk treatment" was asked for; original music, never samples or a known
+  tune), synthesizers only, and the one wave in four-four (123 to the minute): `dark_base` (disco loop in a sweeping
+  filter, 16 bars), `dark_drive` (kick on every beat, claps, funk bass, 48 bars), `w10_song` (six sections of eight:
+  distorted riff, talk box, solo, breakdown, drop, everybody). `talk_box` is a machine with vowels, not a singer: no words,
+  breath or vibrato. Every stem ducks under the same kick, so they must keep the same length of beat.
 - **Where she does sing, she sings real words** (`LYRIC` in `singer.py`, one line per two-bar phrase) or one held vowel, never
   filler syllables or a hummed "mm": players heard "ma ma my can mime". `singer.py` has the three commands; `sing-takes.py`
   checks every line with a speech recogniser. Never stretch spoken syllables onto notes. The last line's words stay out of
@@ -1247,6 +1255,8 @@ and density → split tone) with two settings, both working on display-referred 
   on, locked off in PvP): darker, deep curve, teal shadows, amber highlights, halation, vignette,
   grain, plus bloom. Dev-console category `cinematic` overrides it; its
   `DEFAULTS` in `dev_engine.ts` must match `CINEMATIC_LOOK`.
+- **`COLOUR`** is the last step of both looks: about 10% less colour, most off the strongest (asked for: too much "looks cartoony").
+  The player's saturation slider is separate and stays at 100% by default. Compare over all waves in `map_photo.html`.
 - The composer's last colour pass (`cinematicPass`, always enabled) takes every number as a
   uniform, so switching looks never recompiles. With anti-aliasing AND Cinematic Mode off there
   is no composer: `installStandardToneMapping` puts the standard look in three's
