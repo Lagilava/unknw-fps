@@ -64,7 +64,7 @@ Room breach fps11/
 │   │   ├── drone_finish.ts                     ← The drones' lacquer, steel, gold and crystal
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
-│   │   ├── time_gesture.ts                     ← The arm that reaches back and works that device
+│   │   ├── time_gesture.ts                     ← Plays the reach to that device, animated in Blender
 │   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
@@ -354,11 +354,14 @@ Earned the hard way on the flamethrower:
   - The device on the player's back (`modules/time_pack.ts`, fitted by `fitReceiverPack` over the receiver from
     `yard-kit.glb`) is the gauge: dark until wave 5, ten bars when charged, draining over the 5 s, dead, restart, then
     climbing with the recharge. `createPackGauge` is the behaviour, tested without three.js. Three draws, no lights.
-  - The gesture (`modules/time_gesture.ts`, `GESTURE_KEYS`): the left hand goes up over the shoulder, lands flat on the lever
-    and sweeps the front away. Its first and last keys are the live gun hold, so it leaves and returns without a snap. Time slows
-    when the hand lands (`GESTURE_STRIKE`, `strikeSlowTime`), not on the key press. It runs after the gun is posed, so aim and fire
-    are untouched. With the twin pistols only the body and lever move. Film it paused with `__rbTest.pauseForAnimationReview()`,
-    then `slowTime()`, `tickSlowTime()`, `tickHandlingForTest()` and `photographBody(degrees, metres, height)`.
+  - The gesture is **animated in Blender** (two versions posed in code were called really bad; do not go back to that, or to an overhead
+    reach, which read as waving). The left hand goes back past the hip, takes the handle on the device's left side, yanks it down and
+    returns to the gun, and the torso and head turn and dip with it. `export-player-hold.cjs` exports the player from the running game,
+    `animate-slow-reach.py` holds the keys and bakes `modules/time_gesture_clip.ts` (`film` renders stills in seconds), and
+    `modules/time_gesture.ts` plays it, blending both ends with the live hold. The handle's spot is in the script and in `time_pack.ts`.
+    Time slows when the hand has the handle (`GESTURE_STRIKE`, `strikeSlowTime`), not on the key press. The arm runs after the gun is
+    posed, so the barrel stays on target. With the twin pistols only the body and handle move. Film it in game paused with
+    `__rbTest.pauseForAnimationReview()`, then `slowTime()`, `tickSlowTime()`, `tickHandlingForTest()` and `photographBody(degrees, metres, height)`.
 - **Radar**: a sea chart in hull green, run off the top-right corner and cut on the left to the bow's rake
   (`buildMinimapWorldTexture`, `renderMinimap`; `outward()` is its outline). Enemies are red, you are the white boat.
 - **Rebrand**: user-facing name is UNKNW; `window.RoomBreachEnvironment` and internal

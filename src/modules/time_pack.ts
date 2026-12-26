@@ -63,7 +63,7 @@ export function createPackGauge() {
       }
 
       const down = mode === "run" || mode === "dead" ? 1 : 0;
-      lever += (down - lever) * Math.min(1, dt * (down ? 38 : 7));
+      lever += (down - lever) * Math.min(1, dt * (down ? 20 : 7));
 
       const lit = level * PACK_BARS;
       for (let i = 0; i < PACK_BARS; i++) {
@@ -113,17 +113,20 @@ export function createTimePack(THREE: typeof import("three"), mergeGeometries: (
     parts.push(box(s * (WIDE / 2 + .013), mid, FACE - .002, .015, tall + .03, .03, HULL));
     parts.push(box(s * (WIDE / 2 + .013), top + .001, FACE - .018, .009, .012, .004, BRASS));
     parts.push(box(s * (WIDE / 2 + .013), BASE - .016, FACE - .018, .009, .012, .004, BRASS));
-    parts.push(box(s * .036, top + .017, FACE + .018, .012, .038, .012, STEEL)); // the lever's guides
   }
   parts.push(box(0, top + .001, FACE - .002, WIDE + .014, .01, .028, HULL), box(0, BASE - .019, FACE - .002, WIDE + .014, .01, .028, HULL));
+  parts.push(box(.094, 1.255, -.178, .007, .2, .007, STEEL));
+  for (const y of [1.35, 1.165]) parts.push(box(.086, y, -.172, .026, .012, .02, HULL));
   const painted = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .35 });
   painted.name = "Time pack housing";
   const housing = new THREE.Mesh(mergeGeometries(parts), painted);
 
+  // The handle on the left side, which slides down its rod. The hand is animated onto this spot:
+  // HX, HY, HZ and DROP in src/scripts/animate-slow-reach.py are the same numbers.
   const lever = new THREE.Mesh(mergeGeometries([
-    box(0, 0, 0, .118, .017, .02, BRASS), box(-.036, -.016, 0, .007, .03, .007, STEEL), box(.036, -.016, 0, .007, .03, .007, STEEL),
+    box(0, 0, 0, .018, .085, .02, BRASS), box(0, .046, 0, .024, .008, .026, HULL), box(0, -.046, 0, .024, .008, .026, HULL),
   ]), painted);
-  const leverUp = top + .052;
+  const LEVER = [.094, 1.268, -.186] as const, LEVER_DROP = .055;
 
   const BAR_VERTS = 24;
   const cells = new THREE.Mesh(
@@ -147,7 +150,7 @@ export function createTimePack(THREE: typeof import("three"), mergeGeometries: (
     }
     colour.needsUpdate = true;
   };
-  const place = () => { lever.position.set(0, leverUp - gauge.lever * .03, FACE + .018); };
+  const place = () => { lever.position.set(LEVER[0], LEVER[1] - gauge.lever * LEVER_DROP, LEVER[2]); };
   paint(); place();
 
   return {

@@ -94,7 +94,7 @@ import { sampleAuthoredSkin, compareSolvedSkin } from "./modules/pose_skin_diagn
 import { limitWeaponElevation } from "./modules/weapon_pose_limits";
 import { composeArmedLocomotion } from "./modules/weapon_locomotion";
 import { createTimePack, type TimePack } from "./modules/time_pack";
-import { createTimeGesture, GESTURE_KEYS, GESTURE_SECONDS, GESTURE_STRIKE } from "./modules/time_gesture";
+import { createTimeGesture, GESTURE_SECONDS, GESTURE_STRIKE } from "./modules/time_gesture";
 import { createWeaponHandFitter, WEAPON_HAND_FITS, supportContact, RELOAD_PITCH_RELIEF } from "./modules/weapon_hand_fit";
 import { gunSlot, perkFlag } from "./modules/hud_icons";
 import { audio, type Voice, type VolumeCategory } from "./modules/audio_engine";
@@ -6341,39 +6341,32 @@ function createLightningEffect() {
   }
 
   // ── Using the ability: the left arm and the body ────────────────────────────
-  // modules/time_gesture.ts poses the arm. The gun is posed before it runs, so it stays on target
-  // and you can shoot throughout. Time slows when the hand lands on the lever.
+  // The move is animated in Blender (modules/time_gesture.ts plays it). The gun is posed before the arm,
+  // so it stays on target and you can shoot throughout. Time slows when the hand has the handle.
   let timePack: TimePack | null = null;
   /** What hangs on the operator's back: out of the picture while the eye is at the sights. */
   const backGear = [];
   let showArmsOnly: (on: boolean) => void = () => {};
   let slowGesture = -1; // seconds since G, -1 = not playing
   let slowPending = 0;  // seconds until the hand lands, 0 = nothing coming
-  const slowSwivel = new THREE.Quaternion();
-  const timeGesture = createTimeGesture(THREE, (bone, delta) => applyWorldQuatToBone(bone, delta));
-  const slowEase = (a, b, x) => THREE.MathUtils.smootherstep(x, a, b);
+  let slowArm = 1;      // how much of the arm the move has; a reload or a knife takes it back
+  const timeGesture = createTimeGesture(THREE, applyWorldQuatToBone, recordAimOffset);
 
   /** The torso's share; before the arms and the gun are placed. */
   function applySlowGestureBody(dt) {
     if (slowGesture < 0) return;
     slowGesture += dt;
     if (slowGesture >= GESTURE_SECONDS || player.hp <= 0 || player.pvpDead || thirdPerson.cutsceneAction) { slowGesture = -1; return; }
-    const t = slowGesture - GESTURE_STRIKE, bone = thirdPerson.aimBones?.spine;
-    const reach = slowEase(-GESTURE_STRIKE, 0, t) * (1 - slowEase(.08, .3, t));
-    const push = slowEase(.12, .4, t) * (1 - slowEase(.45, GESTURE_SECONDS - GESTURE_STRIKE, t));
-    const jolt = t > 0 ? Math.exp(-t * 16) * Math.sin(t * 46) : 0;
-    applyWorldPitchToBone(bone, reach * .06 - push * .14 - jolt * .07);
-    applyWorldQuatToBone(bone, slowSwivel.setFromAxisAngle(_ikUp, reach * .14 + push * .12));
+    const busy = thirdPerson.reloadTimer > 0 || player.meleeTimer > 0;
+    slowArm = clamp(slowArm + (busy ? -9 : 9) * dt, 0, 1);
+    timeGesture.body(slowGesture, currentGun === GUNS.AKIMBO ? .35 : slowArm, thirdPerson.root, thirdPerson.model);
   }
 
   /** The arm; after the gun is posed. */
   function applySlowGestureArm() {
-    const b = thirdPerson.aimBones, hand = thirdPerson.leftHand;
-    // Both hands full: the lever drops on its own.
-    if (slowGesture < 0 || !timePack || !b?.leftUpperArm || !b.leftForeArm || !hand || currentGun === GUNS.AKIMBO) return;
-    const busy = thirdPerson.reloadTimer > 0 || player.meleeTimer > 0;
-    thirdPerson.slowArm = THREE.MathUtils.clamp((thirdPerson.slowArm ?? 1) + (busy ? -.15 : .15), 0, 1);
-    timeGesture.pose(slowGesture, thirdPerson.slowArm, { root: thirdPerson.root, upper: b.leftUpperArm, fore: b.leftForeArm, hand, lever: timePack.lever });
+    // Both hands full: the handle drops on its own.
+    if (slowGesture < 0 || !timePack || currentGun === GUNS.AKIMBO) return;
+    timeGesture.arm(slowGesture, slowArm, thirdPerson.model);
   }
 
   const PACK_SOUNDS = { light: ["pack_wake", .55], dead: ["pack_dead", .5], wake: ["pack_wake", .4], full: ["pack_full", .5] } as const;
@@ -25685,7 +25678,6 @@ async function spawnEnemies(wave, options: any = {}) {
       /** The device's own gauge, and a way to film the gesture frame by frame. */
       timePack: () => timePack && { mode: timePack.gauge.mode, level: timePack.gauge.level, bars: [...timePack.gauge.bars], gesture: slowGesture },
       tickSlowTime: (dt = 1 / 60) => updateSlowTime(dt),
-      gestureKeys: GESTURE_KEYS,
       /** The body from any side: degrees round from behind, metres away, metres up. Returns a picture. */
       photographBody: (around = 0, away = 1.6, height = 1.7) => {
         const eye = new THREE.PerspectiveCamera(40, camera.aspect, .05, 400), at = thirdPerson.root.localToWorld(new THREE.Vector3(-.1, 1.3, 0));
