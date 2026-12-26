@@ -506,7 +506,8 @@ slots) writes that same checkpoint, so nobody is paid twice for half a wave.
 ### Story beats in the world
 
 Readable props (notes, plates, the tally, the brown door) are `BEATS` in `modules/lore_data.ts`
-(text, position, facing); `modules/story_beats.ts` paints and places them and runs the E-to-read card.
+(position, facing, `about` in plain words, `words` as written on it, and the `wave` it turns up after); `modules/story_beats.ts` paints and
+places them. E reads one, walking away closes it: nothing is picked up, so never say "put it down" (that confused players).
 Found ones are kept in `rb-story-found-v1` and listed on the Archive's Found tab. Place a new one
 flat against a real wall (check it in `map_photo.html`).
 

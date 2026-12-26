@@ -241,8 +241,8 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
     const found = foundBeats();
     pages.found.innerHTML = heading("Found", "Notes and objects hidden around the arena and the streets outside. Walk up to one and press E.")
       + `<div class="ar-found">${BEATS.map(b => found.has(b.id)
-        ? `<article><em>${escape(b.place)}</em><strong>${escape(b.title)}</strong><p>${b.text.map(escape).join(" ")}</p></article>`
-        : `<article class="locked"><em>${escape(b.place)}</em><strong>Not found yet</strong><p>There is something to find here.</p></article>`).join("")}</div>`;
+        ? `<article><em>${escape(b.place)}</em><strong>${escape(b.title)}</strong><p>${escape(b.about)}</p>${b.words.map(line => typeof line === "string" ? `<q>${escape(line)}</q>` : `<p>${escape(line[0])}:</p><q>${escape(line[1])}</q>`).join("")}</article>`
+        : `<article class="locked"><em>${escape(b.place)}</em><strong>Not found yet</strong><p>${b.wave ? `Look here after wave ${b.wave}.` : "There is something to find here."}</p></article>`).join("")}</div>`;
   };
 
   // Opening the panel (or clearing a wave while it is open) re-reads progress.
