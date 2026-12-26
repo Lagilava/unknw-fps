@@ -7,6 +7,10 @@
 //   run-off             falls from the edges of roofs and awnings, found in the same map, and goes on dripping
 //   surfaces and bodies (RB_WET_GLSL in environment.js) darken, shine and carry running drops where it reaches
 //
+// Every drop belongs to the WORLD, never to the view: the camera only picks which part of the endless rain is drawn.
+// So nothing here may be placed, turned or slanted by where the camera looks or how it moves. It was once (splashes
+// laid out ahead of the view, streaks tilted by the camera's swing, sheets facing it) and it read as a screen overlay.
+//
 // Four instanced draws, no lights, all motion in the vertex shaders. WebGL only.
 import type * as ThreeTypes from "three";
 
@@ -21,7 +25,7 @@ const FLOODS = 11; // SITE_FLOODS in environment.js
 const COMMON = /* glsl */`
   #define FLOODS ${FLOODS}
   attribute vec4 seed;
-  uniform vec3 uEye, uAhead, uVel, uSmear, uTint, uLamp;
+  uniform vec3 uEye, uVel, uDrift, uTint, uLamp; // uDrift: how far the air has carried and dropped the rain so far
   uniform float uTime, uAmount, uPixel;
   uniform highp sampler2D uTop;
   uniform vec4 uBox;
@@ -47,19 +51,21 @@ const COMMON = /* glsl */`
   }`;
 
 // One drop, smeared over the 1/22 s the eye holds it: long, a pixel wide, and mostly clear water. A few heavy
-// ones catch the light; the rest are only seen together. Slanted by the wind and by your own running.
+// ones catch the light; the rest are only seen together. Slanted by the wind alone. Close ones are truly bigger
+// than far ones, which is what gives the rain depth when you move through it.
 const STREAK = /* glsl */`${COMMON}
   void main() {
     float heavy = pow(fract(seed.w * 37.3), 7.);
-    vec3 box = vec3(22., 14., 22.), vel = uVel * vec3(.72 + .56 * seed.y, .82 + .3 * seed.w, .72 + .56 * seed.y);
-    vec3 p = mod(seed.xyz * box + vel * uTime - uEye + box * .5, box) - box * .5 + uEye;
-    vec3 smear = (vel - uSmear) * (.036 + .018 * fract(seed.w * 7.9)), to = p - uEye;
+    vec3 box = vec3(28., 11., 28.), own = vec3(.72 + .56 * seed.y, .82 + .3 * seed.w, .72 + .56 * seed.y), mid = uEye + vec3(0., 2.5, 0.);
+    vec3 p = mod(seed.xyz * box + uDrift * own - mid + box * .5, box) - box * .5 + mid;
+    vec3 smear = uVel * own * (.036 + .018 * fract(seed.w * 7.9)), to = p - uEye;
     float dist = length(to), len = length(smear);
     vec3 a = smear / len, side = normalize(cross(a, to));
-    float thin = .0011 + .0013 * heavy, wide = max(thin, dist * uPixel);
-    vP = position.xy; vC = lit(p);
-    vA = step(fract(seed.w * 91.7), uAmount) * step(topAt(p.xz) + len * .5, p.y) * smoothstep(1.1, 3.2, dist) * (1. - smoothstep(8., 11., dist))
-      * (.13 + .42 * heavy) * min(1., thin / wide * 4.);
+    float thin = .0013 + .0015 * heavy, wide = max(thin, dist * uPixel);
+    vP = position.xy;
+    vA = step(fract(seed.w * 91.7), uAmount) * step(topAt(p.xz) + len * .5, p.y) * smoothstep(.7, 1.7, dist) * (1. - smoothstep(9.5, 13.5, dist))
+      * (1. - smoothstep(5.5, 7.8, to.y)) * (.13 + .42 * heavy) * min(1., thin / wide * 4.);
+    vC = vA > .002 ? lit(p) : uTint;
     p += a * position.y * len + side * position.x * wide * 2.7;
     gl_Position = vA > .002 ? projectionMatrix * viewMatrix * vec4(p, 1.) : vec4(2., 2., 2., 1.);
   }`;
@@ -72,13 +78,15 @@ const VEIL = /* glsl */`${COMMON}
   float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
     return mix(mix(h21(i).x, h21(i + vec2(1., 0.)).x, f.x), mix(h21(i + vec2(0., 1.)).x, h21(i + vec2(1.)).x, f.x), f.y); }
   void main() {
-    vec3 box = vec3(84., 22., 84.), vel = uVel * vec3(.8 + .4 * seed.y, .94 + .12 * seed.w, .8 + .4 * seed.y);
-    vec3 p = mod(seed.xyz * box + vel * uTime - uEye + box * .5, box) - box * .5 + uEye;
+    vec3 box = vec3(84., 22., 84.), own = vec3(.8 + .4 * seed.y, .94 + .12 * seed.w, .8 + .4 * seed.y);
+    vec3 p = mod(seed.xyz * box + uDrift * own - uEye + box * .5, box) - box * .5 + uEye;
     vec3 to = p - uEye; float dist = length(to);
-    vec3 a = normalize(vel), side = normalize(cross(a, to));
-    vP = position.xy + .5; vS = seed.w * 61. + seed.x * 17.; vC = lit(p);
-    float gust = smoothstep(.3, .75, n2(p.xz * .07 - uVel.xz * uTime * .05) * .7 + .3 * n2(p.xz * .23 - uVel.xz * uTime * .12));
-    vA = uAmount * (.22 + 1.1 * gust) * step(topAt(p.xz), p.y) * smoothstep(8., 16., dist) * (1. - smoothstep(30., 41., dist));
+    // Each sheet hangs at its own angle and keeps it as you walk round it; one seen edge on is not drawn.
+    float turn = seed.w * 311.; vec3 a = normalize(uVel * own), face = vec3(cos(turn), 0., sin(turn)), side = normalize(cross(a, face));
+    vP = position.xy + .5; vS = seed.w * 61. + seed.x * 17.;
+    float gust = smoothstep(.3, .75, n2(p.xz * .07 - uDrift.xz * .05) * .7 + .3 * n2(p.xz * .23 - uDrift.xz * .12));
+    vA = uAmount * (.22 + 1.1 * gust) * step(topAt(p.xz), p.y) * smoothstep(9., 17., dist) * (1. - smoothstep(30., 41., dist)) * smoothstep(.15, .6, abs(dot(face, to)) / dist);
+    vC = vA > .002 ? lit(p) : uTint;
     p += a * position.y * 5. + side * position.x * 3.;
     gl_Position = vA > .002 ? projectionMatrix * viewMatrix * vec4(p, 1.) : vec4(2., 2., 2., 1.);
   }`;
@@ -92,7 +100,7 @@ const VEIL_INK = `varying float vS; uniform float uTime;
   void main() {
     float a = lines(vP.x * 104., vP.y * 3.1, vS) + lines(vP.x * 71. + 7., vP.y * 2.3 + uTime * .5, vS + 19.);
     vec2 e = smoothstep(vec2(0.), vec2(.35, .3), vP) * smoothstep(vec2(0.), vec2(.35, .3), 1. - vP);
-    gl_FragColor = vec4(vC, a * e.x * e.y * vA * .13);`;
+    gl_FragColor = vec4(vC, a * e.x * e.y * vA * .16);`;
 
 // Four instances share one hit: a burst of spray and three beads thrown out of it on real arcs.
 const SPLASH = /* glsl */`${COMMON}
@@ -104,22 +112,24 @@ const SPLASH = /* glsl */`${COMMON}
     float life = uTime * (3.6 + 1.6 * h11(id + .3)) + h11(id * 1.7) * 9., k = fract(life), n = floor(life);
     vec2 r = h21(vec2(id, n)), r2 = h21(vec2(n + 7.7, id)), r3 = h21(vec2(id + float(part) * 31.1, n + 3.3));
     float t = k / (3.6 + 1.6 * h11(id + .3)), ang = r3.x * 6.2832;
-    vec3 out_ = vec3(cos(ang), 0., sin(ang)), p; bool body = uBodyCount > .5 && h11(id * 2.3) < .014 * uBodyCount; // a dozen or two drops at a time each
+    float edge = 1.; vec3 out_ = vec3(cos(ang), 0., sin(ang)), p; bool body = uBodyCount > .5 && h11(id * 2.3) < .014 * uBodyCount; // a dozen or two drops at a time each
     if (body) {
       vec4 b = uBodies[int(min(h11(id * 5.1 + n) * uBodyCount, uBodyCount - 1.))];
       float el = r.y * .9, y = sqrt(1. - el * el);
       vec3 on = vec3(cos(r.x * 6.2832) * el, y, sin(r.x * 6.2832) * el);
       p = b.xyz + on * b.w; out_ = normalize(out_ * .7 + on);
     } else {
-      float rad = sqrt(r.x) * mix(4., 12., r2.x); // more of them close by, where they can be seen
-      p = uAhead + vec3(cos(r.y * 6.2832), 0., sin(r.y * 6.2832)) * rad;
+      // A fixed spot on the ground for the whole splash. Two patches: a dense one close by and a wide thin one.
+      float size = h11(id * 3.9) < .5 ? 12. : 26.;
+      vec2 off = mod(r * size - uEye.xz + size * .5, size) - size * .5;
+      p.xz = uEye.xz + off; edge = 1. - smoothstep(.7, 1., max(abs(off.x), abs(off.y)) / size * 2.);
       p.y = topAt(p.xz) + .012;
     }
     // Rain only reaches a body that is not under something.
     float open = body ? step(topAt(p.xz + out_.xz * .5), p.y + .5) : 1.;
     float dist = distance(p, uEye), wide;
     vC = lit(p); vP = position.xy * 2.; vKind = part == 0 ? 1. : 0.; vSeed = r2.x * 57. + id;
-    vA = step(r2.y, uAmount) * open * (1. - smoothstep(5., 13., dist)) * smoothstep(.4, 1., dist) * step(p.y, uEye.y + 3.);
+    vA = step(r2.y, uAmount) * open * edge * (1. - smoothstep(5., 13., dist)) * smoothstep(.4, 1., dist) * step(p.y, uEye.y + 3.);
     vec4 mv;
     if (part == 0) {
       float s = (.03 + .035 * r2.x * r2.x) * (.45 + 1.1 * sqrt(k)) * (body ? .38 : 1.);
@@ -194,7 +204,7 @@ export function createRain(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, re
   const floodWay = Array.from({ length: FLOODS }, (_, i) => floods[i] ? new THREE.Vector3(...floods[i].to).sub(floodAt[i] as any).normalize() : new THREE.Vector3(0, -1, 0));
   const shared: any = {
     uFloodAt: { value: floodAt }, uFloodWay: { value: floodWay },
-    uEye: { value: new THREE.Vector3() }, uAhead: { value: new THREE.Vector3() }, uVel: { value: new THREE.Vector3(2, -FALL, 1) }, uSmear: { value: new THREE.Vector3() },
+    uEye: { value: new THREE.Vector3() }, uVel: { value: new THREE.Vector3(2, -FALL, 1) }, uDrift: { value: new THREE.Vector3() },
     uTint: { value: new THREE.Color() }, uLamp: { value: new THREE.Vector3() }, uTime: { value: 0 }, uPixel: { value: .0012 },
     uTop: { value: top.texture }, uBox: { value: new THREE.Vector4(box.x, box.y, box.z, box.w) }, uBodies: { value: bodies }, uBodyCount: { value: 0 },
   };
@@ -215,9 +225,9 @@ export function createRain(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, re
   };
   const falling = { value: 0 }, soaked = { value: 0 };
   const DRIPS = lite ? 500 : 2600;
-  const streaks = layer("rain", lite ? 2600 : 26000, STREAK, STREAK_INK, falling, 6);
-  const veils = layer("rain curtains", lite ? 200 : 800, VEIL, VEIL_INK, falling, 6);
-  const splashes = layer("splashes", lite ? 900 : 4800, SPLASH, SPLASH_INK, falling, 5);
+  const streaks = layer("rain", lite ? 3400 : 36000, STREAK, STREAK_INK, falling, 6);
+  const veils = layer("rain curtains", lite ? 220 : 1000, VEIL, VEIL_INK, falling, 6);
+  const splashes = layer("splashes", lite ? 1400 : 8000, SPLASH, SPLASH_INK, falling, 5);
   const drips = layer("run-off", DRIPS, DRIP, SPLASH_INK, soaked, 5);
   const edges = new THREE.InstancedBufferAttribute(new Float32Array(DRIPS * 4), 4);
   drips.geometry.setAttribute("edge", edges);
@@ -230,7 +240,6 @@ export function createRain(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, re
   wet.top ??= { value: null };
   wet.box ??= { value: new THREE.Vector4() };
   wet.top.value = top.texture; Object.assign(wet.box.value, box);
-  const last = new THREE.Vector3(NaN), motion = new THREE.Vector3(), forward = new THREE.Vector3();
 
   return {
     parts: [streaks, veils, splashes, drips],
@@ -303,22 +312,15 @@ export function createRain(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, re
       falling.value = rain; soaked.value = w.x * (.3 + .7 * rain);
       streaks.visible = veils.visible = splashes.visible = rain > .01;
       drips.visible = w.x > .02;
-      if (!drips.visible) return;
+      if (!drips.visible) { shared.uDrift.value.set(0, 0, 0); return; }
       shared.uTime.value = time; shared.uEye.value.copy(eye);
-      // How fast the eye moves slants the streaks. A cut or a respawn is not movement.
-      if (dt > 0) {
-        motion.copy(eye).sub(last).divideScalar(dt); last.copy(eye);
-        if (!(motion.length() < 14)) motion.set(0, 0, 0);
-        shared.uSmear.value.lerp(motion, Math.min(1, dt * 8));
-      }
-      forward.set(0, 0, -1);
-      if (camera) { forward.transformDirection(camera.matrixWorld); shared.uPixel.value = 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(400, renderer.domElement.height); }
-      forward.y = 0; if (forward.lengthSq() > .01) forward.normalize();
-      shared.uAhead.value.copy(eye).addScaledVector(forward, 6);
+      // Added up step by step: speed times the clock would throw every drop sideways whenever the wind changed.
+      shared.uVel.value.set(1 + wind * 3.4, -FALL, .5 + wind * 2);
+      shared.uDrift.value.addScaledVector(shared.uVel.value, dt);
+      if (camera) shared.uPixel.value = 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(400, renderer.domElement.height);
       const bright = 1 + flash * 5;
       shared.uTint.value.copy(tint).multiplyScalar(bright);
       const lamp = Math.max(0, night - .3) * 9; shared.uLamp.value.set(lamp, lamp * .72, lamp * .42);
-      shared.uVel.value.set(1 + wind * 3.4, -FALL, .5 + wind * 2);
     },
   };
 }

@@ -115,6 +115,9 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     everything asks it where the sky is open. Streaks, distant curtains, splashes and roof run-off are four instanced draws.
     Rain was twice called fake: judge it on filmed frames 1/60 s apart, not one still. Drops are a pixel wide, long and faint, few are bright; far rain is
     fine lines in gust-driven sheets (never fat dashes); splashes stay dim or they read as snow; drops brighten only in a lamp's cone (`lit`).
+    **Every drop belongs to the world, never to the view** ("it looks like it's following the player's view"): nothing may be placed, turned
+    or slanted by where the camera looks or how it moves. The rain's travel is `uDrift`, added up per frame, never speed × clock.
+    Film it while the camera turns and walks, not only standing still.
     Drops burst on the player and enemies through `listRainBodies` (balls, refreshed each frame).
     Surfaces react in `soak()` in `environment.js` (`soakWorld` for the map, `shadeActor` for bodies and guns): darker, shinier,
     beads, running water, rings. Kinds: `world`, `own`, `coat` (cars, glass), `body` (laid out on the unposed skin).
