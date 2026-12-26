@@ -8,6 +8,7 @@ import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
 import { loadStreetLight } from "./modules/street_light";
 import { createGpuClock, createSmartResolution, createUpscalePass, installTextureDetail, setTextureDetail } from "./modules/upscale";
+import { createRecordedFilms } from "./modules/recorded_films";
 import { chooseGraphics, deviceProfileNow, installLiteShading, levelName, lowerAuto } from "./modules/graphics_level";
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
@@ -12490,6 +12491,7 @@ async function spawnEnemies(wave, options: any = {}) {
     fightLevel = fighting ? fightIntensity(danger) : 0;
     audio.music.update(cutscene.active ? .3 : fightLevel);
     const nextDark = Math.ceil(Math.max(1, game.wave) / 10) * 10;
+    if (game.wave % 10 === 9) void films.prepare(filmName(blackoutFor(nextDark).film?.cue ?? "cue_blackout"));
     void audio.music.preloadBlackout(game.wave % 10 >= 7 || (game.wave > 0 && game.wave % 10 === 0), blackoutFor(nextDark).film?.cue ?? "cue_blackout");
   }
   /** How hard the fight is right now, 0..1: who is close, how late the wave, how much is left of you. */
@@ -16389,7 +16391,7 @@ async function spawnEnemies(wave, options: any = {}) {
     pendingEnemyDeaths.length = 0;
     clearDeathVisuals();
   };
-  async function watchCutscene(wave) {
+  async function watchCutscene(wave, onStart = () => {}, kept = false) {
     if (game.state !== "menu" || game.transitioning || cutscene.active) return;
     const introWasPlayed = introPlayedThisSession;
     watchingCutscene = true;
@@ -16400,17 +16402,21 @@ async function spawnEnemies(wave, options: any = {}) {
       await waitFrame();
       resetPlayer({ setStartTime: false });
       emptyArena();
+      keptFlame.owned = kept;
       game.wave = wave;
       if (wave > 1) void audio.music.preloadBlackout(true, blackoutFor(wave).film?.cue ?? "cue_blackout");
       applyWaveLighting(Math.max(1, wave - 1), false);
       arenaWeather?.setWave(Math.max(1, wave - 1), true);
+      const film = films.prepare(filmName(wave === 1 ? "cue_intro" : blackoutFor(wave).film?.cue ?? "cue_blackout"));
       await spawnEnemies(wave, { smooth: true, minDistance: 18, preferVisible: wave === 1 });
       ensureAllLiveEnemiesVisible();
       if (wave === 1) placeWaveOneWardensNearPlayer();
+      await Promise.race([film, sleep(6000)]);
       game.state = "playing";
       syncGameplayBodyClass();
       const started = wave === 1 ? startIntroCutscene(true) : startBlackoutCutscene(true);
       if (!started) hideTransitionCover();
+      onStart();
       while (started && cutscene.active) await waitFrame();
     } finally {
       cancelCutscene();
@@ -18546,7 +18552,7 @@ async function spawnEnemies(wave, options: any = {}) {
   const cutsceneSwayEuler = new THREE.Euler();
   const cutsceneSwayQuat = new THREE.Quaternion();
   // Disabled in verification runs (test=1), which assert exact cutscene poses.
-  const CUTSCENE_NO_SWAY = typeof window !== "undefined" && window.location.search.includes("test=1");
+  const CUTSCENE_NO_SWAY = typeof window !== "undefined" && window.location.search.includes("test=1") && !window.location.search.includes("record");
   function cutsceneEase(x) { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); }
   // Softer, slower cinematic curve for the big camera moves (ease-in-out cubic).
   function cutsceneEaseCine(x) { const c = Math.max(0, Math.min(1, x)); return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2; }
@@ -18554,13 +18560,18 @@ async function spawnEnemies(wave, options: any = {}) {
   // Cutscene sound: one scored cue (timed to the cut list, see scripts/audio/build-score.py)
   // plus spot effects. Both follow the picture's clock, so a slow machine stays in sync.
   type CutsceneSpot = [at: number, sound: string, volume: number, pan?: number, rate?: number];
+  // The same cutscenes as recorded videos (modules/recorded_films.ts). Whoever kept the flamethrower is not handed another.
+  const films = createRecordedFilms(canvas as HTMLCanvasElement, deviceProfile);
+  const filmName = (cue: string) => cue === "cue_blackout_20" && keptFlame.owned ? `${cue}_kept` : cue;
   const cutsceneSound = { cue: "", spots: [] as CutsceneSpot[], next: 0 };
   function startCutsceneSound(cue: string, spots: CutsceneSpot[]) {
     cutsceneSound.cue = cue;
     cutsceneSound.spots = spots.sort((a, b) => a[0] - b[0]);
     cutsceneSound.next = 0;
+    films.start(filmName(cue), cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB);
   }
   function updateCutsceneSound(t: number) {
+    films.at(t);
     audio.music.syncCue(cutsceneSound.cue, t);
     for (; cutsceneSound.next < cutsceneSound.spots.length; cutsceneSound.next++) {
       const [at, sound, volume, pan = 0, rate = 1] = cutsceneSound.spots[cutsceneSound.next];
@@ -18570,6 +18581,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   // Skipped: everything the cutscene was playing fades. Finished: the cue rings out.
   function endCutsceneSound(skipped: boolean) {
+    films.stop();
     if (!cutsceneSound.cue) return;
     cutsceneSound.cue = "";
     cutsceneSound.next = cutsceneSound.spots.length;
@@ -25373,7 +25385,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (bloomPass) bloomPass.strength = cinematicState.enabled
         ? (flameState.lightActive && flameFrame.surface && flameFrame.reach < 5 ? Math.min(.12, cinematicCfg.bloomStrength) : cinematicCfg.bloomStrength)
         : 0;
-      if (!juno.coversGame()) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
+      if (!juno.coversGame() && !films.covers(now)) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
       // CPU-side timing: total JS work (update + render-command issue) this frame.
       // If jsMs is small but the frame is long, the frame is GPU-bound; if jsMs is
       // large, it's CPU/draw-issue bound. Read via __rbTest.getFrameStats().
@@ -25884,7 +25896,7 @@ async function spawnEnemies(wave, options: any = {}) {
       advanceCutscene: (seconds: number) => { for (let k = 0, n = Math.round(seconds * 30); k < n && cutscene.active && !cutscene.introMode; k++) updateCutsceneCamera(1 / 30); return { t: cutscene.t, phase: cutscene.phase, phaseT: cutscene.phaseT, active: cutscene.active }; },
       /** Films a later blackout: jumps to its wave, starts it, and steps the picture by hand (with the loop paused). */
       filmBlackout: (wave: number, kept = false) => { game.state = "playing"; game.wave = wave; keptFlame.owned = kept; cancelCutscene(); return startBlackoutCutscene(true); },
-      watchCutscene, cutsceneSounds: () => ({ cue: cutsceneSound.cue, spots: cutsceneSound.spots }),
+      watchCutscene, recordedFilm: () => films.state(), cutsceneSounds: () => ({ cue: cutsceneSound.cue, spots: cutsceneSound.spots }),
       filmStep: (seconds: number, fps = 30) => {
         for (let k = 0, n = Math.round(seconds * fps), dt = 1 / fps; k < n && cutscene.active; k++) {
           updateArenaWeather(dt); updateThirdPersonCharacter(dt, { f: 0, s: 0, sprinting: false, jumping: false }); updateWeapon(dt); updateCameraFX(dt); updateFlamethrower(dt);
@@ -25893,6 +25905,13 @@ async function spawnEnemies(wave, options: any = {}) {
         }
         return { t: cutscene.phaseT, phase: cutscene.phase, dark: darkWaveActive, ahead: cutscene.ahead, behind: cutscene.behind };
       },
+      /** For record-films.cjs: sets a cutscene up as the F9 list does and holds it at its first moment, for filmStep to run. */
+      filmFromStart: (wave: number, kept = false) => new Promise<void>(ready => {
+        films.off = true;
+        void watchCutscene(wave, () => { animationReviewPaused = true; if (cinematicPass) cinematicPass.uniforms.uGrain.value = 0; ready(); }, kept);
+      }),
+      /** One frame of a recording: on by `seconds`, drawn, and the canvas to read in the same task. Nothing once it is over. */
+      filmDraw: (seconds: number) => { window.__rbTest.filmStep(seconds, 60); if (!cutscene.active) return { canvas: null }; renderScene(); return { canvas: renderer.domElement }; },
       filmFrame: () => { renderScene(); return { picture: renderer.domElement.toDataURL("image/jpeg", .85), black: +(cutscene.blackEl?.style.opacity || 0) }; },
       skipCutscene: () => { requestCutsceneSkip(); return cutscene.phase; },
       // Distance between the camera's world position and the expected TP camera
@@ -27748,6 +27767,7 @@ async function spawnEnemies(wave, options: any = {}) {
       getEnemyNav().survey(); // look at the whole map now, not in the middle of the first chase
       bootComplete = true;
       document.body.dataset.rbReady = "1";
+      if (!prefs.skipIntro && !window.location.search.includes("test=1")) void films.prepare("cue_intro");
       if (prefs.storyToasts) { juno.expectPrologue(); juno.expect(1); }
       setTimeout(hideLoadingScreen, 180);
       if (chip.weak && !mobileMode && !window.location.search.includes("test=1")) showGraphicsChipNotice(chip.weak, chip.name);

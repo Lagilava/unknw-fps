@@ -1,0 +1,105 @@
+// The game's own cutscenes as recorded films, so a slow graphics chip plays a video instead of drawing them.
+// Only the picture is recorded (src/scripts/record-films.cjs): sound, black bars and fades still run live on top, and
+// the last shot into the wave is always live. No film, or not downloaded in time: the cutscene is drawn as before.
+import type { GraphicsLevel } from "./graphics_level";
+
+/** Seconds each film covers from the start of its cutscene. A cutscene cut differently since then is drawn live. */
+export const FILM_SECONDS: Record<string, number> = {
+  cue_intro: 22.8, cue_blackout: 16.1, cue_blackout_20: 13.4, cue_blackout_20_kept: 13.4, cue_blackout_30: 14.7, cue_blackout_40: 15.2, cue_blackout_50: 13,
+};
+export type FilmSize = 2160 | 1080 | 720;
+/** 4K is AV1, half the size of H.264 at that quality; every chip that can really play 4K can play it. */
+const AV1_4K = { type: "file", video: { contentType: 'video/mp4; codecs="av01.0.12M.08"', width: 3840, height: 2160, bitrate: 12e6, framerate: 30 } } as const;
+
+/** 4K for the High level on a screen that shows it, 1080p in the middle, 720p for phones, Very low and saving data. */
+export function filmSize(m: { level: GraphicsLevel; mobile: boolean; screen: number; plays4k: boolean; saveData: boolean }): FilmSize {
+  if (m.mobile || m.saveData || m.level === "lowest") return 720;
+  return m.level === "high" && m.screen > 1200 && m.plays4k ? 2160 : 1080;
+}
+async function plays4k() {
+  try { const can = await navigator.mediaCapabilities.decodingInfo(AV1_4K); return can.supported && can.smooth && can.powerEfficient; } catch (_) { return false; }
+}
+
+/** How the video follows the game's clock: keep it, nudge its speed, or jump. */
+export function follow(film: number, game: number): { rate: number; seek: boolean } {
+  const behind = game - film;
+  if (Math.abs(behind) > .6) return { rate: 1, seek: true };
+  return { rate: Math.abs(behind) < .04 ? 1 : Math.max(.85, Math.min(1.15, 1 + behind * .6)), seek: false };
+}
+
+export function createRecordedFilms(canvas: HTMLCanvasElement, device: { level: GraphicsLevel; mobile: boolean }) {
+  let video: HTMLVideoElement | null = null, size: Promise<FilmSize> | null = null;
+  let held = "", url = "", loading: { name: string; done: Promise<boolean>; stop: AbortController } | null = null;
+  let playing = false, clock = 0, seen = -1, seenAt = 0, lateSince = 0;
+
+  const pickSize = () => size ??= plays4k().then(can => filmSize({ ...device, plays4k: can,
+    screen: Math.min(screen.width, screen.height) * (window.devicePixelRatio || 1), saveData: !!(navigator as any).connection?.saveData }));
+  function screenVideo() {
+    if (video) return video;
+    video = document.createElement("video");
+    video.muted = true; video.playsInline = true; video.preload = "auto"; video.hidden = true;
+    video.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;pointer-events:none;z-index:0";
+    video.addEventListener("error", () => { if (playing) stop(); });
+    canvas.insertAdjacentElement("afterend", video);
+    return video;
+  }
+
+  /** Downloads a film ahead of time, whole, so that it cannot stall half way. Only one is kept. */
+  function prepare(name: string): Promise<boolean> {
+    if (api.off || !(name in FILM_SECONDS)) return Promise.resolve(false);
+    if (held === name) return Promise.resolve(true);
+    if (loading?.name === name) return loading.done;
+    if (playing) return Promise.resolve(false);
+    loading?.stop.abort();
+    const stopper = new AbortController();
+    const done = (async () => {
+      try {
+        const answer = await fetch(`../assets/films/${name}-${await pickSize()}.mp4`, { signal: stopper.signal });
+        if (!answer.ok) return false;
+        const data = await answer.blob();
+        if (stopper.signal.aborted || playing) return false;
+        if (url) URL.revokeObjectURL(url);
+        url = URL.createObjectURL(data.type.startsWith("video/") ? data : new Blob([data], { type: "video/mp4" })); held = name;
+        const v = screenVideo();
+        v.src = url; v.load();
+        return true;
+      } catch (_) { return false; }
+    })();
+    loading = { name, done, stop: stopper };
+    return done;
+  }
+
+  /** The cutscene begins. `seconds` is how long its recorded part lasts as the game would draw it now. */
+  function start(name: string, seconds: number) {
+    if (api.off || held !== name || !video || video.readyState < 2 || Math.abs(seconds - FILM_SECONDS[name]) > .05) return false;
+    playing = true; clock = 0; seen = -1; lateSince = 0;
+    video.style.filter = canvas.style.filter; // the player's own contrast and colour
+    video.currentTime = 0; video.playbackRate = 1; video.hidden = false;
+    video.play().catch(() => stop());
+    return true;
+  }
+  /** The live picture is drawn this frame; the film goes once it is on screen. */
+  function stop() {
+    if (!playing) return;
+    playing = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (!playing && video) { video.pause(); video.hidden = true; } }));
+  }
+  /** Called once a frame before drawing: true while the film is the picture. */
+  function covers(now: number) {
+    if (!playing || !video) return false;
+    if (clock >= FILM_SECONDS[held]) { stop(); return false; }
+    if (clock !== seen) { seen = clock; seenAt = now; if (video.paused) video.play().catch(() => stop()); }
+    else if (now - seenAt > 200) { video.pause(); return true; } // the game is paused
+    const { rate, seek } = follow(video.currentTime, clock);
+    if (video.playbackRate !== rate) video.playbackRate = rate;
+    if (!seek) lateSince = 0;
+    else {
+      if (!video.seeking) video.currentTime = clock;
+      lateSince ||= now;
+      if (now - lateSince > 1500) { stop(); return false; } // this machine cannot play it: draw instead
+    }
+    return true;
+  }
+  const api = { off: false, prepare, start, stop, covers, at: (t: number) => { clock = t; }, state: () => ({ held, playing, clock, film: video?.currentTime ?? 0, height: video?.videoHeight ?? 0 }) };
+  return api;
+}

@@ -1011,6 +1011,12 @@ Plain Web Audio, no library. Five files, each with one job:
   listener, ambience, heartbeat, score) and `updateEnemySounds` (10 Hz: hover loops, footfalls,
   voices, read off enemy state so co-op guests hear them too).
 
+**The game's cutscenes play as recorded films** (`modules/recorded_films.ts`, `assets/films/`; asked for: "recorded in 4k so it doesn't chew
+performance"). Only the picture is recorded: sound, bars and fades run live on top, the cutscene code still runs underneath undrawn, and the last
+shot into the wave is live. 4K, 1080p or 720p by graphics level and screen; a missing or late film is simply drawn live.
+- Changed a cutscene, or the map, weather or characters in one? Record it again: `node src/scripts/record-films.cjs cue_blackout_40` (needs a real
+  graphics chip and ffmpeg). Its length also stands in `FILM_SECONDS`. Test: `npm run test:films`. The story scenes are not recorded.
+
 Rules:
 - **The intro (27.1 s) and blackout (17.5 s) cutscenes are paced slowly on request**: `INTRO_DUR_*` (also in
   `dev_engine.ts`) and `BLACKOUT_CUT`. Their look is liked; do not change it.
