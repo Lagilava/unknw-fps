@@ -68,7 +68,7 @@ import { FINISHES } from "./modules/drone_finish.js";
 import { createVestMotion } from "./modules/vest_motion.js";
 import { createTurnInPlace } from "./modules/turn_in_place.js";
 import { createMoveBody, createMoves, MOVES } from "./modules/body_moves.js";
-import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
+import { createStormWarden, loadDroneMotion, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
 import { createTronSpawn } from "./modules/tron_spawn.js";
 import { createSiteCrew } from "./modules/site_crew.js";
 import { createZombieCharacter, ZOMBIE_FALL_SECONDS } from "./modules/zombie_character.js";
@@ -2257,8 +2257,8 @@ declare module "three" {
     // WebGL grades in the composer or in the materials' tone map. WebGPU has neither, so
     // CSS stands in for both looks.
     canvas.style.filter = rendererBackend !== "webgpu" ? "none"
-      : cinematicState.enabled && !darkWaveActive ? "contrast(1.14) saturate(0.92) sepia(0.10)"
-      : "contrast(1.05) saturate(1.08)";
+      : cinematicState.enabled && !darkWaveActive ? "contrast(1.14) saturate(0.83) sepia(0.10)"
+      : "contrast(1.05) saturate(0.97)";
     // Player contrast/saturation stack as additional chained filter functions;
     // 1/1 is a no-op so this never changes the default look above.
     if (userContrast !== 1 || userSaturation !== 1) {
@@ -10328,8 +10328,10 @@ function createLightningEffect() {
         boneVolume("torso", wardenRig.chest, [0, -0.04, 0.03], [0, 0.2, 0.02], 0.31), // dome tops out at the collar (0.51)
         // Pauldrons are half-domes topping out ~0.66: keep the capsules under
         // that, or side-on the near shoulder shadows a clearly visible head.
-        boneVolume("torso", wardenRig.chest, [-0.6, 0.43, 0], [-0.42, 0.43, 0], 0.2), // pauldron
-        boneVolume("torso", wardenRig.chest, [0.42, 0.43, 0], [0.6, 0.43, 0], 0.21),  // spiked pauldron
+        // They ride on their own joint, so a shrug or a raised arm takes them along.
+        boneVolume("torso", wardenRig.padR, [-0.3, 0.01, 0], [-0.12, 0.01, 0], 0.2), // pauldron
+        boneVolume("torso", wardenRig.padL, [0.12, 0.01, 0], [0.3, 0.01, 0], 0.21),  // spiked pauldron
+        boneVolume("torso", wardenRig.waist2, [-0.05, 0, 0.02], [0.05, 0, 0.02], 0.17), // the waist, which bends
         // Horizontal across the hips so it reaches the tassets without hanging
         // below the lowest plate (-0.31).
         boneVolume("pelvis", wardenRig.pelvis, [-0.11, -0.07, 0.02], [0.11, -0.07, 0.02], 0.24),
@@ -27180,6 +27182,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   async function bootGame() {
     try {
+      const droneMotion = loadDroneMotion();
       const kitAsset = createGLTFLoader().loadAsync("../assets/world/yard-kit.glb")
         .then(asset => window.RoomBreachEnvironment.dressProps(THREE, asset.scene))
         .catch(error => { console.warn("Using fallback yard props", error); return null; });
@@ -27308,6 +27311,7 @@ async function spawnEnemies(wave, options: any = {}) {
       createPackStation(await pressAsset);
       buildCutscenePropShadow();
       yardKit = await kitAsset;
+      await droneMotion;
       createMysteryBox();
       warmObjectTextures(scene);
       await waitFrame();

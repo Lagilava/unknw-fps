@@ -4,7 +4,8 @@
 
 A song, a building site and a grid: struck and bowed scaffolding, a sampled orchestra (VSCO 2
 Community Edition, CC0) and analogue-style synthesizers built here (unison saws through a ladder
-filter, gated and pumped by the kick). Centred on D, eleven eighths to the bar.
+filter, gated and pumped by the kick). Centred on D, eleven eighths to the bar, except the blackout, which is
+French house in four.
 The fight is scored by ten chapters, one per wave (see CHAPTERS); each is a set of loops that start
 together, so the game can mix them by intensity. The two cutscene cues are written against the cut
 list in CUTS below: if a cutscene is retimed in three_fps_game.ts, change it here and render again.
@@ -324,7 +325,7 @@ def lead(notes, bpm_beat, seconds, glide=.06, bright=2600):
 # end, in every wave, in the menu and when the run is lost, until wave 9, where the tune is finished.
 #
 # The number is eleven, and it is only a rhythm (the story no longer uses it). Every bar has eleven
-# eighths, 3+3+3+2, so the pulse always trips just before it comes round. No wave is in four.
+# eighths, 3+3+3+2, so the pulse always trips just before it comes round. Only the blackout is in four.
 #
 # What plays it is the place itself: scaffold tubes, bowed crane steel, buckets, plates, chains and
 # clocks beside the grid's synthesizers, and the orchestra where the weight is needed. Every wave has
@@ -339,7 +340,7 @@ def lead(notes, bpm_beat, seconds, glide=.06, bright=2600):
 # eight bars: it is stated, answered, taken apart, and brought home bigger with the head of the song
 # underneath. And each wave does something different to the song: first notes (1), a riff (2), a jig
 # round it (3), a canon with itself (4), four times as slow (5), always a step higher (6), call and
-# reply (7), stuck like a record (8), whole (9), a machine with nothing else left (10).
+# reply (7), stuck like a record (8), whole (9), and a disco for robots (10, further down).
 
 SECTION = 8  # bars
 
@@ -708,13 +709,6 @@ CHAPTERS = {
                (WHOLE, [("glow", 3, 0), ("horns", 2, 0), ("bones", 0, -1, "under"), ("violins", 0, 1, "0 1 2 late"), ("violins", 1, 1, "3"), ("piano", -2, 1)]),
                ("D5:3 F5:3 Bb5:3 A5:2 F5:6 A5:3 Bb5:2 | C6:6 G5:3 E5:2 Bb5:3 A5:3 G5:5 | A5:3 C6:3 A5:3 F5:2 D5:3 F5:3 A5:5 | C#6:6 A5:3 E5:2 G5:3 A5:3 C#6:5", [("violins", 3, 0), ("trumpet", 2, -1), ("horns", 2, 0, "under"), ("celli", 1, -1), ("glow", 1, -1), ("lead", -6, 0)],
                 HEADS, [("bones", 2, -1), ("tube", -1, 0)])]),
-    10: dict(  # The power is out and the grid is all that is left: nothing here but synthesizers. See dark_base and dark_drive.
-        e=.176, chords="Dm G C Am | Bbm Gb Ebm A",
-        parts=[("D4:1 F4:1 A4:1 B4:3 A4:1 F4:1 A4:1 D4:2 D4:1 F4:1 A4:1 B4:3 D5:3 C5:2 | D4:1 G4:1 B4:1 D5:3 B4:1 G4:1 B4:1 D4:2 D4:1 G4:1 B4:1 D5:3 E5:3 D5:2 | E4:1 G4:1 C5:1 D5:3 C5:1 G4:1 C5:1 E4:2 E4:1 G4:1 C5:1 D5:3 G5:3 E5:2 | E4:1 A4:1 C5:1 B4:3 A4:1 E4:1 A4:1 C4:2 E4:1 A4:1 C5:1 E5:5 -:3", [("synthbrass", 3, -1), ("grit", -5, 0, "2 3"), ("bell", 0, 0, "1 3")]),
-               ("Bb4:3 Db5:3 F5:5 Eb5:3 Db5:3 C5:5 | Bb4:3 Db5:3 Gb5:5 F5:3 Eb5:3 Db5:5 | Bb4:3 Eb5:3 Gb5:5 Ab5:3 Gb5:3 F5:5 | E5:9 C#5:2 A4:9 -:2", [("lead", 5, 0), ("synthbrass", 0, -1, "under")]),
-               (BROKEN, [("glow", 3, 0), ("bell", 0, 0, "late"), ("synthbrass", -4, -1, "later")]),
-               ("F5:6 Eb5:3 Db5:2 F5:6 Ab5:5 | Gb5:6 F5:3 Eb5:2 Db5:6 Gb5:5 | Bb5:6 Ab5:3 Gb5:2 Eb5:6 Gb5:5 | A5:6 G5:3 E5:2 C#5:3 E5:3 A5:5", [("lead", 5, 0), ("synthbrass", 2, -1), ("synthbrass", -1, -1, "under")],
-                HEADS, [("grit", -2, -1), ("bell", 0, 0)])]),
 }
 
 
@@ -976,10 +970,6 @@ def drive(c, name):
     save_stem(name, s.loop(.7), -21)
 
 
-def number_of(name):
-    return int(name[1:].split("_")[0])
-
-
 def song(c, name):
     e = c["e"]
     s = Score(2 * BARS * EIGHTHS * e)
@@ -989,14 +979,11 @@ def song(c, name):
         if second:
             perform(s, c, quarter, start, *second, gain)
         if quarter:
-            swell_into(s, start, 5 * e, (-13, -16, -8)[quarter - 1], cymbal=number_of(name) < 10)
+            swell_into(s, start, 5 * e, (-13, -16, -8)[quarter - 1])
         if text.endswith("A3:2 -:11"):  # where the end of the song should be, only the clock
             for k in range(4):
                 s.add(tick(k), start + (7 * EIGHTHS + 3 * k) * e, -4 - 2 * k, .3 * (-1) ** k, -3)
-    x = s.loop(.4)
-    if number_of(name) == 10:
-        x = fx(x, pb.LowShelfFilter(180, -4, .7), pb.HighShelfFilter(2000, 5, .7))
-    save_stem(name, x, -18 if number_of(name) == 10 else -19, behind=False)
+    save_stem(name, s.loop(.4), -19, behind=False)
 
 
 def peak(c, name):
@@ -1064,34 +1051,68 @@ def braam(midi, seconds, power=1.0):
     return fx(mix((low, 0), (fade(s, .01, .6), -9)), pb.Distortion(10), pb.Compressor(-20, 3, 8, 200), pb.Gain(-4))
 
 
-# --- The blackout: the grid with the power out ------------------------------------------------
+# --- The blackout: the grid throws a party ------------------------------------------------------
 #
-# Asked for: all synthesizer, like Tron. No orchestra, no site percussion and no voices in any of it. The three
-# stems are one machine: dark_base idles (a bass sequence and an arpeggio, their filters opening and closing over
-# eight bars), dark_drive adds the drums and the big bass, and w10_song plays the tune over them.
+# Asked for: French house, the robot kind. Original music, all of it made here, nothing sampled: a disco loop
+# inside a filter, a funk bass, a drum machine, a talk box and a distorted riff. It is the one chapter in four,
+# because this music only exists with a kick on every beat. Three stems, one record:
+#
+#   dark_base   16 bars  the loop: keys, scratch guitar and strings, its filter shut and then opening
+#   dark_drive  48 bars  the kick, claps, hats and the bass
+#   w10_song    48 bars  six sections of eight: riff, talk box, solo, breakdown, drop, everybody
+#
+# Harmony is sixteen bars, eight that vamp (A) and eight that lift (B). The tune is still Juno's: its first four
+# notes are the hook, the drop has all of it, and it still breaks off before the end.
 
-def dark_base(c, name):
-    e, six = c["e"], c["e"] / 2
-    s = Score(BARS * EIGHTHS * e)
-    roll = [0, 0, 12, 0, 0, 7, 0, 0, 12, 0, 0, 10, 0, 0, 12, 0, 7, 0, 12, 0, 7, 10]  # sixteenths, leaning on 3+3+3+2
-    climb = [0, 1, 2, 3, 2, 1, 4, 3, 2, 5, 4, 3, 0, 2, 3, 5, 4, 2, 3, 4, 5, 6]
-    for bar, at, root, chord in harmony(c):
-        low, tones = near(root, n("D1")), [m + 12 * o for o in (0, 1, 2) for m in voiced(chord, n("D3"))[:3]]
-        for k in range(2 * EIGHTHS):
-            wave = .5 - .5 * np.cos(2 * np.pi * (bar % 8 + k / 22) / 8)  # one slow breath of the filters every eight bars
-            strong = k % 6 == 0
-            s.add(_bass(low + 12 + roll[k], round(six * .8, 4), round((260 + 1500 * wave) / 60) * 60, 1.0 if strong else .6, 7), at + k * six, -13 + 3 * strong, 0, None, True)
-            bright = round((1400 + 6000 * wave) / 200) * 200
-            s.add(neon(tones[climb[k]] + 12, .3, bright, k % 4), at + k * six, -9 + 5 * wave + 2 * strong, .7 * np.sin(k * .9 + bar), -6, True)
-            if k % 6 == 0:  # and its echo, dotted, on the other side
-                s.add(neon(tones[climb[k]] + 12, .3, bright, k % 4), (at + (k + 3) * six) % s.seconds, -16 + 5 * wave, -.7 * np.sin(k * .9 + bar), -4, True)
-    for i, at, length, root, chord in held_chords(c):
-        s.add(pad(voiced(chord, n("D3")), length, 500 if i % 2 else 2400, 2400 if i % 2 else 500, .3, .7), at, -8, 0, -7, True)
-        t = np.arange(round(length * SR)) / SR
-        sub = np.repeat(np.sin(2 * np.pi * hz(near(root, n("D1"))) * t)[:, None], 2, 1).astype(np.float32) * .05
-        s.add(fade(sub, .03, .06), at, 0, 0, None, True)
-    breathe(s, e)
-    save_stem(name, fx(s.loop(.55), pb.HighShelfFilter(2500, 4, .7)), -21)
+DISCO_BEAT = .4875  # 123 to the minute, and a whole number of samples
+STEP = DISCO_BEAT / 4
+DISCO_BAR = 16 * STEP
+SWING = .014  # seconds the second of each pair of sixteenths is late
+
+# (bass root, the four notes the keys hold), one or two to the bar
+DISCO = [
+    [("D", "F3 A3 C4 E4")], [("G", "F3 A3 B3 D4")], [("F", "E3 A3 C4 G4")], [("E", "E3 G3 B3 D4")],
+    [("D", "F3 A3 C4 E4")], [("G", "F3 A3 B3 D4")], [("Bb", "F3 A3 Bb3 D4")], [("A", "G3 A3 D4 E4"), ("A", "G3 A3 C#4 E4")],
+    [("Bb", "F3 A3 Bb3 D4")], [("C", "E3 G3 A3 C4")], [("A", "G3 A3 C4 E4")], [("D", "F3 A3 C4 E4")],
+    [("Bb", "F3 A3 Bb3 D4")], [("C", "E3 G3 A3 C4")], [("E", "E3 G3 Bb3 D4")], [("A", "G3 Bb3 C#4 E4")],
+]
+
+
+def on(bar, step):
+    """Seconds of a sixteenth, swung."""
+    return bar * DISCO_BAR + step * STEP + (SWING if step % 2 == 1 else 0)
+
+
+def disco_chord(bar, step=0):
+    """(bass root, keys) sounding at a sixteenth."""
+    cells = DISCO[bar % 16]
+    root, keys = cells[int(step % 16) * len(cells) // 16]
+    return root, [n(k) for k in keys.split()]
+
+
+def four_on_the_floor(s, bars):
+    """Every stem ducks under the same kick, heard or not."""
+    for beat in range(4 * bars):
+        s.kick(beat * DISCO_BEAT, sound=False)
+
+
+@lru_cache(maxsize=None)
+def house_kick():
+    body = sweep(260, 54, .26, .1, .024)
+    knock = bp(noise(.02, 5), 900, 5000) * env(.02, (0, 1), (.02, 0)) * .5
+    return level(fx(mix((body, 9), (knock, -1)), pb.Distortion(13), pb.LowShelfFilter(60, -3, .7), pb.PeakFilter(110, 3, .8)), -8)
+
+
+@lru_cache(maxsize=None)
+def machine_clap():
+    """Three quick bursts and a tail, with a snare's note underneath."""
+    shape = env(.26, (0, 1), (.009, .15), (.010, 1), (.019, .15), (.020, 1), (.05, .35), (.26, 0))
+    return level(mix((bp(noise(.26, 71), 850, 6500) * shape, 0), (sweep(330, 190, .14, .05), -2)), -12)
+
+
+@lru_cache(maxsize=None)
+def tambourine():
+    return level(bp(noise(.1, 77), 6000, 13000, 4) * env(.1, (0, .3), (.012, 1), (.03, .35), (.1, 0)), -20)
 
 
 @lru_cache(maxsize=None)
@@ -1118,62 +1139,292 @@ def reese(midi, seconds, cutoff, wobble):
     return fade(level(mix((fx(lp(x, 200), pb.Distortion(4)), -6), (top, -3)), -15), .003, .03)
 
 
-def dark_drive(c, name):
-    e, six = c["e"], c["e"] / 2
-    s = Score(2 * BARS * EIGHTHS * e)
-    once = list(harmony(c))
-    crash = level(hp(noise(1.6, 90, .2), 3500) * env(1.6, (0, 1), (.2, .4), (1.6, 0)), -20)
-    for bar, at, root, chord in [*once, *((bar + BARS, at + BARS * EIGHTHS * e, root, chord) for bar, at, root, chord in once)]:
-        section, place = bar // SECTION, bar % SECTION
-        half, full, inhale = section == 2 and place < 6, section == 3, section == 2 and place == 7
-        for k in (0,) if half else (0, 6, 12) if inhale else (0, 6, 12, 18):
-            s.kick(at + k * six, -5)
-        if half:
-            breathe_from(s, at, e)
-        for k in ((12,) if half else () if inhale else (6, 18) if section else (18,)):
-            s.add(gated_snare(), at + k * six, -3, 0, -8)
-            if section:
-                s.add(clap(), at + k * six, -7, 0, -7)
-        for k in range(2 * EIGHTHS):
-            if inhale and k >= 12:
-                break
-            if not half or k % 3 == 0:
-                s.add(spark(k % 6 == 3), at + k * six, (-13 if k % 3 else -9) - 4 * half, .3 * (-1) ** k, -14)
-        if place in (3, 7) and not inhale:  # a fill down the toms at the end of each phrase
-            for j, m in enumerate(("A3", "F3", "D3", "D3", "A2")):
-                s.add(tom(n(m)), at + (12 + 2 * j) * six, -3, -.6 + .3 * j, -7)
-        if section == 2 and place == 6:  # the roll that brings it home
-            for k in range(22):
-                s.add(gated_snare(), at + k * six, -20 + 13 * k / 21, 0, -10)
+@lru_cache(maxsize=600)
+def funk_bass(midi, seconds, bite):
+    """One finger on a monophonic synthesizer: the filter snaps shut behind every note."""
+    size = round(seconds * SR)
+    t = np.arange(size) / SR
+    raw = saw(hz(midi), size / SR) + .7 * np.sign(np.sin(2 * np.pi * hz(midi) * 1.003 * t))
+    x = np.repeat(raw[:, None], 2, 1).astype(np.float32) * .3
+    x = ladder(x, 220 + 3600 * bite * np.exp(-t / .085), .42, 2.2, 32)
+    sub = np.repeat(np.sin(2 * np.pi * hz(midi) * t)[:, None], 2, 1).astype(np.float32) * .06
+    return fade(fx(x, pb.Distortion(13), pb.LowShelfFilter(70, -4, .7), pb.PeakFilter(800, 4, .6)) * .34 + sub, .002, min(.03, seconds * .3))
+
+
+@lru_cache(maxsize=300)
+def scratch(notes, seconds, muted):
+    """A clean electric guitar: strings plucked one after another (a delay line that loses its top as it rings)."""
+    from scipy.signal import lfilter
+    size = round(.5 * SR)
+    x = np.zeros((size, 2), np.float32)
+    for j, m in enumerate(notes):
+        period = SR / hz(m) - .5
+        whole, part = int(period), period % 1
+        burst = np.zeros(size)
+        burst[:whole] = lp(noise((whole + 1) / SR, m + j), 6500)[:whole, 0]
+        a = np.zeros(whole + 3)
+        a[0], keep = 1, .9 if muted else .994
+        a[whole] -= keep * .5 * (1 - part)
+        a[whole + 1] -= keep * .5
+        a[whole + 2] -= keep * .5 * part
+        y = lfilter([1], a, burst)
+        i, side = int(.003 * j * SR), .35 + .1 * j
+        x[i:, 0] += (y * (1 - side))[:size - i]
+        x[i:, 1] += (y * side)[:size - i]
+    x = x[:round(seconds * SR)]
+    return fade(level(fx(x, pb.HighpassFilter(420), pb.PeakFilter(2600, 5, .8), pb.Compressor(-24, 4, 2, 60)), -19), .0005, seconds * .35)
+
+
+@lru_cache(maxsize=200)
+def keys(notes, seconds, bright):
+    """The stab the loop is built on: electric piano bells over a short stack of saws."""
+    t = np.arange(round(seconds * SR)) / SR
+    x = np.zeros((len(t), 2))
+    for j, m in enumerate(notes):
+        f = hz(m)
+        bell = np.sin(2 * np.pi * f * t + 1.6 * np.exp(-t / .12) * np.sin(2 * np.pi * f * t) + .5 * np.exp(-t / .03) * np.sin(2 * np.pi * 7 * f * t))
+        for side in (0, 1):
+            x[:, side] += bell * np.exp(-t / .4) * (.45 + .1 * (j if side else 3 - j))
+    saws = sum(unison(hz(m), seconds, 5, .14, .9, m) for m in notes)
+    y = x * .22 + ladder(saws.astype(np.float32), bright * np.exp(-t / .2) + 400, .2) * .5
+    return fade(level(y.astype(np.float32), -16), .002, min(.08, seconds * .3))
+
+
+VOWELS = {"a": ((730, 1), (1090, .6), (2440, .25)), "o": ((480, 1), (860, .5), (2400, .1)), "e": ((500, 1), (1750, .5), (2500, .3)),
+          "i": ((310, 1), (2150, .5), (2900, .3)), "u": ((330, 1), (800, .3), (2250, .06))}
+
+
+@lru_cache(maxsize=600)
+def talk_box(midi, seconds, mouth, scoop=0.0):
+    """A synthesizer played through a mouth: a saw whose harmonics follow the vowels in `mouth`. A machine, not a singer:
+    no breath, no vibrato, no consonants, and pitch that moves in steps."""
+    size = round((seconds + .03) * SR)
+    t = np.arange(size) / SR
+    phase = 2 * np.pi * np.cumsum(hz(midi + scoop * np.exp(-t / .018))) / SR
+    where = np.linspace(0, len(mouth) - 1, size) if len(mouth) > 1 else np.zeros(size)
+    where = np.clip(where * 1.6, 0, len(mouth) - 1)  # the mouth gets there early and stays
+    x = np.zeros(size)
+    for k in range(1, int(7000 / hz(midi)) + 1):
+        f, gain = k * hz(midi), np.zeros(size)
+        for formant in range(3):
+            centre = np.interp(where, range(len(mouth)), [VOWELS[v][formant][0] for v in mouth])
+            loud = np.interp(where, range(len(mouth)), [VOWELS[v][formant][1] for v in mouth])
+            gain += loud / (1 + ((f - centre) / (70 + .06 * centre)) ** 2)
+        x += (gain + .03) / k ** .35 * np.sin(k * phase)
+    x = np.repeat(x[:, None], 2, 1).astype(np.float32) * .2
+    return fade(level(fx(x, pb.Distortion(8), pb.HighpassFilter(140), pb.HighShelfFilter(3000, 3, .7)), -13), .004, .03)
+
+
+@lru_cache(maxsize=600)
+def riff_note(midi, seconds):
+    """The robot at the guitar: root and fifth through too much distortion, a filter snapping open on each."""
+    x = unison(hz(midi), seconds, 3, .1, .5, midi) + .7 * unison(hz(midi + 7), seconds, 3, .1, .6, midi + 1) + .5 * unison(hz(midi - 12), seconds, 1)
+    t = np.arange(len(x)) / SR
+    x = ladder(x.astype(np.float32), 700 + 5200 * np.exp(-t / .11), .4, 2.6, 32)
+    return fade(level(fx(x, pb.Distortion(24), pb.HighpassFilter(130), pb.PeakFilter(1500, 4, .8), pb.LowpassFilter(7800)), -13), .002, min(.03, seconds * .3))
+
+
+@lru_cache(maxsize=300)
+def tapped(midi, seconds):
+    """Two hands on the neck of a guitar that is really a square wave."""
+    t = np.arange(round(seconds * SR)) / SR
+    x = unison(hz(midi), seconds, 3, .08, .5, midi) + .3 * np.sign(np.sin(2 * np.pi * hz(midi) * t))[:, None]
+    x = ladder(x.astype(np.float32), 1800 + 5200 * np.exp(-t / .05), .25, 2, 64)
+    return fade(level(fx(x, pb.Distortion(17), pb.HighpassFilter(280), pb.LowpassFilter(8500)), -15), .001, min(.02, seconds * .3))
+
+
+def chop(x, at, slices, step):
+    """The sampler's stutter: from `at` seconds, the same first moment again and again, in slices of `slices` steps."""
+    source = round(at * SR)
+    copied, to = x.copy(), source
+    for size in slices:
+        length = round(size * step * SR)
+        piece = fade(x[source:source + length], .001, .004)
+        copied[to:to + length] = piece[:len(copied) - to]
+        to += length
+    return copied
+
+
+def twice(x, treat):
+    """Runs an effect over a loop that has already been round once, so the seam is silent."""
+    return treat(np.concatenate([x, x]))[len(x):]
+
+
+def dark_base():
+    s = Score(16 * DISCO_BAR)
+    for bar in range(16):
+        for k, long in ((0, 2.6), (3, 1.4), (6, 2.6), (10, 1.4), (13, 2.4)):  # the loop everything hangs on
+            _root, held = disco_chord(bar, k)
+            s.add(keys(tuple(held), round(long * STEP, 4), 5200), on(bar, k), -2 if k in (0, 6) else -5, 0, -12, True)
+        for k, ch in enumerate("x.mxm.xmx.mxmxxm"):  # the right hand never stops, the left lets some through
+            if ch != ".":
+                _root, held = disco_chord(bar, k)
+                s.add(scratch(tuple(m + 12 for m in held[1:]), .16 if ch == "x" else .05, ch == "m"), on(bar, k), -2 if ch == "x" else -8, .35, -14)
+        cells = DISCO[bar]
+        for i, _cell in enumerate(cells):
+            _root, held = disco_chord(bar, i * 8)
+            span = DISCO_BAR / len(cells)
+            s.add(pad([m + 12 for m in held[1:]], round(span, 4), 2600, 4200, .06, .1), bar * DISCO_BAR + i * span, -15, 0, -7, True)
+        if bar % 4 == 3:  # strings run up into every fourth bar
+            _root, held = disco_chord(bar, 15)
+            for j, k in enumerate(range(8, 16)):
+                s.add(neon((held + [m + 12 for m in held])[j] + 12, .2, 4200, j % 4), on(bar, k), -15 + j * .6, -.5 + .14 * j, -5, True)
+    four_on_the_floor(s, 16)
+    x = s.loop(.8)
+    # The filter is the instrument: shut to a murmur, opened over eight bars, then left open.
+    t = np.linspace(0, 1, len(x), endpoint=False)
+    cutoff = np.exp(np.interp(t, [0, .06, .44, .5, .94, 1], np.log([650, 650, 5200, 12000, 12000, 650])))
+    x = twice(x, lambda y: ladder(y * .5, np.concatenate([cutoff, cutoff]), .38, 1.4))
+    x = twice(x, lambda y: fx(y, pb.Phaser(4 / (16 * DISCO_BAR), .4, 1100, .2, .35)))
+    thump = Score(16 * DISCO_BAR)  # and the kick heard through the wall
+    for beat in range(64):
+        thump.add(lp(house_kick(), 150), beat * DISCO_BEAT, 0, 0, None)
+    save_stem("dark_base", x + thump.loop(0) * db(-24), -20)
+
+
+# Sixteenths: (step, semitones over the root, steps long, how hard)
+BASS_VAMP = [(0, 0, 2, 1), (3, 0, 1, .6), (4, 12, 1, .9), (6, 0, 1.6, .8), (8, -2, 1, .5), (9, 0, 1, .7), (10, 12, 1.6, 1), (12, 7, 1, .6), (13, 10, 1, .7), (14, 12, 1.6, .9)]
+BASS_LIFT = [(k, 12 * (k % 4 == 2), 1.5, 1 if k % 4 == 2 else .75) for k in range(0, 16, 2)] + [(7, 7, .8, .6), (15, 10, .8, .7)]
+
+
+def dark_drive():
+    s = Score(48 * DISCO_BAR)
+    crash = level(hp(noise(1.6, 90, .2), 3500) * env(1.6, (0, 1), (.2, .4), (1.6, 0)), -19)
+    for bar in range(48):
+        section, place = divmod(bar, 8)
+        broken, full = section == 3, section >= 4
+        stop = broken and place == 7  # one bar of nothing before the drop
+        for beat in range(4):
+            if not (broken and place < 4) and not stop:
+                s.add(house_kick(), on(bar, 4 * beat), 0 if not broken else -4, 0, None)
+            if beat % 2 and not stop:
+                s.add(machine_clap(), on(bar, 4 * beat), 2 if not broken else -2, 0, -11 if not broken else -4)
+        if section and place % 2 and not broken:  # a ghost before the turn of every second bar
+            s.add(machine_clap(), on(bar, 15), -12, 0, -14)
+        for k in range(16):
+            if stop or (broken and k % 4 != 2):
+                continue
+            if k % 4 == 2:
+                s.add(spark(True), on(bar, k), 0 if section else -3, .1, -16)
+            else:
+                s.add(spark(False), on(bar, k), (-6, -10, 0, -8)[k % 4], .25 * (-1) ** k, None)
+            if section in (1, 2, 4, 5):
+                s.add(tambourine(), on(bar, k), (0, -5, 2, -4)[k % 4], -.4, None)
         if place == 0:
-            s.add(crash, at, 0 if full else -5, .2, -7)
-        low = near(root, n("D1"))
-        # The big bass: 3+3+3+2, one push of the filter to each.
-        for start, long in ((0, 3), (3, 3), (6, 3), (9, 2)):
-            if inhale and start >= 6:
-                break
-            m = low + (12 if start == 9 and bar % 2 else 0)
-            s.add(reese(m, round(long * e * .94, 4), 500 if half else (900, 1300, 0, 1900)[section] or 1100, long * e), at + start * e, -4 - 4 * half, 0, None, True)
-        if not half and not inhale:  # its teeth, on the offbeats
-            for k in range(EIGHTHS):
-                if k not in (0, 3, 6, 9):
-                    s.add(growl(low + (12 if k % 3 == 2 else 0), round(e * .7, 4), 3600 if full else 2400), at + k * e, -9, .4 * (-1) ** k, -14, True)
-        if section in (1, 3):  # a wall of light, chopped in sixteenths
-            wall = pad([m + 12 for m in voiced(chord, n("D3"))[:3]], EIGHTHS * e, 1100, 4800 if full else 2600, .005, .05)
-            gate = np.zeros(len(wall), np.float32)
-            for k, _soft in steps("x.xx.xx.xx.xx.xx.xxx.x"):
-                a = round(k * six * SR)
-                gate[a:a + round(six * .7 * SR)] = 1
-            s.add(wall * np.convolve(gate, np.ones(160) / 160, "same")[:, None].astype(np.float32), at, -6 + 3 * full, 0, -9, True)
-    save_stem(name, fx(s.loop(.75), pb.LowShelfFilter(90, -3, .7), pb.HighShelfFilter(2500, 4, .7)), -20)
+            s.add(crash, on(bar, 0), 0 if section == 4 else -6, .2, -9)
+        if place == 7 and not stop:  # toms round the corner
+            for j, (k, m) in enumerate(((10, "A3"), (11, "A3"), (12, "F3"), (13, "D3"), (14, "D3"), (15, "A2"))):
+                s.add(tom(n(m)), on(bar, k), -5, -.5 + .2 * j, -9)
+        if broken and 4 <= place < 7:  # the roll: eighths, sixteenths, then twice as fast
+            rate = (2, 1, .5)[place - 4]
+            for j in range(int(16 / rate)):
+                s.add(machine_clap(), bar * DISCO_BAR + j * rate * STEP, -17 + 3 * (place - 4) + 3 * j * rate / 16, 0, -12)
+        if stop:
+            continue
+        for k, up, long, hard in (BASS_LIFT if section % 2 else BASS_VAMP):
+            root, _held = disco_chord(bar, k)
+            low = near(root, n("Eb1"))
+            if broken and k % 4 and place < 4:
+                continue
+            bite = hard * (.12 + .1 * place if broken else 1.25 if full else .85)
+            s.add(funk_bass(low + up, round(long * STEP, 4), round(bite, 2)), on(bar, k), 3 * (hard - 1) - 1, 0, None, True)
+    four_on_the_floor(s, 48)
+    x = s.loop(.6)
+    # The end of the record catches in the sampler, and drops back into the start.
+    x = chop(x, on(47, 8), [2, 2, 1, 1, .5, .5, .5, .5], STEP)
+    save_stem("dark_drive", x, -17, drive=4, behind=False)
 
 
-def breathe_from(s, at, e):
-    for k in (3, 6, 9):
-        s.kick(at + k * e, sound=False)
+# Melodies: (sixteenth from the start of the section, note, sixteenths, vowels)
+ROBOT_RIFF = [(0, "D3", 2), (3, "D3", 1), (4, "F3", 1.6), (6, "G3", 2.6), (10, "D3", 1), (11, "C3", 1), (12, "D3", 2),
+              (16, "D3", 2), (19, "D3", 1), (20, "F3", 1.6), (22, "A3", 1.6), (24, "G3", 1.6), (26, "F3", 1), (27, "D3", 1), (28, "C3", 2.6)]
+HOOK = [(26, "D4", 2, "a"), (28, "F4", 2, "a"), (30, "A4", 2, "e"), (32, "B4", 6, "oa"), (38, "A4", 5, "ai")]
+JUNO_DISCO = [(10, "D4", 2, "a"), (12, "F4", 2, "e"), (14, "A4", 2, "a"), (16, "B4", 6, "oa"), (22, "A4", 6, "ae"), (28, "E4", 4, "u"),
+              (32, "F4", 8, "oai"), (42, "D4", 2, "a"), (44, "F4", 2, "e"), (46, "A4", 2, "a"), (48, "B4", 6, "oa"), (54, "D5", 6, "ae"),
+              (60, "C5", 4, "i"), (64, "A4", 8, "oai"), (74, "E4", 2, "a"), (76, "G4", 2, "e"), (78, "B4", 2, "a"), (80, "D5", 6, "oa"),
+              (86, "B4", 6, "ae"), (92, "G4", 4, "u"), (96, "A4", 6, "oa"), (102, "F4", 6, "ae"), (108, "C5", 4, "u"), (112, "E4", 6, "ou")]
+LIFT = [(0, "F4", 3, "oa"), (3, "F4", 3, "oa"), (6, "F4", 2, "e"), (8, "D4", 4, "ai"), (12, "F4", 4, "ou"),
+        (16, "G4", 3, "oa"), (19, "G4", 3, "oa"), (22, "G4", 2, "e"), (24, "E4", 4, "ai"), (28, "G4", 4, "ou"),
+        (32, "A4", 3, "oa"), (35, "A4", 3, "oa"), (38, "C5", 6, "ae"), (44, "B4", 4, "u"), (48, "A4", 10, "oai"),
+        (64, "D5", 3, "oa"), (67, "D5", 3, "oa"), (70, "D5", 2, "e"), (72, "C5", 4, "ai"), (76, "A4", 4, "ou"),
+        (80, "G4", 3, "oa"), (83, "A4", 3, "oa"), (86, "C5", 6, "ae"), (92, "G4", 4, "u"),
+        (96, "Bb4", 6, "oa"), (102, "A4", 6, "ae"), (108, "G4", 4, "u"), (112, "A4", 6, "oa"), (118, "C#5", 6, "ae"), (124, "E5", 3, "i")]
+QUIET = [(0, "D4", 4), (4, "F4", 4), (8, "A4", 8), (16, "G4", 14), (32, "E4", 4), (36, "G4", 4), (40, "C5", 8), (48, "A4", 14),
+         (64, "D4", 4), (68, "F4", 4), (72, "D5", 8), (80, "C5", 8), (88, "E5", 8), (96, "D5", 8), (104, "Bb4", 7)]
 
 
-# --- Menu ----------------------------------------------------------------------------------
+def robots(s, first, line, gain, stacked=0, octave=0):
+    """A line on the talk box, with `stacked` more of them on the chord tones underneath."""
+    for j, (step, name, long, mouth) in enumerate(line):
+        at = first * DISCO_BAR + step * STEP
+        m, seconds = n(name) + 12 * octave, round(long * STEP * .93, 4)
+        _root, held = disco_chord(int((first * 16 + step) // 16), step % 16)
+        below = sorted({t - 12 + 12 * o for t in held for o in range(3) if t - 12 + 12 * o < m - 2}, reverse=True)
+        for k, note in enumerate([m, *below[:stacked]]):
+            x = talk_box(note, seconds, mouth, -1.0 if j % 3 == 0 else 0.0)
+            s.add(x, at, gain - 5 * (k > 0), (0, -.45, .45)[k], -10, True)
+            if k == 0:
+                for echo in (1, 2):
+                    s.add(lp(x, 3000), at + 3 * echo * STEP, gain - 8 - 6 * echo, .6 * (-1) ** echo, -7, True)
+
+
+def dark_song():
+    s = Score(48 * DISCO_BAR)
+
+    def riff(first, bars, gain):
+        for phrase in range(0, bars, 2):
+            for step, name, long in ROBOT_RIFF:
+                if phrase == bars - 2 and step >= 26:  # room for whatever comes next
+                    continue
+                s.add(riff_note(n(name), round(long * STEP * .92, 4)), on(first + phrase, step), gain, .12 * (-1) ** step, -14, True)
+
+    def solo(first, gain, harmony_):
+        for bar in range(8):
+            for k in range(16):
+                _root, held = disco_chord(first + bar, k)
+                ladder_ = [m + 12 * o for o in (1, 2) for m in held]
+                top = (5, 6, 5, 7)[(bar + k // 8) % 4]
+                rung = (top, 3, 2, 3, top - 1, 3, 1, 3)[k % 8] if bar % 4 < 3 else (0, 1, 2, 3, 2, 3, 4, 5, 3, 4, 5, 6, 4, 5, 6, 7)[k]
+                for up, side, g in ((0, -.3, 0), (1, .4, -4))[:1 + harmony_]:
+                    m = (ladder_ + [ladder_[0] + 24])[rung + up]
+                    x = tapped(m, round(STEP * .95, 4))
+                    s.add(x, on(first + bar, k), gain + g + (1.5 if k % 4 == 0 else 0), side, -12, True)
+                    if up == 0:
+                        s.add(x, on(first + bar, k) + 3 * STEP, gain - 11, .6, -9, True)
+
+    def stabs(first, line, gain):
+        for step, name, long, _mouth in line:
+            s.add(synthbrass(n(name), round(long * STEP * .85, 3), .9), first * DISCO_BAR + step * STEP, gain, -.1, -8, True)
+
+    # 1. The riff, and the first four notes of the song for an answer.
+    riff(0, 8, 2)
+    robots(s, 0, HOOK, 1)
+    robots(s, 4, HOOK, 1, 1)
+    # 2. The talk box takes the tune, three deep.
+    robots(s, 8, LIFT, 2, 2)
+    # 3. The solo: alone, then with a second one above it.
+    solo(16, 1, False)
+    robots(s, 16, HOOK, -3)
+    robots(s, 20, HOOK, -3, 1)
+    # 4. The breakdown. Nearly nothing, a soft lead, and a siren that climbs to the drop.
+    x = lead([(b, name, d) for b, name, d in QUIET], STEP, round(8 * DISCO_BAR, 4), .05, 2200)
+    s.add(level(fx(x, pb.HighpassFilter(140), pb.Chorus(.7, .2, 9, 0, .35)), -11), 24 * DISCO_BAR, 0, 0, -5)
+    size = round(3 * DISCO_BAR * SR)
+    u = np.linspace(0, 1, size)
+    siren = ladder(unison(hz(n("D3")) * 2 ** (2 * u ** 1.5), 3 * DISCO_BAR, 7, .3)[:size], 300 + 7000 * u ** 2, .3)
+    s.add(fade(level(siren, -14), 2.5, .01), 28 * DISCO_BAR, -5, 0, -8, True)
+    # A bar of nothing, except the robot saying where it is going.
+    robots(s, 31, [(4, "D4", 2, "oa"), (6, "D4", 2, "ae"), (8, "F4", 2, "oa"), (10, "A4", 2, "ai")], 3, 2)
+    # 5. The drop: the riff, and the whole song over it.
+    riff(32, 8, 0)
+    robots(s, 32, JUNO_DISCO, 3, 2)
+    # 6. Everybody.
+    robots(s, 40, LIFT, 2, 2)
+    stabs(40, LIFT, -5)
+    solo(40, -8, True)
+    four_on_the_floor(s, 48)
+    save_stem("w10_song", fx(s.loop(.5), pb.HighShelfFilter(3000, 2, .7)), -18.5, behind=False)
+
 
 def menu():
     """Before anyone goes in: the tubes in the wind, a pad, and somebody singing who does not know you can hear."""
@@ -1382,13 +1633,12 @@ def cue_blackout():
     """The power goes, and the grid wakes without it. Synthesizers only, like the wave it leads into."""
     c = CUTS["blackout"]
     s = Score(c["end"] + .2, 2.4)
-    e, six = CHAPTERS[10]["e"], CHAPTERS[10]["e"] / 2
     # Last light: the tune, warm and small, over an arpeggio.
     s.add(pad([n("D3"), n("A3"), n("D4"), n("F4")], c["close"] - c["wide"], 400, 1300, .6, .3), c["wide"], -9, 0, -5, True)
     evening = [(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 3), (6, "A4", 3), (9, "E4", 5)]
     s.add(level(lead(evening, .27, 3.8, .045, 1700), -12), c["wide"], -3, 0, -4)
-    for k in range(int((c["close"] - c["wide"]) / six)):
-        s.add(neon([n("D4"), n("F4"), n("A4"), n("D5")][k % 4], .3, 1400, k % 4), c["wide"] + k * six, -22, .6 * (-1) ** k, -5, True)
+    for k in range(int((c["close"] - c["wide"]) / .088)):
+        s.add(neon([n("D4"), n("F4"), n("A4"), n("D5")][k % 4], .3, 1400, k % 4), c["wide"] + k * .088, -22, .6 * (-1) ** k, -5, True)
     # The power stutters: the chord is cut to pieces by the lights themselves.
     lit = [(c["close"], c["flicker"][0]), (c["flicker"][1], c["flicker"][2]), (c["flicker"][3], c["flicker"][4])]
     for a, b in lit:
@@ -1409,17 +1659,21 @@ def cue_blackout():
     s.add(reese(n("D1"), round(long - .1, 3), 900, .81), c["sun"], 0, 0, None)
     s.add(level(lead([(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 8)], .27, 3.3, .045, 3200), -11), c["sun"] + .4, -2, 0, -2)
     # The weapon on the floor: the machine of the wave wakes up, note by note, its filter opening.
-    s.add(pad([n("D3"), n("Eb3"), n("A3")], c["out"] - c["floor"], 200, 1800, 1.2, .2), c["floor"], -12, 0, -4, True)
-    count = int((c["out"] - c["floor"]) / six)
-    start = c["out"] - count * six  # so that the last step lands on the wave
-    roll = [0, 0, 12, 0, 0, 7, 0, 0, 12, 0, 0, 10, 0, 0, 12, 0, 7, 0, 12, 0, 7, 10]
+    s.add(pad([n("D3"), n("F3"), n("A3")], c["out"] - c["floor"], 200, 1800, 1.2, .2), c["floor"], -12, 0, -4, True)
+    count = int((c["out"] - c["floor"]) / STEP)
+    start = c["out"] - count * STEP  # so that the last step lands on the wave
+    line = {step: (up, long, hard) for step, up, long, hard in BASS_VAMP}
     for k in range(count):
-        u = k / count
-        s.add(_bass(n("D2") + roll[k % 22], round(six * .85, 4), round((150 + 2000 * u ** 1.4) / 50) * 50, 1.0 if k % 6 == 0 else .7, 8), start + k * six, -13 + 7 * u, 0, None, True)
-        if u > .4:
-            s.add(neon(n(["D4", "F4", "A4", "D5", "A4", "F4"][k % 6]) + 12, .3, round((600 + 4000 * u) / 200) * 200, k % 4), start + k * six, -27 + 11 * u, .6 * (-1) ** k, -6, True)
-        if k % 6 == 0 and u > .5:
-            s.kick(start + k * six, -8 + 5 * u)
+        u, step = k / count, (k - count) % 16
+        if step in line:
+            up, long, hard = line[step]
+            s.add(funk_bass(n("D2") + up, round(long * STEP, 4), round(hard * (.04 + 1.1 * u ** 1.6), 2)), start + k * STEP, -7 + 7 * u, 0, None, True)
+        if u > .4 and step in (0, 3, 6, 10, 13):
+            stab = keys((n("F3"), n("A3"), n("C4"), n("E4")), round(1.6 * STEP, 4), 5200)
+            s.add(lp(stab, 300 + 7000 * u ** 3), start + k * STEP, -15 + 10 * u, 0, -8, True)
+        if step % 4 == 0 and u > .3:
+            s.kick(start + k * STEP, sound=False)
+            s.add(lp(house_kick(), 120 + 9000 * u ** 4), start + k * STEP, -8 + 7 * u, 0, None)
     # Out of the black, straight into the wave.
     s.kick(c["out"], 3, 1.5)
     for k, m in enumerate(("D2", "A2", "D3", "A3")):
@@ -1486,10 +1740,8 @@ def finish(name, s, seconds, tail, target=-17, drive=3):
 PIECES = {f.__name__: f for f in (menu, stingers, story, cue_intro, cue_blackout)}
 for number, chapter in CHAPTERS.items():
     for part in (bed, drive, song, peak):
-        # The blackout keeps its two stems under their own names; it has no peak, it is one.
-        stem = {"bed": "dark_base", "drive": "dark_drive"}.get(part.__name__) if number == 10 else None
-        if number < 10 or part is not peak:
-            PIECES[stem or f"w{number}_{part.__name__}"] = partial({"dark_base": dark_base, "dark_drive": dark_drive}.get(stem, part), chapter, stem or f"w{number}_{part.__name__}")
+        PIECES[f"w{number}_{part.__name__}"] = partial(part, chapter, f"w{number}_{part.__name__}")
+PIECES.update(dark_base=dark_base, dark_drive=dark_drive, w10_song=dark_song)
 
 
 def run(name):

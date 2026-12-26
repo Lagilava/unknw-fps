@@ -2,14 +2,25 @@
 
 Open Pete-Motion.blend in Blender 5.3 and use the Action Editor to select Reload | pistol, Reload | akimbo or another weapon. Each reload uses a normalized 110-frame timeline. The game maps the action to each weapon duration, overlays the moving legs and solves the final grip against the rendered model. Props live in assets/models/weapons. The player file shows body poses alone.
 
-Parasite-Motion.blend holds the zombie rotation actions. The runtime retains original translation tracks, damage timing and ground contact. Celestial-Motion.blend animates the armor plates as a preview of the three procedural flight rigs. The game samples the spine, bank and head controls at 60 Hz on ability release.
+Parasite-Motion.blend holds the zombie rotation actions. The runtime retains original translation tracks, damage timing and ground contact.
+
+Drone-Motion.blend holds the three drones, each on its own control rig, and every move they make (Action Editor: `Siege Drone | releaseA` and so on). The game plays these moves as they are, from assets/models/drones/motion.json.gz.
+
+## The drones
+
+- `drones.py` runs everything: it builds the rigs on the game's own bodies (`drone-bodies.json.gz`), keys the moves, works out what hangs loose, and writes the .blend and the game's file. `pip install bpy==5.3.1`, then `python choreography/drones.py`. About 15 seconds.
+- `drone_moves.py` is the animation: poses and timing per drone. Change a move here.
+- `drone_rig.py` is the rig: hands that are placed and elbows that follow, a head that keeps its own direction, and `follow`, which gives feathers, shoulder armour, skirt plates, waist rings and fingers their own weight.
+- To animate by hand instead, edit an action in Drone-Motion.blend, save, and run `blender --background choreography/Drone-Motion.blend --python choreography/drones.py -- --export`. A plain run of drones.py replaces hand edits.
+- If the drones' shapes or joints change in storm_warden.ts, run src/scripts/export-drone-bodies.cjs first.
+- Look at a move without booting the game: src/anim_lab.html, `animLab.film('seraph', 'play:habit1')`.
 
 ## Rebuild from the project root
 
 1. Run Blender with --background --factory-startup --python-exit-code 1 --python choreography/bake.py. This reads base.gz and the original zombie GLBs in this directory. It writes the two skeletal scenes, motion.gz and the runtime zombie GLBs.
 2. Copy choreography/motion.gz to assets/models/player/animation-bank.json.gz. The generic FBX animation optimizer replaces this bank, so repeat the copy after using it.
 3. Run Blender with --background --factory-startup --python-exit-code 1 --python src/scripts/blender-arsenal.py to regenerate the two pistol models and their .blend files, then node src/scripts/pack-weapons.mjs on the two GLBs. See docs/blender-weapons.md.
-4. Run Blender with --background --factory-startup --python-exit-code 1 --python choreography/celestial.py to regenerate the celestial scene and sampled curves.
+4. Run Blender with --background --factory-startup --python-exit-code 1 --python choreography/drones.py to regenerate the drones' scene and moves.
 5. Run node choreography/check.cjs, then npm run typecheck and npm run build with Node 24.
 6. Run npx playwright test -c playwright.offline.config.cjs motion-offline pose-review reload-contact angel-offline in the built project.
 

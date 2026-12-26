@@ -1,5 +1,9 @@
 import { createDronePerformance } from './celestial_performance.js';
 import type { DroneKind } from './celestial_performance.js';
+import { MOTION_JOINTS } from './drone_motion.js';
+import type { MotionJoint } from './drone_motion.js';
+// Loaded once at boot by whoever shows a drone. Import it from here, so there is only ever one copy of the bank.
+export { loadDroneMotion } from './drone_motion.js';
 import { finishCrystal, finishPlate, measurePlate, shadePlates } from './drone_finish.js';
 import type { FinishKind } from './drone_finish.js';
 import { armourUniforms, createArmourDamage } from './armor_damage.js';
@@ -53,6 +57,23 @@ export const STORM_WARDEN_HOVER = 0.85;
 // several controllers start their charge on the same frame.
 let flightSequence = 0;
 const flightOrigin = Math.random() * Math.PI * 2;
+
+/** Heights of the three waist rings below the chest joint, and where the shoulder armour hinges on the chest. */
+const WAIST = [-.18, -.29, -.39], PAD_HINGE = { x: .3, y: .42 };
+/** Which loose part a chest or pelvis plate belongs to, by where it sits; null when it is fixed to its joint. */
+function loosePart(joint: string, vertices: number[]): string | null {
+  const mid = [0, 1, 2].map(axis => {
+    let low = Infinity, high = -Infinity;
+    for (let i = axis; i < vertices.length; i += 3) { low = Math.min(low, vertices[i]); high = Math.max(high, vertices[i]); }
+    return (low + high) / 2;
+  });
+  const side = mid[0] > 0 ? "L" : "R", out = Math.abs(mid[0]);
+  if (joint === "pelvis") return mid[2] < .1 ? null : (out > .2 ? "skirtOut" : "skirtIn") + side;
+  if (joint !== "chest") return null;
+  if (out > .35 && mid[2] > -.2) return "pad" + side;
+  if (out < .05 && mid[2] < .1 && mid[1] < -.12) return "waist" + (mid[1] > -.24 ? 0 : mid[1] > -.33 ? 1 : 2);
+  return null;
+}
 
 // Finished body shapes by kind; suits share them.
 const bodies: Record<string, any> = {};
@@ -163,6 +184,21 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   spine.add(chest);
   rig.chest = chest;
 
+  // Parts that answer the big joints instead of being welded to them: the waist bends ring by ring, the shoulder
+  // armour rides up with the arm, and the front plates of the skirt hang.
+  const part = (key, parent, x, y, z) => {
+    const joint = new THREE.Group();
+    joint.position.set(x, y, z);
+    parent.add(joint);
+    return rig[key] = joint;
+  };
+  WAIST.forEach((y, i) => part("waist" + i, spine, 0, .42 + y, 0));
+  for (const [side, sx] of [["L", 1], ["R", -1]] as const) {
+    part("pad" + side, chest, sx * PAD_HINGE.x, PAD_HINGE.y, 0);
+    part("skirtIn" + side, pelvis, sx * .13, .08, .17);
+    part("skirtOut" + side, pelvis, sx * .29, .08, .13);
+  }
+
   // Cuirass — a rounded 8-sided torso shell reads as forged plate, not a flat box.
   addMesh(chest, new THREE.CylinderGeometry(0.34, 0.24, 0.62, 8, 1), matMetalDark, [0, 0.12, 0]);
   // Upper-chest / pectoral bevel flaring up to the collar.
@@ -173,32 +209,32 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   // Collar / gorget ring at the throat.
   addMesh(chest, new THREE.TorusGeometry(0.16, 0.03, 8, 18), matMetalGold, [0, 0.52, 0], [Math.PI / 2, 0, 0]);
   // Segmented abdominal plates with a gold belt line.
-  addMesh(chest, new THREE.BoxGeometry(0.52, 0.12, 0.4), matMetalDark, [0, -0.14, 0.02]);
-  addMesh(chest, new THREE.BoxGeometry(0.4, 0.1, 0.36), matMetalScorch, [0, -0.26, 0.02]);
+  addMesh(rig.waist0, new THREE.BoxGeometry(0.52, 0.12, 0.4), matMetalDark, [0, -0.14 - WAIST[0], 0.02]);
+  addMesh(rig.waist1, new THREE.BoxGeometry(0.4, 0.1, 0.36), matMetalScorch, [0, -0.26 - WAIST[1], 0.02]);
   addMesh(chest, new THREE.BoxGeometry(0.58, 0.035, 0.42), matMetalGold, [0, -0.06, 0.02]);
 
   // Layered pauldrons (decorative shoulder armor sitting over the arm pivots).
   // Right (cannon) side is the heavier, spiked pauldron; left is a clean dome —
   // gives the imposing asymmetric silhouette without a jumble of loose cones.
   const pauldron = (sx, big) => {
-    const r = big ? 0.27 : 0.22;
+    const r = big ? 0.27 : 0.22, pad = rig[sx > 0 ? "padL" : "padR"], at = (x, y, z) => [x - sx * PAD_HINGE.x, y - PAD_HINGE.y, z];
     // Raised ribs follow the dome instead of intersecting the rotating arm.
     for (const angle of [-.67, 0, .67]) {
       const arc = new THREE.TorusGeometry(r+.003, .009, 5, 10, 1.44);
       arc.rotateZ(.04);
       arc.rotateY(angle - Math.PI/2);
-      addMesh(chest, arc, matMetalGold, [sx*.5,.42,0]);
+      addMesh(pad, arc, matMetalGold, at(sx*.5,.42,0));
     }
-    addMesh(chest, new THREE.TorusGeometry(r*.972,.014,5,16),matMetalScorch,[sx*.5,.42-r*.22,0],[Math.PI/2,0,0]);
+    addMesh(pad, new THREE.TorusGeometry(r*.972,.014,5,16),matMetalScorch,at(sx*.5,.42-r*.22,0),[Math.PI/2,0,0]);
     for (const a of [-.87,-.31,.31,.87]) {
-      addMesh(chest,new THREE.SphereGeometry(.019,6,4),matMetalGold,[sx*.5+Math.sin(a)*r*.98,.42-r*.18,Math.cos(a)*r*.98]);
+      addMesh(pad,new THREE.SphereGeometry(.019,6,4),matMetalGold,at(sx*.5+Math.sin(a)*r*.98,.42-r*.18,Math.cos(a)*r*.98));
     }
-    addMesh(chest, new THREE.SphereGeometry(r, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62), matMetalSteel, [sx * 0.5, 0.42, 0]);
-    addMesh(chest, new THREE.TorusGeometry(r * 0.92, 0.028, 8, 16, Math.PI), matMetalGold, [sx * 0.5, 0.42, 0], [Math.PI / 2, 0, 0]);
-    addMesh(chest, new THREE.SphereGeometry(r * 0.6, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), matMetalDark, [sx * 0.5, 0.5, 0]);
+    addMesh(pad, new THREE.SphereGeometry(r, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62), matMetalSteel, at(sx * 0.5, 0.42, 0));
+    addMesh(pad, new THREE.TorusGeometry(r * 0.92, 0.028, 8, 16, Math.PI), matMetalGold, at(sx * 0.5, 0.42, 0), [Math.PI / 2, 0, 0]);
+    addMesh(pad, new THREE.SphereGeometry(r * 0.6, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), matMetalDark, at(sx * 0.5, 0.5, 0));
     if (big) {
-      addMesh(chest, new THREE.ConeGeometry(0.06, 0.36, 5), matMetalScorch, [sx * 0.64, 0.58, 0], [0, 0, sx * -0.4]);
-      addMesh(chest, new THREE.ConeGeometry(0.04, 0.22, 4), matMetalGold, [sx * 0.58, 0.62, 0.06], [0, 0, sx * -0.5]);
+      addMesh(pad, new THREE.ConeGeometry(0.06, 0.36, 5), matMetalScorch, at(sx * 0.64, 0.58, 0), [0, 0, sx * -0.4]);
+      addMesh(pad, new THREE.ConeGeometry(0.04, 0.22, 4), matMetalGold, at(sx * 0.58, 0.62, 0.06), [0, 0, sx * -0.5]);
     }
   };
   pauldron(-1, false);
@@ -330,9 +366,13 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       hand.position.set(0, -0.42 * length, 0);
       forearm.add(hand);
       addMesh(hand, new THREE.BoxGeometry(0.09, 0.08, 0.1), matMetalSteel);
-      for (let i = 0; i < 4; i++) {
-        addMesh(hand, new THREE.ConeGeometry(0.014, 0.13, 5), matMetalDark, [(i - 1.5) * 0.025, -0.1, 0.01], [0.25, 0, 0]);
+      // Three claws that bend in two places, and a thumb against them.
+      const fingers = part("fingers", hand, 0, -.04, .01), tips = part("fingertips", fingers, 0, -.085, 0), thumb = part("thumb", hand, -.045, -.02, .03);
+      for (let i = -1; i < 2; i++) {
+        addMesh(fingers, new THREE.CylinderGeometry(.019, .015, .09, 5), matMetalSteel, [i * .034, -.045, 0]);
+        addMesh(tips, new THREE.ConeGeometry(.016, .13, 5), matMetalDark, [i * .034, -.06, 0], [Math.PI, 0, 0]);
       }
+      addMesh(thumb, new THREE.ConeGeometry(.018, .13, 5), matMetalDark, [-.01, -.055, .01], [Math.PI, 0, 0]);
       rig["hand" + side] = hand;
     }
     rig["shoulder" + side] = shoulderPivot;
@@ -441,7 +481,9 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   energyMats.push(matCrystal);
   const shellMats = [matMetalDark,matMetalSteel,matMetalScorch,matMetalGold,matCrystal];
   for (const [joint, slot, vertices, triangles] of options.plates ?? []) {
-    let anchor=rig[joint];
+    let anchor=rig[joint], hinge=null;
+    const loose=loosePart(joint,vertices);
+    if(loose){anchor=rig[loose];hinge=anchor.position;}
     if(joint.startsWith("wing")) {
       if(!wings.has(joint)) {
         const [side,index]=joint.slice(4).split(":").map(Number);
@@ -457,6 +499,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     geo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
     geo.setIndex(triangles);
     if(wings.has(joint)) geo.translate(0,-.21,.29);
+    else if(hinge) geo.translate(-hinge.x,-hinge.y+(loose.startsWith("waist")?.42:0),-hinge.z);
     geo.computeVertexNormals();
     addMesh(anchor,geo,shellMats[slot]).userData.relief=true;
   }
@@ -465,6 +508,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     "pelvis", "spine", "chest", "head", "crown",
     "shoulderL", "upperArmL", "elbowL", "forearmL", "handL",
     "shoulderR", "upperArmR", "elbowR", "forearmR", "cannonR",
+    "waist0", "waist1", "waist2", "padL", "padR", "skirtInL", "skirtInR", "skirtOutL", "skirtOutR", "fingers", "fingertips", "thumb",
     // legs removed — flying redesign
   ];
   boneKeys.forEach((key) => { if (rig[key]) rig[key] = convertToBone(rig[key], key); });
@@ -689,7 +733,6 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   let performance: ReturnType<typeof createDronePerformance> = null, performanceKind: DroneKind = null;
   // Velocity and acceleration of the body as it really moves, so guests' copies fly like the host's.
   let lastX = NaN, lastZ = 0, velX = 0, velZ = 0, accX = 0, accZ = 0, lastLift = 0, climb = 0;
-  let pelvisY = 0;
   reseed();
 
   // Separable parts, captured on first update (after the skeleton settles into bind).
@@ -879,6 +922,48 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     }
   }
 
+  const euler = new THREE.Euler(), turnA = new THREE.Quaternion(), turnB = new THREE.Quaternion(), moved = new THREE.Vector3(), AXIS_Z = new THREE.Vector3(0, 0, 1);
+  const JOINT_AT = Object.fromEntries(MOTION_JOINTS.map((name, i) => [name, i])) as Record<MotionJoint, number>;
+  const home: Partial<Record<MotionJoint, any>> = {};
+  /** Puts the Blender pose on the bones, with the springs' own angles (what the fight adds) on the outside of it. */
+  function putPose(motion, add) {
+    const joint = (key: MotionJoint, x = 0, y = 0, z = 0) => {
+      const bone = rig[key], i = JOINT_AT[key], rest = home[key] ??= bone.position.clone();
+      bone.quaternion.fromArray(motion.turn, i * 4);
+      if (x || y || z) bone.quaternion.premultiply(turnA.setFromEuler(euler.set(x, y, z)));
+      bone.position.fromArray(motion.shift, i * 3).add(rest);
+      return bone;
+    };
+    // The head and the shoulders have just been put back, or scattered, by applySeparation: work from there.
+    const loose = (key: MotionJoint, x: number, y: number, z: number) => {
+      const bone = rig[key], i = JOINT_AT[key];
+      bone.position.add(moved.fromArray(motion.shift, i * 3));
+      bone.quaternion.multiply(turnA.setFromEuler(euler.set(x, y, z))).multiply(turnB.fromArray(motion.turn, i * 4));
+    };
+    joint("pelvis", add.bow, add.turn, add.bank).position.add(moved.set(add.px, add.py, add.pz));
+    joint("spine", add.spineX, add.spineY, add.spineZ);
+    joint("chest", add.chestX, add.chestY, add.chestZ);
+    WAIST.forEach((_, i) => { const part = [.74, .47, .22][i]; joint(("waist" + i) as MotionJoint, add.chestX * part, add.chestY * part, add.chestZ * part); });
+    loose("head", add.headX, add.headY, add.headZ);
+    loose("shoulderL", add.lArm, add.lTwist, add.lOut);
+    loose("shoulderR", add.rArm, -add.rTwist, -add.rOut);
+    // Elbows only bend one way, whatever the springs say.
+    for (const [key, extra] of [["elbowL", add.lElbow], ["elbowR", add.rElbow]] as const) {
+      const i = JOINT_AT[key] * 4, bent = 2 * Math.atan2(motion.turn[i], motion.turn[i + 3]);
+      joint(key, clamp(bent + extra, -2.5, .04) - bent);
+    }
+    joint("forearmL"); joint("forearmR");
+    joint("handL", add.lHand, 0, add.lHandZ);
+    joint("cannonR", add.rHand);
+    joint("padL", add.lArm * .3, 0, add.lOut * .4); joint("padR", add.rArm * .3, 0, -add.rOut * .4);
+    // The skirt can swing out as far as it likes, but not into the body.
+    for (const key of ["skirtInL", "skirtInR", "skirtOutL", "skirtOutR"] as const) {
+      const i = JOINT_AT[key] * 4, now = 2 * Math.atan2(motion.turn[i], motion.turn[i + 3]);
+      joint(key, clamp(now + add.hemX * (key.startsWith("skirtOut") ? 1.25 : 1), -1.1, .13) - now, 0, add.hemZ);
+    }
+    joint("fingers"); joint("fingertips"); joint("thumb");
+  }
+
   function update(dt, enemyRef) {
     if (dt > 0.1) dt = 0.1;
     elapsed += dt;
@@ -995,7 +1080,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     // ── The performance ─────────────────────────────────────────────────────
     const kind: DroneKind = isSeraph ? "seraph" : isCherub ? "cherub" : "warden";
     if (performanceKind !== kind) {
-      performance = createDronePerformance(kind); performanceKind = kind; pelvisY = rig.pelvis.position.y;
+      performance = createDronePerformance(kind); performanceKind = kind;
     }
     if (enemyRef?.enters) { enemyRef.enters = false; performance.enter(); }
     const mesh = enemyRef?.mesh, yawNow = mesh ? mesh.rotation.y : 0, cos = Math.cos(yawNow), sin = Math.sin(yawNow);
@@ -1039,18 +1124,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     });
     if (mesh && performance.cues.length) mesh.userData.cues = [...(mesh.userData.cues || []), ...performance.cues.splice(0)].slice(-8);
     warden.position.y = baseY + HOVER_BASE + separation * 0.18;
-    rig.pelvis.position.set(pose.px, pelvisY + pose.py, pose.pz);
-    rig.pelvis.rotation.set(pose.bow, pose.turn, pose.bank);
-    rig.spine.rotation.set(pose.spineX, pose.spineY, pose.spineZ);
-    rig.chest.rotation.set(pose.chestX, pose.chestY, pose.chestZ);
-    // applySeparation has just put these four back to their base pose.
-    rig.head.rotation.x += pose.headX; rig.head.rotation.y += pose.headY; rig.head.rotation.z += pose.headZ;
-    rig.shoulderL.rotation.x += pose.lArm; rig.shoulderL.rotation.y += pose.lTwist; rig.shoulderL.rotation.z += pose.lOut;
-    rig.shoulderR.rotation.x += pose.rArm; rig.shoulderR.rotation.y -= pose.rTwist; rig.shoulderR.rotation.z -= pose.rOut;
-    rig.elbowL.rotation.x = performance.elbow(pose.lElbow);
-    rig.elbowR.rotation.x = performance.elbow(pose.rElbow);
-    rig.handL.rotation.set(pose.lHand, 0, pose.lHandZ);
-    rig.cannonR.rotation.x = pose.rHand;
+    putPose(performance.motion, pose);
     for (let ri = 0; ri < rig.rods.length; ri++) {
       const rod = rig.rods[ri];
       rod.group.rotation.z -= ((ri - 2) / 2) * pose.fan * 0.42;
@@ -1105,21 +1179,15 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
 
     // ── Discharge ring on fire ──────────────────────────────────────────────
     const dialCharge = Math.max(windUpProgress,channelBlend,empCharge,empFlash,arrivalWhip,atkPulse);
+    // The Cherub's ring turns by itself, with its plates tipping inside it.
+    turnA.setFromAxisAngle(AXIS_Z, isCherub ? performance.spin : 0);
     for(const {bone,side,index} of wings.values()) {
-      // Each blade answers a little after the one inside it.
-      const ripple=Math.sin(elapsed*2.1-index*.6+seed.p1)*.03;
-      if(isCherub) {
-        const out=contract*-.12+empFlash*.4+Math.max(0,pose.wingLift)*.2;
-        const angle=performance.spin;
-        bone.rotation.set(0,side*(-pose.wingOpen*.5+ripple),angle);
-        bone.position.set(0,.21,-.29-.05*(1+Math.sin(elapsed*1.7+index))-pose.wingCurl*.2);
-        bone.scale.setScalar(1+out);
-        continue;
-      }
-      const step=1+index*.16;
-      bone.rotation.set(pose.wingCurl*.35, side*(-pose.wingOpen*step+.045*index+ripple),
-        side*(pose.wingLift*step+pose.wingCurl*index*.12-.03*index+ripple*.6));
-      bone.position.set(side*.055*attackFireFlash,.21,-.29-index*.026);
+      const joint = JOINT_AT[bone.name as MotionJoint], step = isCherub ? 1 : 1 + index * .16;
+      turnB.setFromEuler(euler.set(pose.wingCurl * .35, side * -pose.wingOpen * step * (isCherub ? .4 : 1), side * pose.wingLift * step * (isCherub ? .3 : 1))).premultiply(turnA);
+      moved.fromArray(performance.motion.shift, joint * 3).applyQuaternion(turnB);
+      bone.quaternion.fromArray(performance.motion.turn, joint * 4).premultiply(turnB);
+      bone.position.set(moved.x + side * .055 * attackFireFlash, .21 + moved.y, -.29 + moved.z);
+      if(isCherub) bone.scale.setScalar(1 + contract*-.12 + empFlash*.4);
     }
     dial.rotation.z += dt*(isSeraph ? -1 : 1)*(.65+dialCharge*6);
     dial.scale.setScalar(1+.32*dialCharge);
@@ -1254,7 +1322,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       if(rig.faceCore)rig.faceCore.scale.setScalar(1);
       warden.rotation.set(0, 0, 0);
       for (const joint of [rig.pelvis, rig.spine, rig.chest, rig.elbowL, rig.elbowR, rig.handL, rig.cannonR]) joint?.rotation.set(0, 0, 0);
-      if (performanceKind) rig.pelvis.position.set(0, pelvisY, 0);
+      for (const [key, rest] of Object.entries(home)) rig[key].position.copy(rest);
       for (const { bone } of wings.values()) bone.scale.setScalar(1);
     }
   }
@@ -1267,7 +1335,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     rig.arcLines?.forEach(({ arcLine }) => arcLine.geometry?.dispose?.());
   }
 
-  return { root: warden, rig, skeleton, body, armour, update, setDead, dispose,
+  return { root: warden, rig, skeleton, body, armour, update, setDead, dispose, perform: (name: string) => performance?.perform(name),  doing: () => performance?.doing,
     /** The wiring shorted out this frame: where, or null. */
     get fault() { return fault; }, set onDeath(listener) { onDeath = listener; } };
 }

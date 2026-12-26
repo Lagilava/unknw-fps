@@ -25,9 +25,10 @@ export function stemsFor(scene: MusicScene, wave: number): Stem[] {
   if (scene === "off") return [];
   if (scene === "menu") return [{ file: "menu", volume: .9, from: 0, to: 0 }];
   if (scene === "dark") return [
-    { file: "dark_base", volume: .95, from: 0, to: .15, rest: .6 },
-    { file: "dark_drive", volume: .8, from: .2, to: .5 },
-    { file: "w10_song", volume: .95, from: .04, to: .2 },
+    // A dance record: the drums come in as soon as there is anyone to fight, not when it gets bad.
+    { file: "dark_base", volume: .75, from: 0, to: .15, rest: .55 },
+    { file: "dark_drive", volume: .85, from: .03, to: .14 },
+    { file: "w10_song", volume: .88, from: .08, to: .24 },
   ];
   const chapter = (Math.max(1, wave) - 1) % CHAPTERS + 1;
   const n = `w${Math.min(chapter, CHAPTERS - 1)}`; // power is back before the tenth wave ends
