@@ -9,6 +9,36 @@ const PATH = "../assets/models/crew/";
 
 export interface CrewBody { model: any; name: string; tall: number; girth: number }
 
+/**
+ * Thread, close up. The painted atlas ends at about a millimetre; this carries on from there on workers built with real
+ * cloth (REAL in the build script), who say per texel what they wear in the red channel of the roughness map:
+ * flannel .35, denim .6, vest .85, anything else 1. It fades out before the threads get smaller than a pixel.
+ */
+function wearThread(material: any) {
+  material.customProgramCacheKey = () => "crew-thread";
+  material.onBeforeCompile = (shader: any) => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>", `
+      #include <normal_fragment_maps>
+      {
+        float worn = texture2D(roughnessMap, vRoughnessMapUv).r;
+        vec2 mm = vMapUv * vec2(4850., 2430.);               // about a millimetre each
+        float near = (1. - smoothstep(.25, .9, length(fwidth(mm)) * .55)) * step(worn, .95);
+        if (near > .001) {
+          vec2 t = mm / 1.9;
+          float threads;
+          if (worn < .47) threads = sin(t.x * 6.283) * sin(t.y * 6.283) * .6 + sin((t.x + t.y) * 2.1) * .4;           // brushed check
+          else if (worn < .72) threads = sin((t.x + t.y) * 6.283) * .75 + sin(t.x * 12.566) * .25;                    // twill
+          else threads = 1. - 2. * smoothstep(.16, .34, length(fract(t * .8) - .5));                                 // holes in the mesh
+          float fuzz = fract(52.982 * fract(dot(floor(mm * 1.6), vec2(.06711, .00584)))) - .5;
+          diffuseColor.rgb *= 1. + near * (threads * .13 + fuzz * .20);
+          vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
+          float det = dot(sx, r1) * faceDirection, high = threads * .00022 * near;
+          normal = normalize(abs(det) * normal - sign(det) * (clamp(dFdx(high), -.004, .004) * r1 + clamp(dFdy(high), -.004, .004) * r2));
+        }
+      }`);
+  };
+}
+
 export function createSiteCrew(THREE: any, skeletonClone: (o: any) => any) {
   const bodies: CrewBody[] = [];
   let deck: number[] = [];
@@ -21,7 +51,8 @@ export function createSiteCrew(THREE: any, skeletonClone: (o: any) => any) {
         const scene = (await loader.loadAsync(new URL(`${PATH}${name}.glb`, window.location.href).href)).scene;
         let body: any = null;
         scene.traverse((o: any) => { if (o.isMesh) { body = o; o.frustumCulled = false; } });
-        const { tall = 1.75, stands = 1.79, girth = 1 } = body.userData;
+        const { tall = 1.75, stands = 1.79, girth = 1, real = 0 } = body.userData;
+        if (real) wearThread(body.material);
         scene.scale.setScalar(tall / stands);
         bodies.push({ model: scene, name, tall, girth });
       } catch (err) { console.warn(`${name} did not turn up for work.`, err); }

@@ -18,13 +18,19 @@ import argparse, math
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, map_coordinates
 from scipy.spatial import cKDTree
 import bpy
 
 ROOT = Path(__file__).resolve().parents[2]; OUT = ROOT / "assets/models/crew"
 ap = argparse.ArgumentParser(); ap.add_argument("--only", default=""); ARGS = ap.parse_args()
-S = 1024                                                     # one half of the atlas
+REAL = {"foreman"}                                            # built with simulated cloth and finer paint (see "Real cloth")
+ONLY = [n for n in ARGS.only.split(",") if n]
+if len(ONLY) != 1 and (not ONLY or REAL & set(ONLY)):         # those are painted at another size, so each gets a run of its own
+    import subprocess, sys
+    for n in sorted(REAL & set(ONLY) if ONLY else REAL): subprocess.run([sys.executable, __file__, "--only", n], check=True)
+SHARP = len(ONLY) == 1 and ONLY[0] in REAL
+S = 1536 if SHARP else 1024                                   # one half of the atlas
 
 # ── Who ─────────────────────────────────────────────────────────────────────
 ORANGE, LIME, NAVY, GREY, DENIM = (238, 92, 22), (205, 226, 38), (38, 46, 66), (112, 114, 116), (72, 92, 122)
@@ -68,7 +74,8 @@ def read(name, keep_first_part):
     return V, W / np.maximum(W.sum(1, keepdims=True), 1e-9), F, UV
 BV, BW, BF, BUV = read("MocapGuy_Body", True); EV, EW, EF, EUV = read("MocapGuy_Eyes", False)
 SKIN = np.asarray(Image.open(ROOT / "assets/models/character.fbm/MocapSuit02_diffuse.png").convert("RGB").resize((S, S), Image.LANCZOS), float) / 255
-BUV = BUV % 1.0001; EUV = EUV % 1.0001
+
+BUV = np.where(np.ptp(BUV % 1.0001, axis=1, keepdims=True) > .5, np.clip(BUV, 0, .9995), BUV % 1.0001); EUV = EUV % 1.0001   # a face over the edge of the scan's sheet stops at the edge
 cen = BUV.mean(1); CX, CY = cen[:, 0], 1 - cen[:, 1]                       # picture coordinates of each face
 F_HEAD = (CX < .525) & (CY > .155) & (CY < .505); MID = BV[BF].mean(1); F_HAND = (np.abs(MID[:, 0]) > .70) & (CX > .66) & (CY < .31); F_SHOE = (MID[:, 2] < .25) & (CX > .505) & (CX < .745) & (CY > .33) & (CY < .605)
 F_MOUTH = ~F_HEAD & (BV[BF].mean(1)[:, 2] > 1.54)                           # tongue and gums
@@ -138,18 +145,21 @@ def dress(w):
     out = np.where(cloth, out, 0) * smooth(1.53, 1.47, np.where(X < .12, z, 1.4))
     out = np.where(SHOEV, .011, out); out = np.where(HANDV & (w["glove"] is not None), .0025, out)
     pit = np.exp(-(((X - .185) / .055) ** 2 + ((z - 1.36) / .06) ** 2))                          # under the arm there is no room
-    V = V + N * ((out + np.where(cloth & (out > 0), folds(BV), 0)) * (1 - .75 * pit))[:, None]; V = relax(V, .6 * pit * cloth, 8)
+    real = w["name"] in REAL
+    V = V + N * ((out + np.where(cloth & (out > 0) & (not real), folds(BV), 0)) * (1 - .75 * pit))[:, None]; V = relax(V, .6 * pit * cloth, 8)
     inner = (z < .87) & cloth; s = np.where(x >= 0, 1, -1); V[inner, 0] = s[inner] * np.maximum(V[inner, 0] * s[inner], .003)
+    if real: V = drape_clothes(w, body, V)
     V[SHOEV, 2] = np.maximum(V[SHOEV, 2], 0); toe = SHOEV & (y < -.08); V[toe, 2] += .008 * smooth(.02, .05, z[toe])
     # The shell: the same faces again, further out and much smoother, so it hangs instead of clinging.
     kind = w["shell"]; T = relax(V, np.where(cloth, .5, 0), 5 if kind != "tee" else 2); M = normals(T, BF)
-    if kind in ("jacket", "vest"): lift = .010 + .012 * smooth(1.12, .88, z) + (.006 * arm if kind == "jacket" else 0); lift = lift + folds(BV + .31, 1.2 if kind == "jacket" else .7)
+    if kind in ("jacket", "vest"): lift = .010 + .012 * smooth(1.12, .88, z) + (.006 * arm if kind == "jacket" else 0); lift = lift + folds(BV + .31, 1.2 if kind == "jacket" else .7) * (not real)
     else: lift = np.where(cloth, .006, 0) + folds(BV, .6) * cloth
     if kind == "hood":
         T = relax(body, np.where(HEADV, .5, 0), 26); M = normals(T, BF); T = np.where(HEADV[:, None], T, V); lift = np.where(HEADV, .020 + .012 * smooth(1.66, 1.75, z) + .004 * noise(BV, 9, 4), .004)
     elif w.get("beard"):
         grow = HEADV * smooth(1.655, 1.60, z) * smooth(.0, -.03, y) * smooth(1.52, 1.555, z); T = np.where(HEADV[:, None], body, T); lift = np.where(HEADV, grow * (.006 + .012 * smooth(1.60, 1.56, z)) , lift)
     T = T + M * (lift * (1 - .6 * pit))[:, None]
+    if real: T = drape_vest(w, V, T)
     # Never inside what is under it.
     gap = (.007 if kind != "tee" else .004) * (1 - .45 * pit); worn = cloth if kind != "hood" else np.zeros(len(BV), bool); n0 = normals(V, BF)
     for _ in range(3):
@@ -159,6 +169,41 @@ def dress(w):
     pick = {"jacket": cl & (fz > .80), "vest": cl & (fz > .84) & (FX < .22), "tee": cl & (fz > .90) & (FX < .37), "hood": F_HEAD & (fz > 1.47)}[kind]
     if w.get("beard"): pick = pick | (F_HEAD & (fz < 1.632) & (fz > 1.52) & (fy < .01))
     return body, V, T, pick
+
+# ── Real cloth ──────────────────────────────────────────────────────────────
+# Workers in REAL do not get `folds`: their clothes are simulated (cloth_folds.py). The big shapes go into the mesh, the
+# rest into HEIGHT, metres above the mesh per texel, which becomes the normal map and tells the paint where cloth rubs.
+import sys; sys.path.insert(0, str(Path(__file__).resolve().parent))
+HEIGHT = {}
+CLOTHF = ~F_HEAD & ~F_HAND & ~F_SHOE
+def settle(tag, solid, start, sel, pinned, base, **how):
+    """Drapes the faces `sel` of `start` over `solid`; returns `base` with those points moved, and paints HEIGHT[tag]."""
+    from cloth_folds import split, drape
+    fine, F, UV = split(start, BF[sel], BUV[sel], 2); rest = split(BV, BF[sel], BUV[sel], 2)[0]
+    out = drape(solid, BF, fine, F, pinned(rest), **how); used = np.unique(BF[sel]); P = base.copy(); P[used] = out[used]
+    moved = np.zeros(len(BV)); moved[used] = .35; P = relax(P, moved, 1)
+    flat = split(P, BF[sel], BUV[sel], 2)[0]; h = ((out - flat) * normals(flat, F)).sum(1, keepdims=True)
+    HEIGHT[tag] = HEIGHT.get(tag, np.zeros((S, S))) + raster(F, UV, h)[0][..., 0]
+    return P
+def drape_clothes(w, body, V):
+    N = normals(V, BF); z = BV[BF].mean(1)[:, 2]
+    shirt = lambda P: np.maximum.reduce([smooth(1.465, 1.49, P[:, 2]), smooth(.725, .745, np.abs(P[:, 0])), smooth(.985, .955, P[:, 2])])
+    jeans = lambda P: np.maximum(smooth(.93, .955, P[:, 2]), .9 * smooth(.16, .115, P[:, 2]))
+    V = settle("body", body, V + N * .006, CLOTHF & (z > .955), shirt, V, spare=.09, stiff=.3, weight=.2)
+    return settle("body", body, V + N * .006, CLOTHF & (z <= .955), jeans, V, spare=.05, stiff=3, weight=.40)
+def drape_vest(w, V, T):
+    x, y, z = BV[BF].mean(1).T; hold = lambda P: np.maximum.reduce([smooth(1.40, 1.46, P[:, 2]), .55 * line(P[:, 2] - .985, .03), .8 * smooth(.15, .18, np.abs(P[:, 0])) * smooth(1.18, 1.24, P[:, 2])])
+    return settle("shell", V, T + normals(T, BF) * .004, CLOTHF & (z > .84) & (np.abs(x) < .22), hold, T, spare=.05, stiff=5, weight=.3)
+
+GRAIN = np.random.default_rng(5).random((64, 64, 64)).astype(np.float32)
+def grain(P, metres, seed=0, octaves=4, stretch=(1, 1, 1)):
+    """Fractal noise with features of about `metres`, from 0 to 1 around .5."""
+    out, amp, total = np.zeros(len(P)), 1., 0.
+    for o in range(octaves):
+        q = (P / np.array(stretch) / metres * 2 ** o + seed * 7.31 + o * 19.7).T
+        whole = np.floor(q); q = q - whole; q = whole + q * q * (3 - 2 * q)
+        out += amp * map_coordinates(GRAIN, q, order=1, mode="grid-wrap"); total += amp; amp *= .55
+    return .5 + (out / total - .5) * 1.7
 
 # ── Solids ──────────────────────────────────────────────────────────────────
 class Kit:
@@ -319,6 +364,56 @@ def raster(F, UV, *attrs):
         for o, a in zip(out, attrs): o[yy, xx] = B @ a[f]
         seen[Y[core], X[core]] = True
     return out
+def mixin(base, colour, amount): a = np.clip(amount, 0, 1)[:, None]; return base * (1 - a) + np.array(colour, float) * a
+def rubbed(h):
+    """Where a fold stands proud and wears (0 to 1), and how deep in a crease a point is (0 to 1)."""
+    return smooth(.0004, .0030, h), smooth(-.0002, -.0030, h)
+DUST, FILTH = np.array([.50, .46, .40]), np.array([.13, .11, .09])
+def denim_real(P, h):
+    """Work jeans: dark indigo, worn pale on the ridges, thighs, knees and seat, gold double stitching."""
+    x, y, z = P.T; X = np.abs(x); ridge, crease = rubbed(h); n = grain(P, .09, 1); slub = grain(P, .004, 2, 2, (1, 1, 14)); fleck = grain(P, .0022, 3, 2)
+    fade = .62 * bump(z, .66, .15) * smooth(.03, -.05, y) + .55 * bump(z, .49, .07) * smooth(.02, -.04, y) + .40 * bump(z, .84, .07) * smooth(.04, .08, y) + .12
+    fade = np.clip(fade * (.25 + 1.0 * n) + .22 * ridge * smooth(.1, .35, z), 0, 1); c = mixin(np.tile([.16, .20, .285], (len(P), 1)), [.48, .54, .61], fade * .9)
+    c *= (.80 + .28 * slub + .16 * fleck)[:, None] * (1 - .38 * crease)[:, None]
+    seam = np.maximum(line(y - .02, .0022) * (z < .93), line(X - .012, .002) * (y < 0) * (z > .80)); h = h - seam * .0012
+    stitch = np.maximum(line(y - .029, .0011), line(y - .035, .0011)) * (z < .93) * (np.sin(z * 1300) > -.3)
+    c = c * (1 - .45 * seam[:, None]) * (1 + .22 * bump(y, .02, .012) * (z < .93) * (slub > .5))[:, None]; c = mixin(c, [.52, .36, .17], .75 * stitch)
+    for cz, hw, hh, front in ((.80, .062, .072, False),):
+        d = panel(P, .098, cz, hw, hh, front); edge = np.maximum(line(d + .003, .0011), line(d + .009, .0011)) * (np.sin((z + x) * 1300) > -.3); c = mixin(c, [.52, .36, .17], .7 * edge); c *= (1 - .3 * line(d, .002))[:, None]; h = h + (d < 0) * .0012
+    d = np.abs(np.hypot((X - .165) / .085, (z - .925) / .075) - 1); curve = line(d, .02) * (y < .0) * (z < .93) * (X < .165); c *= (1 - .4 * curve)[:, None]; h = h - curve * .0008
+    c *= (1 - .35 * bump(z, .118, .012))[:, None]
+    return c, h, np.full(len(P), .93)
+def flannel_real(P, h):
+    """A brushed cotton check, washed many times."""
+    x, y, z = P.T; X = np.abs(x); ridge, crease = rubbed(h); arm = X > .2
+    along = np.where(arm, X, z); round_ = np.where(arm, np.arctan2(z - 1.446, y - .055) * .052, np.arctan2(x, -y) * .145); pitch = .058
+    band = lambda t: smooth(.44, .47, np.abs((t / pitch) % 1 - .5) * 1.0 + .22)
+    a, b = band(along), band(round_); thin = np.maximum(line(((along / pitch) % 1 - .5) * pitch, .0022), line(((round_ / pitch) % 1 - .5) * pitch, .0022))
+    twill = np.sin((along + round_) * 2100) * .5 + .5; red, dark = np.array([.47, .135, .115]), np.array([.115, .105, .115])
+    k = (a + b) / 2; c = red * (1 - k[:, None]) + dark * k[:, None]; c = mixin(c, [.62, .55, .46], thin * (.25 + .35 * twill))
+    c = mixin(c, [.42, .33, .30], .16 + .22 * ridge * grain(P, .05, 11) + .10 * grain(P, .003, 12, 2)); c *= (.80 + .34 * grain(P, .002, 13, 2))[:, None] * (1 - .45 * crease)[:, None]
+    seam = np.maximum(line(y - .06, .002) * arm, line(X - .205, .003) * (z > 1.28)); return c * (1 - .4 * seam[:, None]), h - seam * .0012, np.full(len(P), .95)
+def vest_real(P, h, w):
+    """A polyester vest that has been out in the sun: blue gone chalky on top, tape scuffed and creased."""
+    x, y, z = P.T; X = np.abs(x); ridge, crease = rubbed(h); sun = smooth(1.25, 1.48, z) * .55 + .25 * smooth(.45, .8, grain(P, .16, 21))
+    c = mixin(np.tile([.10, .185, .36], (len(P), 1)), [.33, .42, .54], sun + .18 * ridge); mesh = np.sin(x * 2400) * np.sin(z * 2400); c *= (.92 + .10 * mesh + .12 * (grain(P, .012, 22) - .5))[:, None] * (1 - .42 * crease)[:, None]
+    t = tape(P) * (X < .3); scuff = smooth(.50, .85, grain(P, .020, 23)); silver = np.array([.47, .48, .47]) * (.86 + .10 * np.sin((x + np.abs(((z * 90) % 2) - 1) * .012) * 1500) + .16 * (grain(P, .05, 24) - .5))[:, None]
+    silver = mixin(silver, [.27, .26, .24], .28 * scuff + .35 * crease); c = c * (1 - t[:, None]) + silver * t[:, None]; e = line(t - .5, .4); c *= (1 - .4 * e)[:, None]
+    return c, h + .0006 * t, .80 - .32 * t * (1 - .8 * scuff)
+def grime_real(P, base, h, level=1.):
+    """Site dirt goes where it would: cement on knees, shins, seat and cuffs and caught on raised cloth, hand grease on thighs and hems."""
+    x, y, z = P.T; X = np.abs(x); ridge, crease = rubbed(h); n, fine = grain(P, .07, 31), grain(P, .006, 32)
+    where = .95 * smooth(.42, .04, z) + 1.0 * bump(z, .49, .075) * smooth(.03, -.05, y) + .5 * bump(z, .87, .07) * smooth(.04, .08, y) + .55 * smooth(.55, .74, X) * (z > 1.2) + .3 * bump(z, 1.02, .08) + .10
+    cement = np.clip(where * smooth(.36, .70, n) * (.45 + .8 * fine) + .20 * ridge * where, 0, .8) * level; base = mixin(base, DUST, cement * .85)
+    splash = smooth(.80, .95, grain(P, .008, 33, 3)) * smooth(.75, .1, z) * smooth(.45, .6, n); base = mixin(base, DUST * 1.12, splash * .5 * level)
+    grease = smooth(.54, .74, grain(P, .055, 35)) * (bump(z, .74, .08) * smooth(.0, -.06, y) + .6 * bump(z, .96, .05) + .5 * smooth(.62, .74, X) * (z > 1.2) + .12); return mixin(base, FILTH, grease * .45 * level)
+def skin_real(P, face, tone, hands):
+    """Blood under the skin at nose, cheeks, ears and knuckles, pores, and a day's dust."""
+    x, y, z = P.T; X = np.abs(x); red = bump(z, 1.632, .018) * bump(x, 0, .02) * (y < -.09) + .7 * bump(z, 1.622, .02) * bump(X, .045, .02) * (y < -.04) + .8 * (X > .072) * bump(z, 1.65, .035)
+    if hands: red = .5 * grain(P, .012, 42)
+    face = face * .82 + face.mean(1, keepdims=True) * .18
+    c = face * (1 + .20 * (grain(P, .012, 41) - .5) + .12 * (grain(P, .0022, 43, 2) - .5))[:, None]; c = c * (1 - np.clip(red, 0, 1)[:, None] * np.array([-.05, .16, .16]))
+    c = mixin(c, DUST * .8, .22 * smooth(.50, .75, grain(P, .03, 44)) + (.12 if hands else 0)); return c, .00016 * (grain(P, .0028, 45, 2) - .5)
 FLAG = np.stack([HEADV, HANDV, SHOEV], 1).astype(float); REST, FLAGS, NORM = raster(BF, BUV, BV, FLAG, normals(BV, BF))
 HAVE = np.abs(REST).sum(-1) > 0
 isl = lambda sel: raster(BF[sel], BUV[sel], np.ones((len(BV), 1)))[0][..., 0] > .5
@@ -350,36 +445,43 @@ def paint(w):
     seed = sum(map(ord, w["name"])) % 40; size = (S, S * 2); rgb = np.zeros((*size, 3)); alpha = np.ones(size); H = np.zeros(size); R = np.full(size, .85)
     P = REST[HAVE]; x, y, z = P.T; X = np.abs(x); hd, hn, sh = M_HEAD[HAVE], M_HAND[HAVE], M_SHOE[HAVE]
     # ── body
+    real = w["name"] in REAL; kindmap = np.ones(size); kinds = np.ones(len(P))
     trouser = z < .955; base, h, r = cloth_paint(P, w, w["top"], seed)
     lb, lh, lr = cloth_paint(P, w, w["legs_col"], seed + 1, denim=w["legs_col"] == DENIM); base[trouser] = lb[trouser]
     if w.get("check"):
         a, b = np.sin(z * 150) > .1, np.sin(np.where(X > .2, X, np.arctan2(x, -y) * .15) * 150) > .1; k = (a.astype(float) + b) / 2; c = (.45 + .75 * k)[:, None] * np.array(w["top"]) / 255; c = np.where((np.abs(np.sin(z * 75)) > .994)[:, None], .62, c); base = np.where((~trouser)[:, None], c * (1 + .15 * np.clip(h / .005, -1, 1))[:, None], base)
-    for cz, hw, hh, front in ((.66, .050, .075, True), (.80, .055, .065, False)):                    # thigh and seat pockets
+    if real:
+        hs = HEIGHT["body"][HAVE]; (a, ah, ar), (b, bh, br) = flannel_real(P, hs), denim_real(P, hs)
+        base = np.where(trouser[:, None], b, a); h = np.where(trouser, bh, ah); r = np.where(trouser, br, ar); kinds = np.where(trouser, .6, .35)
+    for cz, hw, hh, front in () if real else ((.66, .050, .075, True), (.80, .055, .065, False)):                    # thigh and seat pockets
         d = panel(P, .115, cz, hw, hh, front); d = np.where(trouser, d, 1.); base *= (1 - .24 * line(d, .003))[:, None]; h += (d < 0) * .0022; flap = line(z - (cz + hh * .55), .003) * (d < 0); base *= (1 - .22 * flap)[:, None]
     if w.get("overall"): zipl = line(x, .004) * (y < 0) * (z > .9); base *= (1 - .5 * zipl)[:, None]; h -= zipl * .001; cuff = line(X - .72, .006) + line(z - .14, .006); base *= (1 - .3 * np.clip(cuff, 0, 1))[:, None]
     elif w["legs_col"] == ORANGE:
         t = np.maximum(line(z - .40, .028), line(z - .27, .028)); t = t * trouser; base = base * (1 - t[:, None]) + np.array([.72, .74, .76]) * t[:, None]; r = r - .45 * t; h += t * .0008
-    base = grime(P, base, w, seed)
+    base = grime_real(P, base, hs) if real else grime(P, base, w, seed)
     if w.get("spatter"): sp = smooth(.70, .78, noise(P, 44, seed + 20, 2)) * smooth(1.7, .3, z); base = base * (1 - sp[:, None]) + np.array([.22, .34, .44]) * sp[:, None]
     tone = np.array(w["skin"]); face = SKIN[HAVE] * tone; grey = (SKIN[HAVE] @ [.3, .6, .1])[:, None]
     flesh = np.array([.80, .60, .48]) * tone * (1 + .06 * noise(P, 14, 3) + .05 * noise(P, 70, 4, 2))[:, None] * (1 - .16 * smooth(1.45, 1.40, z))[:, None]
+    if real: (face, fh), (flesh, gh) = skin_real(P, face, tone, False), skin_real(P, flesh * .92, tone, True)
     if w["shell"] == "tee": bare = (X > .24) & ~hn; base = np.where(bare[:, None], flesh * (1 - .22 * smooth(.55, .75, X) * smooth(-.2, .8, noise(P, 9, 6)))[:, None], base); h = np.where(bare, 0, h); r = np.where(bare, .62, r)
     # The scan's own collar and cap line: skin goes on under the clothes.
     if w.get("beard"):
-        b = np.array(w["beard"]) * 1.0; m = smooth(1.625, 1.600, z) * smooth(.012, -.012, y) * smooth(1.535, 1.555, z) * ~((np.abs(z - 1.605) < .0065) & (X < .023)); hair = b * (1 + .35 * noise(P * [1, 1, .35], 170, 7, 2))[:, None]; face = face * (1 - .85 * m[:, None]) + hair * .85 * m[:, None]
-    face = np.where((z < 1.50)[:, None] & (grey < .35), flesh, face); skin = hd & ~(((z < 1.525) | (y > .015)) & bool(w.get("overall"))); base = np.where(skin[:, None], face, base); h = np.where(hd, 0, h); r = np.where(skin, .58, r)
+        b = np.array(w["beard"]) * (.55 if real else 1.0); m = smooth(1.625, 1.600, z) * smooth(.012, -.012, y) * smooth(1.535, 1.555, z) * ~((np.abs(z - 1.605) < .0065) & (X < .023)); hair = b * (1 + (1.2 * (grain(P, .0028, 62, 2, (1, 1, 5)) - .5) if real else .35 * noise(P * [1, 1, .35], 170, 7, 2)))[:, None]; face = face * (1 - .85 * m[:, None]) + hair * .85 * m[:, None]
+    face = np.where((z < 1.50)[:, None] & (grey < .35), flesh, face); skin = hd & ~(((z < 1.525) | (y > .015)) & bool(w.get("overall"))); base = np.where(skin[:, None], face, base); h = np.where(hd, fh if real else 0, h); r = np.where(skin, .50 + .12 * grain(P, .01, 46) if real else .58, r); kinds = np.where(hd | hn | sh, 1., kinds)
     gl = w["glove"]; g = flesh * 1.02 if gl is None else np.array(gl) / 255 * (1 + .16 * noise(P, 34, 31) + .08 * noise(P, 90, 32))[:, None]
     if gl is not None: palm = smooth(.1, -.4, NORM[HAVE][:, 2]); g = g * (1 - .55 * palm[:, None] * smooth(-.4, .6, noise(P, 20, 33))[:, None]); cuff = line(X - .765, .004); g *= (1 - .4 * cuff)[:, None]
     else: g = g * (1 - .25 * smooth(.2, .8, noise(P, 25, 35)))[:, None]
-    base = np.where(hn[:, None], g, base); h = np.where(hn, .0008 * noise(P, 40, 36), h); r = np.where(hn, .7, r)
+    base = np.where(hn[:, None], g, base); h = np.where(hn, gh * 2 if real else .0008 * noise(P, 40, 36), h); r = np.where(hn, .7, r)
     lt = np.array(w["boot"]) / 255 * (1 + .14 * noise(P, 24, 41) + .10 * noise(P, 70, 42))[:, None]; sole = smooth(.030, .026, z); lace = line(np.sin(z * 260) * .01, .0035) * (np.abs(X - .096) < .022) * (y < -.0) * (z > .055); toe = line(y + .095, .004) * (z > .03)
     lt = lt * (1 - .45 * toe[:, None]) * (1 - sole[:, None]) + np.array([.09, .085, .08]) * sole[:, None]; lt = lt * (1 - lace[:, None]) + np.array([.62, .50, .22]) * lace[:, None]; dust = np.clip(smooth(.12, .0, z) * (.4 + .4 * noise(P, 15, 44)), 0, .7)[:, None]; lt = lt * (1 - dust) + np.array([.46, .43, .38]) * dust
+    if real: scuff = smooth(.55, .75, grain(P, .018, 51)) * smooth(.02, .05, z); lt = mixin(lt * (.72 + .3 * grain(P, .05, 52))[:, None], [.30, .22, .15], .35 * scuff); lt = mixin(lt, DUST, .8 * smooth(.40, .75, grain(P, .03, 53)) * smooth(.14, .02, z))
     base = np.where(sh[:, None], lt, base); h = np.where(sh, lace * .003 - toe * .001 + sole * .001 * np.sign(np.sin(x * 400 + y * 400)), h); r = np.where(sh, .72, r)
     hem = bump(z, .125, .02) * ~sh; base *= (1 - .35 * hem * (z < .2))[:, None]
-    A = np.zeros((S, S, 3)); A[HAVE] = base; A = np.where(M_EYE[..., None] & ~HAVE[..., None], SKIN, A); rgb[:, :S] = A; q = np.zeros((S, S)); q[HAVE] = h; H[:, :S] = q; q = np.full((S, S), .85); q[HAVE] = r; q[M_EYE & ~HAVE] = .15; R[:, :S] = q
+    A = np.zeros((S, S, 3)); A[HAVE] = base; A = np.where(M_EYE[..., None] & ~HAVE[..., None], SKIN, A); rgb[:, :S] = A; q = np.zeros((S, S)); q[HAVE] = h; H[:, :S] = q; q = np.full((S, S), .85); q[HAVE] = r; q[M_EYE & ~HAVE] = .15; R[:, :S] = q; q = np.ones((S, S)); q[HAVE] = kinds; kindmap[:, :S] = q
     # ── shell
     kind = w["shell"]; col = w["shell_col"]; base, h, r = cloth_paint(P, w, col, seed + 60, leather=bool(w.get("leather")))
-    if w.get("tape"): t = tape(P) if kind == "jacket" else tape(P) * (X < .3); base = base * (1 - t[:, None]) + np.array([.74, .76, .78]) * (1 + .10 * np.sin(x * 900) * np.sin(z * 900))[:, None] * t[:, None]; r = r - .5 * t; h += .0008 * t; e = line(np.abs(t - .5), .3); base *= (1 - .15 * e)[:, None]
+    if real: hs = HEIGHT["shell"][HAVE]; base, h, r = vest_real(P, hs, w)
+    elif w.get("tape"): t = tape(P) if kind == "jacket" else tape(P) * (X < .3); base = base * (1 - t[:, None]) + np.array([.74, .76, .78]) * (1 + .10 * np.sin(x * 900) * np.sin(z * 900))[:, None] * t[:, None]; r = r - .5 * t; h += .0008 * t; e = line(np.abs(t - .5), .3); base *= (1 - .15 * e)[:, None]
     zipl = line(x, .006 if kind == "jacket" else .004) * (y < 0) * (kind != "tee"); base *= (1 - .55 * zipl)[:, None]; h -= zipl * .0015
     if kind in ("jacket", "vest"):
         for cz, hh in ((.965, .05), (1.33, .045)): d = panel(P, .105, cz, .048, hh); base *= (1 - .24 * line(d, .003))[:, None]; h += (d < 0) * .002; base *= (1 - .3 * line(z - cz - hh * .5, .003) * (d < 0))[:, None]
@@ -387,7 +489,7 @@ def paint(w):
     if w.get("harness"):
         s = np.maximum.reduce([line(X - (.070 + .25 * np.maximum(0, 1.30 - z) * 0 + .03 * smooth(1.40, 1.48, z)), .022) * (z > .98) * (X < .2) * (y < .02), line(X - np.abs(z - 1.33) * .55, .022) * (y >= .02) * (z > .98) * (X < .2), line(z - 1.30, .018) * (y < .0) * (X < .09)])
         weave = 1 + .12 * np.sin((x + z) * 1400); base = base * (1 - s[:, None]) + np.array([.62, .10, .08]) * weave[:, None] * s[:, None]; h += s * .0030; r = r - .2 * s
-    base = grime(P, base, w, seed + 60)
+    base = grime_real(P + .4 * np.array([1, 0, 0]) * 0, base, hs, .8) if real else grime(P, base, w, seed + 60)
     if w.get("leather"): burn = smooth(.72, .85, noise(P, 34, 77, 2)); base *= (1 - .7 * burn)[:, None]
     wob = .004 * noise(P, 6, seed + 70)
     if kind == "jacket": cut = np.maximum.reduce([.865 + wob - z, X - .735 - wob, np.where(X < .095, z - 1.512, -1)])
@@ -400,8 +502,8 @@ def paint(w):
     if kind != "hood":
         a = np.where(hd, 0, a)
         if w.get("beard"):
-            strands = noise(P * [1, 1, .3], 190, 7, 2); m = smooth(1.628, 1.596, z + .010 * smooth(.03, .06, X)) * smooth(.008, -.02, y) * smooth(1.53, 1.55, z) * (1 - 1.3 * bump(z, 1.605, .0075) * bump(X, 0, .024)); keep = m + .22 * strands > .55
-            base = np.where(hd[:, None], np.array(w["beard"]) * (1 + .5 * strands)[:, None], base); h = np.where(hd, .0015 * strands, h); r = np.where(hd, .75, r); a = np.where(hd, keep, a)
+            strands = (grain(P, .0024, 61, 3, (1, 1, 7)) - .5) * 3.4 if real else noise(P * [1, 1, .3], 190, 7, 2); m = smooth(1.628, 1.596, z + .010 * smooth(.03, .06, X)) * smooth(.008, -.02, y) * smooth(1.53, 1.55, z) * (1 - 1.3 * bump(z, 1.605, .0075) * bump(X, 0, .024)); keep = m + .22 * strands > .55
+            base = np.where(hd[:, None], mixin(np.tile([.17, .145, .125], (len(P), 1)), [.42, .39, .36], .8 * smooth(.1, 1.3, strands)) if real else np.array(w["beard"]) * (1 + .5 * strands)[:, None], base); h = np.where(hd, .0015 * strands, h); r = np.where(hd, .75, r); a = np.where(hd, keep, a)
     else: a = np.where(hd, a, 0)
     a = np.where(hn | sh, 0, a); A = np.zeros((S, S, 3)); A[HAVE] = base; rgb[:, S:] = A; q = np.zeros((S, S)); q[HAVE] = h; H[:, S:] = q; q = np.full((S, S), .85); q[HAVE] = r; R[:, S:] = q; q = np.zeros((S, S)); q[HAVE] = a; alpha[:, S:] = q
     # ── swatches
@@ -416,9 +518,10 @@ def paint(w):
     for rad in (2, 6, 20):
         a1 = gaussian_filter(wt, rad, truncate=2); b1 = np.stack([gaussian_filter(fill[..., i], rad, truncate=2) for i in range(3)], -1); ok = ~have & (a1 > .004); out[ok] = b1[ok] / a1[ok][:, None]; have |= ok
     out[~have] = 90; colour = np.dstack([out.clip(0, 255), alpha * 255]).astype(np.uint8)
-    # Folds and seams as a normal map. A texel is about 1.1 mm of cloth.
-    Hs = gaussian_filter(H, 1.); gy, gx = np.gradient(Hs); k = 1 / .0016; nx, ny = np.clip(-gx * k, -.8, .8), np.clip(gy * k, -.8, .8); nz = 1 / np.sqrt(1 + nx ** 2 + ny ** 2)
-    nm = Image.fromarray(((np.stack([nx * nz, ny * nz, nz], -1) * .5 + .5) * 255).astype(np.uint8)).resize((S, S // 2), Image.BOX); orm = Image.fromarray(np.dstack([np.full(size, 255), R.clip(0, 1) * 255, np.zeros(size)]).astype(np.uint8)).resize((S // 2, S // 4), Image.BOX)
+    if real: q = np.ones((S, S)); q[HAVE] = np.where(hd, 1., .85); kindmap[:, S:] = np.where(alpha[:, S:] > .5, q, 1.); kindmap[:int(S * .4), S + int(S * .67):] = 1.
+    # Folds and seams as a normal map. A texel is about 1.1 mm of cloth (0.7 for those in REAL).
+    Hs = gaussian_filter(H, 1.); gy, gx = np.gradient(Hs); k = S / 1024 / (.0011 if real else .0016); nx, ny = np.clip(-gx * k, -.8, .8), np.clip(gy * k, -.8, .8); nz = 1 / np.sqrt(1 + nx ** 2 + ny ** 2)
+    nm = Image.fromarray(((np.stack([nx * nz, ny * nz, nz], -1) * .5 + .5) * 255).astype(np.uint8)).resize((2048, 1024) if real else (S, S // 2), Image.BOX); orm = Image.fromarray(np.dstack([kindmap * 255, R.clip(0, 1) * 255, np.zeros(size)]).astype(np.uint8)).resize((1024, 512) if real else (S // 2, S // 4), Image.BOX)
     return Image.fromarray(colour, "RGBA"), nm, orm
 
 # ── Export ──────────────────────────────────────────────────────────────────
@@ -453,10 +556,10 @@ def build(name):
     cut = nt.nodes.new("ShaderNodeMath"); cut.operation = "GREATER_THAN"; cut.inputs[1].default_value = .5; nt.links.new(c.outputs[1], cut.inputs[0]); nt.links.new(cut.outputs[0], bsdf.inputs["Alpha"])
     m = nt.nodes.new("ShaderNodeNormalMap"); nt.links.new(tex(nm, "normal", 1).outputs[0], m.inputs[1]); nt.links.new(m.outputs[0], bsdf.inputs["Normal"])
     sep = nt.nodes.new("ShaderNodeSeparateColor"); nt.links.new(tex(orm, "rough", 1).outputs[0], sep.inputs[0]); nt.links.new(sep.outputs[1], bsdf.inputs["Roughness"]); nt.links.new(sep.outputs[2], bsdf.inputs["Metallic"])
-    mat.use_backface_culling = True; me.materials.append(mat); ob["tall"] = w["tall"]; ob["stands"] = float(BV[:, 2].max()); ob["girth"] = 1 + max(w["belly"] * 1.6, w["chest"])
+    mat.use_backface_culling = True; me.materials.append(mat); ob["tall"] = w["tall"]; ob["real"] = int(name in REAL); ob["stands"] = float(BV[:, 2].max()); ob["girth"] = 1 + max(w["belly"] * 1.6, w["chest"])
     bpy.ops.object.select_all(action="DESELECT"); ob.select_set(True); RIG.select_set(True); OUT.mkdir(exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=str(OUT / f"{name}.glb"), use_selection=True, export_animations=False, export_yup=True, export_extras=True, export_skins=True, export_image_format="WEBP", export_image_quality=90)
     print(f"{name}: {len(verts)} vertices, {sum(len(f) - 2 for f in faces)} triangles")
     ob.select_set(False); bpy.data.objects.remove(ob)
 for name in CREW:
-    if not ARGS.only or name in ARGS.only.split(","): build(name)
+    if SHARP and name in ONLY or not SHARP and name not in REAL and (not ONLY or name in ONLY): build(name)
