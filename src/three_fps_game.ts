@@ -27,6 +27,7 @@ import { installArmory, installBriefing, showCoach } from "./modules/screens";
 import { installArchive } from "./modules/archive";
 import { installMenuShell } from "./modules/menu_shell";
 import * as juno from "./modules/juno";
+import { installScenePicker } from "./modules/scene_picker";
 import { recordWaveCleared, recordRunEnd } from "./modules/career";
 import { createWeaponHud } from "./modules/weapon_hud";
 import { AIM_PROFILES, getWeaponAdsFov, createAimSight } from "./modules/weapon_ads";
@@ -83,7 +84,8 @@ import { createAnimationLab } from "./modules/animation_lab";
 import { sampleAuthoredSkin, compareSolvedSkin } from "./modules/pose_skin_diagnostics";
 import { limitWeaponElevation } from "./modules/weapon_pose_limits";
 import { composeArmedLocomotion } from "./modules/weapon_locomotion";
-import { createTimePack, PACK_STRIKE, type TimePack } from "./modules/time_pack";
+import { createTimePack, type TimePack } from "./modules/time_pack";
+import { createTimeGesture, GESTURE_KEYS, GESTURE_SECONDS, GESTURE_STRIKE } from "./modules/time_gesture";
 import { createWeaponHandFitter, WEAPON_HAND_FITS, supportContact, RELOAD_PITCH_RELIEF } from "./modules/weapon_hand_fit";
 import { gunSlot, perkFlag } from "./modules/hud_icons";
 import { audio, type Voice, type VolumeCategory } from "./modules/audio_engine";
@@ -6321,54 +6323,29 @@ function createLightningEffect() {
   }
 
   // ── Using the ability: the left arm and the body ────────────────────────────
-  // The support hand leaves the gun, reaches over the shoulder and slams the lever of the device
-  // down, then sweeps out and down, pushing the front away over the ground, and takes the gun
-  // again. The gun is posed before this runs, so it stays on target and you can shoot throughout.
+  // modules/time_gesture.ts poses the arm. The gun is posed before it runs, so it stays on target
+  // and you can shoot throughout. Time slows when the hand lands on the lever.
   let timePack: TimePack | null = null;
   /** What hangs on the operator's back: out of the picture while the eye is at the sights. */
   const backGear = [];
   let showArmsOnly: (on: boolean) => void = () => {};
-  const SLOW_GESTURE = .95;
   let slowGesture = -1; // seconds since G, -1 = not playing
-  // Wrist and elbow direction in body space (x right, y up, -z ahead); the lever fills in the strike.
-  const SLOW_POSES = [
-    { t: 0, hand: [-.10, 1.30, -.36], elbow: [-.7, -.7, 0] },
-    { t: .10, hand: [-.38, 1.55, -.10], elbow: [-1, .2, -.5] },
-    { t: PACK_STRIKE - .03, hand: null, lift: .10, elbow: [-.55, .8, -.5] },
-    { t: PACK_STRIKE + .02, hand: null, lift: .035, elbow: [-.55, .8, -.5] },
-    { t: PACK_STRIKE + .10, hand: null, lift: .03, elbow: [-.55, .8, -.5] },
-    { t: .44, hand: [-.56, 1.36, -.12], elbow: [-.4, -.5, .8] },
-    { t: .56, hand: [-.60, 1.02, -.20], elbow: [-.3, 0, 1] },
-    { t: .70, hand: [-.50, 1.00, -.26], elbow: [-.4, -.4, .8] },
-    { t: SLOW_GESTURE, hand: [-.10, 1.28, -.38], elbow: [-.7, -.7, 0] },
-  ];
-  const slowHand = new THREE.Vector3(), slowHandB = new THREE.Vector3(), slowPole = new THREE.Vector3(), slowPoleB = new THREE.Vector3();
-  const slowShoulder = new THREE.Vector3(), slowElbow = new THREE.Vector3(), slowAxis = new THREE.Vector3(), slowSwivel = new THREE.Quaternion();
+  let slowPending = 0;  // seconds until the hand lands, 0 = nothing coming
+  const slowSwivel = new THREE.Quaternion();
+  const timeGesture = createTimeGesture(THREE, (bone, delta) => applyWorldQuatToBone(bone, delta));
   const slowEase = (a, b, x) => THREE.MathUtils.smootherstep(x, a, b);
-
-  function slowPose(pose, hand, pole) {
-    if (pose.hand) thirdPerson.root.localToWorld(hand.fromArray(pose.hand));
-    else {
-      // The wrist sits outside and above the lever, so the palm is what lands on it.
-      timePack.lever.getWorldPosition(hand);
-      thirdPerson.root.worldToLocal(hand);
-      hand.x -= .035; hand.y += pose.lift; hand.z -= .05;
-      thirdPerson.root.localToWorld(hand);
-    }
-    pole.fromArray(pose.elbow).transformDirection(thirdPerson.root.matrixWorld);
-  }
 
   /** The torso's share; before the arms and the gun are placed. */
   function applySlowGestureBody(dt) {
     if (slowGesture < 0) return;
     slowGesture += dt;
-    if (slowGesture >= SLOW_GESTURE || player.hp <= 0 || player.pvpDead || thirdPerson.cutsceneAction) { slowGesture = -1; return; }
-    const t = slowGesture, bone = thirdPerson.aimBones?.spine;
-    const reach = slowEase(0, .16, t) * (1 - slowEase(.26, .46, t));
-    const push = slowEase(.3, .52, t) * (1 - slowEase(.64, SLOW_GESTURE, t));
-    const jolt = t > PACK_STRIKE ? Math.exp(-(t - PACK_STRIKE) * 16) * Math.sin((t - PACK_STRIKE) * 46) : 0;
-    applyWorldPitchToBone(bone, reach * .07 - push * .17 - jolt * .09);
-    applyWorldQuatToBone(bone, slowSwivel.setFromAxisAngle(_ikUp, reach * .16 + push * .14));
+    if (slowGesture >= GESTURE_SECONDS || player.hp <= 0 || player.pvpDead || thirdPerson.cutsceneAction) { slowGesture = -1; return; }
+    const t = slowGesture - GESTURE_STRIKE, bone = thirdPerson.aimBones?.spine;
+    const reach = slowEase(-GESTURE_STRIKE, 0, t) * (1 - slowEase(.08, .3, t));
+    const push = slowEase(.12, .4, t) * (1 - slowEase(.45, GESTURE_SECONDS - GESTURE_STRIKE, t));
+    const jolt = t > 0 ? Math.exp(-t * 16) * Math.sin(t * 46) : 0;
+    applyWorldPitchToBone(bone, reach * .06 - push * .14 - jolt * .07);
+    applyWorldQuatToBone(bone, slowSwivel.setFromAxisAngle(_ikUp, reach * .14 + push * .12));
   }
 
   /** The arm; after the gun is posed. */
@@ -6378,29 +6355,7 @@ function createLightningEffect() {
     if (slowGesture < 0 || !timePack || !b?.leftUpperArm || !b.leftForeArm || !hand || currentGun === GUNS.AKIMBO) return;
     const busy = thirdPerson.reloadTimer > 0 || player.meleeTimer > 0;
     thirdPerson.slowArm = THREE.MathUtils.clamp((thirdPerson.slowArm ?? 1) + (busy ? -.15 : .15), 0, 1);
-    const t = slowGesture, weight = slowEase(0, .09, t) * (1 - slowEase(.74, SLOW_GESTURE, t)) * thirdPerson.slowArm;
-    if (weight < .002) return;
-    thirdPerson.root.updateMatrixWorld(true);
-    let i = 0;
-    while (i < SLOW_POSES.length - 2 && t >= SLOW_POSES[i + 1].t) i++;
-    const from = SLOW_POSES[i], to = SLOW_POSES[i + 1], k = THREE.MathUtils.smoothstep(t, from.t, to.t);
-    slowPose(from, slowHand, slowPole);
-    slowPose(to, slowHandB, slowPoleB);
-    slowHand.lerp(slowHandB, k);
-    slowPole.lerp(slowPoleB, k);
-    solveTwoBoneIK(b.leftUpperArm, b.leftForeArm, hand, slowHand, weight);
-    // Turn the bent arm about the shoulder-to-hand line until the elbow points the right way.
-    b.leftUpperArm.getWorldPosition(slowShoulder);
-    b.leftForeArm.getWorldPosition(slowElbow).sub(slowShoulder);
-    hand.getWorldPosition(slowAxis).sub(slowShoulder);
-    if (slowAxis.lengthSq() < 1e-5) return;
-    slowAxis.normalize();
-    slowElbow.addScaledVector(slowAxis, -slowElbow.dot(slowAxis));
-    slowPole.addScaledVector(slowAxis, -slowPole.dot(slowAxis));
-    if (slowElbow.lengthSq() < 1e-5 || slowPole.lengthSq() < 1e-5) return;
-    const turn = Math.atan2(slowHandB.crossVectors(slowElbow, slowPole).dot(slowAxis), slowElbow.dot(slowPole));
-    applyWorldQuatToBone(b.leftUpperArm, slowSwivel.setFromAxisAngle(slowAxis, turn * weight));
-    b.leftUpperArm.updateMatrixWorld(true);
+    timeGesture.pose(slowGesture, thirdPerson.slowArm, { root: thirdPerson.root, upper: b.leftUpperArm, fore: b.leftForeArm, hand, lever: timePack.lever });
   }
 
   const PACK_SOUNDS = { light: ["pack_wake", .55], dead: ["pack_dead", .5], wake: ["pack_wake", .4], full: ["pack_full", .5] } as const;
@@ -15199,6 +15154,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (slowTime.active) sfxSlowTime(false);
     slowTime.reset();
     slowGesture = -1;
+    slowPending = 0;
     slowCoached = false;
     player.totalKills = 0;
     player.shotsFired = 0;
@@ -24295,7 +24251,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   // ── Slow time (the ability on G) ───────────────────────────────────────────
-  // For three seconds everything but the player runs slowly: the frame loop hands `worldDt`
+  // For a few seconds everything but the player runs slowly: the frame loop hands `worldDt`
   // to whatever belongs to the arena and `dt` to whatever belongs to you. In co-op whoever
   // presses G slows the wave for the whole team.
   let slowCoached = false; // the prompt that introduces it has done its job this run
@@ -24304,12 +24260,18 @@ async function spawnEnemies(wave, options: any = {}) {
   function useSlowTime() {
     surrender.idle = 0;
     if (!slowUnlocked() || game.state !== "playing" || cutscene.active || player.pvpDead || hostCoopPaused) return;
-    if (slowTime.active) return;
-    if (!slowTime.start()) { audio.play("denied", { volume: .5, bus: "ui", gap: .4 }); return; }
+    if (slowTime.active || slowPending > 0) return;
+    if (!slowTime.ready) { audio.play("denied", { volume: .5, bus: "ui", gap: .4 }); return; }
     slowCoached = true;
     slowGesture = 0;
+    slowPending = GESTURE_STRIKE;
+  }
+
+  /** The hand is on the lever: now it happens. */
+  function strikeSlowTime() {
+    if (!slowUnlocked() || !slowTime.start()) return;
     sfxSlowTime(true);
-    audio.play("pack_lever", { volume: .6, bus: "ui", delay: currentGun === GUNS.AKIMBO ? 0 : PACK_STRIKE - .02 });
+    audio.play("pack_lever", { volume: .6, bus: "ui" });
     if (net?.active) broadcastVisualFx("slowtime");
   }
 
@@ -24324,6 +24286,10 @@ async function spawnEnemies(wave, options: any = {}) {
     if (isTouchDevice) {
       const button = document.getElementById("tc-slow"), shown = slowUnlocked() ? "" : "none";
       if (button && button.style.display !== shown) button.style.display = shown;
+    }
+    if (slowPending > 0) {
+      if (game.state !== "playing" || player.pvpDead || cutscene.active) slowPending = 0;
+      else if ((slowPending -= dt) <= 0) { slowPending = 0; strikeSlowTime(); }
     }
     if (slowTime.active && (game.state !== "playing" || player.pvpDead || cutscene.active)) {
       slowTime.stop();
@@ -25356,6 +25322,17 @@ async function spawnEnemies(wave, options: any = {}) {
       /** The device's own gauge, and a way to film the gesture frame by frame. */
       timePack: () => timePack && { mode: timePack.gauge.mode, level: timePack.gauge.level, bars: [...timePack.gauge.bars], gesture: slowGesture },
       tickSlowTime: (dt = 1 / 60) => updateSlowTime(dt),
+      gestureKeys: GESTURE_KEYS,
+      /** The body from any side: degrees round from behind, metres away, metres up. Returns a picture. */
+      photographBody: (around = 0, away = 1.6, height = 1.7) => {
+        const eye = new THREE.PerspectiveCamera(40, camera.aspect, .05, 400), at = thirdPerson.root.localToWorld(new THREE.Vector3(-.1, 1.3, 0));
+        const turn = THREE.MathUtils.degToRad(around) + yaw.rotation.y;
+        eye.position.set(at.x + Math.sin(turn) * away, thirdPerson.root.position.y + height, at.z + Math.cos(turn) * away);
+        eye.lookAt(at);
+        renderer.setRenderTarget(null);
+        renderer.render(scene, eye);
+        return renderer.domElement.toDataURL("image/jpeg", .9);
+      },
       slowTime: () => {
         slowTime.refill();
         if (game.wave <= SLOW_AFTER_WAVE) game.wave = SLOW_AFTER_WAVE + 1;
@@ -26006,6 +25983,7 @@ async function spawnEnemies(wave, options: any = {}) {
       multiplayer: !!net?.active,
     }),
   });
+  installScenePicker(audio, () => bootComplete && game.state === "menu" && !!overlay && !overlay.classList.contains("hidden") && overlay.dataset.mode !== "pause" && !net?.active);
   applyPrefStyles();
   applyDevicePrefs();
   onPrefs(applyDevicePrefs);

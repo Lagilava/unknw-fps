@@ -14,8 +14,6 @@ const DEAD = .55, WAKE = .55;
 const FIRST_WAKE = .9;
 /** How fast the bars may climb, in full gauges a second, so a refill is seen happening. */
 const CLIMB = .9;
-/** Seconds after the button until the hand lands on the lever. The arm (three_fps_game.ts) uses it too. */
-export const PACK_STRIKE = .2;
 
 export type PackState = {
   /** The ability has been earned. */
@@ -64,7 +62,7 @@ export function createPackGauge() {
         else if (mode === "full" && level < 1) go("charge");
       }
 
-      const down = mode === "run" && t > PACK_STRIKE * .8 || mode === "dead" ? 1 : 0;
+      const down = mode === "run" || mode === "dead" ? 1 : 0;
       lever += (down - lever) * Math.min(1, dt * (down ? 38 : 7));
 
       const lit = level * PACK_BARS;

@@ -63,6 +63,7 @@ Room breach fps11/
 │   │   ├── drone_finish.ts                     ← The drones' lacquer, steel, gold and crystal
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
+│   │   ├── time_gesture.ts                     ← The arm that reaches back and works that device
 │   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
@@ -338,19 +339,21 @@ Earned the hard way on the flamethrower:
   global `soundLure` while ringing). Wall-buy crates + horde beacon were removed.
   Currency = `player.xp`. Owned perks show on a JS-created `#perk-row` HUD strip.
 - **Slow time (G)** replaced grenades (there are none; do not bring them back). `modules/slow_time.ts` holds the numbers
-  and the clock: 3 s at 0.16 speed, 30 s recharge, each kill takes 2 s off, refilled each wave, off in PvP. Earned by
-  clearing wave 7, so it works from wave 8 (`slowUnlocked`). In co-op one use slows the arena for everyone.
+  and the clock: 5 s at 0.16 speed, 30 s recharge, each kill takes 2 s off, refilled each wave, off in PvP. Earned by
+  clearing wave 4, so it works from wave 5 (`slowUnlocked`). In co-op one use slows the arena for everyone.
   - `animate()` gives **`worldDt`** to everything that belongs to the arena and `dt` to the player. New arena things
     (enemies, projectiles, warnings, weather) must take `worldDt`, and timers read `slowTime.clock`, not wall time.
   - The picture is uniforms in passes that already run: `ArenaPost` sends a line front out from the player and drains the
     colour behind it (`uDrain` in the grade when ArenaPost is off). The player keeps full colour. No lights, no recompiles.
   - `audio.setTime(rate, glide)` slows the arena's voices and the score, never the player's own sounds. Test: `npm run test:slow-time`; in-game `__rbTest.slowTime()`.
   - The device on the player's back (`modules/time_pack.ts`, fitted by `fitReceiverPack` over the receiver from
-    `yard-kit.glb`) is the gauge: dark until wave 8, ten bars when charged, draining over the 3 s, dead, restart, then
+    `yard-kit.glb`) is the gauge: dark until wave 5, ten bars when charged, draining over the 5 s, dead, restart, then
     climbing with the recharge. `createPackGauge` is the behaviour, tested without three.js. Three draws, no lights.
-  - The gesture (`SLOW_POSES`, `applySlowGestureArm`): the left hand slams the device's lever and sweeps the front away. It
-    runs after the gun is posed, so aim and fire are untouched. With the twin pistols only the body and lever move. Film it
-    paused with `__rbTest.pauseForAnimationReview()`, then `slowTime()`, `tickSlowTime()` and `tickHandlingForTest()`.
+  - The gesture (`modules/time_gesture.ts`, `GESTURE_KEYS`): the left hand goes up over the shoulder, lands flat on the lever
+    and sweeps the front away. Its first and last keys are the live gun hold, so it leaves and returns without a snap. Time slows
+    when the hand lands (`GESTURE_STRIKE`, `strikeSlowTime`), not on the key press. It runs after the gun is posed, so aim and fire
+    are untouched. With the twin pistols only the body and lever move. Film it paused with `__rbTest.pauseForAnimationReview()`,
+    then `slowTime()`, `tickSlowTime()`, `tickHandlingForTest()` and `photographBody(degrees, metres, height)`.
 - **Radar**: a sea chart in hull green, run off the top-right corner and cut on the left to the bow's rake
   (`buildMinimapWorldTexture`, `renderMinimap`; `outward()` is its outline). Enemies are red, you are the white boat.
 - **Rebrand**: user-facing name is UNKNW; `window.RoomBreachEnvironment` and internal
@@ -467,6 +470,8 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
   and hands are skin; there is no body under the clothes. `modules/story_people.ts` poses and lights them.
 - `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_4')`, `prologue()`, `ending(20)`, `finale()`, and
   `shot('kerb', 3)` for a cutaway. In game, the backquote prompt `wave 4` jumps through a visit, and `wave 53` plays the finale.
+- **F9 on the main menu** lists every scene to play one or all in a row (`modules/scene_picker.ts`; Backspace in a scene goes back to it). The menu
+  does not advertise it, because the list gives the story away.
 - There is no save: a year is one sitting of 52 waves.
 
 ### Story beats in the world

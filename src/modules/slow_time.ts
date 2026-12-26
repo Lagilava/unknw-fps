@@ -7,8 +7,8 @@
 // reads `reach` and `strength`.
 
 /** Clearing this wave unlocks it, so it works from the next one on. */
-export const SLOW_AFTER_WAVE = 7;
-export const SLOW_SECONDS = 3;
+export const SLOW_AFTER_WAVE = 4;
+export const SLOW_SECONDS = 5;
 export const SLOW_SCALE = 0.16;
 export const SLOW_RECHARGE_SECONDS = 30;
 /** Each kill takes this much off the recharge. */
