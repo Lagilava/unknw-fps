@@ -199,7 +199,12 @@ export function createRain(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, re
   drips.geometry.setAttribute("edge", edges);
   (drips.geometry as ThreeTypes.InstancedBufferGeometry).instanceCount = 0;
 
-  const wet = atmo.rain; // x soaked 0..1, y falling 0..1, z seconds
+  // A cached classic environment.js can predate the rain uniforms. Keep any
+  // existing wrappers intact because compiled surface materials share them.
+  const wet = atmo.rain ??= {};
+  wet.state ??= { value: new THREE.Vector4(0, 0, 0, 0) }; // soaked, falling, seconds, unused
+  wet.top ??= { value: null };
+  wet.box ??= { value: new THREE.Vector4() };
   wet.top.value = top.texture; Object.assign(wet.box.value, box);
   const last = new THREE.Vector3(NaN), motion = new THREE.Vector3(), forward = new THREE.Vector3();
 

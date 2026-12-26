@@ -1,6 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import { cpSync, existsSync, statSync, readFileSync, realpathSync, readdirSync, createReadStream } from 'node:fs';
 import { resolve, join, extname, basename, relative, sep } from 'node:path';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 
 const projectRoot = process.cwd();
@@ -28,8 +29,12 @@ function canonicalGamePage(): Plugin {
       order: 'pre',
       handler(html, context) {
         if (resolve(context.filename) !== resolve(srcRoot, 'index.html')) return html;
+        // The classic script is copied verbatim, outside Vite's hashed module graph.
+        const environmentVersion = createHash('sha256')
+          .update(readFileSync(resolve(srcRoot, 'environment.js'))).digest('hex').slice(0, 12);
         return readFileSync(resolve(srcRoot, 'first_person_shooter_room_game (1).html'), 'utf8')
           .replace(/<script type="importmap">[\s\S]*?<\/script>/, '')
+          .replace('src="./environment.js"', `src="./environment.js?v=${environmentVersion}"`)
           .replace('href="/src/menu_halo.css"', 'href="./menu_halo.css"')
           .replace(/<!-- Inject the game module[\s\S]*?<\/script>/,
             '<script type="module" src="./three_fps_game.ts"></script>');
