@@ -70,12 +70,12 @@ export function getMenuElements(doc = document) {
 
 /** The loading screen's four pictures (menu_halo.css, assets/textures/loading) and the line under each. */
 const LOADING_SHOTS = [
-  { from: 0, shot: "shaft", line: "You are 21, and eight months behind with the rent." },
-  { from: .2, shot: "kitchen", line: "You told your little sister, Juno, that you had a job on a ferry." },
-  { from: .5, shot: "lamps", line: "You signed up for a TV show instead." },
-  { from: .8, shot: "grid", line: "Last one year, one wave a week, and they pay it all." },
+  { from: 0, shot: "shaft" },
+  { from: .2, shot: "kitchen" },
+  { from: .5, shot: "lamps" },
+  { from: .8, shot: "grid" },
 ];
-const SHOT_MS = 2600; // long enough to read the line, however fast the loading goes
+const SHOT_MS = 2600; // long enough to look at the picture, however fast the loading goes
 const COUNT_FROM = 60;
 
 export function createLoadingController(doc = document) {
@@ -83,7 +83,6 @@ export function createLoadingController(doc = document) {
   const status = doc.getElementById("loading-status");
   const pct = doc.getElementById("loading-pct");
   const count = doc.getElementById("loading-count");
-  const line = doc.getElementById("loading-line");
   let progressValue = 0, shown = COUNT_FROM, shot = 0, cutAt = performance.now();
 
   if (screen) screen.dataset.shot = LOADING_SHOTS[0].shot;
@@ -94,7 +93,6 @@ export function createLoadingController(doc = document) {
     if (!screen || !next || progressValue < next.from || performance.now() - cutAt < SHOT_MS) return;
     shot++; cutAt = performance.now();
     screen.dataset.shot = next.shot;
-    setTextIfChanged(line, next.line);
   }, 70);
 
   function setProgress(label, progress) {

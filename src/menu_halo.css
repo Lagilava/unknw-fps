@@ -55,10 +55,8 @@ body.gameplay-view::after { display: none; }
 #loading-screen::after { content: ""; position: absolute; inset: var(--gate); border-radius: 26px; box-shadow: 0 0 5px 2px #050706, 0 0 0 100vmax #050706; pointer-events: none; }
 
 .load-count { position: absolute; left: 0; right: 0; top: calc(var(--gate) + 4.5vh); text-align: center; }
-.load-count span { display: block; font: 700 clamp(17px, 2.9vh, 30px)/1 var(--slab); }
-.load-count b { display: block; margin-top: .06em; font: 800 clamp(84px, 23vh, 250px)/.86 var(--grot); font-stretch: 64%; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-#loading-screen .load-line { position: absolute; left: 8%; right: 8%; bottom: calc(var(--gate) + 11.5vh); margin: 0; text-align: center; text-wrap: balance; font: 600 clamp(20px, 3.7vh, 40px)/1.25 var(--slab); }
-.load-count, #loading-screen .load-line, .load-foot { z-index: 1; text-shadow: 0 0 1px rgba(5, 7, 6, .9), 0 2px 18px rgba(5, 7, 6, .85); }
+.load-count b { display: block; font: 800 clamp(84px, 23vh, 250px)/.86 var(--grot); font-stretch: 64%; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.load-count, .load-foot { z-index: 1; text-shadow: 0 0 1px rgba(5, 7, 6, .9), 0 2px 18px rgba(5, 7, 6, .85); }
 .load-foot { position: absolute; left: calc(var(--gate) + 28px); right: calc(var(--gate) + 28px); bottom: calc(var(--gate) + 20px); display: flex; justify-content: space-between; align-items: baseline; font: 600 clamp(15px, 2.1vh, 21px)/1 var(--grot); font-variant-numeric: tabular-nums; }
 .load-foot strong { font: 900 clamp(24px, 4.6vh, 48px)/.8 var(--grot); font-stretch: 100%; letter-spacing: -.05em; }
 /* The gate opens on a white sky: the count goes black against it. */
