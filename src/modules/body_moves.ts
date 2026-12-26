@@ -65,8 +65,11 @@ export type Moves = ReturnType<typeof createMoves>;
 export type MoveView = { kind: string; t: number; dirX: number; dirZ: number; crouched: boolean };
 
 const KNEE = MOVE_CLIPS.crouch[0], RISEN = MOVE_CLIPS.slide[MOVE_CLIPS.slide.length - 1], HIPS = MOVE_BONES.length * 4;
-/** How much of the slide's lean the chest takes; the rest is given up to keep the gun on the aim. */
-const LIE = .85, LOWER = .04;
+/** How much of the slide's lean the chest takes. SQUARE: how much of the side-on stance it gives up, or lying back would
+ *  drop one shoulder. HOLD: how far the gun goes out from the shoulders and up, in metres, to stay clear of the
+ *  chest. DEEP: past this lean, in radians, the chest hardly follows: the clip dips back for a moment as it lands.
+ *  RELOAD: the same for a reload, whose hands work low; the head bows less, clear of the raised gun. */
+const LIE = .85, DEEP = .6, SQUARE = .75, HOLD = { out: .13, up: .03, pistols: .19 }, RELOAD = { out: .26, up: .24, head: .3 };
 const ARMS = ["LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder", "RightArm", "RightForeArm", "RightHand"];
 
 export function createMoveBody(THREE: typeof import("three"), root: any, model: any) {
@@ -81,8 +84,8 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
   const pose = MOVE_BONES.map(quat), q = quat(), q2 = quat(), spin = quat(), chestQ = quat(), neckQ = quat(), headQ = quat(), gunTurn = quat(), now = quat(), parent = quat(), part = quat(), lean = quat();
   const UP = new THREE.Vector3(0, 1, 0), RIGHT = new THREE.Vector3(1, 0, 0), v = vec(), hint = vec();
   const gun0 = new THREE.Matrix4(), gun1 = new THREE.Matrix4(), m = new THREE.Matrix4(), carry = new THREE.Matrix4(), handL = new THREE.Matrix4(), handR = new THREE.Matrix4();
-  const gunAt = vec(), e = new THREE.Euler(.9, -.1, 0, "YXZ"), GRIP = new THREE.Vector3(-.09, -.13, .27), gp = vec(), gq = quat(), gs = vec(), tq = quat(), tp = vec();
-  let legsOn = false, rollOn = false, heldGun: any = null, low = 0, slid = 0, walk = 0, phase = 0, facing = 0, started = false, height = 0;
+  const gunAt = vec(), e = new THREE.Euler(.9, -.1, 0, "YXZ"), GRIP = new THREE.Vector3(-.09, -.13, .27), gp = vec(), gq = quat(), was = [vec(), vec()], wasQ = [quat(), quat()], mid = vec(), side = vec(), gs = vec(), tq = quat(), tp = vec();
+  let legsOn = false, rollOn = false, heldGun: any = null, low = 0, slid = 0, walk = 0, phase = 0, facing = 0, started = false, lift = 0, height = 0;
 
   const read = (row: number[]) => { for (let i = 0; i < pose.length; i++) pose[i].fromArray(row, i * 4); height = row[HIPS]; };
   const mix = (row: number[], k: number) => { if (k <= 0) return; for (let i = 0; i < pose.length; i++) pose[i].slerp(q.fromArray(row, i * 4), k); height += (row[HIPS] - height) * k; };
@@ -102,6 +105,8 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
     b.quaternion.premultiply(parent).premultiply(part).premultiply(parent.invert());
     b.updateWorldMatrix(false, true);
   }
+  /** The point between the shoulders, and the line from the left one to the right one. */
+  const shoulders = () => { side.setFromMatrixPosition(right!.a.matrixWorld); mid.setFromMatrixPosition(left!.a.matrixWorld); side.sub(mid); mid.addScaledVector(side, .5); };
   const heading = (s: MoveView, yaw: number) => wrap(Math.atan2(-s.dirX, -s.dirZ) - yaw);
 
   return {
@@ -115,14 +120,22 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
     /** Takes the slide or crouch off again: after the aim's own turns, before the mixer. */
     restoreLegs() { if (legsOn) keepLegs.restore(); legsOn = false; },
 
-    /** Slide and crouch. After the mixer, before the arms. `vx`, `vz`: the speed over the ground, in the world. */
-    legs(dt: number, s: MoveView, yaw: number, vx: number, vz: number) {
+    /** Slide and crouch. After the mixer, before the arms. `vx`, `vz`: the speed over the ground, in the world.
+     *  `pistols` are held lower than a long gun, so a slide lifts them over the raised knee.
+     *  `reloading` brings any gun up and out, because the hands work lower and closer then. */
+    legs(dt: number, s: MoveView, yaw: number, vx: number, vz: number, pistols = false, reloading = false) {
       const down = s.crouched || s.kind === "slide", sliding = s.kind === "slide";
       low = down ? Math.min(1, low + dt / .15) : Math.max(0, low - dt / .24);
       if (!started) { facing = yaw; started = true; }
       if (low <= 0) { slid = walk = 0; facing = yaw; return; }
       rig.begin(); keepLegs.save(); legsOn = true;
       rig.worldQ(chest, chestQ); rig.worldQ(neck, neckQ); rig.worldQ(head, headQ);
+      let stance = 0;
+      if (left && right) { // where the hands are from the shoulders, before the body goes down
+        shoulders();
+        [left, right].forEach((l, i) => { was[i].setFromMatrixPosition(l.c.matrixWorld).sub(mid); rig.worldQ(l.c, wasQ[i]); });
+        side.applyQuaternion(q.copy(rig.rootQ).invert()); stance = Math.atan2(-side.z, side.x);
+      }
       const speed = Math.hypot(vx, vz), going = wrap(Math.atan2(-vx, -vz) - yaw);
       let turn = 0;
       slid = sliding ? 1 : Math.max(0, slid - dt / .2);
@@ -144,15 +157,25 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
       // The turn back is shared along the spine.
       const ahead = v.set(0, 0, -1).applyQuaternion(rig.rootQ), ax = ahead.x, az = ahead.z;
       const bent = (of: any) => { hint.copy(UP).applyQuaternion(of); return Math.atan2(hint.x * ax + hint.z * az, hint.y); };
-      const back = (bent(rig.worldQ(chest, now)) - bent(chestQ)) * LIE * slid * w, tip = back + .2 * (1 - slid) * w;
+      const lie = (bent(rig.worldQ(chest, now)) - bent(chestQ)) * LIE, back = Math.max(lie, -DEEP + (lie + DEEP) * .15) * slid * w, tip = back + .2 * (1 - slid) * w;
       lean.setFromAxisAngle(v.copy(RIGHT).applyQuaternion(rig.rootQ), -tip);
-      chestQ.premultiply(lean);
+      chestQ.premultiply(q.setFromAxisAngle(UP, -stance * SQUARE * slid * w)).premultiply(lean);
       for (let i = 0; i < 3; i++) { rig.worldQ(chest, now); q.copy(chestQ).multiply(now.invert()); rig.worldQ(spine[i], now); tq.copy(q).multiply(now); aim(spine[i], tq, 1 / (3 - i)); }
+      lift = follow(lift, reloading && sliding ? 1 : 0, 14, dt);
+      if (lift > .01) { q.setFromAxisAngle(v.copy(RIGHT).applyQuaternion(rig.rootQ), RELOAD.head * lift); neckQ.premultiply(q); headQ.premultiply(q); }
       aim(neck, neckQ, 1); aim(head, headQ, 1);
-      // Lying back would lift the gun over the head: the arms come down by as much, and a little more.
-      if (slid > 0) {
-        lean.setFromAxisAngle(v.copy(RIGHT).applyQuaternion(rig.rootQ), back - LOWER * slid * w);
-        for (const l of [left, right]) if (l) { rig.worldQ(l.a, now); tq.copy(lean).multiply(now); aim(l.a, tq, 1); }
+      // The hands keep their place in front of the shoulders, a little further out: carried back with the chest, the gun
+      // would go through it.
+      if (slid > 0 && left && right) {
+        shoulders();
+        const up = pistols ? HOLD.pistols : HOLD.up + (RELOAD.up - HOLD.up) * lift;
+        v.set(0, up, -HOLD.out - (RELOAD.out - HOLD.out) * lift).applyQuaternion(rig.rootQ); const px = v.x, py = v.y, pz = v.z, k = slid * w;
+        [left, right].forEach((l, i) => {
+          v.copy(mid).add(was[i]); v.x += px; v.y += py; v.z += pz;
+          rig.worldQ(l.c, now); now.slerp(wasQ[i], k); q2.copy(now);
+          hint.set(i ? .7 : -.7, -1, .2).applyQuaternion(rig.rootQ);
+          rig.reach(l, v, hint, k); rig.level(l, q2); l.c.updateWorldMatrix(false, true);
+        });
       }
     },
 

@@ -7828,7 +7828,7 @@ function createLightningEffect() {
       thirdPerson.model.rotation.z = bodyRecoilRoll;
     }
     thirdPerson.lastMove = moveState || thirdPerson.lastMove;
-    const carryTarget = moveState?.sprinting && player.grounded && !mouse.aiming &&
+    const carryTarget = moveState?.sprinting && !moves.sliding && player.grounded && !mouse.aiming &&
       gunState.reloadTimer <= 0 && gunState.fireCooldown <= 0
       ? THREE.MathUtils.smoothstep(Math.hypot(player.velX || 0,player.velZ || 0), .2, player.sprintSpeed) : 0;
     sprintCarry = dampValue(sprintCarry, carryTarget, carryTarget ? 9 : 19, dt);
@@ -7887,7 +7887,7 @@ function createLightningEffect() {
         thirdPerson.airEntered = false;
       }
       targetAction = thirdPerson.airAction;
-    } else if (movingNow) {
+    } else if (movingNow && !moves.sliding) { // a slide holds the ready pose: a running clip would swing the shoulders
       // While moving, KEEP the locomotion clip even when firing — the arms are
       // raised/punched procedurally by applyThirdPersonArmPose (which is grip-style
       // aware, so the pistol stays one-handed). Switching to the full-body two-handed
@@ -8033,7 +8033,7 @@ function createLightningEffect() {
       if (step && !cutscene.active && game.state === "playing") sfxTurnStep(step);
     }
     const canMove = player.hp > 0 && !player.pvpDead && !thirdPerson.cutsceneAction && !animationLabMode;
-    if (canMove) thirdPerson.moveBody?.legs(dt, moves, yaw.rotation.y, player.velX || 0, player.velZ || 0);
+    if (canMove) thirdPerson.moveBody?.legs(dt, moves, yaw.rotation.y, player.velX || 0, player.velZ || 0, GUN_SPECS[currentGun]?.gripStyle === "oneHand", thirdPerson.reloadTimer > 0);
     // Aim lean: the torso follows the aim from the waist up, by the clone's 0.18.
     // The hips and legs stay exactly as the clip left them, so the feet stay planted.
     applyWorldPitchToBone(thirdPerson.aimBones?.spine, -limitWeaponElevation(pitch.rotation.x) * 0.18);
@@ -23418,7 +23418,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
       const move = avatar.runtime.moveState;
       if (move.firing || move.melee) avatar.runtime.muzzleTimer = Math.max(avatar.runtime.muzzleTimer || 0, 0.05);
-      const moving = Math.abs(move.f) > 0.05 || Math.abs(move.s) > 0.05;
+      const moving = (Math.abs(move.f) > 0.05 || Math.abs(move.s) > 0.05) && avatar.runtime.move?.kind !== "slide";
       const actions = avatar.runtime.actions || {};
       let desired = "idle";
       if (avatar.dead && actions.death) desired = "death";
@@ -23457,7 +23457,7 @@ async function spawnEnemies(wave, options: any = {}) {
       avatar.runtime.mixer?.update(dt);
       avatar.runtime.turning?.update(dt, !moving && !move.jumping && !avatar.dead && !pose.kind && !pose.crouched);
       if (pose.kind) pose.t = Math.min(pose.t + dt, MOVES[pose.kind].seconds);
-      if (!avatar.dead) moveBody?.legs(dt, pose, avatar.curYaw, avatar.runtime.vx, avatar.runtime.vz);
+      if (!avatar.dead) moveBody?.legs(dt, pose, avatar.curYaw, avatar.runtime.vx, avatar.runtime.vz, GUN_SPECS[avatar.gun]?.gripStyle === "oneHand", !!move.reloading);
       avatar.runtime.netAimPitch = avatar.runtime.netPitch;
       const remotePoseDist = Math.max(1, Math.abs(avatar.runtime.netCamY - avatar.root.position.y) + 8);
       updateClonedGhostWeaponPose({ mesh: avatar.root, ranged: { range: 24 }, visualLean: 0 }, dt, remotePoseDist, true);

@@ -884,6 +884,8 @@ cannot be judged from one still: film it as a strip.
   - The roll is a recorded person (CMU 127_23); slide and crouch are clips of the Universal Animation Library (Quaternius, CC0). All fitted by
     `src/scripts/fit-body-moves.py` into `body_moves_clip.ts`: never pose them by hand. The first slide was the end of a roll and was rejected:
     a slide needs hips on the floor, the body lying back (`LIE`) and one leg out, and the arms brought down so the gun stays on the aim.
+    In a slide the running clip stops (its shoulder swing showed), the chest squares up, `DEEP` stops the clip's dip, and `HOLD` (`RELOAD` while reloading)
+    keeps the gun in front of it. The user checks moves at half speed: a gun in the vest shows.
   - `legs()` goes on after the mixer and before the arms, `roll()` after the gun; `clearThirdPersonAimOffsets` takes them off in reverse order.
   - `npm run test:moves`; film it paused with `__rbTest.tickMovesForTest(["ShiftLeft","KeyD","Space"])` and `photographBody`.
 - **All camera motion is in `updateCameraFX`**, tuned by `CAMERA_FEEL` (`__rbCamera()`).
