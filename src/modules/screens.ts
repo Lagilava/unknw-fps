@@ -85,7 +85,7 @@ const PLACES = [
   ["Exits", "Three ways out to the street, and the statue that sells perks."],
 ];
 const KEYS: [string, string[]][] = [
-  ["Move", ["KeyW", "KeyA", "KeyS", "KeyD"]], ["Sprint", ["ShiftLeft"]], ["Jump", ["Space"]], ["Fire / aim", ["Left click", "Right click"]],
+  ["Move", ["KeyW", "KeyA", "KeyS", "KeyD"]], ["Sprint", ["ShiftLeft"]], ["Jump", ["Space"]], ["Slide and crouch", ["ShiftLeft", "KeyC"]], ["Roll (with A, D or S)", ["ShiftLeft", "Space"]], ["Fire / aim", ["Left click", "Right click"]],
   ["Reload", ["KeyR"]], ["Use", ["KeyE"]], ["Slow time", ["KeyG"]], ["Melee", ["KeyV"]], ["Change shoulder", ["KeyX"]], ["Pause", ["Esc"]],
 ];
 

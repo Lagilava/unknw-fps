@@ -67,6 +67,7 @@ import { defineArmourFX, emitPlateHit } from "./modules/armor_fx.js";
 import { FINISHES } from "./modules/drone_finish.js";
 import { createVestMotion } from "./modules/vest_motion.js";
 import { createTurnInPlace } from "./modules/turn_in_place.js";
+import { createMoveBody, createMoves, MOVES } from "./modules/body_moves.js";
 import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
 import { createTronSpawn } from "./modules/tron_spawn.js";
 import { createSiteCrew } from "./modules/site_crew.js";
@@ -6426,6 +6427,7 @@ function createLightningEffect() {
     thirdPerson.leftHand  = findLeftHandBone(model);
     thirdPerson.aimBones  = findArmBones(model);
     thirdPerson.turning = createTurnInPlace(THREE, root, model);
+    thirdPerson.moveBody = createMoveBody(THREE, root, model);
     thirdPerson.vestMotion = createVestMotion(model, thirdPerson.aimBones);
     fitReceiverPack(model, yardKit);
     showArmsOnly = splitArms(THREE, model);
@@ -6616,7 +6618,8 @@ function createLightningEffect() {
   }
 
   function clearThirdPersonAimOffsets() {
-    if (!thirdPerson.aimOffsets?.length) { thirdPerson.turning?.restore(); return; }
+    thirdPerson.moveBody?.restoreRoll(); // laid on last, so it comes off first
+    if (!thirdPerson.aimOffsets?.length) { thirdPerson.moveBody?.restoreLegs(); thirdPerson.turning?.restore(); return; }
     // Undo in REVERSE application order. Offsets are applied with premultiply, so
     // a bone that got A then B this frame holds B·A·clip; its inverse is
     // A⁻¹·B⁻¹, i.e. remove B before A. Undoing forward instead leaves the
@@ -6631,6 +6634,7 @@ function createLightningEffect() {
       aimOffsetPool.push(applied);
     }
     thirdPerson.aimOffsets.length = 0;
+    thirdPerson.moveBody?.restoreLegs();
     thirdPerson.turning?.restore(); // laid on first, so it comes off last
   }
 
@@ -8013,9 +8017,11 @@ function createLightningEffect() {
         [name,thirdPerson.aimBones[name]?.quaternion.toArray()]));
     // Standing and looking round: the feet hold, then step round after the aim.
     if (thirdPerson.turning && !animationLabMode) {
-      const step = thirdPerson.turning.update(dt, !movingNow && !airborneNow && player.grounded && player.hp > 0 && !player.pvpDead && !thirdPerson.cutsceneAction);
+      const step = thirdPerson.turning.update(dt, !movingNow && !airborneNow && !moves.kind && !moves.crouched && !thirdPerson.moveBody?.weight && player.grounded && player.hp > 0 && !player.pvpDead && !thirdPerson.cutsceneAction);
       if (step && !cutscene.active && game.state === "playing") sfxTurnStep(step);
     }
+    const canMove = player.hp > 0 && !player.pvpDead && !thirdPerson.cutsceneAction && !animationLabMode;
+    if (canMove) thirdPerson.moveBody?.legs(dt, moves, yaw.rotation.y, player.velX || 0, player.velZ || 0);
     // Aim lean: the torso follows the aim from the waist up, by the clone's 0.18.
     // The hips and legs stay exactly as the clip left them, so the feet stay planted.
     applyWorldPitchToBone(thirdPerson.aimBones?.spine, -limitWeaponElevation(pitch.rotation.x) * 0.18);
@@ -8046,6 +8052,7 @@ function createLightningEffect() {
     updateThirdPersonWeaponPose();
     applySlowGestureArm();
     thirdPerson.vestMotion?.(dt,yaw.rotation.y);
+    if (canMove) thirdPerson.moveBody?.roll(moves, yaw.rotation.y, thirdPerson.weapon?.gun, thirdPerson.reloadTimer <= 0);
     if(authoredSkin)thirdPerson.skinDiagnostic=compareSolvedSkin(authoredSkin);
   }
 
@@ -11986,6 +11993,23 @@ async function spawnEnemies(wave, options: any = {}) {
     audio.play("cloth", { volume: .3 });
   }
 
+  function sfxRoll() {
+    audio.play("cloth", { volume: .55 });
+    audio.play("gear", { volume: .4 });
+  }
+  /** The shoulders and then the hips come down. */
+  function sfxRollOver() {
+    audio.play(`land_${stepSurface()}`, { volume: .38, rate: .86, room: indoors * .2 });
+    audio.play("cloth", { volume: .5, rate: .9 });
+    audio.play("gear", { volume: .3, delay: .12 });
+  }
+  function sfxSlide() {
+    const surface = stepSurface();
+    audio.play("cloth", { volume: .5, rate: .85 });
+    audio.play(surface === "water" ? "step_water_run" : "site_grit", { volume: .6, room: indoors * .2 });
+    audio.play("gear", { volume: .3, delay: .1 });
+  }
+
   // ── Interface and pickups ──────────────────────────────────────────────────
   function sfxMenuMove() { audio.play("ui_hover", { volume: .35 * prefs.uiVolume / 100, gap: .045 }); }
   function sfxMenuBack() { audio.play("ui_back", { volume: .45 * prefs.uiVolume / 100 }); }
@@ -12852,7 +12876,7 @@ async function spawnEnemies(wave, options: any = {}) {
       id: myNetId || "local",
       local: true,
       x: localPx,
-      y: yaw.position.y,
+      y: yaw.position.y - moves.drop, // down behind cover is really down
       z: localPz,
       vx: ai.playerVelX || 0,
       vz: ai.playerVelZ || 0,
@@ -12878,7 +12902,7 @@ async function spawnEnemies(wave, options: any = {}) {
         id: avatar.id,
         local: false,
         x,
-        y: (avatar.root?.position?.y || 0) + PLAYER_H,
+        y: (avatar.root?.position?.y || 0) + PLAYER_H - (avatar.runtime?.move?.crouched ? MOVES.crouch.drop : 0),
         z,
         vx: avatar.runtime?.vx || 0,
         vz: avatar.runtime?.vz || 0,
@@ -12910,7 +12934,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     // God mode: report "no local hit" so callers skip the damage flash, the
     // killstreak reset and debuffs like the Cherub's Null Field lock.
-    if (blackoutGodMode()) return false;
+    if (blackoutGodMode() || moves.safe) return false;
     damagePlayer(amount, options);
     return true;
   }
@@ -15316,7 +15340,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (amount <= 0) return false;
     if (player.pvpDead) return false;
     if (cutscene.active) return false; // invulnerable during blackout cutscene
-    if (blackoutGodMode()) return false;
+    if (blackoutGodMode() || moves.safe) return false;
     if ((player.waveInvulnerabilityTimer || 0) > 0) return false;
     player.unlimitedSprint = true;
     player.stamina = player.maxStamina;
@@ -15341,6 +15365,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function resetPlayer(options: any = {}) {
     const { setStartTime = true } = options;
     pendingWeaponSwitch = null;
+    moves.stand(); moves.rest = moves.drop = 0;
     cancelCutscene();
     clearKeptFlamethrower();
     // Wave 1 opens right at the interior Pack-a-Punch station (createPackStation
@@ -16091,7 +16116,7 @@ async function spawnEnemies(wave, options: any = {}) {
     syncs.push(bindSettingChoice("opt-inverty", () => invertY ? "on" : "off", value => { invertY = value === "on"; saveSettings({ invertY }); }));
     syncs.push(bindSettingChoice("opt-toggleads", () => toggleAds ? "on" : "off", value => { toggleAds = value === "on"; saveSettings({ toggleAds }); mouse.aiming = false; }));
     syncs.push(bindSettingSlider("opt-motion", () => Math.round(cameraMotionScale * 100), pct => { cameraMotionScale = pct / 100; saveSettings({ cameraMotionScale }); }, pct => pct + "%"));
-    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Slow time", KeyV: "Melee", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Look back", KeyX: "Change shoulder", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
+    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Slow time", KeyV: "Melee", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Look back, or crouch with Sprint", KeyX: "Change shoulder", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
     const bindingList = document.getElementById("keybinding-list");
     let awaitingBinding: string | null = null;
     const formatKey = code => code.replace("Key", "").replace("Digit", "");
@@ -16594,7 +16619,7 @@ async function spawnEnemies(wave, options: any = {}) {
   const flameFuelPos = { x: 0, y: 0, z: 0 };
 
   function flameTriggerHeld() {
-    return flameEquipped() && (darkWaveActive || keptFlame.fuel > 0) && mouse.down && game.state === "playing" && !player.pvpDead
+    return flameEquipped() && (darkWaveActive || keptFlame.fuel > 0) && mouse.down && !moves.rolling && game.state === "playing" && !player.pvpDead
       && player.hp > 0 && !(cutscene.active && cutscene.phase < 2)
       && !pendingWeaponSwitch && weaponAnim.switchBlend <= 0.12;
   }
@@ -16958,7 +16983,7 @@ async function spawnEnemies(wave, options: any = {}) {
   const SHOT_HEARD = { sniper: 90, shotgun: 65, pistol: 36, smg: 42 };
 
   function fireGun() {
-    if (game.state !== "playing" || hostCoopPaused) return;
+    if (game.state !== "playing" || hostCoopPaused || moves.rolling) return;
     if (player.pvpDead) return;
     if (pendingWeaponSwitch || weaponAnim.switchBlend > 0.12) return;
     if (gunState.fireCooldown > 0 || gunState.reloadTimer > 0) return;
@@ -17316,6 +17341,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   const meleeToEnemyTmp = new THREE.Vector3();
   function meleeAttack() {
+    if (moves.rolling) return;
     if (game.state !== "playing" || hostCoopPaused) return;
     if (player.pvpDead) return;
     if (player.meleeCooldown > 0) return;
@@ -19925,8 +19951,47 @@ async function spawnEnemies(wave, options: any = {}) {
   function breatheHelperX(now) { return Math.sin(now * 0.0008) * 0.1; }
 
 
+  // ── Dodge roll, slide and crouch (modules/body_moves.ts) ─────────────────────
+  const moves = createMoves();
+  let crouchWasDown = false, touchCrouch = false, touchRoll = false;
+  /** Reads the keys, starts and ends moves. Returns whether the player is doing something that is not running. */
+  function updateMoves(dt, f, s, sprinting, forward, right) {
+    const shift = keys.has("ShiftLeft") || keys.has("ShiftRight") || touchInput.sprint;
+    const crouch = keys.has("KeyC") || touchCrouch, space = keys.has("Space");
+    // Straight ahead with Shift is the sprint jump; to a side or back it is a roll.
+    const wantsRoll = touchRoll || (space && !player.spaceWasDown && shift && (Math.abs(s) > .3 || f < -.3));
+    if (touchRoll && !f && !s) f = 1;
+    touchRoll = false;
+    if (wantsRoll && player.grounded && (player.unlimitedSprint || player.stamina >= MOVES.roll.stamina)
+      && moves.roll(forward.x * f + right.x * s, forward.z * f + right.z * s)) {
+      if (!player.unlimitedSprint) player.stamina -= MOVES.roll.stamina;
+      player.spaceWasDown = player.spaceSpent = space; // this press is not a jump as well
+      player.jumpBuffer = 0;
+      if (thirdPerson.inspecting) { thirdPerson.inspecting = false; thirdPerson.inspectT = 0; }
+      sfxRoll();
+    }
+    if (!space) player.spaceSpent = false;
+    if (crouch && !crouchWasDown && sprinting && player.grounded && !moves.kind && moves.slide(player.velX, player.velZ)) sfxSlide();
+    crouchWasDown = crouch;
+    const before = moves.t;
+    moves.update(dt, crouch && (moves.low || moves.rolling || shift || touchCrouch), player.grounded);
+    if (moves.rolling && before < .34 && moves.t >= .34) sfxRollOver();
+    if (moves.kind) {
+      if (moves.sliding && (f || s)) { // a slide can be steered a little
+        const x = forward.x * f + right.x * s, z = forward.z * f + right.z * s;
+        const off = Math.atan2(moves.dirX * z - moves.dirZ * x, moves.dirX * x + moves.dirZ * z), a = clamp(off, -1.1 * dt, 1.1 * dt);
+        const c = Math.cos(a), n = Math.sin(a), dx = moves.dirX;
+        moves.dirX = dx * c - moves.dirZ * n; moves.dirZ = dx * n + moves.dirZ * c;
+      }
+      const v = moves.speed() * player.effectSpeedMul;
+      player.velX = moves.dirX * v; player.velZ = moves.dirZ * v;
+    }
+    return moves.low || !!moves.kind;
+  }
+
   function updateMovement(dt) {
     if (player.pvpDead || cutscene.active) {
+      moves.stand(); moves.update(dt, false, true);
       hud.sprintInd?.classList.remove("active");
       // Drop carried momentum: it would otherwise resume (or keep the locomotion
       // clip running in place) the moment control comes back.
@@ -19962,7 +20027,10 @@ async function spawnEnemies(wave, options: any = {}) {
     }
 
     // No sprinting backwards: a human can't. (Stick input counts as forward past a small deadzone.)
-    const sprinting = wantsSprintInput && f > -0.1 && !player.sprintExhausted && (player.unlimitedSprint || player.stamina > 0);
+    const forward = movementForwardTmp.set(-Math.sin(yaw.rotation.y), 0, -Math.cos(yaw.rotation.y));
+    const right = movementRightTmp.set(Math.cos(yaw.rotation.y), 0, -Math.sin(yaw.rotation.y));
+    let sprinting = wantsSprintInput && f > -0.1 && !player.sprintExhausted && (player.unlimitedSprint || player.stamina > 0);
+    if (updateMoves(dt, f, s, sprinting, forward, right)) sprinting = false;
     if (!player.unlimitedSprint) {
       if (sprinting) player.stamina = Math.max(0, player.stamina - player.staminaDrain * dt);
       else player.stamina = Math.min(player.maxStamina, player.stamina + player.staminaRegen * dt);
@@ -19975,14 +20043,12 @@ async function spawnEnemies(wave, options: any = {}) {
     const aimSpeedMul = 1 - adsPenalty * viewState.ads;
     // Per-gun weight: heavy weapons (LMG/railgun) slow the carrier, sidearms speed up.
     const heldWeightMul = Number.isFinite(GUN_SPECS[currentGun]?.moveSpeedMul) ? GUN_SPECS[currentGun].moveSpeedMul : 1;
-    const speed = (sprinting ? player.sprintSpeed : player.speed) * aimSpeedMul * player.effectSpeedMul * heldWeightMul * (player.perkSpeedMul || 1);
+    const speed = (sprinting ? player.sprintSpeed : moves.crouched ? MOVES.crouch.speed : player.speed) * aimSpeedMul * player.effectSpeedMul * heldWeightMul * (player.perkSpeedMul || 1);
     const len = Math.hypot(f, s) || 1;
     // Keyboard is always full-speed in its direction; analog joystick scales speed
     // by how far the stick is pushed (clamped to 1).
     const moveScale = analogDrive ? Math.min(1, Math.hypot(f, s)) : 1;
 
-    const forward = movementForwardTmp.set(-Math.sin(yaw.rotation.y), 0, -Math.cos(yaw.rotation.y));
-    const right = movementRightTmp.set(Math.cos(yaw.rotation.y), 0, -Math.sin(yaw.rotation.y));
     // Momentum: smooth the horizontal velocity toward the desired input velocity instead
     // of snapping. Weighty-but-responsive on the ground; floatier control in the air.
     const fn = (f / len) * moveScale, sn = (s / len) * moveScale;
@@ -19998,8 +20064,10 @@ async function spawnEnemies(wave, options: any = {}) {
     // must not read the offset — it used to give floaty air control on every prop.
     const airborne = !player.grounded;
     const moveLambda = airborne ? (moving ? 3.2 : 1.6) : (moving ? 15 : 13);
-    player.velX = dampValue(player.velX || 0, desiredVX, moveLambda, dt);
-    player.velZ = dampValue(player.velZ || 0, desiredVZ, moveLambda, dt);
+    if (!moves.kind) { // a roll or a slide has its own speed
+      player.velX = dampValue(player.velX || 0, desiredVX, moveLambda, dt);
+      player.velZ = dampValue(player.velZ || 0, desiredVZ, moveLambda, dt);
+    }
     const impactVX = player.impactVelX || 0;
     const impactVZ = player.impactVelZ || 0;
     const delta = movementDeltaTmp.set((player.velX + impactVX) * dt, 0, (player.velZ + impactVZ) * dt);
@@ -20042,7 +20110,7 @@ async function spawnEnemies(wave, options: any = {}) {
     yaw.position.x = Math.max(WORLD_BOUND_X_MIN, Math.min(WORLD_BOUND_X_MAX, yaw.position.x));
     yaw.position.z = Math.max(WORLD_BOUND_Z_MIN, Math.min(WORLD_BOUND_Z_MAX, yaw.position.z));
 
-    if (player.grounded) {
+    if (player.grounded && !moves.kind) {
       footstepDistance += Math.hypot(yaw.position.x - audioStartX, yaw.position.z - audioStartZ);
       const stride = sprinting ? 1.7 : 1.25;
       if (footstepDistance >= stride) {
@@ -20062,7 +20130,8 @@ async function spawnEnemies(wave, options: any = {}) {
     player.jumpBuffer = Math.max(0, player.jumpBuffer - dt);
     player.coyote = player.grounded ? COYOTE_S : Math.max(0, player.coyote - dt);
     const canLeaveGround = player.grounded || (player.coyote > 0 && !player.jumpTakeoff && player.jumpVel <= 0);
-    if ((spaceDown || player.jumpBuffer > 0) && canLeaveGround && player.jumpCooldown <= 0) {
+    if (((spaceDown && !player.spaceSpent) || player.jumpBuffer > 0) && !moves.rolling && canLeaveGround && player.jumpCooldown <= 0) {
+      moves.stand();
       player.jumpBuffer = 0;
       player.coyote = 0;
       player.grounded = false;
@@ -21462,11 +21531,11 @@ async function spawnEnemies(wave, options: any = {}) {
     const sprinting = game.state === "playing" && !!thirdPerson.lastMove?.sprinting;
     const aimGun = aimingGun();
     const gunSpec = GUN_SPECS[aimGun] || GUN_SPECS[GUNS.RIFLE];
-    const lookBackTarget = keys.has("KeyC") && game.state === "playing" && !mouse.aiming ? 1 : 0;
+    const lookBackTarget = keys.has("KeyC") && !moves.low && !moves.rolling && game.state === "playing" && !mouse.aiming ? 1 : 0;
     viewState.lookBack += (lookBackTarget - viewState.lookBack) * Math.min(1, dt * 12);
 
     const allowAds = !thirdPerson.enabled || mouse.aiming || aimGun === GUNS.SNIPER;
-    const adsTarget = mouse.aiming && !sprinting && gunState.reloadTimer <= 0 && game.state === "playing" && viewState.lookBack < 0.1 && allowAds ? 1 : 0;
+    const adsTarget = mouse.aiming && !sprinting && !moves.rolling && gunState.reloadTimer <= 0 && game.state === "playing" && viewState.lookBack < 0.1 && allowAds ? 1 : 0;
     const adsSpeed = adsTarget > viewState.ads ? gunSpec.adsInSpeed : gunSpec.adsOutSpeed;
     viewState.ads += (adsTarget - viewState.ads) * Math.min(1, dt * adsSpeed);
     updateRecoilClimb(dt);
@@ -21618,7 +21687,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Two smooth dips per stride, one per footfall; one sway, one per stride.
       camera.position.y += -Math.cos(wave * 2) * cameraFX.bobAmp * bobCut
         + (cameraFX.landY || 0) * (1 - viewState.ads * 0.5) * cameraMotionScale
-        + cameraFX.stepY;
+        + cameraFX.stepY - moves.drop;
       camera.position.x += Math.sin(wave) * CF.bobSide * (cameraFX.bobAmp / CF.bobRun) * bobCut;
     }
     if (useThirdPersonCamera) blendToSights(dt);
@@ -22603,6 +22672,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const runtime: any = createHumanoidEnemyActions(model);
     runtime.model = model;
     runtime.turning = createTurnInPlace(THREE, root, model);
+    runtime.moveBody = createMoveBody(THREE, root, model);
+    runtime.move = { kind: "", t: 0, dirX: 0, dirZ: 1, crouched: false };
     runtime.rightHand = findRightHandBone(model);
     runtime.leftHand = findLeftHandBone(model);
     runtime.aimPitch = 0;
@@ -22710,6 +22781,8 @@ async function spawnEnemies(wave, options: any = {}) {
       s: Math.sign(move.s || 0),
       sprinting: !!move.sprinting,
       jumping: !!move.jumping,
+      move: moves.kind || (moves.crouched ? "crouch" : ""),
+      moveDir: +Math.atan2(moves.dirX, moves.dirZ).toFixed(2),
       aiming: !!mouse.aiming,
       firing: !!(gunState.muzzleTimer > 0 || thirdPerson.fireTimer > 0 || mouse.down),
       reloading: !!(gunState.reloadTimer > 0 || thirdPerson.reloadTimer > 0),
@@ -23063,6 +23136,11 @@ async function spawnEnemies(wave, options: any = {}) {
       avatar.runtime.moveState.sprinting = !!msg.sprinting;
       avatar.runtime.moveState.jumping = !!msg.jumping;
       avatar.runtime.moveState.aiming = !!msg.aiming;
+      const pose = avatar.runtime.move, kind = msg.move === "roll" || msg.move === "slide" ? msg.move : "";
+      if (pose.kind !== kind) { pose.kind = kind; pose.t = 0; }
+      pose.crouched = kind === "slide" || msg.move === "crouch";
+      const moveDir = finiteNumber(msg.moveDir, 0);
+      pose.dirX = Math.sin(moveDir); pose.dirZ = Math.cos(moveDir);
       avatar.runtime.moveState.firing = !!msg.firing;
       avatar.runtime.moveState.reloading = !!msg.reloading;
       avatar.runtime.moveState.melee = !!msg.melee;
@@ -23299,12 +23377,17 @@ async function spawnEnemies(wave, options: any = {}) {
               ? 1.05
               : 1.0;
       }
+      const { moveBody, move: pose } = avatar.runtime;
+      moveBody?.restoreRoll(); moveBody?.restoreLegs();
       avatar.runtime.turning?.restore();
       avatar.runtime.mixer?.update(dt);
-      avatar.runtime.turning?.update(dt, !moving && !move.jumping && !avatar.dead);
+      avatar.runtime.turning?.update(dt, !moving && !move.jumping && !avatar.dead && !pose.kind && !pose.crouched);
+      if (pose.kind) pose.t = Math.min(pose.t + dt, MOVES[pose.kind].seconds);
+      if (!avatar.dead) moveBody?.legs(dt, pose, avatar.curYaw, avatar.runtime.vx, avatar.runtime.vz);
       avatar.runtime.netAimPitch = avatar.runtime.netPitch;
       const remotePoseDist = Math.max(1, Math.abs(avatar.runtime.netCamY - avatar.root.position.y) + 8);
       updateClonedGhostWeaponPose({ mesh: avatar.root, ranged: { range: 24 }, visualLean: 0 }, dt, remotePoseDist, true);
+      if (!avatar.dead) moveBody?.roll(pose, avatar.curYaw, avatar.runtime.weapon?.gun, !move.reloading);
     }
   }
 
@@ -24950,6 +25033,17 @@ async function spawnEnemies(wave, options: any = {}) {
         if (render) renderScene();
         return { view: window.__rbView(), reload: window.__rbReload(), fit: {...weaponHandFitter.diag} };
       },
+      /** One step with exactly these keys down, for filming rolls, slides and crouching. */
+      tickMovesForTest: (down: string[] = [], dt = 1 / 60) => {
+        keys.clear(); down.forEach(k => keys.add(k));
+        updateWeaponSwitch(dt);
+        const move = updateMovement(dt);
+        updateThirdPersonCharacter(dt, move);
+        updateWeapon(dt);
+        updateCameraFX(dt);
+        return { kind: moves.kind, crouched: moves.crouched, drop: moves.drop, safe: moves.safe, grounded: player.grounded,
+          x: yaw.position.x, z: yaw.position.z, speed: Math.hypot(player.velX, player.velZ), stamina: player.stamina };
+      },
       /** The trigger held for one tickHandlingForTest step: fires when the gun is ready. */
       fireForTest: (dt = 1 / 60) => {
         gunState.fireCooldown = Math.max(0, gunState.fireCooldown - dt);
@@ -26250,6 +26344,14 @@ async function spawnEnemies(wave, options: any = {}) {
       knifeBtn.after(slowBtn);
     }
     tapBtn("tc-slow",   () => useSlowTime());
+    if (knifeBtn && !document.getElementById("tc-roll")) for (const [id, label, right, bottom] of [["tc-roll", "ROLL", 112, 232], ["tc-crouch", "CROUCH", 188, 232]] as const) {
+      const button = knifeBtn.cloneNode() as HTMLElement;
+      button.id = id; button.textContent = label;
+      button.style.cssText = `right:${right}px;bottom:${bottom}px;width:66px;height:66px;font-size:12px`;
+      knifeBtn.after(button);
+    }
+    tapBtn("tc-roll", () => { touchRoll = game.state === "playing"; });
+    tapBtn("tc-crouch", () => { touchCrouch = !touchCrouch && game.state === "playing"; });
     tapBtn("tc-pack",   () => { if (game.state === "playing") tryInteract(); });
     tapBtn("tc-view",   () => toggleThirdPersonView());
     tapBtn("tc-pause",  () => {

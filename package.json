@@ -28,6 +28,7 @@
     "test:slow-time": "node --test src/tests/slow-time.test.cjs",
     "test:sound": "node --test src/tests/audio/sound-bank.test.cjs",
     "test:smart-resolution": "node --test src/tests/smart-resolution.test.cjs",
+    "test:moves": "node --test src/tests/body-moves.test.cjs",
     "test:turning": "node --test src/tests/turn-in-place.test.cjs",
     "test:combat": "node --test src/tests/combat/*.test.cjs",
     "test:enemies": "node --test src/tests/ai/enemy-navigation.test.cjs src/tests/ai/squad-intelligence.test.cjs",

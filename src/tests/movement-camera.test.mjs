@@ -30,7 +30,7 @@ function rig({ wall = () => false, aimView = 'shoulder' } = {}) {
     THREE, Math, Number, yaw, pitch, camera, window: {}, performance: { now: () => 0 },
     game: { state: 'playing' }, player: { grounded: true, velX: 0, velZ: 0, speed: 3.5, sprintSpeed: 6.3, jumpVel: 0 },
     thirdPerson: { enabled: true, ready: true, lastMove: { sprinting: false }, switchPulse: 0 },
-    mouse: { aiming: false }, keys: new Set(), gunState: { reloadTimer: 0 }, cutscene: { active: false },
+    mouse: { aiming: false }, keys: new Set(), gunState: { reloadTimer: 0 }, cutscene: { active: false }, moves: { low: false, rolling: false, drop: 0 },
     currentGun: 'rifle', GUNS: { RIFLE: 'rifle', SNIPER: 'sniper', SHOTGUN: 'shotgun', SMG: 'smg' },
     GUN_SPECS: { rifle: { adsInSpeed: 12, adsOutSpeed: 12, adsFov: 60 } },
     AIM_PROFILES: { rifle: { view: [.56, .03, .74] } }, prefs: { camShoulder: 100, camDistance: 100, aimView },
