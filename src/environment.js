@@ -270,6 +270,8 @@
     // Baked light of the street (modules/street_light.ts fills these in): three volumes,
     // x = strength (0 until loaded) and y = lamp glow, and the colour of sunlight coming off the walls.
     street: { sky: { value: null }, lamp: { value: null }, sun: { value: null }, amount: { value: { x: 0, y: 0, z: 0, w: 0 } }, sunColor: { value: { x: 0, y: 0, z: 0 } } },
+    // What the distant city fades into (modules/skyline.ts): direction to the sun, and the sky above the horizon.
+    air: { sun: { value: { x: 0, y: 1, z: 0, w: 0 } }, mid: { value: { x: .4, y: .5, z: .6, w: 0 } }, zenith: { value: { x: .1, y: .2, z: .4, w: 0 } } },
   };
   function useAtmo(shader) {
     shader.uniforms.rbState = atmo.state; shader.uniforms.rbLines = atmo.lines; shader.uniforms.rbPulse = atmo.pulse;
@@ -438,6 +440,13 @@
     beams.renderOrder = 3;
     for (const mesh of all.slice(0, 2)) mesh.castShadow = mesh.receiveShadow = true;
     /** 0..1 how brightly they burn, and how much of it the air shows. */
+    /** Puts single lamps out (by their place in SITE_FLOODS); an empty list lights them all again. */
+    scene.userData.siteFloodsOut = (list) => {
+      for (const [mesh, floods, off, size] of [[all[2], hung, -.065, one], [beams, SITE_FLOODS, 0, new THREE.Vector3(5.5, 5.5, 16)]]) {
+        floods.forEach((f, i) => { turned(f, off, list.includes(SITE_FLOODS.indexOf(f)) ? new THREE.Vector3(1e-5, 1e-5, 1e-5) : size); mesh.setMatrixAt(i, m); });
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+    };
     scene.userData.siteFloods = (on, haze) => { glass.emissiveIntensity = on * 9; air.uniforms.uGain.value = on * haze; beams.visible = on > 0; };
   }
 

@@ -44,7 +44,7 @@ test("every sound the game plays by name exists", async () => {
 
 test("every wave has its music, and no music is left over", async () => {
   const { stemsFor } = await manifest("music_director");
-  const wanted = new Set(["cue_intro", "cue_blackout", "sting_wave", "sting_clear", "sting_fail", "sting_grid"]);
+  const wanted = new Set(["cue_intro", "cue_blackout", "cue_blackout_20", "cue_blackout_30", "cue_blackout_40", "cue_blackout_50", "sting_wave", "sting_clear", "sting_fail", "sting_grid"]);
   for (let wave = 0; wave <= 25; wave++) for (const scene of ["menu", "combat", "dark"]) for (const stem of stemsFor(scene, wave)) wanted.add(stem.file);
   const onDisk = fs.readdirSync("assets/audio/music").filter(f => f.endsWith(".ogg")).map(f => f.slice(0, -4));
   assert.deepEqual([...wanted].sort(), onDisk.sort());

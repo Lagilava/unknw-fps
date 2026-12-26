@@ -53,6 +53,7 @@ Room breach fps11/
 │   │   ├── dev_presets.ts                      ← Built-in preset library for the dev console
 │   │   ├── landmarks.ts                        ← GLB landmark manifest (the statue)
 │   │   ├── skyline.ts                          ← Distant city: one mesh, facades drawn in the shader
+│   │   ├── city_shade.ts                       ← The distant towers' shadows on each other
 │   │   ├── weapon_sights.ts                    ← Real sights on the guns: eye points, opened lenses, arms-only body
 │   │   ├── weapon_ads.ts                       ← Reticles and the sniper scope
 │   │   ├── recoil_feel.ts                      ← How each gun climbs and comes back
@@ -63,16 +64,19 @@ Room breach fps11/
 │   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
 │   │   ├── drone_finish.ts                     ← The drones' lacquer, steel, gold and crystal
+│   │   ├── drone_motion.ts                     ← Plays the drones' Blender moves (choreography/)
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
 │   │   ├── time_gesture.ts                     ← Plays the reach to that device, animated in Blender
 │   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
+│   │   ├── blackouts.ts / blackout_props.ts    ← The five blackouts: reason, sky, enemies and opening film of each
 │   │   ├── burn_marks.ts                      ← Burning fuel, soot and glow drawn on surfaces
 │   │   ├── body_moves.ts                       ← Dodge roll, slide and crouch: the rules, and laying the recordings on the body
 │   │   ├── body_rig.ts                        ← Joint maths and springs shared by the solved bodies
 │   │   ├── crew_body.ts                       ← The clones' acting on top of the player's clips
+│   │   ├── face.ts / face_clips.ts            ← Moving faces, played from recordings of real people
 │   │   ├── zombie_character.ts                 ← Skinned Mixamo zombie controller (clip layering)
 │   │   ├── zombie_assets.ts                    ← Zombie model/animation asset list
 │   │   ├── arena_weather.ts                    ← Weather per wave: sky dome, fog, rain, env light, lightning
@@ -141,6 +145,10 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     with the night. Never real lights.
   - `modules/skyline.ts` is everything past the playable street: one mesh, windows and night offices
     in the shader, near detail fading in by `fwidth`. WebGPU gets a small printed bay (`plain`).
+  - Its haze (`RB_CITY_AIR` in the fog chunk) fades to the sky right behind each tower (`atmo.air`) and thins with height. Never fade it to the
+    plain fog colour: that made the towers pale cut-outs, brighter than the sky.
+  - `modules/city_shade.ts` is its own small shadow map, swept again only when the sun moves: tower shadows, and dim streets between them.
+  - Values shared between modules belong in `atmo`: `map_photo.html` and the test server can load one `.ts` twice, so a plain export may be two copies.
 - **Fine surface detail** (asked for: "texture work in this game is done poorly"). The scanned images were repaired and extended by
   `src/scripts/bake-ground-textures.py`: tar instead of red in the asphalt cracks, a number per paving stone in the blue of `paving-orm`,
   and `grain.webp`, concrete seen from standing height (`useGrain` / `rbGrainAt` in `environment.js`, used by the slab, site walls,
@@ -155,7 +163,8 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   - The site takes only the bounced sun and the lamps from it (its sky shade is `interior-sky.png`).
   - **Floodlights** (`SITE_FLOODS` in `environment.js`): fittings on the crane, walls and posts that come on with the dusk
     (`scene.userData.siteFloods`). Their light and shadows are in the bake; none is a real light. Off in a blackout.
-  - A flat, one-colour wave means sun, haze and sky share a hue: keep `horizon` (the haze) cooler than `sunColor`.
+  - A flat, one-colour wave means sun, haze and sky share a hue: keep `horizon` (the haze) cooler than `sunColor`. Dusk colour belongs to the sun, the clouds and
+    what the sun hits; `mid` and `horizon` stay near grey and `glowPower` under .8 (waves 2, 4 and 8 were calmed on request: "cartoony").
   - **Move a building, awning, lit window or floodlight, or change a wave's sun angle, and it must be baked again** (~5 min; 128 rays):
     `node src/scripts/export-street.cjs /tmp/street`, then `python3 src/scripts/bake-street-light.py /tmp/street`.
   - The grid numbers live in the bake script and in `RB_STREET_UNIFORMS` / `streetFragment`: change both.
@@ -177,6 +186,18 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   `__rbTest.isGodMode()`.
   The HUD stays up, and the minimap shows EVERY enemy: `renderMinimap` zooms out to the
   farthest one (`MM_ZOOM_BLACKOUT_MIN`) and the caption reads the nearest one's distance.
+- **Five blackouts, five reasons** (`modules/blackouts.ts`; asked for: the first film made no sense a second time). Wave 10 is an
+  accident and its film is untouched. 20: the show switches the lights off (bare hexagon grid, searchlights and light lines stay on).
+  30: lightning hits the crane (rain and storm go on in the dark, flashes show them). 40: the drones bring the dark (drones only, the
+  wave starts in a ring round you). 50: you shoot the power cabinet (real stars, the only time in the year; `hunted: false`).
+  - One entry holds the sky, the squad, the rules, the feed and objective lines and the film: camera (`view`), timed `marks`, drones,
+    sounds. The game carries it out in `startFilm`, `playFilm`, `doFilmMark`, `endFilm`; `dressNight(wave)` puts on the sky, uniforms only.
+  - A director set the shots: the dark travels a different way each time (away, all at once, towards you, up into the sky). No text, no
+    voices, no hit on every cut. Shot times are also in `CUTS["blackout_20"]`... in `build-score.py` (`cue_blackout_20` to `_50`).
+  - Spots are [ahead, right, height] from the player, who is turned to the freest ground first. The wave's own drones act in it; everyone
+    else waits below ground, because hiding them could change the light count. Props are in `modules/blackout_props.ts`, built at boot.
+  - Film one by hand: `pauseForAnimationReview()`, `__rbTest.filmBlackout(40, true)`, `filmStep(seconds)`, `filmFrame()`. Report 8 cores
+    to the page, or the low tier swaps the drones for simple ones.
 - **There is no flashlight** (player, cutscene or remote): it was removed on request. The
   blackout's only fill is the exterior hemisphere (`applyWaveLighting`, 2.4); raise that if a
   room is unreadable, do not add a light.
@@ -493,8 +514,9 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
   and hands are skin; there is no body under the clothes. `modules/story_people.ts` poses and lights them.
 - `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_4')`, `prologue()`, `ending(20)`, `finale()`, and
   `shot('kerb', 3)` for a cutaway. In game, the backquote prompt `wave 4` jumps through a visit, and `wave 53` plays the finale.
-- **F9 on the main menu** lists every scene to play one or all in a row (`modules/scene_picker.ts`; Backspace in a scene goes back to it). The menu
-  does not advertise it, because the list gives the story away.
+- **F9 on the main menu** lists every cutscene, the story's and the game's own, to play one or all in a row (`modules/scene_picker.ts`; Backspace goes
+  back to it). The menu does not advertise it, because the list gives the story away. The game's (arrival, five blackouts) are run by `watchCutscene(wave)`
+  in `three_fps_game.ts`, which sets the wave up, plays it and puts the menu back; in tests `__rbTest.watchCutscene(20)`. A new game cutscene goes in both.
 - A year need not be one sitting: see "Saved games".
 
 ### Saved games
@@ -621,7 +643,7 @@ once per enemy per frame returns its `mind`; `update` once per frame runs one sq
 
 - **One record per hit**: `applyEnemyHitFeedback` builds a `CombatImpact` (`modules/combat_impact.ts`) and the body, armour, sparks,
   sound and camera all read it. A gun's feel is `IMPACT_PROFILES`, a body's is `BODY_SPECS`. It never changes damage.
-- A heavy round that does not break a drone still rocks it part of the way into the reel (`rocked` in `celestial_performance.ts`). Stability runs out under fire and `staggerEnemy` drops what they were casting. Guests send the weapon, region and direction with a hit.
+- A heavy round that does not break a drone still rocks it part of the way into the reel (`rocking` in `celestial_performance.ts`). Stability runs out under fire and `staggerEnemy` drops what they were casting. Guests send the weapon, region and direction with a hit.
 - **Armour damage** (`armor_damage.ts`, shader in `drone_finish.ts`): up to 8 wounds per drone, in uniforms, plus wear by health
   stage. `armor_debris.ts` is one instanced draw. A drone taken from the pool must be `reset`.
 - Drone deaths are `FALLS` in `storm_warden.ts`; `onDeath` reports 'core' and 'ground' for sound and effects.
@@ -819,8 +841,14 @@ model finishes loading (~3 s) — it's absent very early in a session.
 
 See any of it without booting the game in `src/anim_lab.html` (`src/tests/static-server.cjs`, :8000). A move
 cannot be judged from one still: film it as a strip.
-- **Drones** (`modules/celestial_performance.ts`, used by `storm_warden.ts`): idle, flight, casts, hits and
-  death are acted in code on the rig's own bones. Shared by the intro's Wardens. Rigs face +z; no legs.
+- **The drones are animated in Blender** (asked for: "the animation work needs to be done on blender"). `choreography/drone_moves.py` holds 65 moves
+  as poses, `drones.py` builds the rigs, writes `Drone-Motion.blend` and `assets/models/drones/motion.json.gz` (15 s; see `choreography/README.md`).
+  Never add a pose in the code: change the move and export again. `modules/drone_motion.ts` plays the file, `modules/celestial_performance.ts` picks
+  the move (flight blend, then one action on top) and adds only what depends on the fight, by springs: hits, braking, looking, damage.
+  `putPose` in `storm_warden.ts` lays both on the bones. Shoulder armour, waist rings, skirt plates and claw fingers are bones too.
+  - Whoever shows a drone must `await loadDroneMotion()`, imported from `storm_warden` (one copy of the bank). Without the file the arms hang at rest.
+  - In a move's keys a hand part left out keeps its last place; `X` lands on that frame, `K` lets each part arrive in its own time.
+  - Shared by the intro's Wardens. Rigs face +z; no legs. The Seraph never turns right round (reported as a bug).
 - **The drones' surfaces** (`modules/drone_finish.ts`): no unwrapped textures. `measurePlate` measures every part when a suit is
   built (distance to hard edges, rounded normals, metres along the plate, cover), and the shader draws rims, wear, engraving and
   dirt on that. Colours and character per drone are `FINISHES`; `applyAngelDroneVariant` must not recolour the plates. Judge it in the game:
@@ -841,12 +869,12 @@ cannot be judged from one still: film it as a strip.
   kneeling to fire (`enemy.kneels`), spotting you, recoil, flinches, reloads, a trade's habits on patrol. Order each frame:
   `restore` → mixer → `save` → `update` → weapon fit → `hands`. While `body.free`, the weapon fit leaves the left hand
   alone. A reload also stops him shooting (`rangedCooldown`). Co-op guests run the same `updateClonedGhostVisual`.
+- **Faces** (`modules/face.ts`, `docs/faces.md`): the player and the groundworker, as a test. Real recordings drive 23 shapes stored in their GLBs. After
+  rebuilding either model run `src/scripts/face/build-faces.py player|groundworker` again; `npm run test:faces` checks. Film one with `__rbTest.filmFace(...)`.
 - **Joint maths is shared** in `modules/body_rig.ts` (turn, two-joint reach, springs, pose keeper). Use it for a new body.
 - **Entrances**: `enemy.enters` (set in `spawnEnemies`, never on wave one, which the intro cuts to) makes a zombie get up
   off the ground, a drone drop in, a clone rise from a knee. The body clears the flag.
-- **Drone scores** (`celestial_performance.ts`) are timed poses: `NOTICE`, `HABITS`, `REEL`, `ENTER`, `RELEASE_B`. They replace
-  the stance only, so breath and gaze keep running on a held pose. `wholeTurn` is for rolls and spins.
-  The intro's Wardens pass `staged: true`, which turns reactions and habits off.
+- **The intro's Wardens** pass `staged: true`, which turns reactions and habits off.
 - **Hit areas of zombies and clones run between joints** (`JOINT_AREAS`, `followBones`), so they kneel, leap and lie down
   with the body. The radii are still the measured ones.
 - Film a clone in the `?test=1` game: `reviewAnimation("Cloned Ghost:welder", "reload", { seconds: 1.7, count: 12, turn: -.8 })`;
