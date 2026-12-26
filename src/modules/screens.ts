@@ -85,7 +85,7 @@ const PLACES = [
 ];
 const KEYS: [string, string[]][] = [
   ["Move", ["KeyW", "KeyA", "KeyS", "KeyD"]], ["Sprint", ["ShiftLeft"]], ["Jump", ["Space"]], ["Fire / aim", ["Left click", "Right click"]],
-  ["Reload", ["KeyR"]], ["Use", ["KeyE"]], ["Slow time", ["KeyG"]], ["Melee", ["KeyV"]], ["Pause", ["Esc"]],
+  ["Reload", ["KeyR"]], ["Use", ["KeyE"]], ["Slow time", ["KeyG"]], ["Melee", ["KeyV"]], ["Change shoulder", ["KeyX"]], ["Pause", ["Esc"]],
 ];
 
 export const keyName = (bindings: Record<string, string>, code: string) =>

@@ -2,68 +2,133 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import * as THREE from 'three';
+import { transformSync } from 'esbuild';
 
-// Exercise the production camera update, including its rig integration.
-// Helper-only tests missed the unwanted motion added to the real camera.
-const source = fs.readFileSync(new URL('../three_fps_game.ts', import.meta.url), 'utf8');
-const start = source.indexOf('  function updateCameraFX(dt) {');
-const end = source.indexOf('  // ── Interact prompt pill', start);
-assert.ok(start > 0 && end > start);
-function rig(tp = false) {
-  const vector = { x: 0, y: 0, z: 0, set(x,y,z) {Object.assign(this,{x,y,z});}, copy(v) {this.set(v.x,v.y,v.z);} };
+// Runs the game's own camera code (boom, weight, framing, recoil) on a bare rig, without a browser.
+const read = path => fs.readFileSync(new URL(path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const source = read('../three_fps_game.ts');
+const cut = (from, to) => {
+  const start = source.indexOf(from), end = source.indexOf(to, start + from.length);
+  assert.ok(start > 0 && end > start, `not found: ${from}`);
+  return source.slice(start, end);
+};
+const strip = code => transformSync(code, { loader: 'ts' }).code;
+const module = path => strip(read(path)).replace(/export (?=const|function)/g, '').replace(/^export \{[^}]*\};?$/gm, '');
+const code = [
+  cut('  function clamp01(value) {', '  function pickSprint') ,
+  cut('  function smootherstep01', '  function angleDelta'),
+  cut('  const CAMERA_FEEL', '  function applyEnemyHitFeedback'),
+  cut('  /** Turns of the boom', '  // ── Blackout-wave cutscene'),
+  cut('  /** Aiming looks down', '  // ── Interact prompt pill'),
+].map(strip).join('\n') + module('../modules/recoil_feel.ts') + module('../modules/weapon_sights.ts');
+
+function rig({ wall = () => false, aimView = 'shoulder' } = {}) {
+  const yaw = new THREE.Group(), pitch = new THREE.Group(), camera = new THREE.PerspectiveCamera(63, 16 / 9, .1, 480);
+  yaw.rotation.order = 'YXZ'; yaw.position.y = 1.65; yaw.add(pitch); pitch.add(camera);
   const state = {
-    game: {state:'playing'}, thirdPerson: {enabled:tp,ready:true,lastMove:{sprinting:false},switchPulse:0},
-    mouse:{aiming:false}, GUN_SPECS:{rifle:{adsInSpeed:12,adsOutSpeed:12,adsFov:60}},
-    GUNS:{RIFLE:'rifle',SNIPER:'sniper',SHOTGUN:'shotgun'}, currentGun:'rifle',
-    keys:new Set(), viewState:{ads:0,lookBack:0}, gunState:{reloadTimer:0},
-    pendingWeaponSwitch:false, weaponAnim:{switchBlend:0}, player:{grounded:true},
-    cutscene:{active:false},darkWaveActive:false, cinematicState:{enabled:false},userFovOffset:0,
-    devVal:(_group,_key,value)=>value, dampAds:(v,t,r,dt)=>v+(t-v)*(1-Math.exp(-r*dt)),
-    dampValue:(v,t,r,dt)=>v+(t-v)*(1-Math.exp(-r*dt)), getWeaponAdsFov:(v)=>v,
-    cameraFX:{shake:0,damageShake:0,recoil:0,recoilVel:0,roll:0,rollVel:0,hipFov:null,inTP:null},
-    camera:{position:vector,rotation:{x:0,y:0,z:0},fov:90,near:0.05,updateProjectionMatrix(){}},
-    hud:{},performance:{now:()=>12345},shouldUseFirstPersonAdsView:()=>false,
-    unifiedFirstPersonBodyActive:()=>true,FP_CAM_OFF_X:0,FP_CAM_OFF_Y:0,FP_CAM_OFF_Z:0,
-    UNIFIED_FP_EYE_UP:0.12,UNIFIED_FP_EYE_FORWARD:0.18,
-    applyViewModeVisibility(){},updateAimSight(){},crosshair:{recoilX:0,recoilY:0},
-    yaw:{position:{x:0,y:1.7,z:0},rotation:{y:0}},
-    solved:{x:0.4,y:1.9,z:2.5},
+    THREE, Math, Number, yaw, pitch, camera, window: {}, performance: { now: () => 0 },
+    game: { state: 'playing' }, player: { grounded: true, velX: 0, velZ: 0, speed: 3.5, sprintSpeed: 6.3, jumpVel: 0 },
+    thirdPerson: { enabled: true, ready: true, lastMove: { sprinting: false }, switchPulse: 0 },
+    mouse: { aiming: false }, keys: new Set(), gunState: { reloadTimer: 0 }, cutscene: { active: false },
+    currentGun: 'rifle', GUNS: { RIFLE: 'rifle', SNIPER: 'sniper', SHOTGUN: 'shotgun', SMG: 'smg' },
+    GUN_SPECS: { rifle: { adsInSpeed: 12, adsOutSpeed: 12, adsFov: 60 } },
+    AIM_PROFILES: { rifle: { view: [.56, .03, .74] } }, prefs: { camShoulder: 100, camDistance: 100, aimView },
+    flameEquipped: () => false, aimingGun: () => 'rifle', devVal: (_group, _key, value) => value, cinematicState: { enabled: false }, userFovOffset: 0,
+    getWeaponAdsFov: v => v, adsLookScale: 1, cameraMotionScale: 1, hud: {}, cinematicPass: null, crosshair: { recoilX: 0, recoilY: 0, kick: 0 },
+    shouldUseFirstPersonAdsView: () => false, unifiedFirstPersonBodyActive: () => false,
+    applyViewModeVisibility() {}, updateAimSight() {}, scopedRange: () => 0, tiltRig() {},
+    PLAYER_H: 1.65, THIRD_PERSON_CAMERA_HEIGHT: -.86, THIRD_PERSON_SHOULDER_X: .36, THIRD_PERSON_SHOULDER_Y: -.52,
+    THIRD_PERSON_DISTANCE: 1.34, THIRD_PERSON_CAMERA_CLEARANCE: .34,
+    thirdPersonForwardTmp: new THREE.Vector3(), thirdPersonRightTmp: new THREE.Vector3(), thirdPersonCameraLocalTmp: new THREE.Vector3(),
+    thirdPersonCameraWorldTmp: new THREE.Vector3(), thirdPersonCameraSolvedTmp: new THREE.Vector3(),
+    wallAtWorldRadius: (x, z) => wall(x, z), nearestPropDistanceAhead: () => Infinity,
+    firstWallHitDistance(origin, dir, reach) {
+      for (let d = 0; d <= reach; d += .02) if (wall(origin.x + dir.x * d, origin.z + dir.z * d)) return d;
+      return Infinity;
+    },
   };
-  state.resolveThirdPersonCameraPosition=()=>state.solved;
   vm.createContext(state);
-  vm.runInContext(source.slice(start,end),state);
+  vm.runInContext(code + '\n;this.fx = cameraFX; this.view = viewState; this.feel = CAMERA_FEEL;', state);
+  state.run = (seconds, each = () => {}, fps = 60) => {
+    for (let i = 0; i < Math.round(seconds * fps); i++) { each(1 / fps, i); state.updateCameraFX(1 / fps); }
+  };
   return state;
 }
-test('running and reversing keep first-person camera attached at all frame rates',()=>{
-  for(const fps of [30,60,144]){
-    const s=rig();
-    for(let i=0;i<fps*3;i++){
-      s.thirdPerson.lastMove.sprinting=i>fps;
-      s.yaw.position.x+= (i>fps*2?-1:1)*6/fps;
-      s.yaw.position.y=1.7+Math.max(0,Math.sin(i/fps*4));
-      s.yaw.rotation.y+=0.01;
-      s.updateCameraFX(1/fps);
-      assert.deepEqual([s.camera.position.x,s.camera.position.y,s.camera.position.z],[0,0.12,-0.18]);
-      assert.deepEqual([s.camera.rotation.x,s.camera.rotation.y,s.camera.rotation.z],[0,0,0]);
-    }
+
+test('the view never turns by itself while running, turning or stopping', () => {
+  for (const fps of [30, 60, 144]) {
+    const s = rig();
+    s.run(3, (dt, i) => {
+      s.thirdPerson.lastMove.sprinting = i > fps;
+      s.player.velZ = i > fps * 2 ? 0 : -6.3;
+      s.yaw.rotation.y += .02;
+      assert.ok(Math.abs(s.camera.rotation.x) < 1e-9 && Math.abs(s.camera.rotation.y) < 1e-9);
+    }, fps);
   }
 });
-test('third-person camera respects current collision solution without recovery lag',()=>{
-  const s=rig(true);
-  for(const z of [2.5,0.42,2.5,0.7,2.5]){
-    s.solved={x:0.4,y:1.9,z};
-    s.updateCameraFX(1/60);
-    assert.equal(s.camera.position.z,z);
-  }
+
+test('the camera is left behind on a start, runs on after a stop, and settles', () => {
+  const s = rig();
+  s.run(1); const rest = s.camera.position.z;
+  s.player.velZ = -3.5; s.run(.1);
+  assert.ok(s.camera.position.z > rest + .06, 'trails the start');
+  s.run(3); const cruise = s.camera.position.z;
+  s.player.velZ = 0; s.run(.1);
+  assert.ok(s.camera.position.z < cruise - .06, 'runs on into the stop');
+  s.run(3); assert.ok(Math.abs(s.camera.position.z - rest) < .01);
 });
-test('sprint FOV eases monotonically without shifting camera position',()=>{
-  const s=rig();s.updateCameraFX(1/60);assert.equal(s.camera.fov,90);
-  s.thirdPerson.lastMove.sprinting=true;
-  let previous=90;
-  for(let i=0;i<60;i++){s.updateCameraFX(1/60);assert.ok(s.camera.fov>previous && s.camera.fov<100);previous=s.camera.fov;}
-  assert.ok(Math.abs(s.camera.fov-(100-10*Math.exp(-8)))<1e-8);
+
+test('sprinting sits lower and further back', () => {
+  const s = rig(); s.run(1); const { y, z } = s.camera.position.clone();
+  s.thirdPerson.lastMove.sprinting = true; s.player.velZ = -6.3; s.run(3);
+  assert.ok(s.camera.position.y < y - .1); assert.ok(s.camera.position.z > z + .2);
 });
-test('combat feedback still moves the camera',()=>{
-  const s=rig();s.cameraFX.damageShake=0.8;s.updateCameraFX(1/60);
-  assert.notEqual(s.camera.position.x,0);
+
+test('looking up brings the camera closer, looking down lets it out', () => {
+  const s = rig(); s.run(1); const z = s.camera.position.z;
+  s.pitch.rotation.x = 1; s.run(1); assert.ok(s.camera.position.z < z - .15);
+  s.pitch.rotation.x = -1; s.run(1); assert.ok(s.camera.position.z > z + .15);
+});
+
+test('the shoulder swap crosses over smoothly', () => {
+  const s = rig(); s.run(1); const x = s.camera.position.x;
+  s.fx.sideTarget = -1; let last = x;
+  s.run(1, () => { assert.ok(Math.abs(s.camera.position.x - last) < .12); last = s.camera.position.x; });
+  assert.ok(Math.abs(s.camera.position.x + x) < .02);
+});
+
+test('a wall behind is seen coming, and never crossed', () => {
+  // Backing up at a jog towards a wall at z = 4.
+  const s = rig({ wall: (_x, z) => z > 4 }), world = new THREE.Vector3();
+  let last = null, fastest = 0;
+  s.run(1); s.player.velZ = 2.6;
+  s.run(1.4, dt => {
+    if (s.yaw.position.z < 3.4) s.yaw.position.z += 2.6 * dt; else s.player.velZ = 0;
+    s.yaw.updateMatrixWorld(true);
+    if (last !== null) fastest = Math.max(fastest, Math.abs(s.camera.position.z - last) / dt);
+    last = s.camera.position.z;
+    assert.ok(s.camera.getWorldPosition(world).z < 4);
+  });
+  assert.ok(fastest < 6, `eased, not snapped (${fastest.toFixed(1)} m/s)`);
+});
+
+test('recoil climbs, returns, and is not returned twice when pulled down by hand', () => {
+  const s = rig();
+  const burst = pull => {
+    s.pitch.rotation.x = 0; s.run(2); const from = s.pitch.rotation.x;
+    s.run(.5, (_dt, i) => { if (i % 5 === 0) { s.fx.kickY += .0055; s.fx.sinceShot = 0; } s.pitch.rotation.x -= pull; });
+    const top = s.pitch.rotation.x - from; s.run(2);
+    return { top, end: s.pitch.rotation.x - from };
+  };
+  const free = burst(0), held = burst(.0009);
+  assert.ok(free.top > .015 && Math.abs(free.end) < .001);
+  assert.ok(held.end > -.004, `sank ${held.end}`);
+});
+
+test('every gun has a recoil of its own', () => {
+  const { RECOIL_FEEL } = vm.runInNewContext(module('../modules/recoil_feel.ts') + ';({ RECOIL_FEEL })');
+  const guns = Object.values(RECOIL_FEEL);
+  assert.equal(guns.length, 9);
+  assert.equal(new Set(guns.map(g => `${g.climb}/${g.recover}`)).size, 9);
 });

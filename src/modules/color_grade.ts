@@ -143,6 +143,7 @@ export function createGradeShader(THREE: any) {
       uHalation: { value: 0 }, uVignette: { value: 0 }, uGrain: { value: 0 },
       uChroma: { value: 0 }, uChromaOffset: { value: 0.0016 },
       uDrain: { value: 0 }, // slow time, where arena_post.ts is not there to draw it
+      uAim: { value: 0 },   // behind the sights: the eye is focused past the gun
     },
     vertexShader: /* glsl */`
       varying vec2 vUv;
@@ -153,7 +154,7 @@ export function createGradeShader(THREE: any) {
     fragmentShader: /* glsl */`
       uniform sampler2D tDiffuse;
       uniform float time, uExposure, uBlackPoint, uWhitePoint, uGamma, uCurve, uSaturation, uVibrance, uDensity, uTeal;
-      uniform float uHalation, uVignette, uGrain, uChroma, uChromaOffset, uDrain;
+      uniform float uHalation, uVignette, uGrain, uChroma, uChromaOffset, uDrain, uAim;
       uniform vec3 uBalance, uShadowTint, uHighTint;
       varying vec2 vUv;
       ${lookGLSL("rbGrade", {
@@ -173,6 +174,21 @@ export function createGradeShader(THREE: any) {
         if (uChroma > 0.0) {
           vec2 o = fromCentre * uChromaOffset * 2.0;
           c = mix(c, vec3(texture2D(tDiffuse, vUv + o).r, c.g, texture2D(tDiffuse, vUv - o * 0.6).b), uChroma);
+        }
+        if (uAim > 0.0) {
+          // Out of focus towards the edges and the bottom, where only the gun and hands are.
+          vec2 p = vec2(fromCentre.x * size.x / size.y, fromCentre.y + 0.06);
+          float soft = uAim * smoothstep(0.30, 0.72, length(p * vec2(0.8, 1.15)));
+          if (soft > 0.004) {
+            vec2 r = vec2(size.y / size.x, 1.0) * 0.0095 * soft;
+            vec3 sum = c;
+            for (int i = 0; i < 12; i++) {
+              float a = float(i) * 2.39996, d = sqrt((float(i) + 1.0) / 12.0);
+              sum += min(texture2D(tDiffuse, vUv + r * d * vec2(cos(a), sin(a))).rgb, vec3(8.0));
+            }
+            c = sum / 13.0;
+          }
+          c *= 1.0 - 0.34 * uAim * smoothstep(0.35, 1.0, length(p));
         }
         c *= uExposure;
         if (uHalation > 0.0) {

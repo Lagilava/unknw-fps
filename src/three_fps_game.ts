@@ -29,6 +29,8 @@ import * as juno from "./modules/juno";
 import { recordWaveCleared, recordRunEnd } from "./modules/career";
 import { createWeaponHud } from "./modules/weapon_hud";
 import { AIM_PROFILES, getWeaponAdsFov, createAimSight } from "./modules/weapon_ads";
+import { WEAPON_SIGHTS, fitSights, setSightFront, splitArms } from "./modules/weapon_sights";
+import { RECOIL_FEEL } from "./modules/recoil_feel";
 ﻿﻿import {
   EXTERIOR_CITY_MODEL_PATH,
   PLAYER_ANIMATION_GLTF_PATHS,
@@ -1420,6 +1422,11 @@ declare module "three" {
     if (s < -0.15 && actions.sprintLeft) return "sprintLeft";
     if (s > 0.15 && actions.sprintRight) return "sprintRight";
     return actions.rifleRun ? "rifleRun" : "sprint";
+  }
+
+  function smootherstep01(t) {
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return t * t * t * (t * (t * 6 - 15) + 10);
   }
 
   function dampValue(current, target, lambda, dt) {
@@ -4782,6 +4789,7 @@ function createLightningEffect() {
       createGLTFLoader().loadAsync(new URL(`../assets/models/weapons/${gunType}-reload.glb`, import.meta.url).href));
     blenderWeaponAssets.get(gunType)!.then(gltf => {
       if (!gun.parent) return;
+      fitSights(THREE, gltf.scene, gunType);
       const authored = gltf.scene.clone(true);
       gun.add(authored);
       // Keep the original rig as a fallback until the authored asset has loaded.
@@ -5750,7 +5758,7 @@ function createLightningEffect() {
   // so the near-zero scale is re-applied after the mixer writes bone transforms (the
   // mixer rarely animates scale, but re-applying keeps it robust). No-op unless the
   // unified-FP flag is on and a head bone was found.
-  function setHeadBoneHidden(hidden) {
+  function setHeadBoneHidden(hidden, armsToo = hidden) {
     if (!UNIFIED_FIRST_PERSON) return;
     const head = thirdPerson.headBone;
     if (head) {
@@ -5764,7 +5772,7 @@ function createLightningEffect() {
     // collapse out of sight. Base scales captured lazily on first hide.
     const arms = thirdPerson.aimBones;
     if (arms && (arms.rightUpperArm || arms.leftUpperArm)) {
-      const hideArms = hidden && UNIFIED_FP_HIDE_ARMS;
+      const hideArms = armsToo && UNIFIED_FP_HIDE_ARMS;
       for (const key of ["rightUpperArm", "leftUpperArm"]) {
         const bone = arms[key];
         if (!bone) continue;
@@ -5830,7 +5838,9 @@ function createLightningEffect() {
   function applyViewModeVisibility() {
     const thirdPersonVisible = thirdPerson.ready && thirdPerson.enabled && !shouldUseFirstPersonAdsView();
     const cameraLocalRadius = Math.hypot(camera.position.x, camera.position.z);
-    const cameraInsidePlayer = thirdPersonVisible && cameraLocalRadius < THIRD_PERSON_MODEL_HIDE_RADIUS;
+    // Behind the sights the camera belongs that close: the body stays, only the head goes.
+    const atSights = cameraFX.sightT > 0.001;
+    const cameraInsidePlayer = thirdPersonVisible && !atSights && cameraLocalRadius < THIRD_PERSON_MODEL_HIDE_RADIUS;
     // Unified FP: the same body renders from the eye camera. Show the body + in-hand
     // weapon, hide the head bone (camera is inside it), and suppress the floating
     // viewmodel. When the flag is off this is always false → legacy behavior below.
@@ -5851,13 +5861,17 @@ function createLightningEffect() {
     const arrivingUnarmed = cutscene.introMode && (thirdPerson.cutsceneAction === "fallenIdle" || (cutscene.phaseT >= INTRO_T_C2 && cutscene.phaseT < INTRO_T_GRAB));
     if (thirdPerson.weapon?.gun) thirdPerson.weapon.gun.visible = tpWeaponVisible && !cutscene.introPlayerHidden && !arrivingUnarmed;
     // The magnified optic must not be occluded by the local operator's head or gun.
-    if (currentGun === GUNS.SNIPER && viewState.ads > 0.7) {
+    if (currentGun === GUNS.SNIPER && viewState.ads > (sightsView() ? 0.9 : 0.7)) {
       if (thirdPerson.root) thirdPerson.root.visible = false;
       if (thirdPerson.weapon?.gun) thirdPerson.weapon.gun.visible = false;
       if (weapon?.gun) weapon.gun.visible = false;
     }
     // Hide the head only in unified FP; restore it in TP / legacy FP.
-    setHeadBoneHidden(unifiedFp);
+    setHeadBoneHidden(unifiedFp || cameraFX.sightT > 0.3, unifiedFp);
+    const eyeAtGun = cameraFX.sightT > 0.3;
+    for (const part of backGear) part.visible = !eyeAtGun;
+    showArmsOnly(eyeAtGun);
+    if (thirdPerson.weapon?.gun) setSightFront(thirdPerson.weapon.gun, !(cameraFX.sightT > 0.75));
   }
 
   // Locomotion clips that are UNARMED Mixamo animations (arms swing at the sides).
@@ -6291,6 +6305,7 @@ function createLightningEffect() {
     timePack.group.applyMatrix4(toBone);
     window.RoomBreachEnvironment.shadeActor(THREE, timePack.group);
     skeleton.bones[index].add(timePack.group);
+    backGear.push(radio, timePack.group);
   }
 
   // ── Using the ability: the left arm and the body ────────────────────────────
@@ -6298,6 +6313,9 @@ function createLightningEffect() {
   // down, then sweeps out and down, pushing the front away over the ground, and takes the gun
   // again. The gun is posed before this runs, so it stays on target and you can shoot throughout.
   let timePack: TimePack | null = null;
+  /** What hangs on the operator's back: out of the picture while the eye is at the sights. */
+  const backGear = [];
+  let showArmsOnly: (on: boolean) => void = () => {};
   const SLOW_GESTURE = .95;
   let slowGesture = -1; // seconds since G, -1 = not playing
   // Wrist and elbow direction in body space (x right, y up, -z ahead); the lever fills in the strike.
@@ -6431,6 +6449,7 @@ function createLightningEffect() {
     thirdPerson.aimBones  = findArmBones(model);
     thirdPerson.vestMotion = createVestMotion(model, thirdPerson.aimBones);
     fitReceiverPack(model, yardKit);
+    showArmsOnly = splitArms(THREE, model);
     thirdPerson.headBone  = findHeadBone(model);
     thirdPerson.headBaseScale = thirdPerson.headBone ? thirdPerson.headBone.scale.clone() : null;
     thirdPerson.aimBlend  = 0;
@@ -7247,7 +7266,34 @@ function createLightningEffect() {
   const weaponHandFitter = createWeaponHandFitter();
   const cloneFitter = createWeaponHandFitter();
   let sprintCarry = 0;
+  // The body only follows the view 7 degrees up or down (limitWeaponElevation): past that the arms
+  // break. With the eye at the sights only the arms and gun are drawn, so the rest of the way the
+  // whole rig is turned about the head as one piece. The pose code works on the untilted body.
+  const rigTilt = { on: false, p: new THREE.Vector3(), q: new THREE.Quaternion() };
+  const tiltTurnTmp = new THREE.Quaternion(), tiltAxisTmp = new THREE.Vector3();
+  function untiltRig() {
+    if (!rigTilt.on) return;
+    rigTilt.on = false;
+    thirdPerson.root.position.copy(rigTilt.p);
+    thirdPerson.root.quaternion.copy(rigTilt.q);
+    thirdPerson.root.updateMatrixWorld(true);
+  }
+  function tiltRig() {
+    untiltRig();
+    const root = thirdPerson.root, amount = smootherstep01((cameraFX.sightT - 0.3) / 0.45);
+    const angle = (pitch.rotation.x - limitWeaponElevation(pitch.rotation.x)) * amount;
+    if (!root || Math.abs(angle) < 1e-4) return;
+    rigTilt.on = true;
+    rigTilt.p.copy(root.position); rigTilt.q.copy(root.quaternion);
+    // The root hangs straight off the scene, so its own space is the world's.
+    tiltTurnTmp.setFromAxisAngle(tiltAxisTmp.set(Math.cos(yaw.rotation.y), 0, -Math.sin(yaw.rotation.y)), angle);
+    root.position.sub(yaw.position).applyQuaternion(tiltTurnTmp).add(yaw.position);
+    root.quaternion.premultiply(tiltTurnTmp);
+    root.updateMatrixWorld(true);
+  }
+
   function updateThirdPersonWeaponPose() {
+    untiltRig();
     if (!thirdPerson.weapon?.gun || !thirdPerson.root) return;
 
     const forward = thirdPersonForwardTmp.set(-Math.sin(yaw.rotation.y), 0, -Math.cos(yaw.rotation.y));
@@ -7710,7 +7756,7 @@ function createLightningEffect() {
       applyMuzzleFlashSprite(thirdPerson.weapon.flash, showFlashMesh, flashT, currentGun, 0.74);
       // Magnified optics would fill the scope with fire: shrink the blast as they zoom.
       const zoomed = currentGun === GUNS.SNIPER || currentGun === GUNS.DMR ? viewState.ads : 0;
-      setMuzzleBlast(thirdPerson.weapon.muzzle, showFlashMesh, flashT, 1 - 0.6 * zoomed);
+      setMuzzleBlast(thirdPerson.weapon.muzzle, showFlashMesh, flashT, 1 - Math.max(0.6 * zoomed, 0.62 * (cameraFX.sightT || 0)));
       try {
         const tpBase = thirdPerson.weapon.flash.userData?.baseColor ?? null;
         if (tpBase) thirdPerson.weapon.flash.material.color.setHex(tpBase);
@@ -7723,6 +7769,7 @@ function createLightningEffect() {
 
   function updateThirdPersonCharacter(dt, moveState) {
     if (!thirdPerson.ready || !thirdPerson.root) return;
+    untiltRig();
     const previousHp = thirdPerson.previousHp ?? player.hp;
     if (player.hp < previousHp && player.hp > 0) thirdPerson.damageFlinch = 0.12;
     thirdPerson.previousHp = player.hp;
@@ -11415,7 +11462,18 @@ async function spawnEnemies(wave, options: any = {}) {
     strafeLag: 0.04,        // m the camera trails a strafe
     speedPull: 0.04,        // m of pull-back at full speed
     stepSmooth: 14,         // how fast the view catches up after stepping onto a prop
+    boomIn: 7,              // how fast it eases in for a wall it can see coming
     boomOut: 5,             // how fast the camera eases back out after a wall or prop
+    boomAhead: 0.3,         // s of movement it looks ahead for walls
+    trail: 0.045,           // s of speed change the camera lags behind (weight when starting and stopping)
+    trailRate: 5,           // how fast it catches up
+    trailTurn: 0.035,       // s of turning it lags behind (the view itself never lags)
+    trailJump: 0.02,        // the same for take-off and falling
+    sprintDrop: 0.15,       // m lower at a sprint
+    sprintBack: 0.26,       // m further back at a sprint
+    lookUp: 0.3,            // m closer when looking straight up, so the body stays out of the way
+    lookDown: 0.28,         // m further when looking straight down
+    sideRate: 9,            // how fast the camera changes shoulder
     recoilPitch: 0.05,      // rad of upward view kick per unit of recoil
     landKick: 1.6,          // landing dip impulse (m/s at full-height landing)
     landStiffness: 150,     // landing spring stiffness
@@ -11449,6 +11507,12 @@ async function spawnEnemies(wave, options: any = {}) {
     bobAmp: 0,           // eased bob height
     stepY: 0,            // camera-only offset that absorbs step-ups
     boom: 1,             // third-person boom length, 1 = unobstructed
+    side: 1, sideTarget: 1,  // which shoulder: 1 right, -1 left
+    sprintT: 0,          // eased sprint framing
+    lagX: 0, lagZ: 0, lagUp: 0, lagTurn: 0,   // what the camera has caught up with so far
+    trailX: 0, trailY: 0, trailZ: 0,          // where that leaves it, in view space
+    sightT: 0,           // 0 over the shoulder, 1 behind the gun's sight
+    kickX: 0, kickY: 0, climbX: 0, climbY: 0, // recoil still to come, and recoil to give back
   };
   const viewState: any = { ads: 0, lookBack: 0 };
 
@@ -13615,6 +13679,8 @@ async function spawnEnemies(wave, options: any = {}) {
     cameraFX.rollVel = 0;
     cameraFX.speed = cameraFX.lateral = cameraFX.bobAmp = cameraFX.stepY = cameraFX.landY = cameraFX.landVel = 0;
     cameraFX.boom = 1;
+    cameraFX.lagX = cameraFX.lagZ = cameraFX.lagUp = cameraFX.lagTurn = cameraFX.trailX = cameraFX.trailY = cameraFX.trailZ = 0;
+    cameraFX.kickX = cameraFX.kickY = cameraFX.climbX = cameraFX.climbY = 0;
     cameraFX.groundY = undefined;
     if (hud.damageVig) hud.damageVig.style.setProperty("opacity", "0", "important");
     if (hud.damageVig) hud.damageVig.style.setProperty("visibility", "hidden", "important");
@@ -15321,6 +15387,9 @@ async function spawnEnemies(wave, options: any = {}) {
   function drawWaypoint(root: HTMLElement, { buoy, arrow, label }: { buoy: HTMLElement; arrow: HTMLElement; label: HTMLElement }, x: number, y: number, z: number, text: string) {
     const { sx, sy, offScreen, angle } = placeWaypoint(x, y, z);
     root.style.display = "flex";
+    // Never on top of the thing being aimed at.
+    const inSights = viewState.ads > 0.5 && Math.hypot(sx - window.innerWidth / 2, sy - window.innerHeight / 2) < window.innerHeight * 0.2;
+    root.style.opacity = inSights ? "0.12" : "";
     root.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%,-50%)`;
     buoy.style.display = offScreen ? "none" : "block";
     arrow.style.display = offScreen ? "block" : "none";
@@ -15861,7 +15930,7 @@ async function spawnEnemies(wave, options: any = {}) {
     syncs.push(bindSettingChoice("opt-inverty", () => invertY ? "on" : "off", value => { invertY = value === "on"; saveSettings({ invertY }); }));
     syncs.push(bindSettingChoice("opt-toggleads", () => toggleAds ? "on" : "off", value => { toggleAds = value === "on"; saveSettings({ toggleAds }); mouse.aiming = false; }));
     syncs.push(bindSettingSlider("opt-motion", () => Math.round(cameraMotionScale * 100), pct => { cameraMotionScale = pct / 100; saveSettings({ cameraMotionScale }); }, pct => pct + "%"));
-    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Slow time", KeyV: "Melee", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Look back", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
+    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Slow time", KeyV: "Melee", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Look back", KeyX: "Change shoulder", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
     const bindingList = document.getElementById("keybinding-list");
     let awaitingBinding: string | null = null;
     const formatKey = code => code.replace("Key", "").replace("Digit", "");
@@ -16787,7 +16856,14 @@ async function spawnEnemies(wave, options: any = {}) {
     const shakeMul = Number.isFinite(specPhys.shakeMul) ? specPhys.shakeMul : 1;
     const driftMul = Number.isFinite(specPhys.driftMul) ? specPhys.driftMul : 1;
 
-    cameraFX.recoilVel += recoilSpec.kick * recoilProfile.camKick * kickMul;
+    // The climb is the gun's own (modules/recoil_feel.ts): how far up, which way it walks, how it returns.
+    const feel = RECOIL_FEEL[currentGun];
+    const climbMul = cameraMotionScale * (scoped ? feel.aimed : 1) * Math.min(1, 0.7 + burstIndex * 0.1);
+    const walk = feel.walk[burstIndex % feel.walk.length];
+    cameraFX.sinceShot = 0;
+    if (cameraFX.climbY < feel.cap) cameraFX.kickY += feel.climb * climbMul;
+    cameraFX.kickX += (walk + (Math.random() - 0.5) * 0.5) * feel.side * climbMul;
+    cameraFX.recoilVel += recoilSpec.kick * recoilProfile.camKick * kickMul * feel.punch;
     cameraFX.rollVel += (Math.random() - 0.5) * (recoilSpec.roll * recoilProfile.camRoll * kickMul) * shakeMul;
     cameraFX.shake = Math.min(1, cameraFX.shake + recoilProfile.camShake * kickMul * shakeMul);
     weaponAnim.kickVel += recoilProfile.weaponKick * kickMul;
@@ -16830,7 +16906,9 @@ async function spawnEnemies(wave, options: any = {}) {
 
     sfxShoot();
     if (net?.active) { broadcastShot(); tryPvpHit(); }
-    if (thirdPerson.enabled) updateThirdPersonWeaponPose();
+    // Two guns taking turns: the blast and tracer leave the one that fired.
+    if (currentGun === GUNS.AKIMBO && thirdPerson.weapon?.muzzle) thirdPerson.weapon.muzzle.position.z = player.shotsFired % 2 ? 0.285 : -0.285;
+    if (thirdPerson.enabled) { updateThirdPersonWeaponPose(); tiltRig(); }
     const activeWeapon = getActiveWeaponForShot();
     alignWeaponMuzzleFlash(activeWeapon);
     if (activeWeapon?.flash) {
@@ -17847,64 +17925,65 @@ async function spawnEnemies(wave, options: any = {}) {
     return Infinity;
   }
 
+  /** Turns of the boom to feel for walls along, and how much each one counts. */
+  const BOOM_WHISKERS = [[-0.3, 0.55], [0.3, 0.55], [-0.65, 0.25], [0.65, 0.25]];
+  const boomOriginTmp = new THREE.Vector3();
   function resolveThirdPersonCameraPosition(shakeX, shakeY, shakeZ, dt = 0) {
     const origin = yaw.position;
     const forward = thirdPersonForwardTmp.set(-Math.sin(yaw.rotation.y), 0, -Math.cos(yaw.rotation.y));
     const right = thirdPersonRightTmp.set(Math.cos(yaw.rotation.y), 0, -Math.sin(yaw.rotation.y));
     const eyeHeight = PLAYER_H + THIRD_PERSON_CAMERA_HEIGHT;
-    const aimT = viewState.ads || 0;
+    const CF = CAMERA_FEEL;
+    const aimT = viewState.ads || 0, hip = 1 - aimT;
     const aimProfile = AIM_PROFILES[aimingGun()];
-    const shoulderX = THIRD_PERSON_SHOULDER_X * (prefs.camShoulder / 100) * (1 + aimT * (aimProfile.shoulder - 1));
-    const distance = Math.max(0.82, THIRD_PERSON_DISTANCE * (prefs.camDistance / 100) - aimT * aimProfile.pullIn);
-    // Keep the shoulder stable during mouse look. Picking a new side every
-    // frame near cover made the operator jump across the screen as scores tied.
-    // Obstructions shorten the boom along this same shoulder instead.
-    const candidates = [
-      { x: shoulderX, y: THIRD_PERSON_SHOULDER_Y, z: distance, weight: 1.0 },
-    ];
-
-    let bestScore = -Infinity;
-    for (const candidate of candidates) {
-      thirdPersonCameraLocalTmp.set(
-        candidate.x + shakeX * 0.45,
-        candidate.y + shakeY * 0.45 + eyeHeight,
-        candidate.z + shakeZ * 0.7
-      );
-
-      thirdPersonCameraWorldTmp
-        .copy(origin)
-        .addScaledVector(right, thirdPersonCameraLocalTmp.x)
-        .addScaledVector(forward, -thirdPersonCameraLocalTmp.z);
-      // Add the local Y (height) offset. NOTE: this was previously `.add(0, y, 0)`,
-      // but THREE's Vector3.add() takes a SINGLE vector — passing three numbers set
-      // the whole vector to NaN, which made every candidate score NaN and forced the
-      // fallback branch below every frame (the wall-collision candidate scoring was
-      // dead). Adding the component directly restores that system.
-      thirdPersonCameraWorldTmp.y += thirdPersonCameraLocalTmp.y;
-
-      const dir = thirdPersonCameraWorldTmp.sub(origin);
-      const worldDist = dir.length();
-      if (worldDist < 0.001) continue;
-
-      dir.multiplyScalar(1 / worldDist);
-
-      const wallDist = firstWallHitDistance(origin, dir, worldDist);
-      const propHit = nearestPropDistanceAhead(origin, dir, worldDist, 0.16, true);
-      const blockDist = Math.min(wallDist, propHit);
-      const availableDist = Number.isFinite(blockDist)
-        ? Math.max(0.42, blockDist - THIRD_PERSON_CAMERA_CLEARANCE)
-        : worldDist;
-      let ratio = Math.max(0.2, Math.min(1, availableDist / worldDist));
-      // Pull in at once (never clip a wall), ease back out so the view does not snap.
-      // Only the per-frame camera passes dt; other callers get the solved pose.
-      if (dt > 0) ratio = cameraFX.boom = Math.min(ratio, dampValue(cameraFX.boom, 1, CAMERA_FEEL.boomOut, dt));
-      const score = ratio * 12 + candidate.weight - Math.abs(candidate.x) * 0.1 + candidate.y * 0.08;
-
-      if (score > bestScore) {
-        bestScore = score;
-        thirdPersonCameraSolvedTmp.copy(thirdPersonCameraLocalTmp).multiplyScalar(ratio);
+    // Looking up drops the boom behind the body and looking down lifts it over the head.
+    const up = Math.max(0, pitch.rotation.x), down = Math.max(0, -pitch.rotation.x);
+    const sprintT = cameraFX.sprintT * hip;
+    const hipX = THIRD_PERSON_SHOULDER_X * (prefs.camShoulder / 100) * (1 + sprintT * 0.15 + up * 0.35);
+    const hipY = THIRD_PERSON_SHOULDER_Y + eyeHeight - CF.sprintDrop * sprintT + up * 0.1
+      + (1 - cameraFX.side * cameraFX.side) * 0.08;
+    const hipZ = THIRD_PERSON_DISTANCE * (prefs.camDistance / 100) + CF.sprintBack * sprintT
+      - CF.lookUp * Math.min(1, up / 1.2) + CF.lookDown * Math.min(1, down / 1.2);
+    const x = (hipX + (aimProfile.view[0] - hipX) * aimT) * cameraFX.side;
+    const y = hipY + (aimProfile.view[1] - hipY) * aimT;
+    const z = Math.max(0.62, hipZ + (aimProfile.view[2] - hipZ) * aimT);
+    const local = thirdPersonCameraLocalTmp.set(
+      x + shakeX * 0.45 + cameraFX.trailX * hip,
+      y + shakeY * 0.45 + cameraFX.trailY * hip,
+      z + shakeZ * 0.7 + cameraFX.trailZ * hip);
+    const toWorld = (out, lx, ly, lz) => out.set(0, ly, 0).addScaledVector(right, lx).addScaledVector(forward, -lz);
+    const open = (from, out) => {
+      const reach = out.length();
+      if (reach < 0.001) return 1;
+      out.multiplyScalar(1 / reach);
+      // Look the clearance further than the boom, or a wall would count all at once on first contact.
+      const far = reach + THIRD_PERSON_CAMERA_CLEARANCE;
+      const hit = Math.min(firstWallHitDistance(from, out, far), nearestPropDistanceAhead(from, out, far, 0.16, true));
+      const free = Number.isFinite(hit) ? Math.max(0.42, hit - THIRD_PERSON_CAMERA_CLEARANCE) : reach;
+      return Math.max(0.2, Math.min(1, free / reach));
+    };
+    // The same shoulder is kept whatever is near: a side picked by the walls made the operator
+    // jump across the screen. Obstructions shorten the boom along it instead.
+    const blocked = open(origin, toWorld(thirdPersonCameraWorldTmp, local.x, local.y, local.z));
+    let ratio = blocked;
+    // Only the per-frame camera passes dt; other callers get the solved pose.
+    if (dt > 0) {
+      // Feel for walls the boom is about to meet: turned a little either way, and a few steps on.
+      let ahead = blocked;
+      for (const [turn, weight] of BOOM_WHISKERS) {
+        const c = Math.cos(turn), n = Math.sin(turn);
+        const r = open(origin, toWorld(thirdPersonCameraWorldTmp, local.x * c + local.z * n, local.y, local.z * c - local.x * n));
+        ahead = Math.min(ahead, 1 - (1 - r) * weight);
       }
+      boomOriginTmp.set(origin.x + (player.velX || 0) * CF.boomAhead, origin.y, origin.z + (player.velZ || 0) * CF.boomAhead);
+      if (!wallAtWorldRadius(boomOriginTmp.x, boomOriginTmp.z, 0.2)) {
+        ahead = Math.min(ahead, 1 - (1 - open(boomOriginTmp, toWorld(thirdPersonCameraWorldTmp, local.x, local.y, local.z))) * 0.8);
+      }
+      const eased = dampValue(cameraFX.boom, ahead, ahead < cameraFX.boom ? CF.boomIn : CF.boomOut, dt);
+      ratio = cameraFX.boom = Math.min(blocked, eased); // whatever was not seen coming still never clips
     }
+    const bestScore = ratio;
+    thirdPersonCameraSolvedTmp.copy(local).multiplyScalar(ratio);
 
     if (!Number.isFinite(bestScore)) {
       thirdPersonCameraSolvedTmp.set(
@@ -20605,7 +20684,8 @@ async function spawnEnemies(wave, options: any = {}) {
       gunFlashMuzzleTmp.applyMatrix4(camera.matrixWorldInverse);
       gunFlash.position.copy(gunFlashMuzzleTmp);
     } else {
-    gunFlash.intensity = Math.min(rawGunFlashIntensity, MAX_GUN_FLASH_INTENSITY);
+    // With the eye at the gun its own flash would bleach the metal white.
+    gunFlash.intensity = Math.min(rawGunFlashIntensity, MAX_GUN_FLASH_INTENSITY) * (1 - 0.85 * (cameraFX.sightT || 0));
     gunFlash.color.setHex(baseGunColorHex);
     gunFlash.distance = GUN_FLASH_DISTANCE;
     // In TP mode, reposition the flash light to the muzzle world position so it
@@ -20921,6 +21001,58 @@ async function spawnEnemies(wave, options: any = {}) {
     return flameEquipped() ? GUNS.SMG : currentGun;
   }
 
+  /** Aiming looks down the gun's own sights, unless the player chose to stay over the shoulder. */
+  function sightsView() {
+    return prefs.aimView !== "shoulder" && !flameEquipped() && thirdPerson.enabled && thirdPerson.ready && !!thirdPerson.weapon?.gun;
+  }
+
+  const sightRawTmp = new THREE.Vector3(), sightEye = new THREE.Vector3();
+  /** Moves the shoulder camera (already in camera.position) to the eye point behind the sight. */
+  function blendToSights(dt) {
+    const t = cameraFX.sightT;
+    tiltRig();
+    if (t <= 0) { cameraFX.sightSet = false; return; }
+    const gun = thirdPerson.weapon.gun, eye = WEAPON_SIGHTS[currentGun].eye;
+    pitch.updateWorldMatrix(true, false);
+    gun.updateWorldMatrix(true, false);
+    pitch.worldToLocal(gun.localToWorld(sightRawTmp.set(eye[0], eye[1], 0)));
+    if (!cameraFX.sightSet) { sightEye.copy(sightRawTmp); cameraFX.sightSet = true; }
+    // The eye follows the gun a moment late, so its kick and sway are seen; the limits keep the
+    // gun inside the picture and out of the lens.
+    const follow = (at, to, rate, limit) => to + clamp(dampValue(at, to, rate, dt) - to, -limit, limit);
+    const kicked = Math.max(0, 1 - (cameraFX.sinceShot ?? 9) / 0.2); // footsteps may only nudge the sight
+    sightEye.set(
+      follow(sightEye.x, sightRawTmp.x, 22, 0.0035 + 0.006 * kicked),
+      follow(sightEye.y, sightRawTmp.y, 22, 0.004 + 0.008 * kicked),
+      follow(sightEye.z, sightRawTmp.z, 11, 0.045));
+    // Come down onto the gun from above the shoulder, not through it.
+    const lift = Math.sin(Math.PI * t) * 0.09;
+    camera.position.lerp(sightEye, t);
+    camera.position.y += lift;
+  }
+
+  /** The gun climbing under fire: real aim, fed in over a few frames and handed back afterwards. */
+  function updateRecoilClimb(dt) {
+    const feel = RECOIL_FEEL[currentGun], fx = cameraFX;
+    // What the player pulled back by hand is not given back twice.
+    for (const [axis, object, key] of [["climbY", pitch, "x"], ["climbX", yaw, "y"]] as const) {
+      const moved = object.rotation[key] - (fx[axis + "At"] ?? object.rotation[key]);
+      if (fx[axis] * moved < 0) fx[axis] -= Math.sign(fx[axis]) * Math.min(Math.abs(fx[axis]), Math.abs(moved));
+    }
+    fx.sinceShot = (fx.sinceShot ?? 9) + dt;
+    const give = fx.sinceShot > feel.hold ? 1 - Math.exp(-feel.recover * dt) : 0;
+    const take = 1 - Math.exp(-feel.snap * dt);
+    const dy = fx.kickY * take, dx = fx.kickX * take;
+    fx.kickY -= dy; fx.kickX -= dx;
+    const backY = fx.climbY * give, backX = fx.climbX * give;
+    fx.climbY += dy - backY; fx.climbX += dx - backX;
+    if (game.state === "playing" && !cutscene.active) {
+      pitch.rotation.x = clamp(pitch.rotation.x + dy - backY, -1.2, 1.2);
+      yaw.rotation.y += dx - backX;
+    } else fx.kickX = fx.kickY = fx.climbX = fx.climbY = 0;
+    fx.climbYAt = pitch.rotation.x; fx.climbXAt = yaw.rotation.y;
+  }
+
   function updateCameraFX(dt) {
     const sprinting = game.state === "playing" && !!thirdPerson.lastMove?.sprinting;
     const aimGun = aimingGun();
@@ -20932,6 +21064,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const adsTarget = mouse.aiming && !sprinting && gunState.reloadTimer <= 0 && game.state === "playing" && viewState.lookBack < 0.1 && allowAds ? 1 : 0;
     const adsSpeed = adsTarget > viewState.ads ? gunSpec.adsInSpeed : gunSpec.adsOutSpeed;
     viewState.ads += (adsTarget - viewState.ads) * Math.min(1, dt * adsSpeed);
+    updateRecoilClimb(dt);
 
     const inTP = thirdPerson.enabled && thirdPerson.ready;
     // TP uses cinematic over-shoulder FOV (unchanged); FP uses wide immersive FPS FOV
@@ -20962,7 +21095,8 @@ async function spawnEnemies(wave, options: any = {}) {
     // Near clip: FP needs small near for weapon; TP needs larger to avoid wall clipping.
     // For sniper ADS, blend the near plane forward past the gun so it gets cleanly clipped.
     const sniperNearPush = aimGun === GUNS.SNIPER ? viewState.ads * 0.88 : 0;
-    const targetNear = inTP ? 0.10 : (0.05 + sniperNearPush);
+    cameraFX.sightT = inTP && sightsView() ? smootherstep01(viewState.ads) : 0;
+    const targetNear = inTP ? 0.10 - 0.055 * cameraFX.sightT : (0.05 + sniperNearPush);
     if (Math.abs(camera.near - targetNear) > 0.002) {
       camera.near = targetNear;
       camera.updateProjectionMatrix();
@@ -20974,9 +21108,7 @@ async function spawnEnemies(wave, options: any = {}) {
       hud.adsVig.style.opacity = "0";
     }
 
-    const recoilSettle = viewState.ads
-      ? (currentGun === GUNS.SNIPER ? 1.32 : currentGun === GUNS.SHOTGUN ? 1.22 : 1.08)
-      : (currentGun === GUNS.SNIPER ? 0.9 : currentGun === GUNS.SHOTGUN ? 1.48 : 1.38);
+    const recoilSettle = RECOIL_FEEL[currentGun].settle * (1 + viewState.ads * 0.1);
     cameraFX.recoilVel += (-cameraFX.recoil * (115 * recoilSettle) - cameraFX.recoilVel * (24 * recoilSettle)) * dt;
     cameraFX.recoil += cameraFX.recoilVel * dt;
     cameraFX.rollVel += (-cameraFX.roll * (105 * recoilSettle) - cameraFX.rollVel * (22 * recoilSettle)) * dt;
@@ -21035,6 +21167,28 @@ async function spawnEnemies(wave, options: any = {}) {
       cameraFX.wasGrounded = player.grounded;
       cameraFX.stepY = dampValue(cameraFX.stepY, 0, CF.stepSmooth, dt);
 
+      // ── Weight ── The camera keeps its old speed for a moment when the body changes its own,
+      // so starts, stops, turns and jumps are felt. It only moves; it never turns the aim.
+      const catchUp = 1 - Math.exp(-CF.trailRate * dt);
+      cameraFX.lagX += (vx * playing - cameraFX.lagX) * catchUp;
+      cameraFX.lagZ += (vz * playing - cameraFX.lagZ) * catchUp;
+      const vy = player.grounded ? 0 : (player.jumpVel || 0);
+      cameraFX.lagUp += (vy - cameraFX.lagUp) * (1 - Math.exp(-CF.trailRate * 1.8 * dt));
+      let turned = yaw.rotation.y - (cameraFX.yawAt ?? yaw.rotation.y);
+      turned = Math.atan2(Math.sin(turned), Math.cos(turned));
+      cameraFX.yawAt = yaw.rotation.y;
+      const turnRate = dt > 0 && Math.abs(turned) < 1 ? clamp(turned / dt, -6, 6) : 0;
+      cameraFX.lagTurn = dampValue(cameraFX.lagTurn, turnRate * playing, 9, dt);
+      const wx = (cameraFX.lagX - vx * playing) * CF.trail, wz = (cameraFX.lagZ - vz * playing) * CF.trail;
+      const cy = Math.cos(yaw.rotation.y), sy = Math.sin(yaw.rotation.y);
+      // Eased once more: running into a wall ends all speed in a single frame.
+      cameraFX.trailX = dampValue(cameraFX.trailX, clamp(wx * cy - wz * sy - cameraFX.lagTurn * CF.trailTurn, -0.2, 0.2) * cameraMotionScale, 14, dt);
+      cameraFX.trailZ = dampValue(cameraFX.trailZ, clamp(wx * sy + wz * cy, -0.16, 0.26) * cameraMotionScale, 14, dt);
+      cameraFX.trailY = dampValue(cameraFX.trailY, clamp((cameraFX.lagUp - vy) * CF.trailJump, -0.12, 0.12) * cameraMotionScale, 14, dt);
+      cameraFX.sprintT = dampValue(cameraFX.sprintT, sprinting ? 1 : 0, sprinting ? 3 : 4.5, dt);
+      cameraFX.side = Math.abs(cameraFX.sideTarget - cameraFX.side) < 0.002 ? cameraFX.sideTarget
+        : dampValue(cameraFX.side, cameraFX.sideTarget, CF.sideRate, dt);
+
       shakeX -= cameraFX.lateral * CF.strafeLag * (1 - viewState.ads * 0.85);
       shakeZ += cameraFX.speed * CF.speedPull * (1 - viewState.ads);
     }
@@ -21062,10 +21216,17 @@ async function spawnEnemies(wave, options: any = {}) {
         + cameraFX.stepY;
       camera.position.x += Math.sin(wave) * CF.bobSide * (cameraFX.bobAmp / CF.bobRun) * bobCut;
     }
+    if (useThirdPersonCamera) blendToSights(dt);
     applyViewModeVisibility();
 
     updateAimSight(aimGun, viewState.ads, game.state === "playing" && viewState.lookBack < 0.08,
-      crosshair.recoilX, crosshair.recoilY);
+      crosshair.recoilX, crosshair.recoilY, {
+        sights: cameraFX.sightT > 0, spread: crosshair.kick, range: scopedRange(dt),
+        // The dark rim of a scope slides across when the eye and the glass are not lined up.
+        eyeX: clamp(cameraFX.lagTurn * 0.05 + cameraFX.lateral * 0.25, -1, 1),
+        eyeY: clamp(cameraFX.recoil * 0.4 + (cameraFX.landY || 0) * 4, -1, 1),
+      });
+    if (cinematicPass) cinematicPass.uniforms.uAim.value = aimGun === GUNS.SNIPER ? 0 : cameraFX.sightT;
     const sniperAds = aimGun === GUNS.SNIPER ? viewState.ads : 0;
     const scopeSwayX = aimGun === GUNS.SNIPER ? Math.sin(noiseT * 0.34) * sniperAds * 0.00045 : 0;
     const scopeSwayY = aimGun === GUNS.SNIPER ? Math.cos(noiseT * 0.28) * sniperAds * 0.00038 : 0;
@@ -21077,7 +21238,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const shakeRollNow = camNoise(shakeClock, 6) * shakeAmtNow * CF.shakeRoll;
     const landNod = (cameraFX.landY || 0) * CF.landPitch;   // dip = nod down
 
-    camera.rotation.x = scopeSwayX + Math.max(0, cameraFX.recoil) * CF.recoilPitch + cameraMotionScale * (landNod + shakePitch);
+    // The spring is a shake of the head on top of the climb; behind the sights the gun itself shows it.
+    camera.rotation.x = scopeSwayX + Math.max(0, cameraFX.recoil) * CF.recoilPitch * (1 - cameraFX.sightT * 0.75) + cameraMotionScale * (landNod + shakePitch);
     camera.rotation.y = Math.PI * viewState.lookBack + scopeSwayY + cameraMotionScale * shakeYaw;
     camera.rotation.z = cameraMotionScale * (cameraFX.roll * 0.035 + shakeRollNow + viewState.lookBack * 0.045 + strafeLean);
   }
@@ -21281,6 +21443,24 @@ async function spawnEnemies(wave, options: any = {}) {
   const updateWeaponReadout = createWeaponHud();
   const updateGameReadout = createGameHud();
   const updateAimSight = createAimSight();
+  let rangeAt = 0, rangeNow = 0;
+  /** Metres to whatever a magnified optic is pointed at, measured a few times a second. */
+  function scopedRange(dt) {
+    if (viewState.ads < 0.6 || (currentGun !== GUNS.SNIPER && currentGun !== GUNS.DMR)) return 0;
+    if ((rangeAt -= dt) > 0) return rangeNow;
+    rangeAt = 0.15;
+    camera.getWorldPosition(rangeFromTmp);
+    camera.getWorldDirection(rangeDirTmp);
+    let best = Math.min(firstWallHitDistance(rangeFromTmp, rangeDirTmp, 160), nearestPropDistanceAhead(rangeFromTmp, rangeDirTmp, 160, 0.02, true));
+    if (rangeDirTmp.y < -0.001) best = Math.min(best, rangeFromTmp.y / -rangeDirTmp.y);
+    for (const enemy of enemies) {
+      if (!enemy.alive || !enemy.mesh) continue;
+      const to = getEnemyHitCenter(enemy, rangeToTmp).sub(rangeFromTmp), along = to.dot(rangeDirTmp);
+      if (along > 1 && along < best && to.addScaledVector(rangeDirTmp, -along).length() < 0.8) best = along;
+    }
+    return rangeNow = Number.isFinite(best) ? best : 0;
+  }
+  const rangeFromTmp = new THREE.Vector3(), rangeDirTmp = new THREE.Vector3(), rangeToTmp = new THREE.Vector3();
 
   function updateHUD(dt) {
     if (player.waveInvulnerabilityTimer > 0 && game.state === "playing" && !cutscene.active) {
@@ -24320,6 +24500,11 @@ async function spawnEnemies(wave, options: any = {}) {
         if (render) renderScene();
         return { view: window.__rbView(), reload: window.__rbReload(), fit: {...weaponHandFitter.diag} };
       },
+      /** The trigger held for one tickHandlingForTest step: fires when the gun is ready. */
+      fireForTest: (dt = 1 / 60) => {
+        gunState.fireCooldown = Math.max(0, gunState.fireCooldown - dt);
+        if (gunState.fireCooldown <= 0) fireGun();
+      },
       renderWeaponFitForTest: (view?: string) => {
         const review = new THREE.PerspectiveCamera(48, camera.aspect, .05, 1000);
         const origin = thirdPerson.root.getWorldPosition(new THREE.Vector3());
@@ -25283,6 +25468,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (e.repeat) return;
       meleeAttack();
     }
+    if (code === "KeyX" && !e.repeat) cameraFX.sideTarget = -cameraFX.sideTarget;
     if (code === "KeyI") {
       if (e.repeat) return;
       tryInspect();

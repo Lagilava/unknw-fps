@@ -51,6 +51,9 @@ Room breach fps11/
 │   │   ├── dev_presets.ts                      ← Built-in preset library for the dev console
 │   │   ├── landmarks.ts                        ← GLB landmark manifest (the statue)
 │   │   ├── skyline.ts                          ← Distant city: one mesh, facades drawn in the shader
+│   │   ├── weapon_sights.ts                    ← Real sights on the guns: eye points, opened lenses, arms-only body
+│   │   ├── weapon_ads.ts                       ← Reticles and the sniper scope
+│   │   ├── recoil_feel.ts                      ← How each gun climbs and comes back
 │   │   ├── street_light.ts                     ← Loads the street's baked light volumes
 │   │   ├── upscale.ts                         ← Smart upscaling: FSR 1 passes, GPU timer, resolution picker
 │   │   ├── render_savings.ts                   ← Kept sun shadows, depth-first pass, idle-light skip, graphics chip check
@@ -659,7 +662,18 @@ the hit point (`spawnDamageNumber` `options.point`).
 `thirdPerson.model` for aim, it slides the feet. For the pistol and Gemini, `relieveWrist` swings the elbow so a
 wrist never folds past `WRIST_MAX`; it is off during a reload, where it would flip the arm.
 
-**Sniper ADS:** Near clip plane blends from 0.05 → 0.93 as `viewState.ads` rises, which clips the gun geometry out of view (clean scope zoom, no moving the gun).
+**Aiming looks down the gun's own sights** (asked for: "greatly improve ADS looks for all weapons"). `cameraFX.sightT` moves the
+camera from the shoulder to an eye point behind the third-person gun (`blendToSights`).
+- `modules/weapon_sights.ts`: eye point per gun (`WEAPON_SIGHTS`, gun-local), and `fitSights`, which opens the baked models'
+  closed lenses and adds the missing parts (pistol notch, LMG sight, DMR scope ring) when the GLB loads. Rebuild a gun's
+  model and its cut boxes must be checked again.
+- At the sights only the arms and gun are drawn (`splitArms`, `backGear`, head bone), and `tiltRig` turns them as one piece
+  past the body's 7 degree elevation limit. Pose code must run on the untilted rig (`untiltRig`).
+- `modules/weapon_ads.ts` draws only what is lit or etched in the glass, exactly where the shot goes. The sniper is a full scope overlay.
+- `uAim` in the grade pass softens the edges. Settings → Gameplay → "When you aim" keeps the old over-the-shoulder view
+  (`AIM_PROFILES[gun].view` is that framing). The flamethrower always uses it.
+- **Recoil per gun** is `modules/recoil_feel.ts`: the climb is real aim, and what the player pulls down by hand is not returned twice.
+- To step it without real time: `__rbTest.pauseForAnimationReview()`, `fireForTest()`, `tickHandlingForTest()`.
 
 ## Reload staging (third-person)
 
@@ -771,6 +785,9 @@ cannot be judged from one still: film it as a strip.
   One head bob, phased on the body's footfalls (`thirdPerson.strideCycle`), moves the camera only:
   never add a second bob, and never rotate the view for locomotion (the crosshair must stay put).
   Step-ups and landings are eased there; the third-person boom pulls in at once and eases out.
+- **Weight** (`trail*`): the camera keeps its old speed for a moment on starts, stops, turns and jumps. It moves; the aim never lags.
+  Sprint sits lower and further back, looking up comes closer, X changes shoulder (`cameraFX.side`), and `BOOM_WHISKERS` plus a
+  look-ahead ease the boom in before a wall. Test: `node --test src/tests/movement-camera.test.mjs`.
 - Clones hop on a real parabola under the same gravity (`CLONE_HOP_HEIGHT`).
 
 ## View Mode (third-person only)
@@ -1113,7 +1130,7 @@ Before a build:
 - [ ] Wave 1 spawns 1 drone, stays visible
 - [ ] Wave transitions work (kill counter matches spawn count)
 - [ ] All 3 guns fire, ADS, reload correctly
-- [ ] Sniper ADS: gun disappears, FOV zooms to 18°
+- [ ] Sniper ADS: scope comes up to the eye, FOV zooms to 18°
 - [ ] Death screen appears with stats + Restart/Quit buttons
 - [ ] Sprint bob is faster than walk bob
 - [ ] Jump enters at lift-off (no wind-up in the air), lands without a hang; `__rbAnim(true)` clips all read ~0 clearance

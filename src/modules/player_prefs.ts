@@ -26,6 +26,8 @@ export const PREF_DEFS: PrefDef[] = [
     options: [["story", "Story"], ["standard", "Standard"], ["veteran", "Veteran"], ["nightmare", "Nightmare"]] },
   { key: "callsign", tab: "Gameplay", label: "Your name", def: "ROOK", hint: "Printed on your staff pass." },
   { key: "autoReload", tab: "Gameplay", label: "Reload by itself", def: true, hint: "When the magazine is empty." },
+  { key: "aimView", tab: "Gameplay", label: "When you aim", def: "sights", hint: "Look through the gun's own sights, or stay behind your shoulder.",
+    options: [["sights", "Down the sights"], ["shoulder", "Over the shoulder"]] },
   { key: "skipIntro", tab: "Gameplay", label: "Skip the intro", def: false, hint: "Go straight into wave one." },
   { key: "storyToasts", tab: "Gameplay", label: "Story scenes", def: true, hint: "The opening on the night bus, and Juno's visits between waves." },
 
