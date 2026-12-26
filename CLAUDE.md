@@ -448,13 +448,16 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
 - **A new player must follow it from the scenes alone, without the Archive.** Testers could not follow the first script. Whole
   plain sentences; set a thing up in one visit, pay it off in a later one: Sunday and the unfinished song (opening → 2, 21, 26 → end),
   "a weight round my neck" (opening → 21), eight months or nine (opening → end), the shoes by the brown door (2 → end), the number 40
-  (opening → 11 → end), the driver who wakes her (11 → end), "already eaten" (16), being tired (11 → 31 → end), the drawer (31 → end),
-  the ferry lie (opening → 1 → 2 → the good ending). Change one line and check its partners. You are never given a gender or a name.
+  (opening → 11 → end), the driver who wakes her (11 → end), "already eaten" (16, and "Have you eaten?" chalked on the street), being tired (11 → 31 → end), the drawer (31 → end),
+  the ferry lie (opening → 1 → 2). Change one line and check its partners. You are never given a gender or a name.
 - **The hidden layer (asked for; a first-time player should not notice it).** The show cuts the sound if a visitor says how to leave,
   so Juno hides it: the first letters of her nine visits spell LAY IT DOWN. Put the gun down before week 33 and she is alive when you
   wake. Never change the first word of a visit without keeping its letter. Hints: "careful how I start" (2), "I've told you
   everything now" (31), the big first letters on the Archive's Visits page (hers only), the staff rules on the wall, "one letter at a
   time" when you wake. Nothing may say it outright. The last line of her song, "Let go the oars, you're home", is only in the endings and the last chapter.
+- **How they talk** (the first script was called "cringey, corny, and plain bad"): about the rent, the bus and the shoes, not about
+  their feelings. No joke or neat saying at the end of a speech, no explained moral, no pantomime villain: Vey is polite. The weight
+  comes from two feelings at once (Juno enjoys her birthday, then feels bad; Mrs. Adeyemi didn't want the money and took it every week).
 - **No voices in the scenes, only subtitles** (asked for), a room, and a quiet piano (`story` in `build-score.py`, `build-rooms.py`).
   Space is the next line, Esc skips. A subtitle stays as long as a slow reader needs (`holds`).
 - `modules/juno_lines.ts` is every line. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
