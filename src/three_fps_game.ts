@@ -23197,9 +23197,9 @@ async function spawnEnemies(wave, options: any = {}) {
       }
     } else if (msg.t === "frag") {
       if (!acceptPeerSequence(id, msg, "frag")) return;
-      // Killer must be the sender; victim must be a known participant.
-      const validKiller = msg.killer === id;
-      const validVictim = msg.victim === myNetId || remotePlayers.has(msg.victim);
+      // The one who went down reports it, so the victim must be the sender; the killer must be a known participant.
+      const validVictim = msg.victim === id;
+      const validKiller = msg.killer === myNetId || remotePlayers.has(msg.killer);
       if (!validKiller || !validVictim) return;
       registerFrag(msg.killer, msg.victim);
     } else if (msg.t === "config") {
