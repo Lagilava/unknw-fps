@@ -74,6 +74,7 @@ import { createSiteCrew } from "./modules/site_crew.js";
 import { createZombieCharacter, ZOMBIE_FALL_SECONDS } from "./modules/zombie_character.js";
 import { prepareZombieClips } from "./modules/zombie_clips";
 import { createCrewBody, RELOAD_SECONDS as CREW_RELOAD_SECONDS } from "./modules/crew_body";
+import { createFace, stillFace } from "./modules/face";
 import { createBlendLayer, measureGait } from "./modules/anim_blend";
 import { groundClip, measureFootRest } from "./modules/anim_grounding";
 import { inPlaceClip, trackNode } from "./modules/anim_inplace";
@@ -6440,6 +6441,7 @@ function createLightningEffect() {
     thirdPerson.aimBones  = findArmBones(model);
     thirdPerson.turning = createTurnInPlace(THREE, root, model);
     thirdPerson.moveBody = createMoveBody(THREE, root, model);
+    thirdPerson.face = createFace(model);
     thirdPerson.vestMotion = createVestMotion(model, thirdPerson.aimBones);
     fitReceiverPack(model, yardKit);
     showArmsOnly = splitArms(THREE, model);
@@ -7758,11 +7760,25 @@ function createLightningEffect() {
     updateThirdPersonReloadClip(reloadActive, reloadT, rightHandTmp, easeReload);
   }
 
+  /** The operator's own face: you see it when you look back (V). */
+  function updatePlayerFace(dt, moveState) {
+    const face = thirdPerson.face;
+    if (!face?.real || dt <= 0) return;
+    if (player.meleeTimer > 0 && !(thirdPerson.faceMelee > 0)) face.shout(.55, .9);
+    thirdPerson.faceMelee = player.meleeTimer;
+    const firing = (gunState?.muzzleTimer || 0) > 0;
+    thirdPerson.faceFire = clamp((thirdPerson.faceFire || 0) + (firing ? 5 : -2.2) * dt, 0, 1);
+    const spent = player.maxStamina > 0 ? clamp01(1 - player.stamina / player.maxStamina * 1.6) : 0;
+    face.update(dt, { aim: Math.max(viewState.ads, .25), strain: Math.max(thirdPerson.faceFire * .8, moveState?.sprinting ? .3 : 0), breath: spent * .8,
+      wounds: clamp01(1 - player.hp / Math.max(1, player.maxHp || 100) / .4), dead: player.hp <= 0 || player.pvpDead });
+  }
+
   function updateThirdPersonCharacter(dt, moveState) {
     if (!thirdPerson.ready || !thirdPerson.root) return;
     untiltRig();
     const previousHp = thirdPerson.previousHp ?? player.hp;
-    if (player.hp < previousHp && player.hp > 0) thirdPerson.damageFlinch = 0.12;
+    if (player.hp < previousHp && player.hp > 0) { thirdPerson.damageFlinch = 0.12; thirdPerson.face?.hurt((previousHp - player.hp) / 25); }
+    updatePlayerFace(dt, moveState);
     thirdPerson.previousHp = player.hp;
     // landAbsorb is set on touch-down below, scaled by the landing speed.
     thirdPerson.damageFlinch = THREE.MathUtils.damp(thirdPerson.damageFlinch || 0, 0, 12, dt);
@@ -8496,6 +8512,7 @@ function createLightningEffect() {
       try {
         const gltf = await gltfLoader.loadAsync(new URL(PLAYER_MODEL_GLTF_PATH, window.location.href).href);
         PLAYER_CHARACTER_FBX = gltf.scene;
+        if (rendererBackend === "webgpu") stillFace(PLAYER_CHARACTER_FBX);
       } catch (glbErr) {
         console.warn("Pete.glb could not be loaded; trying the original FBX.", glbErr);
         PLAYER_CHARACTER_FBX = await withFilteredFbxWarnings(async () => (await getFbxLoader()).loadAsync(new URL(PLAYER_MODEL_PATH, window.location.href).href));
@@ -8588,6 +8605,7 @@ function createLightningEffect() {
     const crew = createSiteCrew(THREE, skeletonClone);
     playerRest = crew.rest(PLAYER_CHARACTER_FBX);
     await crew.load(createGLTFLoader());
+    if (rendererBackend === "webgpu") for (const body of crew.bodies) stillFace(body.model);
     if (crew.ready) siteCrew = crew;
   }
 
@@ -12052,7 +12070,10 @@ async function spawnEnemies(wave, options: any = {}) {
     // No two of a kind share a throat. A worker already has a voice of his own (act-crew.py).
     enemy.voicePitch ||= 1 + (Math.random() * 2 - 1) * (crew ? .02 : kind === "zombie" ? .09 : .04);
     const name = crew ? `crew_${enemy.mesh.userData.clonedGhost.worker || "rigger"}_${line}` : `${kind}_${line}`;
-    return audio.play(name, { at: chestOf(enemy), volume, rate: enemy.voicePitch, jitter: crew ? .01 : .04, near: 6, carry: true, priority: line === "death" ? .8 : .7, ...extra });
+    const voice = audio.play(name, { at: chestOf(enemy), volume, rate: enemy.voicePitch, jitter: crew ? .01 : .04, near: 6, carry: true, priority: line === "death" ? .8 : .7, ...extra });
+    // The mouth goes with the words; hurt and death have a face of their own.
+    if (voice && crew && line !== "hurt" && line !== "death") enemy.mesh.userData.clonedGhost.body?.face.shout(line === "idle" ? 1.3 : 1.6, line === "idle" ? .5 : 1, (extra as any).delay || 0);
+    return voice;
   }
   /** The crew talk one at a time, or a wave of them is a crowd. */
   let crewQuietUntil = 0;
@@ -25855,6 +25876,45 @@ async function spawnEnemies(wave, options: any = {}) {
         renderer.setRenderTarget(null);
         renderer.render(scene, eye);
         return renderer.domElement.toDataURL("image/jpeg", .9);
+      },
+      /**
+       * Films a face in the real scene, stepping the real body updates: 'player' or a worker's name, and [[seconds, what], ...] with
+       * what = spot (a worker notices you and calls out), hurt, shout, aim, relax, dead. `around` is degrees off the way the head faces, `lift` metres above it. Pause first (pauseForAnimationReview).
+       */
+      filmFace: (who: string, script: [number, string][], { seconds = 3, fps = 20, around = 25, away = .75, lift = -.02, from = 0 } = {}) => {
+        const own = who === "player", enemy = own ? null : enemies.find(e => e.alive && e.mesh.userData.clonedGhost?.worker === who);
+        if (!own && !enemy) throw new Error(`Spawn ${who} first`);
+        const root = own ? thirdPerson.root : enemy.mesh, face = own ? thirdPerson.face : enemy.mesh.userData.clonedGhost.body.face, shots: string[] = [];
+        const eye = new THREE.PerspectiveCamera(28, camera.aspect, .02, 400), at = new THREE.Vector3(), p = new THREE.Vector3();
+        let head = null; root.traverse(o => { if (o.isBone && /Head$/.test(o.name)) head = o; });
+        const todo = [...script], move = { f: 0, s: 0, sprinting: false, jumping: false }, visible = root.visible;
+        let aiming = 0, wanted = 0, dead = false, clock = 0, facing = 0;
+        if (enemy) { resetCrewBody(enemy); enemy.aggroed = !script.some(k => k[1] === "spot"); enemy.goalX = enemy.mesh.position.x - Math.sin(enemy.mesh.rotation.y) * 9; enemy.goalZ = enemy.mesh.position.z - Math.cos(enemy.mesh.rotation.y) * 9; }
+        for (let i = 0; i < Math.round(seconds * 60); i++, clock += 1 / 60) {
+          while (todo.length && todo[0][0] <= clock) {
+            const what = todo.shift()[1];
+            if (what === "shout") { if (own) player.meleeTimer = .34; else face.shout(1.6); }
+            else if (what === "hurt") { if (own) player.hp = Math.max(30, player.hp - 25); else Object.assign(enemy, { hitSerial: (enemy.hitSerial || 0) + 1, hitDirX: Math.sin(root.rotation.y), hitDirZ: Math.cos(root.rotation.y), hitPower: .8, hitX: .15, hitZ: 0, hitY: 1.25, hitHigh: false }); }
+            else if (what === "dead") dead = true;
+            else if (what === "spot") { enemy.aggroed = true; face.shout(1.6); }
+            else wanted = what === "aim" ? 1 : 0;
+          }
+          aiming += (wanted - aiming) * .16;
+          if (own) { viewState.ads = aiming; updateThirdPersonCharacter(1 / 60, move); player.meleeTimer = Math.max(0, player.meleeTimer - 1 / 60); }
+          else if (dead) updateCrewFall(enemy.mesh.userData.clonedGhost, 1 / 60);
+          else updateClonedGhostVisual(enemy, 1 / 60, 0, 0, 9, true);
+          if (clock < from || i % Math.round(60 / fps)) continue;
+          root.visible = true; root.updateMatrixWorld(true); p.setFromMatrixPosition(head.matrixWorld); p.y += .06;
+          if (!shots.length) at.copy(p); else at.lerp(p, .35);
+          const gaze = new THREE.Vector3(0, 0, 1).transformDirection(head.matrixWorld), want = Math.atan2(gaze.x, gaze.z) + THREE.MathUtils.degToRad(around);
+          facing = shots.length ? facing + Math.atan2(Math.sin(want - facing), Math.cos(want - facing)) * .12 : want;
+          const turn = facing;
+          eye.position.set(at.x + Math.sin(turn) * away, at.y + lift, at.z + Math.cos(turn) * away); eye.lookAt(at);
+          renderer.setRenderTarget(null); renderer.render(scene, eye);
+          shots.push(renderer.domElement.toDataURL("image/jpeg", .92));
+        }
+        root.visible = visible;
+        return shots;
       },
       slowTime: () => {
         slowTime.refill();
