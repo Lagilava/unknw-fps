@@ -1,44 +1,53 @@
-// Every story scene, to play one at a time or all in a row, without playing the waves between them.
+// Every cutscene, the story's and the game's own, to play one at a time or all in a row, without playing the waves between them.
 // F9 on the main menu opens it. The menu does not mention it, because the list gives the story away.
 import * as juno from "./juno";
 import { MEMORIES } from "./lore_data";
 import { photo, visitPhoto } from "./menu_photos";
 import { escapeHtml as escape } from "./ferry_ui";
 
-interface Entry { when: string; title: string; photo: string; play(audio: juno.StoryAudio): Promise<void> }
+/** Plays one of the game's own cutscenes: 1 is the arrival, 10 to 50 the blackouts. */
+export type GameScene = (wave: number) => Promise<void>;
+interface Entry { at: number; when: string; title: string; photo: string; play(audio: juno.StoryAudio, game: GameScene): Promise<void> }
+const inGame = (wave: number, title: string, photo: string): Entry => ({ at: wave, when: `Start of wave ${wave}`, title, photo, play: (_, game) => game(wave) });
 /** In the order a player would see them; the two endings where you put the gun down come last. */
 const ENTRIES: Entry[] = [
-  { when: "Before wave 1", title: "The opening", photo: "you", play: audio => { juno.expectPrologue(); return juno.playPrologue(audio); } },
+  { at: 0, when: "Before wave 1", title: "The opening", photo: "you", play: audio => { juno.expectPrologue(); return juno.playPrologue(audio); } },
+  inGame(1, "The Wardens arrive", "warden"),
+  inGame(10, "The power fails", "pistol"),
+  inGame(20, "The show switches the lights off", "clone"),
+  inGame(30, "Lightning hits the crane", "seraph"),
+  inGame(40, "The drones bring the dark", "cherub"),
+  inGame(50, "You cut the power", "you"),
   ...MEMORIES.map(({ wave, who, about }): Entry => ({
-    when: `After wave ${wave}`, title: about || who, photo: visitPhoto(wave),
+    at: wave + .5, when: `After wave ${wave}`, title: about || who, photo: visitPhoto(wave),
     play: audio => { juno.expect(wave); return juno.visit(audio, juno.messageFor(wave)!); },
   })),
-  { when: `After wave ${juno.LAST_WEEK}`, title: "The ending", photo: "adeyemi", play: audio => { juno.expect(juno.LAST_WEEK); return juno.playFinale(audio, () => {}); } },
-  { when: "If you give up early", title: "Juno is alive", photo: "juno_1", play: audio => juno.playEnding(audio, 20, () => {}) },
-  { when: "If you give up late", title: "Juno is gone", photo: "nobody", play: audio => juno.playEnding(audio, 36, () => {}) },
-];
+  { at: 100, when: `After wave ${juno.LAST_WEEK}`, title: "The ending", photo: "adeyemi", play: audio => { juno.expect(juno.LAST_WEEK); return juno.playFinale(audio, () => {}); } },
+  { at: 101, when: "If you give up early", title: "Juno is alive", photo: "juno_1", play: audio => juno.playEnding(audio, 20, () => {}) },
+  { at: 102, when: "If you give up late", title: "Juno is gone", photo: "nobody", play: audio => juno.playEnding(audio, 36, () => {}) },
+].sort((a, b) => a.at - b.at);
 
 /** `ready` says whether the main menu is up and nothing else is going on. */
-export function installScenePicker(audio: juno.StoryAudio, ready: () => boolean) {
+export function installScenePicker(audio: juno.StoryAudio, ready: () => boolean, game: GameScene) {
   const root = document.createElement("section");
   root.id = "scene-picker"; root.hidden = true;
-  root.setAttribute("role", "dialog"); root.setAttribute("aria-label", "Story scenes");
-  root.innerHTML = `<header><h2>Story scenes</h2><button type="button" data-all><kbd>A</kbd>Play all in order</button><button type="button" data-close><kbd>Esc</kbd>Back</button></header>`
+  root.setAttribute("role", "dialog"); root.setAttribute("aria-label", "Cutscenes");
+  root.innerHTML = `<header><h2>Cutscenes</h2><button type="button" data-all><kbd>A</kbd>Play all in order</button><button type="button" data-close><kbd>Esc</kbd>Back</button></header>`
     + `<div class="sp-list">${ENTRIES.map((entry, i) => `<button type="button" data-scene="${i}">${photo(entry.photo)}<span><small>${escape(entry.when)}</small><strong>${escape(entry.title)}</strong></span></button>`).join("")}</div>`;
   document.body.append(root);
   const cards = [...root.querySelectorAll<HTMLButtonElement>("[data-scene]")];
-  let playing = false;
+  let playing = false, stopped = false;
 
   const close = () => { root.hidden = true; };
   async function play(from: number, all: boolean) {
     if (playing) return;
-    playing = true;
-    let stopped = false, at = from;
+    playing = true; stopped = false;
+    let at = from;
     root.hidden = true;
     juno.fromList(() => { stopped = true; juno.hush(); });
     try {
-      do { await ENTRIES[at].play(audio); } while (all && !stopped && ++at < ENTRIES.length);
-    } catch (error) { console.warn("Story scene failed", error); }
+      do { await ENTRIES[at].play(audio, game); } while (all && !stopped && ++at < ENTRIES.length);
+    } catch (error) { console.warn("Cutscene failed", error); }
     juno.fromList(null);
     playing = false;
     root.hidden = false;
@@ -61,7 +70,8 @@ export function installScenePicker(audio: juno.StoryAudio, ready: () => boolean)
       return;
     }
     event.stopPropagation();
-    if (playing) return;
+    // Holding Backspace skips a game cutscene like any key; it also ends a run of them.
+    if (playing) { if (event.code === "Backspace") stopped = true; return; }
     const now = cards.indexOf(document.activeElement as HTMLButtonElement);
     const across = getComputedStyle(cards[0].parentElement!).gridTemplateColumns.split(" ").length;
     const step = ({ ArrowRight: 1, ArrowLeft: -1, ArrowDown: across, ArrowUp: -across } as Record<string, number>)[event.code];

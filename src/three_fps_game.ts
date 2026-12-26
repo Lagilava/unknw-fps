@@ -16435,6 +16435,49 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  /** From the F9 list: sets up the wave a cutscene belongs to, plays it, and goes back to the menu as if nothing happened. */
+  let watchingCutscene = false;
+  const emptyArena = () => {
+    recycleEnemiesToPool(enemies.splice(0, enemies.length).map(enemy => { unregisterEnemy(enemy); return enemy; }));
+    pendingEnemyDeaths.length = 0;
+    clearDeathVisuals();
+  };
+  async function watchCutscene(wave) {
+    if (game.state !== "menu" || game.transitioning || cutscene.active) return;
+    const introWasPlayed = introPlayedThisSession;
+    watchingCutscene = true;
+    game.transitioning = true; game.state = "transition";
+    overlay?.classList.add("hidden");
+    showTransitionCover();
+    try {
+      await waitFrame();
+      resetPlayer({ setStartTime: false });
+      emptyArena();
+      game.wave = wave;
+      if (wave > 1) void audio.music.preloadBlackout(true, blackoutFor(wave).film?.cue ?? "cue_blackout");
+      applyWaveLighting(Math.max(1, wave - 1), false);
+      arenaWeather?.setWave(Math.max(1, wave - 1), true);
+      await spawnEnemies(wave, { smooth: true, minDistance: 18, preferVisible: wave === 1 });
+      ensureAllLiveEnemiesVisible();
+      if (wave === 1) placeWaveOneWardensNearPlayer();
+      game.state = "playing";
+      syncGameplayBodyClass();
+      const started = wave === 1 ? startIntroCutscene(true) : startBlackoutCutscene(true);
+      if (!started) hideTransitionCover();
+      while (started && cutscene.active) await waitFrame();
+    } finally {
+      cancelCutscene();
+      emptyArena();
+      game.wave = 1;
+      resetPlayer({ setStartTime: false });
+      applyWaveLighting(1, false);
+      introPlayedThisSession = introWasPlayed;
+      watchingCutscene = game.transitioning = false;
+      hideTransitionCover();
+      quitToMenu();
+    }
+  }
+
   function quitToMenu() {
     juno.hush();
     
@@ -19859,6 +19902,7 @@ async function spawnEnemies(wave, options: any = {}) {
     setCutsceneDomActive(false);
     betaNotice("cutscene-skip-hint", "");
     ensureAllLiveEnemiesVisible(); // the wave comes online with the world
+    if (watchingCutscene) return;
     announce("vo_game_start", { minGap: 0 });
     player.waveInvulnerabilityTimer = Math.max(player.waveInvulnerabilityTimer || 0, 6);
     hideTransitionCover();
@@ -25813,11 +25857,12 @@ async function spawnEnemies(wave, options: any = {}) {
       advanceCutscene: (seconds: number) => { for (let k = 0, n = Math.round(seconds * 30); k < n && cutscene.active && !cutscene.introMode; k++) updateCutsceneCamera(1 / 30); return { t: cutscene.t, phase: cutscene.phase, phaseT: cutscene.phaseT, active: cutscene.active }; },
       /** Films a later blackout: jumps to its wave, starts it, and steps the picture by hand (with the loop paused). */
       filmBlackout: (wave: number, kept = false) => { game.state = "playing"; game.wave = wave; keptFlame.owned = kept; cancelCutscene(); return startBlackoutCutscene(true); },
-      filmStep: (seconds: number) => {
-        for (let k = 0, n = Math.round(seconds * 30); k < n && cutscene.active; k++) {
-          updateArenaWeather(1 / 30); updateThirdPersonCharacter(1 / 30, { f: 0, s: 0, sprinting: false, jumping: false }); updateWeapon(1 / 30); updateCameraFX(1 / 30); updateFlamethrower(1 / 30);
-          for (const e of liveEnemies) ensureLiveEnemyVisible(e);
-          updateParticles(1 / 30); updateCutsceneCamera(1 / 30);
+      watchCutscene, cutsceneSounds: () => ({ cue: cutsceneSound.cue, spots: cutsceneSound.spots }),
+      filmStep: (seconds: number, fps = 30) => {
+        for (let k = 0, n = Math.round(seconds * fps), dt = 1 / fps; k < n && cutscene.active; k++) {
+          updateArenaWeather(dt); updateThirdPersonCharacter(dt, { f: 0, s: 0, sprinting: false, jumping: false }); updateWeapon(dt); updateCameraFX(dt); updateFlamethrower(dt);
+          if (!cutscene.introMode) for (const e of liveEnemies) ensureLiveEnemyVisible(e);
+          updateParticles(dt); updateCutsceneCamera(dt); updateIntroCutscene(dt);
         }
         return { t: cutscene.phaseT, phase: cutscene.phase, dark: darkWaveActive, ahead: cutscene.ahead, behind: cutscene.behind };
       },
@@ -26852,7 +26897,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }),
   });
   setMenuPanel("root"); // highlights Continue when there is a save
-  installScenePicker(audio, () => bootComplete && game.state === "menu" && !!overlay && !overlay.classList.contains("hidden") && overlay.dataset.mode !== "pause" && !net?.active);
+  installScenePicker(audio, () => bootComplete && game.state === "menu" && !!overlay && !overlay.classList.contains("hidden") && overlay.dataset.mode !== "pause" && !net?.active, watchCutscene);
   applyPrefStyles();
   applyDevicePrefs();
   onPrefs(applyDevicePrefs);

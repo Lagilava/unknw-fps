@@ -1688,13 +1688,17 @@ def cue_blackout():
 
 
 def later_pulse(s, start, out, gain):
-    """The machine of the blackout, 3+3+3+2, far off and coming closer; its last step lands on the wave."""
-    six = CHAPTERS[10]["e"] / 2
-    count = int((out - start) / six)
+    """The house groove of the blackout, far off behind a closed filter and coming closer; its last step lands on the wave."""
+    line = {step: (up, long, hard) for step, up, long, hard in BASS_VAMP}
+    count = int((out - start) / STEP)
     for k in range(count):
-        u, step = k / count, (k - count) % 22
-        note = n("D2") + [0, 0, 12, 0, 0, 7, 0, 0, 12, 0, 0, 10, 0, 0, 12, 0, 7, 0, 12, 0, 7, 10][step]
-        s.add(_bass(note, round(six * .85, 4), round((180 + 900 * u) / 50) * 50, 1.0 if step in (0, 6, 12, 18) else .7, 8), out - (count - k) * six, gain - 9 + 9 * u, 0, None, True)
+        u, step, at = k / count, (k - count) % 16, out - (count - k) * STEP
+        if step in line:
+            up, long, hard = line[step]
+            s.add(funk_bass(n("D2") + up, round(long * STEP, 4), round(hard * (.04 + .7 * u ** 1.6), 2)), at, gain + 2 + 7 * u, 0, None, True)
+        if step % 4 == 0 and u > .3:
+            s.kick(at, sound=False)
+            s.add(lp(house_kick(), 120 + 5000 * u ** 4), at, gain + 7 * u, 0, None)
 
 
 def into_the_wave(s, out):
