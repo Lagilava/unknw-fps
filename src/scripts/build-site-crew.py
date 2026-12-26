@@ -24,7 +24,7 @@ import bpy
 
 ROOT = Path(__file__).resolve().parents[2]; OUT = ROOT / "assets/models/crew"
 ap = argparse.ArgumentParser(); ap.add_argument("--only", default=""); ARGS = ap.parse_args()
-REAL = {"foreman"}                                            # built with simulated cloth and finer paint (see "Real cloth")
+REAL = {"rigger", "groundworker", "welder", "sprayer", "foreman", "carpenter"}                                            # built with simulated cloth and finer paint (see "Real cloth")
 ONLY = [n for n in ARGS.only.split(",") if n]
 if len(ONLY) != 1 and (not ONLY or REAL & set(ONLY)):         # those are painted at another size, so each gets a run of its own
     import subprocess, sys
@@ -38,15 +38,15 @@ ORANGE, LIME, NAVY, GREY, DENIM = (238, 92, 22), (205, 226, 38), (38, 46, 66), (
 CREW = {
     # tall: standing height without the hat. belly, chest, arms, legs, neck: how much bigger than the scan.
     "rigger": dict(tall=1.86, belly=.0, chest=.05, arms=.04, legs=.02, neck=.0, skin=(1, 1, 1), face=dict(jaw=.05, nose=.10, long=.05),
-        top=(52, 56, 62), legs_col=ORANGE, shell="jacket", shell_col=ORANGE, tape=True, harness=True, beard=(.35, .22, .13), hat=("cap", (30, 122, 66)), kit=["strap", "glasses", "lanyard"], glove=(196, 170, 118), boot=(122, 82, 46)),
+        top=(52, 56, 62), legs_col=ORANGE, shell="jacket", shell_col=ORANGE, tape=True, harness=True, beard=(.35, .22, .13), hat=("cap", (30, 122, 66)), worn=((.66, .25, .09), (.76, .45, .28)), kit=["strap", "glasses", "lanyard"], glove=(196, 170, 118), boot=(122, 82, 46)),
     "groundworker": dict(tall=1.74, belly=.135, chest=.17, arms=.24, legs=.17, neck=.16, skin=(.93, .80, .72), face=dict(jaw=.17, nose=.22, cheeks=.6),
-        top=(98, 101, 106), hoodie=True, legs_col=NAVY, shell="vest", shell_col=LIME, tape=True, beard=(.10, .075, .06), hat=("cap", (240, 186, 20)), kit=["ears", "kneepads"], glove=(214, 110, 32), boot=(74, 56, 42)),
+        top=(98, 101, 106), hoodie=True, legs_col=NAVY, shell="vest", shell_col=LIME, tape=True, beard=(.10, .075, .06), hat=("cap", (240, 186, 20)), worn=((.55, .60, .15), (.68, .69, .42)), kit=["ears", "kneepads"], glove=(214, 110, 32), boot=(74, 56, 42)),
     "welder": dict(tall=1.68, belly=.05, chest=.13, arms=.15, legs=.08, neck=.10, skin=(.80, .64, .54), face=dict(jaw=.10),
         top=(70, 74, 60), legs_col=(74, 78, 84), shell="jacket", shell_col=(128, 78, 42), leather=True, hat=None, kit=["weldmask"], glove=(150, 74, 34), boot=(40, 36, 34)),
     "sprayer": dict(tall=1.58, belly=.0, chest=.0, arms=.0, legs=.0, neck=.0, skin=(1.02, .98, .95), face=dict(jaw=-.06),
         top=(214, 214, 208), legs_col=(214, 214, 208), overall=True, shell="hood", shell_col=(214, 214, 208), hat=None, kit=["goggles", "respirator"], glove=(48, 92, 150), boot=(196, 192, 180), spatter=True),
     "foreman": dict(tall=1.76, belly=.07, chest=.06, arms=.03, legs=.03, neck=.04, skin=(.60, .45, .36), face=dict(jaw=.02, nose=.25, cheeks=.25),
-        top=(156, 44, 38), check=True, legs_col=DENIM, shell="vest", shell_col=(26, 84, 176), tape=True, beard=(.32, .31, .30), hat=("brim", (34, 36, 40)), kit=["glasses", "radio", "belt"], glove=None, boot=(150, 104, 58)),
+        top=(156, 44, 38), check=True, legs_col=DENIM, shell="vest", shell_col=(26, 84, 176), tape=True, beard=(.32, .31, .30), hat=("brim", (34, 36, 40)), worn=((.10, .185, .36), (.33, .42, .54)), strands=((.17, .145, .125), (.42, .39, .36)), kit=["glasses", "radio", "belt"], glove=None, boot=(150, 104, 58)),
     "carpenter": dict(tall=1.64, belly=.02, chest=.11, arms=.13, legs=.05, neck=.07, skin=(.88, .72, .62), face=dict(jaw=.07, long=-.05),
         top=(56, 82, 66), legs_col=(150, 124, 84), shell="tee", shell_col=(64, 92, 74), hat=("brim", (190, 40, 34)), kit=["dustmask", "toolbelt", "kneepads"], glove=(120, 122, 124), boot=(96, 66, 40)),
 }
@@ -153,13 +153,13 @@ def dress(w):
     # The shell: the same faces again, further out and much smoother, so it hangs instead of clinging.
     kind = w["shell"]; T = relax(V, np.where(cloth, .5, 0), 5 if kind != "tee" else 2); M = normals(T, BF)
     if kind in ("jacket", "vest"): lift = .010 + .012 * smooth(1.12, .88, z) + (.006 * arm if kind == "jacket" else 0); lift = lift + folds(BV + .31, 1.2 if kind == "jacket" else .7) * (not real)
-    else: lift = np.where(cloth, .006, 0) + folds(BV, .6) * cloth
+    else: lift = np.where(cloth, .006, 0) + folds(BV, .6) * cloth * (not real)
     if kind == "hood":
         T = relax(body, np.where(HEADV, .5, 0), 26); M = normals(T, BF); T = np.where(HEADV[:, None], T, V); lift = np.where(HEADV, .020 + .012 * smooth(1.66, 1.75, z) + .004 * noise(BV, 9, 4), .004)
     elif w.get("beard"):
         grow = HEADV * smooth(1.655, 1.60, z) * smooth(.0, -.03, y) * smooth(1.52, 1.555, z); T = np.where(HEADV[:, None], body, T); lift = np.where(HEADV, grow * (.006 + .012 * smooth(1.60, 1.56, z)) , lift)
     T = T + M * (lift * (1 - .6 * pit))[:, None]
-    if real: T = drape_vest(w, V, T)
+    if real: T = drape_shell(w, V, T)
     # Never inside what is under it.
     gap = (.007 if kind != "tee" else .004) * (1 - .45 * pit); worn = cloth if kind != "hood" else np.zeros(len(BV), bool); n0 = normals(V, BF)
     for _ in range(3):
@@ -187,13 +187,26 @@ def settle(tag, solid, start, sel, pinned, base, **how):
     return P
 def drape_clothes(w, body, V):
     N = normals(V, BF); z = BV[BF].mean(1)[:, 2]
+    if w.get("overall"):   # one loose suit, gathered at the neck, wrists, waist and ankles
+        hold = lambda P: np.maximum.reduce([smooth(1.465, 1.49, P[:, 2]), smooth(.715, .74, np.abs(P[:, 0])), .35 * line(P[:, 2] - 1.02, .03) * (np.abs(P[:, 0]) < .25), .95 * smooth(.17, .125, P[:, 2])])
+        return settle("body", body, V + N * .008, CLOTHF, hold, V, spare=.10, stiff=2.5, weight=.18)
     shirt = lambda P: np.maximum.reduce([smooth(1.465, 1.49, P[:, 2]), smooth(.725, .745, np.abs(P[:, 0])), smooth(.985, .955, P[:, 2])])
     jeans = lambda P: np.maximum(smooth(.93, .955, P[:, 2]), .9 * smooth(.16, .115, P[:, 2]))
-    V = settle("body", body, V + N * .006, CLOTHF & (z > .955), shirt, V, spare=.09, stiff=.3, weight=.2)
+    if w["shell"] not in ("jacket", "tee"): V = settle("body", body, V + N * .006, CLOTHF & (z > .955), shirt, V, spare=.09, stiff=1.2 if w.get("hoodie") else .3, weight=.3 if w.get("hoodie") else .2)
     return settle("body", body, V + N * .006, CLOTHF & (z <= .955), jeans, V, spare=.05, stiff=3, weight=.40)
-def drape_vest(w, V, T):
-    x, y, z = BV[BF].mean(1).T; hold = lambda P: np.maximum.reduce([smooth(1.40, 1.46, P[:, 2]), .55 * line(P[:, 2] - .985, .03), .8 * smooth(.15, .18, np.abs(P[:, 0])) * smooth(1.18, 1.24, P[:, 2])])
-    return settle("shell", V, T + normals(T, BF) * .004, CLOTHF & (z > .84) & (np.abs(x) < .22), hold, T, spare=.05, stiff=5, weight=.3)
+def drape_shell(w, V, T):
+    """What goes over it: a vest, a jacket with sleeves, or a T-shirt."""
+    x, y, z = BV[BF].mean(1).T; N, X = normals(T, BF), np.abs(x)
+    if w["shell"] == "vest":
+        hold = lambda P: np.maximum.reduce([smooth(1.40, 1.46, P[:, 2]), .55 * line(P[:, 2] - .985, .03), .8 * smooth(.15, .18, np.abs(P[:, 0])) * smooth(1.18, 1.24, P[:, 2])])
+        return settle("shell", V, T + N * .004, CLOTHF & (z > .84) & (X < .22), hold, T, spare=.05, stiff=5, weight=.3)
+    if w["shell"] == "jacket":
+        hold = lambda P: np.maximum.reduce([smooth(1.45, 1.49, P[:, 2]), .95 * smooth(.70, .735, np.abs(P[:, 0])), .5 * smooth(.90, .86, P[:, 2])])
+        return settle("shell", V, T + N * .005, CLOTHF & (z > .80), hold, T, spare=.05 if w.get("leather") else .08, stiff=9 if w.get("leather") else 2, weight=.5 if w.get("leather") else .25)
+    if w["shell"] == "tee":
+        hold = lambda P: np.maximum(smooth(1.45, 1.485, P[:, 2]), .5 * smooth(.95, .92, P[:, 2]))
+        return settle("shell", V, T + N * .003, CLOTHF & (z > .88) & (X < .39), hold, T, spare=.04, stiff=2.2, weight=.30)
+    HEIGHT["shell"] = np.zeros((S, S)); return T
 
 GRAIN = np.random.default_rng(5).random((64, 64, 64)).astype(np.float32)
 def grain(P, metres, seed=0, octaves=4, stretch=(1, 1, 1)):
@@ -325,7 +338,10 @@ def build_kit(w, V, T, shelled):
         for s in (1, -1): lathe(kit, (s * .100, .02, 1.70), (s, 0, 0), [(0, .017), (.012, .017), (.015, .012)], "steel", "Head", 10)
     if "kneepads" in K:
         for s, side in ((1, "Left"), (-1, "Right")):
-            c = np.array([s * .098, .0, .500]); f = lambda u, v: c + [math.sin(u) * .080, -math.cos(u) * (.104 - .016 * abs(v) ** 2), v * .085]
+            c = np.array([s * .098, .0, .500]); leg = V[(V[:, 0] * s > 0) & (np.abs(V[:, 2] - c[2]) < .13)] - c      # strapped over the cloth, however it hangs
+            def f(u, v):
+                d = np.array([math.sin(u), -math.cos(u)]); along = leg[:, :2] @ d; off = np.abs(leg[:, :2] @ [d[1], -d[0]]); here = (np.abs(leg[:, 2] - v * .085) < .045) & (off < .04) & (along > 0)
+                return c + [*(d * (max(along[here].max() if here.any() else 0, .078) + .005)), v * .085]
             P = np.array([f(0, 0)]); W = np.zeros((1, len(BONES))); sheet(f, np.linspace(-1.15, 1.15, 9), np.linspace(-1, 1, 7), .010, "pad", kit, bone=f"{side}Leg")
     if "belt" in K or "toolbelt" in K:
         z = .985; P = ringpath(outer, z, 30, .004); tube(kit, P, .019 if "toolbelt" in K else .016, "leather", sides=6, closed=True, weights=near(P), flat=.28); box(kit, P[0] + [0, -.004, 0], (.045, .012, .040), "steel", "Hips")
@@ -393,13 +409,60 @@ def flannel_real(P, h):
     k = (a + b) / 2; c = red * (1 - k[:, None]) + dark * k[:, None]; c = mixin(c, [.62, .55, .46], thin * (.25 + .35 * twill))
     c = mixin(c, [.42, .33, .30], .16 + .22 * ridge * grain(P, .05, 11) + .10 * grain(P, .003, 12, 2)); c *= (.80 + .34 * grain(P, .002, 13, 2))[:, None] * (1 - .45 * crease)[:, None]
     seam = np.maximum(line(y - .06, .002) * arm, line(X - .205, .003) * (z > 1.28)); return c * (1 - .4 * seam[:, None]), h - seam * .0012, np.full(len(P), .95)
+def silver(P, h, edge=True):
+    """Reflective tape, scuffed and creased: how much of it is here, and its colour."""
+    x, y, z = P.T; crease = rubbed(h)[1]; scuff = smooth(.50, .85, grain(P, .020, 23))
+    c = np.array([.47, .48, .47]) * (.86 + .10 * np.sin((x + np.abs(((z * 90) % 2) - 1) * .012) * 1500) + .16 * (grain(P, .05, 24) - .5))[:, None]
+    return mixin(c, [.27, .26, .24], .28 * scuff + .35 * crease), scuff
+def taped(P, c, h, t, r):
+    s, scuff = silver(P, h); c = c * (1 - t[:, None]) + s * t[:, None]; c *= (1 - .4 * line(t - .5, .4))[:, None]
+    return c, h + .0006 * t, r - .32 * t * (1 - .8 * scuff)
 def vest_real(P, h, w):
-    """A polyester vest that has been out in the sun: blue gone chalky on top, tape scuffed and creased."""
-    x, y, z = P.T; X = np.abs(x); ridge, crease = rubbed(h); sun = smooth(1.25, 1.48, z) * .55 + .25 * smooth(.45, .8, grain(P, .16, 21))
-    c = mixin(np.tile([.10, .185, .36], (len(P), 1)), [.33, .42, .54], sun + .18 * ridge); mesh = np.sin(x * 2400) * np.sin(z * 2400); c *= (.92 + .10 * mesh + .12 * (grain(P, .012, 22) - .5))[:, None] * (1 - .42 * crease)[:, None]
-    t = tape(P) * (X < .3); scuff = smooth(.50, .85, grain(P, .020, 23)); silver = np.array([.47, .48, .47]) * (.86 + .10 * np.sin((x + np.abs(((z * 90) % 2) - 1) * .012) * 1500) + .16 * (grain(P, .05, 24) - .5))[:, None]
-    silver = mixin(silver, [.27, .26, .24], .28 * scuff + .35 * crease); c = c * (1 - t[:, None]) + silver * t[:, None]; e = line(t - .5, .4); c *= (1 - .4 * e)[:, None]
-    return c, h + .0006 * t, .80 - .32 * t * (1 - .8 * scuff)
+    """A polyester vest that has been out in the sun: the colour gone chalky on top, tape scuffed and creased."""
+    x, y, z = P.T; X = np.abs(x); ridge, crease = rubbed(h); sun = smooth(1.25, 1.48, z) * .55 + .25 * smooth(.45, .8, grain(P, .16, 21)); fresh, old = w["worn"]
+    c = mixin(np.tile(fresh, (len(P), 1)), old, sun + .18 * ridge); mesh = np.sin(x * 2400) * np.sin(z * 2400); c *= (.92 + .10 * mesh + .12 * (grain(P, .012, 22) - .5))[:, None] * (1 - .42 * crease)[:, None]
+    return taped(P, c, h, tape(P) * (X < .3), .80)
+def shell_seams(P):
+    """Seams of a jacket or shirt: down the side, along the sleeve and round the shoulder."""
+    x, y, z = P.T; X = np.abs(x); arm = X > .2
+    return np.maximum.reduce([line(y - .02, .0022) * ~arm * (z < 1.36), line(y - .06, .0022) * arm, line(X - .205, .003) * (z > 1.28), line(z - 1.335, .0022) * (y > .04) * (X < .19)])
+def hivis_real(P, h, w):
+    """Coated orange rainwear: stiff and faintly shiny, faded on the shoulders and rubbed grey on the ridges."""
+    x, y, z = P.T; X = np.abs(x); ridge, crease = rubbed(h); fresh, old = w["worn"]; sun = .5 * smooth(1.25, 1.48, z) + .30 * smooth(.42, .8, grain(P, .14, 25)) + .15 * smooth(.3, .7, X)
+    c = mixin(np.tile(fresh, (len(P), 1)), old, sun + .22 * ridge); c *= (.90 + .16 * grain(P, .006, 26, 3))[:, None] * (1 - .42 * crease)[:, None]
+    trousers = z < .955; seam = np.where(trousers, np.maximum(line(y - .02, .0022), line(X - .012, .002) * (y < 0) * (z > .8)), shell_seams(P)); c *= (1 - .42 * seam)[:, None]
+    return taped(P, c, h - seam * .0012, tape(P), .66 + .14 * ridge)
+def twill_real(P, h, w):
+    """Heavy work trousers: canvas rubbed pale at the thighs, knees and seat, a doubled knee and a leg pocket."""
+    x, y, z = P.T; X = np.abs(x); ridge, crease = rubbed(h); col = np.array(w["legs_col"]) / 255; n = grain(P, .09, 1)
+    fade = .55 * bump(z, .66, .16) * smooth(.03, -.05, y) + .65 * bump(z, .49, .08) * smooth(.02, -.04, y) + .40 * bump(z, .84, .07) * smooth(.04, .08, y) + .10
+    c = mixin(np.tile(col * .74 + .02, (len(P), 1)), col * .55 + .30, np.clip(fade * (.25 + n) + .25 * ridge, 0, 1) * .8); c *= (.86 + .20 * grain(P, .003, 2, 2, (1, 1, 6)) + .10 * grain(P, .0022, 3, 2))[:, None] * (1 - .40 * crease)[:, None]
+    seam = np.maximum.reduce([line(y - .02, .0022), line(X - .012, .002) * (y < 0) * (z > .80), line(z - .62, .0022) * (y < .01), line(z - .37, .0022) * (y < .01)]); h = h - seam * .0012
+    side = np.maximum(np.abs(y - .02) - .060, np.abs(z - .62) - .085) * 1.; side = np.where(X > .125, side, 1.); flap = line(z - .675, .0025) * (side < 0)
+    stitch = np.maximum.reduce([line(y - .029, .0011), line(side + .005, .0011), line(z - .628, .0011) * (y < .01), line(z - .362, .0011) * (y < .01)]) * (np.sin((z + y + x) * 1300) > -.3)
+    c *= (1 - .45 * np.maximum.reduce([seam, line(side, .002), flap]))[:, None]; h = h + (side < 0) * .0016 - flap * .001
+    return mixin(c, col * .4 + .28, .5 * stitch), h, np.full(len(P), .93)
+def jersey_real(P, h, col, seed=0):
+    """Knitted cotton: a T-shirt, a work shirt or a hooded top. Washed out, darker with sweat at the neck, back and arms."""
+    x, y, z = P.T; X = np.abs(x); ridge, crease = rubbed(h); col = np.array(col) / 255; wash = .30 * smooth(1.2, 1.46, z) + .35 * smooth(.42, .78, grain(P, .12, 14 + seed)) + .25 * ridge
+    c = mixin(np.tile(col * .78, (len(P), 1)), col * .62 + .22, wash * .8); c *= (.84 + .18 * grain(P, .0022, 15, 2) + .12 * grain(P, .010, 16, 3))[:, None] * (1 - .42 * crease)[:, None]
+    wet = np.maximum.reduce([bump(z, 1.45, .05) * (X < .1), .9 * bump(x, 0, .05) * smooth(.04, .08, y) * bump(z, 1.32, .12), .9 * bump(X, .20, .05) * bump(z, 1.33, .06)]) * smooth(.30, .62, grain(P, .06, 17)); c *= (1 - .32 * wet)[:, None]
+    seam = np.maximum(shell_seams(P), line(X - .318, .002) * (X > .2)); return c * (1 - .38 * seam)[:, None], h - seam * .001, np.full(len(P), .95)
+def leather_real(P, h, w):
+    """A welder's split-cowhide jacket: dark and greasy where hands go, pale and scraped on the ridges, burnt in spots."""
+    x, y, z = P.T; X = np.abs(x); ridge, crease = rubbed(h); pebble, broad = grain(P, .0045, 71, 3), grain(P, .08, 72); cracks = smooth(.055, .0, np.abs(grain(P, .022, 73, 3) - .5)) * smooth(.4, .65, broad)
+    c = mixin(np.tile([.33, .195, .105], (len(P), 1)), [.46, .32, .20], .30 * ridge + .35 * smooth(.45, .75, broad) + .15 * smooth(1.3, 1.48, z)); c *= (.84 + .26 * pebble)[:, None] * (1 - .45 * crease)[:, None] * (1 - .30 * cracks)[:, None]
+    burn = smooth(.86, .93, grain(P, .007, 74, 2)) * smooth(.45, .6, grain(P, .10, 75)) * (y < .05); c = mixin(c, [.045, .04, .038], .85 * burn)
+    seam = shell_seams(P); double = np.maximum(line(y - .068, .0013) * (X > .2), line(X - .214, .0013) * (z > 1.28)) * (np.sin((x + z + y) * 900) > -.2); c = mixin(c * (1 - .5 * seam)[:, None], [.52, .44, .30], .6 * double)
+    return c, h + .0005 * (pebble - .5) - cracks * .0005 - seam * .0014 - burn * .0004, .70 - .22 * smooth(.55, .8, grain(P, .07, 76)) + .12 * ridge
+def suit_real(P, h, w):
+    """A paper-thin disposable suit: crisp crumples, a taped zip, and the week's paint drifted over it."""
+    x, y, z = P.T; X = np.abs(x); ridge, crease = rubbed(h); bend = np.minimum(np.abs(grain(P, .045, 81, 3) - .5), np.abs(grain(P, .032, 82, 3) - .5)); crumple = smooth(.030, .0, bend); h = h + .0009 * crumple
+    c = np.tile([.70, .69, .655], (len(P), 1)) * (.90 + .10 * grain(P, .003, 83, 2) + .08 * grain(P, .10, 84))[:, None] * (1 - .36 * crease - .10 * crumple)[:, None]
+    zipf = line(x, .014) * (y < 0) * (z > .9) * (z < 1.5); teeth = line(x, .003) * zipf; seam = np.maximum(line(y - .02, .002) * (X < .2), line(y - .06, .002) * (X > .2)); c *= (1 - .10 * zipf - .35 * teeth - .30 * seam - .25 * line(np.abs(x) - .013, .0016) * zipf)[:, None]; h = h + .0008 * zipf - .001 * seam
+    front = smooth(.06, -.06, y); mist = np.clip((.55 * smooth(.35, .7, X) * (z > 1.2) + .55 * front * bump(z, 1.05, .28) + .25 * front) * smooth(.30, .72, grain(P, .11, 85)), 0, 1) * (.55 + .45 * grain(P, .0025, 86, 2))
+    c = mixin(c, [.23, .33, .41], .75 * mist); near = np.clip(front * bump(z, 1.0, .35) + smooth(.4, .7, X), 0, 1); drops = smooth(.80, .82, grain(P, .0045, 87, 2)) * smooth(.45, .65, grain(P, .09, 88)) * smooth(.1, .5, near); big = smooth(.885, .895, grain(P, .010, 89, 2)) * smooth(.3, .6, near); d = np.maximum(drops, big)
+    return mixin(c, [.17, .27, .35], .9 * d), h + .0004 * d, .74 - .25 * d
 def grime_real(P, base, h, level=1.):
     """Site dirt goes where it would: cement on knees, shins, seat and cuffs and caught on raised cloth, hand grease on thighs and hems."""
     x, y, z = P.T; X = np.abs(x); ridge, crease = rubbed(h); n, fine = grain(P, .07, 31), grain(P, .006, 32)
@@ -451,15 +514,17 @@ def paint(w):
     if w.get("check"):
         a, b = np.sin(z * 150) > .1, np.sin(np.where(X > .2, X, np.arctan2(x, -y) * .15) * 150) > .1; k = (a.astype(float) + b) / 2; c = (.45 + .75 * k)[:, None] * np.array(w["top"]) / 255; c = np.where((np.abs(np.sin(z * 75)) > .994)[:, None], .62, c); base = np.where((~trouser)[:, None], c * (1 + .15 * np.clip(h / .005, -1, 1))[:, None], base)
     if real:
-        hs = HEIGHT["body"][HAVE]; (a, ah, ar), (b, bh, br) = flannel_real(P, hs), denim_real(P, hs)
-        base = np.where(trouser[:, None], b, a); h = np.where(trouser, bh, ah); r = np.where(trouser, br, ar); kinds = np.where(trouser, .6, .35)
+        hs = HEIGHT["body"][HAVE]; top = flannel_real(P, hs) if w.get("check") else suit_real(P, hs, w) if w.get("overall") else jersey_real(P, hs, w["top"])
+        leg = suit_real(P, hs, w) if w.get("overall") else denim_real(P, hs) if w["legs_col"] == DENIM else hivis_real(P, hs, w) if w["legs_col"] == ORANGE else twill_real(P, hs, w)
+        base, h, r = (np.where(trouser[:, None] if a.ndim == 2 else trouser, a, b) for a, b in zip(leg, top)); kinds = np.full(len(P), 1.) if w.get("overall") else np.where(trouser, .6, .35)
     for cz, hw, hh, front in () if real else ((.66, .050, .075, True), (.80, .055, .065, False)):                    # thigh and seat pockets
         d = panel(P, .115, cz, hw, hh, front); d = np.where(trouser, d, 1.); base *= (1 - .24 * line(d, .003))[:, None]; h += (d < 0) * .0022; flap = line(z - (cz + hh * .55), .003) * (d < 0); base *= (1 - .22 * flap)[:, None]
-    if w.get("overall"): zipl = line(x, .004) * (y < 0) * (z > .9); base *= (1 - .5 * zipl)[:, None]; h -= zipl * .001; cuff = line(X - .72, .006) + line(z - .14, .006); base *= (1 - .3 * np.clip(cuff, 0, 1))[:, None]
+    if real: pass
+    elif w.get("overall"): zipl = line(x, .004) * (y < 0) * (z > .9); base *= (1 - .5 * zipl)[:, None]; h -= zipl * .001; cuff = line(X - .72, .006) + line(z - .14, .006); base *= (1 - .3 * np.clip(cuff, 0, 1))[:, None]
     elif w["legs_col"] == ORANGE:
         t = np.maximum(line(z - .40, .028), line(z - .27, .028)); t = t * trouser; base = base * (1 - t[:, None]) + np.array([.72, .74, .76]) * t[:, None]; r = r - .45 * t; h += t * .0008
-    base = grime_real(P, base, hs) if real else grime(P, base, w, seed)
-    if w.get("spatter"): sp = smooth(.70, .78, noise(P, 44, seed + 20, 2)) * smooth(1.7, .3, z); base = base * (1 - sp[:, None]) + np.array([.22, .34, .44]) * sp[:, None]
+    base = grime_real(P, base, hs, .55 if w.get("overall") else 1.) if real else grime(P, base, w, seed)
+    if w.get("spatter") and not real: sp = smooth(.70, .78, noise(P, 44, seed + 20, 2)) * smooth(1.7, .3, z); base = base * (1 - sp[:, None]) + np.array([.22, .34, .44]) * sp[:, None]
     tone = np.array(w["skin"]); face = SKIN[HAVE] * tone; grey = (SKIN[HAVE] @ [.3, .6, .1])[:, None]
     flesh = np.array([.80, .60, .48]) * tone * (1 + .06 * noise(P, 14, 3) + .05 * noise(P, 70, 4, 2))[:, None] * (1 - .16 * smooth(1.45, 1.40, z))[:, None]
     if real: (face, fh), (flesh, gh) = skin_real(P, face, tone, False), skin_real(P, flesh * .92, tone, True)
@@ -470,7 +535,8 @@ def paint(w):
     face = np.where((z < 1.50)[:, None] & (grey < .35), flesh, face); skin = hd & ~(((z < 1.525) | (y > .015)) & bool(w.get("overall"))); base = np.where(skin[:, None], face, base); h = np.where(hd, fh if real else 0, h); r = np.where(skin, .50 + .12 * grain(P, .01, 46) if real else .58, r); kinds = np.where(hd | hn | sh, 1., kinds)
     gl = w["glove"]; g = flesh * 1.02 if gl is None else np.array(gl) / 255 * (1 + .16 * noise(P, 34, 31) + .08 * noise(P, 90, 32))[:, None]
     if gl is not None: palm = smooth(.1, -.4, NORM[HAVE][:, 2]); g = g * (1 - .55 * palm[:, None] * smooth(-.4, .6, noise(P, 20, 33))[:, None]); cuff = line(X - .765, .004); g *= (1 - .4 * cuff)[:, None]
-    else: g = g * (1 - .25 * smooth(.2, .8, noise(P, 25, 35)))[:, None]
+    if real and gl is not None: g = mixin(g * (.55 + .45 * grain(P, .004, 54, 3))[:, None], FILTH, .55 * smooth(.42, .72, grain(P, .03, 55))); g = mixin(g, DUST, .35 * smooth(.5, .75, grain(P, .012, 56)))
+    if gl is None: g = g * (1 - .25 * smooth(.2, .8, noise(P, 25, 35)))[:, None]
     base = np.where(hn[:, None], g, base); h = np.where(hn, gh * 2 if real else .0008 * noise(P, 40, 36), h); r = np.where(hn, .7, r)
     lt = np.array(w["boot"]) / 255 * (1 + .14 * noise(P, 24, 41) + .10 * noise(P, 70, 42))[:, None]; sole = smooth(.030, .026, z); lace = line(np.sin(z * 260) * .01, .0035) * (np.abs(X - .096) < .022) * (y < -.0) * (z > .055); toe = line(y + .095, .004) * (z > .03)
     lt = lt * (1 - .45 * toe[:, None]) * (1 - sole[:, None]) + np.array([.09, .085, .08]) * sole[:, None]; lt = lt * (1 - lace[:, None]) + np.array([.62, .50, .22]) * lace[:, None]; dust = np.clip(smooth(.12, .0, z) * (.4 + .4 * noise(P, 15, 44)), 0, .7)[:, None]; lt = lt * (1 - dust) + np.array([.46, .43, .38]) * dust
@@ -480,7 +546,9 @@ def paint(w):
     A = np.zeros((S, S, 3)); A[HAVE] = base; A = np.where(M_EYE[..., None] & ~HAVE[..., None], SKIN, A); rgb[:, :S] = A; q = np.zeros((S, S)); q[HAVE] = h; H[:, :S] = q; q = np.full((S, S), .85); q[HAVE] = r; q[M_EYE & ~HAVE] = .15; R[:, :S] = q; q = np.ones((S, S)); q[HAVE] = kinds; kindmap[:, :S] = q
     # ── shell
     kind = w["shell"]; col = w["shell_col"]; base, h, r = cloth_paint(P, w, col, seed + 60, leather=bool(w.get("leather")))
-    if real: hs = HEIGHT["shell"][HAVE]; base, h, r = vest_real(P, hs, w)
+    if real:
+        hs = HEIGHT["shell"][HAVE]; thread = {"vest": .85, "jacket": 1. if w.get("leather") else .6, "tee": .35, "hood": 1.}[kind]
+        base, h, r = vest_real(P, hs, w) if kind == "vest" else leather_real(P, hs, w) if w.get("leather") else hivis_real(P, hs, w) if kind == "jacket" else jersey_real(P, hs, col, 5) if kind == "tee" else suit_real(P, hs, w)
     elif w.get("tape"): t = tape(P) if kind == "jacket" else tape(P) * (X < .3); base = base * (1 - t[:, None]) + np.array([.74, .76, .78]) * (1 + .10 * np.sin(x * 900) * np.sin(z * 900))[:, None] * t[:, None]; r = r - .5 * t; h += .0008 * t; e = line(np.abs(t - .5), .3); base *= (1 - .15 * e)[:, None]
     zipl = line(x, .006 if kind == "jacket" else .004) * (y < 0) * (kind != "tee"); base *= (1 - .55 * zipl)[:, None]; h -= zipl * .0015
     if kind in ("jacket", "vest"):
@@ -488,9 +556,10 @@ def paint(w):
     if kind == "vest" and w["name"] == "foreman": back = panel(P, 0, 1.33, .10, .028, False); base = np.where((back < 0)[:, None], np.array([.08, .08, .09]), base)
     if w.get("harness"):
         s = np.maximum.reduce([line(X - (.070 + .25 * np.maximum(0, 1.30 - z) * 0 + .03 * smooth(1.40, 1.48, z)), .022) * (z > .98) * (X < .2) * (y < .02), line(X - np.abs(z - 1.33) * .55, .022) * (y >= .02) * (z > .98) * (X < .2), line(z - 1.30, .018) * (y < .0) * (X < .09)])
-        weave = 1 + .12 * np.sin((x + z) * 1400); base = base * (1 - s[:, None]) + np.array([.62, .10, .08]) * weave[:, None] * s[:, None]; h += s * .0030; r = r - .2 * s
-    base = grime_real(P + .4 * np.array([1, 0, 0]) * 0, base, hs, .8) if real else grime(P, base, w, seed + 60)
-    if w.get("leather"): burn = smooth(.72, .85, noise(P, 34, 77, 2)); base *= (1 - .7 * burn)[:, None]
+        if real: s = smooth(.30, .42, s)                       # webbing has a clean edge
+        weave = 1 + (.05 * np.sin((x + z) * 700) if real else .12 * np.sin((x + z) * 1400)); base = base * (1 - s[:, None]) + (np.array([.34, .075, .06]) * (.85 + .25 * grain(P, .02, 57))[:, None] if real else np.array([.62, .10, .08])) * weave[:, None] * s[:, None]; h += s * .0030; r = r * (1 - s) + .82 * s if real else r - .2 * s
+    base = grime_real(P, base, hs, .45 if kind == "hood" else .8) if real else grime(P, base, w, seed + 60)
+    if w.get("leather") and not real: burn = smooth(.72, .85, noise(P, 34, 77, 2)); base *= (1 - .7 * burn)[:, None]
     wob = .004 * noise(P, 6, seed + 70)
     if kind == "jacket": cut = np.maximum.reduce([.865 + wob - z, X - .735 - wob, np.where(X < .095, z - 1.512, -1)])
     elif kind == "vest": hole = np.hypot((z - 1.415) / .155, (y - .03) / .16); cut = np.maximum.reduce([.905 + wob - z, X - .168 - .02 * smooth(1.40, 1.47, z), np.where((X > .13) & (z > 1.2), 0, -1) * 1., np.where(y < .02, z - (1.31 + X * 2.1), np.where(X < .09, z - 1.505, -1))])
@@ -503,11 +572,16 @@ def paint(w):
         a = np.where(hd, 0, a)
         if w.get("beard"):
             strands = (grain(P, .0024, 61, 3, (1, 1, 7)) - .5) * 3.4 if real else noise(P * [1, 1, .3], 190, 7, 2); m = smooth(1.628, 1.596, z + .010 * smooth(.03, .06, X)) * smooth(.008, -.02, y) * smooth(1.53, 1.55, z) * (1 - 1.3 * bump(z, 1.605, .0075) * bump(X, 0, .024)); keep = m + .22 * strands > .55
-            base = np.where(hd[:, None], mixin(np.tile([.17, .145, .125], (len(P), 1)), [.42, .39, .36], .8 * smooth(.1, 1.3, strands)) if real else np.array(w["beard"]) * (1 + .5 * strands)[:, None], base); h = np.where(hd, .0015 * strands, h); r = np.where(hd, .75, r); a = np.where(hd, keep, a)
+            base = np.where(hd[:, None], mixin(np.tile(w.get("strands", [np.array(w["beard"]) * .5])[0], (len(P), 1)), w.get("strands", [0, np.array(w["beard"]) * 1.25 + .04])[1], .8 * smooth(.1, 1.3, strands)) if real else np.array(w["beard"]) * (1 + .5 * strands)[:, None], base); h = np.where(hd, .0015 * strands, h); r = np.where(hd, .75, r); a = np.where(hd, keep, a)
     else: a = np.where(hd, a, 0)
     a = np.where(hn | sh, 0, a); A = np.zeros((S, S, 3)); A[HAVE] = base; rgb[:, S:] = A; q = np.zeros((S, S)); q[HAVE] = h; H[:, S:] = q; q = np.full((S, S), .85); q[HAVE] = r; R[:, S:] = q; q = np.zeros((S, S)); q[HAVE] = a; alpha[:, S:] = q
     # ── swatches
-    cols = swatch_colours(w); cols["shell"] = col if kind == "jacket" else cols["wood"]; rough = dict(hat=.32, lens=.08, shade=.06, steel=.38, filter=.5, red=.4, black=.45, pad=.6, white=.7)
+    cols = swatch_colours(w); cols["shell"] = col if kind == "jacket" else cols["wood"]; 
+    if real:                                                  # collar and hood match the worn cloth, straps and pads are dulled
+        for n in cols: cols[n] = tuple(np.array(cols[n]) * (.78 if n not in ("lens", "shade", "steel", "white") else 1.))
+        cols["cloth"] = tuple(np.array(w["top"]) * .70 + 20)
+        if kind == "jacket": cols["shell"] = (84, 53, 31) if w.get("leather") else tuple(255 * np.array(w["worn"][0]) * .92)
+    rough = dict(hat=.32, lens=.08, shade=.06, steel=.38, filter=.5, red=.4, black=.45, pad=.6, white=.7)
     for n in SWATCHES + (["shell"] if kind == "jacket" else []):
         u, v = SW[n]; x0, y0, c = round(u * S * 2), int((1 - v - CELL) * S), int(CELL * S); cw = c
         yy, xx = np.mgrid[0:c, 0:cw]; Q = np.stack([xx.ravel() / cw, yy.ravel() / c, np.full(c * cw, .3)], 1); k = 1 + .05 * noise(Q, 3, 90) + .05 * noise(Q, 12, 91); scr = smooth(.80, .95, noise(Q * [1, 6, 1], 5, 92)); c3 = np.array(cols[n], float) / 255 * k[:, None]; dirt = np.clip(smooth(.1, 1, noise(Q, 4, 93)) * .30, 0, 1)[:, None] * (n not in ("lens", "shade"))
@@ -518,7 +592,7 @@ def paint(w):
     for rad in (2, 6, 20):
         a1 = gaussian_filter(wt, rad, truncate=2); b1 = np.stack([gaussian_filter(fill[..., i], rad, truncate=2) for i in range(3)], -1); ok = ~have & (a1 > .004); out[ok] = b1[ok] / a1[ok][:, None]; have |= ok
     out[~have] = 90; colour = np.dstack([out.clip(0, 255), alpha * 255]).astype(np.uint8)
-    if real: q = np.ones((S, S)); q[HAVE] = np.where(hd, 1., .85); kindmap[:, S:] = np.where(alpha[:, S:] > .5, q, 1.); kindmap[:int(S * .4), S + int(S * .67):] = 1.
+    if real: q = np.ones((S, S)); q[HAVE] = np.where(hd, 1., thread); kindmap[:, S:] = np.where(alpha[:, S:] > .5, q, 1.); kindmap[:int(S * .4), S + int(S * .67):] = 1.
     # Folds and seams as a normal map. A texel is about 1.1 mm of cloth (0.7 for those in REAL).
     Hs = gaussian_filter(H, 1.); gy, gx = np.gradient(Hs); k = S / 1024 / (.0011 if real else .0016); nx, ny = np.clip(-gx * k, -.8, .8), np.clip(gy * k, -.8, .8); nz = 1 / np.sqrt(1 + nx ** 2 + ny ** 2)
     nm = Image.fromarray(((np.stack([nx * nz, ny * nz, nz], -1) * .5 + .5) * 255).astype(np.uint8)).resize((2048, 1024) if real else (S, S // 2), Image.BOX); orm = Image.fromarray(np.dstack([kindmap * 255, R.clip(0, 1) * 255, np.zeros(size)]).astype(np.uint8)).resize((1024, 512) if real else (S // 2, S // 4), Image.BOX)
