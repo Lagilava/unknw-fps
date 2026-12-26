@@ -182,7 +182,8 @@ const HASH = /* glsl */`
 
 const SKY_VERTEX = /* glsl */`
   varying vec3 vDir;
-  void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+  // As far away as depth goes, so it can be drawn last and only where nothing stands in front of it.
+  void main() { vDir = position; gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww; }`;
 
 const SKY_FRAGMENT = /* glsl */`
   precision highp float;
@@ -387,7 +388,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   const skyMaterial = new THREE.ShaderMaterial({ uniforms: skyU, vertexShader: SKY_VERTEX, fragmentShader: SKY_FRAGMENT,
     side: THREE.BackSide, depthWrite: false, fog: false });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(460, 64, 32), skyMaterial);
-  dome.name = "DaySkyDome"; dome.renderOrder = -10; dome.frustumCulled = false;
+  dome.name = "DaySkyDome"; dome.renderOrder = 1; dome.frustumCulled = false;
   dome.onBeforeRender = (_r: any, _s: any, cam: any) => {
     dome.position.setFromMatrixPosition(cam.matrixWorld);
     dome.updateMatrixWorld();

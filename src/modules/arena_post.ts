@@ -31,10 +31,12 @@ const GATHER = /* glsl */`
     return mix(mix(h12(i), h12(i + vec2(1, 0)), u.x), mix(h12(i + vec2(0, 1)), h12(i + vec2(1, 1)), u.x), u.y); }
   float fbm(vec2 p) { float s = 0., a = .5; for (int i = 0; i < 3; i++) { s += a * ns(p); p = p * 2.03 + vec2(17.1, 9.7); a *= .5; } return s / .875; }
   float dep(vec2 uv) { return textureLod(tDepth, uv, 0.).r; }
-  vec3 viewAt(vec2 uv, float d) { vec4 p = uInvProj * vec4(vec3(uv, d) * 2. - 1., 1.); return p.xyz / p.w; }
+  // The inverse of a perspective matrix is mostly zeros, and this runs dozens of times per pixel: only the terms that count.
+  float zAt(float d) { return uInvProj[3][2] / (uInvProj[2][3] * (d * 2. - 1.) + uInvProj[3][3]); }
+  vec3 viewAt(vec2 uv, float d) { vec2 c = uv * 2. - 1.; return vec3(uInvProj[0][0] * c.x + uInvProj[3][0], uInvProj[1][1] * c.y + uInvProj[3][1], uInvProj[3][2]) / (uInvProj[2][3] * (d * 2. - 1.) + uInvProj[3][3]); }
   // A half-size pixel sits on the corner between four depth texels, so read positions at a texel's
   // own centre: otherwise depth and place disagree and flat walls get stripes.
-  vec2 texel(vec2 uv) { vec2 s = vec2(textureSize(tDepth, 0)); return (floor(uv * s + .01) + .5) / s; }
+  vec2 texel(vec2 uv) { return (floor(uv * uSize + .01) + .5) / uSize; }
   vec3 posAt(vec2 uv) { uv = texel(uv); return viewAt(uv, dep(uv)); }
   void main() {
     oRefl = vec4(0.); oOcc = vec4(1., 1e4, 0., 1.);
@@ -42,7 +44,7 @@ const GATHER = /* glsl */`
     float d = dep(here);
     if (d >= .999999) return;
     vec3 P = viewAt(here, d);
-    vec2 px = 1. / vec2(textureSize(tDepth, 0));
+    vec2 px = 1. / uSize;
     // Normal from depth, taking the nearer neighbour on each axis so edges stay clean.
     vec3 r = posAt(here + vec2(px.x, 0.)) - P, l = P - posAt(here - vec2(px.x, 0.));
     vec3 u = posAt(here + vec2(0., px.y)) - P, b = P - posAt(here - vec2(0., px.y));
@@ -73,9 +75,10 @@ const GATHER = /* glsl */`
     vec2 s = (W.xz - uBox.xy) / uBox.zw;
     bool slab = s.x > 0. && s.y > 0. && s.x < 1. && s.y < 1.;
     float open = slab ? smoothstep(.12, .45, textureLod(tSky, s, 0.).r) : 1.;
+    float puddle = slab ? textureLod(tSite, s, 0.).a : 0.;
+    if (max(uState.x * open, puddle) < .05) return; // dry, whatever the pattern says
     float pool = smoothstep(.5, .66, fbm(W.xz * .13 + 3.));
-    float wet = uState.x * open * (.3 + .7 * pool);
-    if (slab) wet = max(wet, textureLod(tSite, s, 0.).a);
+    float wet = max(uState.x * open * (.3 + .7 * pool), puddle);
     if (wet < .05) return;
     vec3 V = normalize(W - uCam[3].xyz);
     float rough = .035 * (1. - pool * open);
@@ -90,13 +93,13 @@ const GATHER = /* glsl */`
       if (q.z > -.05) break;
       vec4 c = uProj * vec4(q, 1.); vec2 uv = c.xy / c.w * .5 + .5;
       if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) break;
-      float sd = dep(uv), sz = viewAt(uv, sd).z;
+      float sd = dep(uv), sz = zAt(sd);
       if (sd >= .999999) at = uv;
       else if (q.z < sz && q.z > sz - step_ * 1.4 - .25) {
         float lo = t - step_, hi = t;
         for (int j = 0; j < 4; j++) {
           float m = (lo + hi) * .5; vec3 qm = Pv + Dv * m; vec4 cm = uProj * vec4(qm, 1.); vec2 um = cm.xy / cm.w * .5 + .5;
-          if (qm.z < viewAt(um, dep(um)).z) hi = m; else lo = m;
+          if (qm.z < zAt(dep(um))) hi = m; else lo = m;
           uv = um;
         }
         at = uv; hit = true; break;
@@ -284,7 +287,7 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
     /** The dark a film brings on (blackouts.ts), written by the game while one plays. `amount` 0 is off. */
     dark = { amount: 0, ring: false, x: 0, z: 0, reach: 0, height: 40, shadow: 20, coreFall: 1, time: 0, day: join.uniforms.uDarkDay.value as ThreeTypes.Color, cores: join.uniforms.uCores.value as ThreeTypes.Vector4[] };
     setSize(w: number, h: number) {
-      size.set(w, h);
+      size.set(Math.floor(w), Math.floor(h));
       const hw = Math.max(1, Math.round(w / 2)), hh = Math.max(1, Math.round(h / 2));
       half.setSize(hw, hh); smooth.setSize(hw, hh); blur.uniforms.uHalf.value.set(hw, hh);
       quarter.setSize(Math.max(1, Math.round(w / 4)), Math.max(1, Math.round(h / 4)));

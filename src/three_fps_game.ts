@@ -8,7 +8,7 @@ import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
 import { loadStreetLight } from "./modules/street_light";
 import { createGpuClock, createSmartResolution, createUpscalePass, installTextureDetail, setTextureDetail } from "./modules/upscale";
-import { graphicsChip, hardwareShadows, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
+import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
@@ -2265,8 +2265,9 @@ declare module "three" {
       composer.addPass(bloomPass);
       composer.addPass(cinematicPass);
       composer.addPass(fxaaPass);
-      if (!mobileMode) {
-        upscalePass = createUpscalePass(THREE);
+      upscalePass = mobileMode ? null : createUpscalePass(THREE);
+      keepFinishedPictureSmall(THREE, [cinematicPass, fxaaPass, upscalePass].filter(Boolean));
+      if (upscalePass) {
         upscalePass.enabled = false;
         upscalePass.warm(renderer);
         composer.addPass(upscalePass);

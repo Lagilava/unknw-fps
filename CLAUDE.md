@@ -1103,6 +1103,12 @@ Rules:
   MOVES vertices must stay out of `solid()` there, or it gets holes. Compare with `__rbDepthFirst.stats.enabled = false`.
   `hardwareShadows` patches three's shadow chunk to four `sampler2DShadow` reads that give the exact result of its 16
   (`light.shadow.map` is then a stand-in whose `.texture` is the depth; the real target is `.real`).
+  Big still things that cast no shadow join the depth pass with `userData.hides = true` (slab, house fronts, skyline). The sky dome is drawn
+  last, at the far plane, so only where nothing covers it.
+- **Shader costs**: `rbNoise` (`RB_LATTICE_GLSL` in `environment.js`, `atmoGLSL.noise` outside it) is one read of a baked lattice, not four hashes.
+  Use it for tone; use `photoFine` where a hair-thin edge hangs on it. Bodies keep the hashes: they are near the 16-texture limit.
+  `shareSurfaceMap` reads a shared occlusion/roughness/metal picture once. After the grade, passes hand on 8-bit buffers (`keepFinishedPictureSmall`).
+  Compare on `map_photo.html?still=1` (it runs the game's own savings) with the SAME order of views before and after, or the clouds differ.
 - **Smart upscaling** (`modules/upscale.ts`, desktop WebGL): `quality.scale` below 1 shrinks only the composer; FSR 1 (EASU +
   RCAS) rebuilds canvas size as the last pass, grain goes on after it, and `rbMip` keeps full-size texture detail.
   `createSmartResolution` moves between `SMART_STEPS` once a second, only when frames are late AND the chip (timer query)

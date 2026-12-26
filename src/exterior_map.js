@@ -596,9 +596,9 @@
       const wall = plaster || [M.brick, M.brickDark, M.concrete, M.stone].includes(material);
       const paving = material === M.sidewalk, marking = material === M.white || material === M.yellow;
       const grain = plaster || paving || material === M.concrete || material === M.stone;
-      material.customProgramCacheKey = () => "street-v5-" + (road ? "road" : paint ? "paint" : plaster ? "plaster" : wall ? "wall" : paving ? "paving" : marking ? "marking" : "base") + (grain ? "-g" : "");
+      material.customProgramCacheKey = () => "street-v6-" + (road ? "road" : paint ? "paint" : plaster ? "plaster" : wall ? "wall" : paving ? "paving" : marking ? "marking" : "base") + (grain ? "-g" : "");
       material.onBeforeCompile = shader => {
-        ARENA.use(shader);
+        ARENA.use(shader); ARENA.useNoise(THREE, shader);
         if (grain) ARENA.useGrain(THREE, shader);
         if (marking) shader.uniforms.roadMap = { value: M.asphalt.map };
         shader.vertexShader = 'varying vec3 vPhotoWorld;\n' + shader.vertexShader;
@@ -615,7 +615,9 @@
           ${grain ? ARENA.grain : ''}
           ${marking ? 'uniform sampler2D roadMap;' : ''}
           float photoHash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-          float photoNoise(vec2 p) {
+          ${ARENA.noise}
+          #define photoNoise rbNoise
+          float photoFine(vec2 p) { // exact between its grid points too: for cracks and hard edges, a hair wide
             vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
             return mix(mix(photoHash(i),photoHash(i+vec2(1,0)),f.x),
                        mix(photoHash(i+vec2(0,1)),photoHash(i+vec2(1,1)),f.x),f.y);
@@ -670,7 +672,7 @@
             float on = step(.52, photoHash(cellId + 5.)), patchA = smoothstep(-pw, pw, edgeD) * on;
             diffuseColor.rgb *= 1. - patchA * (.34 - .5 * step(.5, rh2) * rh);
             diffuseColor.rgb *= 1. - .55 * on * (1. - smoothstep(.03, .05 + pw, abs(edgeD)));
-            float crackN = photoNoise(rp * .62) + .5 * photoNoise(rp * 1.7 + 9.) + .2 * photoNoise(rp * 6.);
+            float crackN = photoFine(rp * .62) + .5 * photoFine(rp * 1.7 + 9.) + .2 * photoFine(rp * 6.);
             float crack = (1. - smoothstep(.001, .009 + fwidth(crackN), abs(crackN - .85))) * (1. - smoothstep(.009,.04,fwidth(crackN)));
             diffuseColor.rgb *= 1. - .38 * crack * smoothstep(.45, .7, photoNoise(rp * .11 + 3.));
             float lane = abs(abs(rp.x) - 8.6); lane = abs(lane - .85);
@@ -689,9 +691,9 @@
           {
             // Render over brick: patched, floated in uneven bays, crazed here and there.
             vec2 w = vec2(vPhotoWorld.x + vPhotoWorld.z, vPhotoWorld.y);
-            float bays = photoNoise(w * vec2(.55, .4) + 3.), mend = smoothstep(.70, .715, photoNoise(w * vec2(.8, 1.1) + 31.) + .03 * photoNoise(w * 9.));
+            float bays = photoNoise(w * vec2(.55, .4) + 3.), mend = smoothstep(.70, .715, photoFine(w * vec2(.8, 1.1) + 31.) + .03 * photoNoise(w * 9.));
             diffuseColor.rgb *= (.8 + .3 * bays) * mix(vec3(1.), vec3(.86, .88, .9), mend);
-            float craze = photoNoise(w * 1.3 + 50.) + .4 * photoNoise(w * 3.7), thin = fwidth(craze);
+            float craze = photoFine(w * 1.3 + 50.) + .4 * photoFine(w * 3.7), thin = fwidth(craze);
             diffuseColor.rgb *= 1. - .35 * (1. - smoothstep(.002, .008 + thin, abs(craze - .72))) * (1. - smoothstep(.01, .05, thin)) * smoothstep(.4, .7, bays);
           }` : ''}
           ${wall ? `
@@ -903,6 +905,7 @@
         // (glass, water, decals) stay non-casting.
         mesh.castShadow = shadows && mat.transparent !== true;
         mesh.name = "ext_merged";
+        mesh.userData.hides = true; // drawn into the depth first (skipHiddenSurfaces in render_savings.ts)
         scene.add(mesh);
         extWallMeshes.push(mesh);
         for (const g of geos) if (g !== merged) g.dispose();

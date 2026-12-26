@@ -257,6 +257,7 @@ export function buildSkyline(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, 
         }`);
   };
   const mesh = new THREE.Mesh(geometry, material);
+  mesh.userData.hides = true; // see skipHiddenSurfaces
   mesh.name = "DistantSkyline"; mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = false;
   shade.finish();
   if (!plain) mesh.onBeforeRender = () => shade.follow(air.sun.value);
