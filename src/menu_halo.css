@@ -607,3 +607,21 @@ kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; 
 @keyframes printLight {to{opacity:.64}}
 @keyframes printSway {to{transform:rotate(2deg)}}
 @media(prefers-reduced-motion:reduce){.lore-plate [class^="story-"]{animation:none}}
+
+/* ═══════════════ STORY SCENES (F9 on the main menu, scene_picker.ts) ═════ */
+#scene-picker { position: fixed; inset: 0; z-index: 63; display: flex; flex-direction: column; gap: clamp(12px, 2.4vh, 26px); padding: clamp(16px, 4vh, 48px) clamp(16px, 3.6vw, 70px); overflow: auto; background: var(--hull); color: var(--paint); }
+#scene-picker[hidden] { display: none; }
+#scene-picker header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+#scene-picker h2 { flex: 1; margin: 0; font: 800 clamp(26px, 5vh, 50px)/1 var(--slab); }
+#scene-picker button { border: 0; border-radius: 0; cursor: pointer; text-align: left; }
+#scene-picker header button { padding: 10px 14px; background: var(--white); color: var(--ink); font: 700 clamp(15px, 2.1vh, 20px)/1 var(--grot); }
+#scene-picker header button[data-all] { background: var(--yellow); }
+#scene-picker kbd { margin-right: 10px; padding: 1px 7px; height: auto; border: 2px solid currentColor; background: none; color: inherit; font: inherit; }
+.sp-list { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(max(230px, 22%), 1fr)); grid-auto-rows: minmax(92px, 1fr); gap: clamp(6px, 1.2vh, 14px); }
+.sp-list button { display: flex; align-items: stretch; min-width: 0; padding: 0; overflow: hidden; background: var(--white); color: var(--ink); }
+.sp-list button:is(:hover, :focus-visible) { background: var(--yellow); }
+.sp-list .photo { flex: none; width: 34%; aspect-ratio: auto; background: none; }
+.sp-list .photo i { -webkit-mask-size: cover; mask-size: cover; -webkit-mask-position: 50% 30%; mask-position: 50% 30%; }
+.sp-list button > span:last-child { align-self: center; min-width: 0; padding: 8px 14px; }
+.sp-list small { display: block; margin-bottom: 5px; font: 600 clamp(13px, 1.7vh, 16px)/1.1 var(--grot); }
+.sp-list strong { display: block; font: 700 clamp(16px, 2.3vh, 23px)/1.15 var(--slab); }

@@ -467,6 +467,8 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
   and hands are skin; there is no body under the clothes. `modules/story_people.ts` poses and lights them.
 - `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_4')`, `prologue()`, `ending(20)`, `finale()`, and
   `shot('kerb', 3)` for a cutaway. In game, the backquote prompt `wave 4` jumps through a visit, and `wave 53` plays the finale.
+- **F9 on the main menu** lists every scene to play one or all in a row (`modules/scene_picker.ts`; Backspace in a scene goes back to it). The menu
+  does not advertise it, because the list gives the story away.
 - There is no save: a year is one sitting of 52 waves.
 
 ### Story beats in the world

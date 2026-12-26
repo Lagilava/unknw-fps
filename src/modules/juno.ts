@@ -127,6 +127,9 @@ let covering = false;
 export const coversGame = () => covering;
 export const speaking = () => performance.now() < busyUntil;
 let busyUntil = 0;
+/** Set by the scene picker (scene_picker.ts) while it runs a scene: Backspace then goes back to its list. */
+let toList: (() => void) | null = null;
+export const fromList = (back: (() => void) | null) => { toList = back; };
 
 type Room = "visit_room" | "visit_bus" | "visit_rain" | null;
 /** One scene on screen: canvas, captions, clock, skip keys. Everything it starts, `end` stops. */
@@ -221,6 +224,7 @@ function openScene(audio: StoryAudio, room: Room) {
     next, get talking() { return !!playing; },
     async cut(name: ShotName | "", pose?: Partial<Pose>) { if (live) { await stage?.cut(name); if (pose) stage?.to(pose, CUT); } },
     buttons(list: Array<[code: string, key: string, label: string, act: () => void]>) {
+      if (toList) list = [...list, ["Backspace", "Backspace", "All scenes", toList]];
       keys.replaceChildren(...list.map(([code, key, label, act]) => {
         handlers[code] = act;
         const b = document.createElement("button"); b.type = "button"; b.innerHTML = "<kbd></kbd>"; b.firstChild!.textContent = key; b.append(label);
@@ -321,46 +325,47 @@ export function speak(audio: StoryAudio, id: LineId) {
 
 // ── Before wave one ────────────────────────────────────────────────────────
 const YOU: Look = { who: "you_21", grey: 0, coat: [.07, .09, .12], skin: [.36, .185, .105] };
-/** Last Sunday, the number 40, then the studio. Returns a check that turns true once it is over. */
+/** The opening, over a cutscene that waits for it. Returns a check that turns true once it is over. */
 export function prologue(audio: StoryAudio) {
   let done = false;
-  void (async () => {
-    const scene = openScene(audio, null), { stage } = scene;
-    const beat = (seconds: number) => scene.pause(seconds);
-    stage?.begin("bus", YOU, { x: -.30, near: .3, yaw: -.35, pitch: .12 });
-    scene.buttons([NEXT(scene), ["Escape", "Esc", "Skip", () => scene.end()]]);
-    // Last Sunday: the bills first, then what they made you say.
-    if (await beat(.4)) await scene.title("Number 12, Block 9", "You are 21. Your little sister Juno is 17. It is just the two of you.", 4.6);
-    scene.score("story_opening");
-    await scene.cut("table"); scene.fade(1, 1.4); await beat(3.6);
-    await scene.cut("sunday"); await beat(1.2);
-    await scene.say("sunday_song"); await scene.say("sunday_you");
-    await scene.cut("gone"); await beat(3.6);
-    scene.fade(0, 1); await beat(1.2);
-    // The night you left.
-    if (scene.live) await scene.title("Four days later", "The last bus, the number 40.", 3);
-    scene.room("visit_bus");
-    await scene.cut("bus"); scene.fade(1, .8); await beat(3.8);
-    await scene.cut("");
-    await scene.say("you_ferry", [
-      [0, { pitch: .04, smile: .35 }], [1, { yaw: -.1, smile: .5 }, 1.6], [2, { yaw: -.3, smile: .25 }, 1.6], [3, { yaw: -.1, roll: .06, shake: .25, smile: .8 }, 2], [4, { roll: 0, shake: 0, yaw: -.4, smile: .1, sad: .4 }, 2],
-      [5, { ...SEAT_SIDE, yaw: -.2 }, CUT], [5, { smile: .3 }, 2], [6, { pitch: .1, yaw: -.15, smile: 0, sad: .6 }, 1.4], [7, { ...SEAT_CLOSE }, CUT], [7, { near: .4, pitch: .20, sad: .9 }, 1], [8, "gone"], [9, { ...SEAT_CLOSE }, CUT], [9, { near: .5, pitch: .04, yaw: 0, cry: .2, zoom: 1.9, panY: .12 }, .5], [10, { cry: .35 }, 1]]);
-    // The bus tells the truth for you, and you hang up.
-    if (scene.live) audio.play("visit_chime", { volume: .8, jitter: 0, priority: 1 });
-    await scene.say("bus_stop", [[0, { ...SEAT }, CUT], [0, { yaw: -.55, pitch: -.12, brows: .5, sad: .5, cry: 0 }, 6], [1, { yaw: -.2, pitch: .3, brows: 0, sad: .9 }, 1.6]]);
-    await scene.cut("phone"); await beat(3.6);
-    if (scene.live) {
-      scene.fade(0, .05); scene.score(""); scene.room(null); await beat(.7);
-      stage?.lamps(true); await beat(1.6);
-      stage?.lamps(false); await scene.cut("studio"); scene.fade(1, .05);
-      if (scene.live) audio.play("visit_audience", { volume: .9, jitter: 0, priority: 1 });
-      await scene.say("vey_welcome", [[3, "frozen"], [4, "studio"]]);
-      scene.fade(0, .05); await beat(.6);
-    }
-    scene.end();
-    done = true;
-  })();
+  void playPrologue(audio).then(() => { done = true; });
   return () => done;
+}
+/** Last Sunday, the number 40, then the studio. */
+export async function playPrologue(audio: StoryAudio) {
+  const scene = openScene(audio, null), { stage } = scene;
+  const beat = (seconds: number) => scene.pause(seconds);
+  stage?.begin("bus", YOU, { x: -.30, near: .3, yaw: -.35, pitch: .12 });
+  scene.buttons([NEXT(scene), ["Escape", "Esc", "Skip", () => scene.end()]]);
+  // Last Sunday: the bills first, then what they made you say.
+  if (await beat(.4)) await scene.title("Number 12, Block 9", "You are 21. Your little sister Juno is 17. It is just the two of you.", 4.6);
+  scene.score("story_opening");
+  await scene.cut("table"); scene.fade(1, 1.4); await beat(3.6);
+  await scene.cut("sunday"); await beat(1.2);
+  await scene.say("sunday_song"); await scene.say("sunday_you");
+  await scene.cut("gone"); await beat(3.6);
+  scene.fade(0, 1); await beat(1.2);
+  // The night you left.
+  if (scene.live) await scene.title("Four days later", "The last bus, the number 40.", 3);
+  scene.room("visit_bus");
+  await scene.cut("bus"); scene.fade(1, .8); await beat(3.8);
+  await scene.cut("");
+  await scene.say("you_ferry", [
+    [0, { pitch: .04, smile: .35 }], [1, { yaw: -.1, smile: .5 }, 1.6], [2, { yaw: -.3, smile: .25 }, 1.6], [3, { yaw: -.1, roll: .06, shake: .25, smile: .8 }, 2], [4, { roll: 0, shake: 0, yaw: -.4, smile: .1, sad: .4 }, 2],
+    [5, { ...SEAT_SIDE, yaw: -.2 }, CUT], [5, { smile: .3 }, 2], [6, { pitch: .1, yaw: -.15, smile: 0, sad: .6 }, 1.4], [7, { ...SEAT_CLOSE }, CUT], [7, { near: .4, pitch: .20, sad: .9 }, 1], [8, "gone"], [9, { ...SEAT_CLOSE }, CUT], [9, { near: .5, pitch: .04, yaw: 0, cry: .2, zoom: 1.9, panY: .12 }, .5], [10, { cry: .35 }, 1]]);
+  // The bus tells the truth for you, and you hang up.
+  if (scene.live) audio.play("visit_chime", { volume: .8, jitter: 0, priority: 1 });
+  await scene.say("bus_stop", [[0, { ...SEAT }, CUT], [0, { yaw: -.55, pitch: -.12, brows: .5, sad: .5, cry: 0 }, 6], [1, { yaw: -.2, pitch: .3, brows: 0, sad: .9 }, 1.6]]);
+  await scene.cut("phone"); await beat(3.6);
+  if (scene.live) {
+    scene.fade(0, .05); scene.score(""); scene.room(null); await beat(.7);
+    stage?.lamps(true); await beat(1.6);
+    stage?.lamps(false); await scene.cut("studio"); scene.fade(1, .05);
+    if (scene.live) audio.play("visit_audience", { volume: .9, jitter: 0, priority: 1 });
+    await scene.say("vey_welcome", [[3, "frozen"], [4, "studio"]]);
+    scene.fade(0, .05); await beat(.6);
+  }
+  scene.end();
 }
 
 // ── The endings ────────────────────────────────────────────────────────────
