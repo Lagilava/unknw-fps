@@ -873,7 +873,7 @@ cannot be judged from one still: film it as a strip.
 - A blocked axis zeroes that velocity component (no running in place against
   walls, no stored knockback). pvpDead / cutscene zero the momentum.
 - **Dodge roll, slide, crouch** (`modules/body_moves.ts`; keys chosen by the user): Shift + Space with A, D or S rolls (straight ahead
-  stays the sprint jump), Shift + C crouches while C is held, and at a sprint it slides first. Plain C still looks back. Nothing hurts in the
+  stays the sprint jump), Shift + C crouches while C is held, and at a sprint it slides first. Plain C does nothing. Nothing hurts in the
   first half of a roll (`moves.safe`); no firing or aiming in it. Slide and crouch keep the gun on the aim. Enemies aim lower at a low player.
   - The poses are recordings of real people (CMU 128_11, 136_09) fitted by `src/scripts/fit-body-moves.py` into `body_moves_clip.ts`: never pose them by hand.
   - `legs()` goes on after the mixer and before the arms, `roll()` after the gun; `clearThirdPersonAimOffsets` takes them off in reverse order.
@@ -885,6 +885,11 @@ cannot be judged from one still: film it as a strip.
 - **Weight** (`trail*`): the camera keeps its old speed for a moment on starts, stops, turns and jumps. It moves; the aim never lags.
   Sprint sits lower and further back, looking up comes closer, X changes shoulder (`cameraFX.side`), and `BOOM_WHISKERS` plus a
   look-ahead ease the boom in before a wall. Test: `node --test src/tests/movement-camera.test.mjs`.
+- **Looking back** (hold V; melee is Q): `updateLookBack` / `swingLookBack` turn the whole boom about the player, past the shoulder it is on,
+  so the player stays in the picture with what follows them behind. The aim does not turn with it: anything that shoots, hits or points an arm
+  asks `aimEye` / `getAimCursorDirectionWorld`, never the camera. Firing or aiming brings the view home.
+- **Moving an action to another default key** needs a new `KEY_LAYOUT` and a step in `savedKeybindings` (`modules/settings.ts`), or saved keys end
+  up on the wrong action. Test: `node --test src/tests/keybindings.test.mjs`.
 - Clones hop on a real parabola under the same gravity (`CLONE_HOP_HEIGHT`).
 
 ## View Mode (third-person only)
