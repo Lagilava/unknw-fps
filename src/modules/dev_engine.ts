@@ -145,7 +145,7 @@ export const DEFAULTS = {
     fpOffsetZ: 0,
     tpDistance: 1.34,
     tpShoulderX: 0.36,
-    tpShoulderY: -0.52,
+    tpShoulderY: -0.72,
     tpCameraHeight: -0.86,
     tpCameraClearance: 0.34,
   },
