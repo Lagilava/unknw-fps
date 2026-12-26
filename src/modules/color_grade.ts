@@ -69,6 +69,10 @@ const f = (n: number) => { const s = String(+n.toFixed(5)); return /[.e]/.test(s
 const v3 = (a: number[]) => `vec3(${a.map(f).join(", ")})`;
 const balance = (warmth: number): [number, number, number] => [1 + warmth * 0.8, 1, 1 - warmth * 1.3];
 
+/** Colour kept at the very end of either look, blackouts too: about a tenth less overall (asked for,
+ *  "when the game is too saturated, it looks cartoony"). The player's own slider stays at 100%. */
+const COLOUR = { muted: 0.95, vivid: 0.83 };
+
 /** GLSL: linear HDR (already exposed) -> graded sRGB. `x` maps each parameter to an expression. */
 function lookGLSL(name: string, x: Record<string, string>) {
   return /* glsl */`
@@ -104,7 +108,13 @@ function lookGLSL(name: string, x: Record<string, string>) {
     // Split tone. True black stays black.
     c += ${x.shadowTint} * (1.0 - smoothstep(0.0, 0.55, l)) * smoothstep(0.0, 0.10, l);
     c += ${x.highTint} * smoothstep(0.4, 0.95, l);
-    return clamp(c, 0.0, 1.0);
+
+    // Real colour is quieter than a render's, most of all where it is strongest.
+    c = clamp(c, 0.0, 1.0);
+    hi = max(c.r, max(c.g, c.b));
+    sat = (hi - min(c.r, min(c.g, c.b))) / max(hi, 1e-4);
+    c = mix(vec3(dot(c, ${LUMA})), c, ${f(COLOUR.muted)} - ${f(COLOUR.muted - COLOUR.vivid)} * sat);
+    return c;
   }`;
 }
 

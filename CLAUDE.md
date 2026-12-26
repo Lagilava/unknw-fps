@@ -998,11 +998,13 @@ Rules:
   an instrument: `glow` (the soft synth lead), flute, horns.
 - **The score has two signatures; keep both in anything new.** The song: Juno's tune (`JUNO` in `build-score.py`, first
   notes D F A B). It breaks off before its last bar everywhere except wave 9, `sting_grid` and the way home (`story_home`). The number: eleven eighths to
-  the bar, 3+3+3+2, everywhere but cutscenes and stingers. Around them: struck and bowed scaffolding, site percussion, Tron
+  the bar, 3+3+3+2, everywhere but cutscenes, stingers and the blackout. Around them: struck and bowed scaffolding, site percussion, Tron
   synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
-- **The blackout is synthesizers only, like Tron** (asked for): `dark_base` (rolling bass and arpeggio), `dark_drive` (drum
-  machine, `reese` bass, gated wall), `w10_song` (`synthbrass` and leads) and `cue_blackout`. No orchestra, choir or
-  scaffolding in them. Leave them bright: the first draft was all sub and no arpeggio.
+- **The blackout is French house** ("a proper daft punk treatment" was asked for; original music, never samples or a known
+  tune), synthesizers only, and the one wave in four-four (123 to the minute): `dark_base` (disco loop in a sweeping
+  filter, 16 bars), `dark_drive` (kick on every beat, claps, funk bass, 48 bars), `w10_song` (six sections of eight:
+  distorted riff, talk box, solo, breakdown, drop, everybody). `talk_box` is a machine with vowels, not a singer: no words,
+  breath or vibrato. Every stem ducks under the same kick, so they must keep the same length of beat.
 - **Where she does sing, she sings real words** (`LYRIC` in `singer.py`, one line per two-bar phrase) or one held vowel, never
   filler syllables or a hummed "mm": players heard "ma ma my can mime". `singer.py` has the three commands; `sing-takes.py`
   checks every line with a speech recogniser. Never stretch spoken syllables onto notes. The last line's words stay out of
@@ -1239,6 +1241,8 @@ and density → split tone) with two settings, both working on display-referred 
   on, locked off in PvP): darker, deep curve, teal shadows, amber highlights, halation, vignette,
   grain, plus bloom. Dev-console category `cinematic` overrides it; its
   `DEFAULTS` in `dev_engine.ts` must match `CINEMATIC_LOOK`.
+- **`COLOUR`** is the last step of both looks: about 10% less colour, most off the strongest (asked for: too much "looks cartoony").
+  The player's saturation slider is separate and stays at 100% by default. Compare over all waves in `map_photo.html`.
 - The composer's last colour pass (`cinematicPass`, always enabled) takes every number as a
   uniform, so switching looks never recompiles. With anti-aliasing AND Cinematic Mode off there
   is no composer: `installStandardToneMapping` puts the standard look in three's
