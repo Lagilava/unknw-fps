@@ -17,7 +17,7 @@ import numpy as np
 import pedalboard as pb
 
 from audiolib import *
-from singer import AGES, sing
+from singer import AGES, LYRIC, sing
 
 SRC = Path(sys.argv[1])
 SUNG = str(SRC / "sung")
@@ -602,36 +602,7 @@ def world():
         out(f"lamp_flicker_{i + 1}", fade(convolve(x, room("hall"), -10, 0)[:int(1.1 * SR)], 0, .5), -14, 2)
     out("breaker", fade(convolve(mix((level(meta("MECHLvr_LeverPull_OS_06"), -11), 0), (level(trim(load(IMPACT / "impactPlate_heavy_002.ogg")), -11), -2, .03), (sweep(80, 35, .8, .2), 0)), room("hall"), -7, 0)[:int(2.2 * SR)], 0, 1.2), -11, 2)
     # Cutscene design
-    riser = noise(3.0, 21, .4) * env(3.0, (0, .02), (2.4, .5), (3, 1))
-    tone = np.repeat(np.sin(2 * np.pi * np.cumsum(55 * 2 ** (np.arange(3 * SR) / SR / 1.5)) / SR)[:, None], 2, 1).astype(np.float32) * env(3.0, (0, 0), (3, .6))
-    out("cine_riser", mix((level(hp(riser, 250), -14), 0), (level(tone, -14), -5), (level(reverse(bell(4, -12)), -14), -3, 1.2)), -13, 2, window=.3)
-    out("cine_whoosh", fade(mix((level(pitch(meta("SWSH_Swoosh_OS_04"), -9), -13), 0), (level(load(glob(str(SRC / "oga-12/**/qubodup-megaswosh1.wav"), recursive=True)[0]), -13), 0, .1)), .02, .3), -14, 2)
-    # A Warden arriving on nothing: engines, the air it pushes down and a slow turn of hydraulics. No impact anywhere in it.
-    length = 3.4
-    t = np.arange(int(length * SR)) / SR
-    near = env(length, (0, .3), (2.5, 1), (length, 0))
-    hum = pitch(meta("MACHMisc_MachineHum_LOOP_01", 0, 8), -7)[:len(t)]
-    engine = np.sin(2 * np.pi * np.cumsum(52 + 5 * t) / SR) + .5 * np.sin(2 * np.pi * np.cumsum(78.4 + 7.5 * t) / SR + .6 * np.sin(2 * np.pi * 5.5 * t))
-    wash = bp(noise(length, 33, .5), 180, 2600) * (.75 + .25 * np.sin(2 * np.pi * .8 * t))[:, None].astype(np.float32)
-    x = mix((level(hum, -16), 0), (level(np.repeat(engine[:, None], 2, 1).astype(np.float32), -16), -3), (level(wash, -16), -4),
-            (level(lp(meta("MACHInd_Hydraulic_OS_01", .3, 2.8), 1200), -16), -9, .5))
-    out("cine_hover", fade(convolve(x[:len(near)] * near[:len(x)], room("street"), -14, 0)[:int(4 * SR)], .15, .9), -15, 2)
-    # The grid putting a body on the street, cut to tron_spawn.ts: struck at 0.18 s, drawn upwards until the flash at 1.5 s.
-    t = np.arange(int(1.5 * SR)) / SR
-    drop = np.sign(np.sin(2 * np.pi * np.cumsum(2600 * np.exp(-np.arange(int(.2 * SR)) / SR / .06) + 90) / SR))
-    steps = np.floor(t / .0625)  # the scan line, in sixteenths of a second: a rising row of glassy tones
-    tones = 293.66 * 2 ** (np.array([0, 3, 7, 9, 12, 15, 19, 21])[(steps % 8).astype(int)] / 12 + np.floor(steps / 8) * .5)
-    scan = np.sin(2 * np.pi * np.cumsum(tones) / SR + 1.6 * np.sin(4 * np.pi * np.cumsum(tones) / SR)) * np.exp(-(t % .0625) / .04) * (.3 + .7 * t / 1.5)
-    wide = lambda x: np.repeat(x[:, None], 2, 1).astype(np.float32)
-    x = mix((level(lp(wide(drop * np.linspace(1, .2, len(drop))), 5200), -14), -3), (sweep(120, 40, .7, .2), 0, .17), (level(load(ELECTRIC / "snaploop.wav", 0, .4), -14), -6, .16),
-            (level(wide(scan), -16), -2, .15), (level(hp(noise(1.35, 8, .3), 1200) * env(1.35, (0, .05), (1.35, 1)), -16), -10, .15),
-            (level(load(ELECTRIC / "teleport_1.wav"), -13), -1, 1.42), (sweep(95, 30, 1.6, .45), 2, 1.5))
-    out("cine_rez", fade(convolve(x, room("street"), -8, 0)[:int(4 * SR)], 0, 1.8), -12, 2)
     out("cine_boom", fade(convolve(mix((sweep(88, 24, 2.6, .8), 0), (level(load(ELECTRIC / "deathboom.wav", .2), -12), -3), (level(meta("DSGNImpt_ImpactCreepyReverb_OS_02"), -12), -2)), room("hall"), -10, 0)[:int(4 * SR)], 0, 2.2), -10, 2, window=.2)
-    x = mix((reverse(level(load(MAGIC / "Lightning Spell Impact 1_s06.wav", .4, 1.6), -12)), -2), (level(load(ELECTRIC / "teleport_1.wav"), -12), 0, 1.15), (level(load(MAGIC / "Lightning Spell Impact 5_s06.wav"), -12), -1, 1.2), (sweep(100, 27, 1.5, .4), 1, 1.2))
-    out("cine_teleport", fade(convolve(x, room("street"), -11, 0)[:int(4 * SR)], 0, 1.8), -10, 2)
-    out("cine_grab", fade(convolve(mix((level(trim(load(IMPACT / "impactPunch_heavy_003.ogg")), -11), 0), (level(meta("CLOTHMvmt_MovementWithGear_OS_03"), -13), 0), (level(pitch(load(IMPACT / "impactPlate_heavy_001.ogg"), -6), -11), -1), (sweep(90, 30, 1, .25), 0)), room("hall"), -9, 0)[:int(2.4 * SR)], 0, 1.2), -10, 2)
-    out("cine_servo", fade(level(meta("MOTRSrvo_Servo_OS_02", .2, 2.2), -15), .05, .6), -16, 2)
     out("cine_tinnitus", fade(np.repeat((np.sin(2 * np.pi * 3950 * np.arange(int(3.2 * SR)) / SR) * .5)[:, None], 2, 1).astype(np.float32) * env(3.2, (0, 1), (3.2, 0)), .03, 1.5), -26, 2)
     typing = meta("UIClick_KeyboardTyping_OS_01")
     for i, at in enumerate((.33, .95, 1.52, 2.40, 2.94)):
@@ -767,7 +738,7 @@ def place():
     for i, line in enumerate((((62, .5), (65, .5), (69, .5), (71, 2.2)), ((71, 1.1), (69, 1.1), (64, 2.0)), ((69, .9), (65, .9), (62, 2.4)))):
         notes, at = [], .1
         for m, d in line:
-            notes.append((at, m - 12, d * .97, "oo"))
+            notes.append((at, m - 12, d * .97, "~" if notes else "oo"))
             at += d
         call = mix(*[(sing(SUNG, [(a + .05 * v, m + up, d, w) for a, m, d, w in notes], at + 1, AGES[v], v), g)
                      for v, (up, g) in enumerate(((0, 0), (-12, -1), (0, -4)))])
@@ -778,10 +749,11 @@ def place():
     words, notes, at = song.split(), [], 0
     for m, d in zip(words[::2], words[1::2]):
         if m != "0":
-            notes.append((at * e, int(m), int(d) * e * .93, "mm" if int(d) > 2 else "la"))
+            notes.append((at * e, int(m), int(d) * e * .93))
         at += int(d)
-    hummed = sing(SUNG, notes, at * e)
-    behind = lp(convolve(hummed, room("hall"), -2, 0)[:len(hummed)], 1100)
+    words = [w for phrase in LYRIC for w in phrase] + ["oo", "~", "~", "~", "~"]
+    through = sing(SUNG, [(at_, m, d * (.6 if w == "foam" else 1), w) for (at_, m, d), w in zip(notes, words, strict=True)], at * e)
+    behind = lp(convolve(through, room("hall"), -8, 0)[:len(through)], 2200)  # muffled, but the words come through
     out_loop("door_song", behind, -20, 1, 4)
 
 
@@ -817,6 +789,59 @@ def slow_time():
     out("pack_wake", fade(x[:int(1.0 * SR)], 0, .4), -17, 2)
     x = mix((level(tuned_tube(69, .6), -14), 0), (level(tuned_tube(74, .7), -14), 0, .11))
     out("pack_full", fade(convolve(x, room("hall"), -14, 0)[:int(1.3 * SR)], 0, .7), -17, 2)
+
+
+@group
+def arrival():
+    """The intro cutscene. Real things heard from where the camera stands: mains hum, wind, an arc welder, weight.
+    No whooshes, chimes, lasers or voices, and no music in here: that is what made the first version corny."""
+    street, hall = (lambda x, wet: convolve(x, room("street"), wet, 0)), (lambda x, wet: convolve(x, room("hall"), wet, 0))
+    wide = lambda y: np.repeat(np.asarray(y)[:, None], 2, 1).astype(np.float32)
+    clock = lambda seconds: np.arange(round(seconds * SR)) / SR
+
+    def mains(seconds, seed, dirt=1.0):
+        """Fifty-cycle hum with a loose connection in it."""
+        t, rng = clock(seconds), np.random.default_rng(seed)
+        x = sum(g * np.sin(2 * np.pi * f * t + rng.uniform(0, 6)) for f, g in ((50, .8), (100, 1), (150, .35), (200, .5), (300, .3), (400, .2), (600, .12)))
+        flutter = np.interp(t, np.arange(0, seconds + .06, .05), rng.uniform(1 - .5 * dirt, 1, len(np.arange(0, seconds + .06, .05))))
+        return wide(x * flutter)
+
+    def arc(seconds, seed):
+        """An electric arc: thousands of tiny cracks a second, bunched on the mains cycle."""
+        rng, size = np.random.default_rng(seed), round(seconds * SR)
+        t = np.arange(size) / SR
+        bunched = np.abs(np.sin(2 * np.pi * 50 * t)) ** 3 * np.interp(t, np.arange(0, seconds + .04, .03), rng.uniform(.15, 1, len(np.arange(0, seconds + .04, .03))))
+        cracks = (rng.random((size, 2)) < .035 * bunched[:, None]) * rng.normal(0, 1, (size, 2)) * rng.exponential(1, (size, 2))
+        return mix((level(bp(cracks.astype(np.float32), 900, 9000), -14), 0), (level(bp(cracks.astype(np.float32), 250, 1200), -14), -2))
+
+    # The grid: current coming on in an empty place. It stops dead when the city appears.
+    seconds = 2.37
+    grow = env(seconds, (0, 0), (.25, .12), (1.6, .45), (seconds, 1))
+    out("cine_grid", fade(mix((level(mains(seconds, 1), -16) * grow, 0), (level(arc(seconds, 2), -20) * grow ** 2, -6),
+                              (level(lp(noise(seconds, 3, .8), 300), -18) * grow, -3)), .01, .006), -20, 2)
+    # The city: a push of air, then height. Wind over a roof, traffic a long way down.
+    t = clock(9.5)
+    gust = wide(.55 + .3 * np.sin(2 * np.pi * .13 * t + 1) + .15 * np.sin(2 * np.pi * .31 * t))
+    air = mix((level(bp(noise(9.5, 4, .6), 160, 1100), -18) * gust, 0), (level(lp(noise(9.5, 5, 1), 110), -18), 1), (level(bp(noise(9.5, 6, .3), 1800, 5200), -26) * gust ** 2, 0))
+    out("cine_air", fade(mix((air * env(9.5, (0, 0), (.5, 1), (4, .8), (9.5, .5)), 0), (sweep(58, 27, 1.6, .5, .08), -4)), .005, 3), -21, 2, window=.5)
+    # A Warden put on the street, cut to tron_spawn.ts: struck at .18 s, drawn upwards until it is solid at 1.5 s.
+    crack = mix((hp(noise(.02, 7), 1500) * env(.02, (0, 1), (.02, 0)), 0), (bp(noise(.3, 8, .3), 150, 3000) * env(.3, (0, 1), (.03, .3), (.3, 0)), -4))
+    draw = arc(1.32, 9) * env(1.32, (0, 1), (.15, .5), (1.2, .9), (1.32, 1)) + level(mains(1.32, 10), -17) * env(1.32, (0, .3), (1.32, 1)) * .7
+    x = mix((level(crack, -9), 0, .18), (fade(draw, .004, .004), -5, .18), (sweep(72, 29, 1.5, .4, .05), 6, 1.5), (level(lp(noise(.5, 11, .7), 500) * env(.5, (0, 1), (.5, 0)), -13), 0, 1.5))
+    out("cine_rez", fade(street(x, -9)[:int(4 * SR)], 0, 1.8), -14, 2)
+    # Something very heavy that touches nothing: two low tones that beat against each other, and the dust moving.
+    t = clock(3.4)
+    slow = wide(.65 + .35 * np.sin(2 * np.pi * .55 * t - 1))
+    weight = sum(g * np.sin(2 * np.pi * f * t) for f, g in ((43, 1), (45.6, 1), (86, .5), (91.2, .5), (129, .3), (137, .3), (215, .12), (228, .12)))
+    x = mix((level(fx(wide(weight), pb.Distortion(8)), -16), 0), (level(bp(noise(3.4, 12, .7), 120, 900), -20) * slow, 0), (level(bp(noise(3.4, 13), 3000, 7000), -32) * slow, 0))
+    out("cine_hover", fade(street(x, -14)[:int(4 * SR)], .5, .7), -18, 2, window=.5)
+    # The column, over the whole shot: it hits the slab at .64 s, roars, lets go of a body at 2.16 s and burns on, low.
+    seconds = 4.0
+    roar = mix((level(lp(noise(seconds, 14, .8), 420), -12), 0), (level(bp(noise(seconds, 15, .5), 500, 2600), -18), -2), (level(arc(seconds, 16), -20), -5), (level(mains(seconds, 17), -18), -3))
+    roar *= env(seconds, (0, 0), (.3, .05), (.62, .3), (.66, 1), (1.6, .75), (2.1, .9), (2.2, .22), (3.6, .14), (seconds, 0))
+    body = pitch(load(OUT / "land_concrete_1.ogg"), -3)
+    x = mix((roar, 0), (sweep(64, 25, 1.4, .45, .06), 7, .64), (level(crack, -10), 0, .64), (level(body, -12), 0, 2.16), (sweep(70, 34, .6, .16), 2, 2.16))
+    out("cine_teleport", fade(hall(mix((x, 0), (silence(4.6), 0)), -9)[:int(4.6 * SR)], 0, .7), -12, 2)
 
 
 @group

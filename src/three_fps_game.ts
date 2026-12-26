@@ -18090,19 +18090,17 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function introSpots(): CutsceneSpot[] {
-    const run = [0.12, 0.34, 0.55, 0.76].map((dt, k) => [INTRO_T_GRAB + dt, "step_concrete_run", 0.35, -0.1 + k * 0.06] as CutsceneSpot);
-    const reveal = INTRO_DUR_A * 0.58, arrive = INTRO_T_C + INTRO_DUR_C * 0.54;
-    return [
-      [0.3, "ui_start", 0.35], [0.45, "pw_beamCharge", 0.2],
-      [reveal, "cine_boom", 0.7], [reveal, "power_up", 0.35],
-      ...INTRO_REZ.map((at, i) => [INTRO_DUR_A + at * INTRO_DUR_L, "cine_rez", 0.75, i ? -0.12 : 0.1] as CutsceneSpot),
-      [INTRO_T_B, "cine_hover", 0.8], [INTRO_T_B + 0.7, "warden_attack", 0.35, 0.2],
-      [arrive - 1.15, "cine_teleport", 0.9], // its impact is 1.15 s in
-      [arrive + 0.2, "cloth", 0.4], [arrive + 0.55, "gear", 0.3],
-      [INTRO_T_C2, "cine_hover", 0.7, 0.1], [INTRO_T_C2 + 0.35, "warden_attack", 0.4, -0.2],
+    const run = [0.12, 0.34, 0.55, 0.76].map((dt, k) => [INTRO_T_GRAB + dt, "step_concrete_run", 0.45, -0.1 + k * 0.06] as CutsceneSpot);
+    const reveal = INTRO_DUR_A * 0.58, arrive = INTRO_T_C + INTRO_DUR_C * 0.54, grab = INTRO_T_GRAB + INTRO_DUR_GRAB * 0.58;
+    return [ // things you would hear if you stood there, and nothing that only marks a cut (build-sfx.py, arrival)
+      [0.3, "cine_grid", 0.6], [reveal, "cine_air", 0.8],
+      ...INTRO_REZ.map((at, i) => [INTRO_DUR_A + at * INTRO_DUR_L, "cine_rez", i ? 0.8 : 0.65, i ? -0.12 : 0.1] as CutsceneSpot),
+      [INTRO_T_B, "cine_hover", 0.8],
+      [INTRO_T_C, "cine_teleport", 0.9], // the whole column, start to end
+      [arrive + 0.35, "cloth", 0.4], [arrive + 0.8, "gear", 0.3],
+      [INTRO_T_C2, "cine_hover", 0.7, 0.1],
       ...run,
-      [INTRO_T_GRAB + INTRO_DUR_GRAB * 0.58, "cine_grab", 0.9],
-      [INTRO_T_ZOOM - 0.05, "cine_whoosh", 0.7],
+      [grab, "cloth", 0.5], [grab + 0.02, "gear", 0.8], [grab + 0.3, "rl_slide_pistol", 0.7],
     ];
   }
   function blackoutSpots(): CutsceneSpot[] {
