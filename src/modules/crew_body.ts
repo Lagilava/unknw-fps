@@ -56,6 +56,9 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
 
   let clock = Math.random() * 50, kneel = 0, lean = 0, bank = 0, lookY = 0, lookX = 0, ready = 0, cover = 0;
   let lastForward = 0, lastRight = 0, pushF = 0, pushR = 0;
+  /** Moves worth hearing. The game empties this list and plays them (`playBodyCue`). */
+  const cues: string[] = root.userData.cues ||= [];
+  const cue = (name: string) => { if (cues.length < 8) cues.push(name); };
   let wasAggroed = false, spot = 0, habit: Habit | null = null, habitTime = 0, habitIn = 1 + Math.random() * 4, side = 1;
   let reload = -1, handWeight = 0, stagger = 0;
   const stoop = (Math.random() - .3) * .1, cant = (Math.random() - .5) * .1, swagger = .5 + Math.random() * .8;
@@ -74,7 +77,7 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
   /** One round out of the barrel. */
   function shot() { v[KICK] += 3.4; v[BEND] -= 1; v[HZ] -= .5; v[TWIST] -= .8; v[NOD] -= .7; }
   function startReload() { if (reload < 0) { reload = 0; habit = null; } }
-  function act(name: string) { habit = HABITS[name] || null; habitTime = 0; side = Math.random() < .5 ? 1 : -1; }
+  function act(name: string) { cue(name); habit = HABITS[name] || null; habitTime = 0; side = Math.random() < .5 ? 1 : -1; }
 
   function update(dt: number, input: CrewInput, stepPhase: number) {
     if (!whole) return;
@@ -87,7 +90,7 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
     lastForward = input.forward; lastRight = input.right;
 
     // ── What is on his mind ──────────────────────────────────────────────────
-    if (input.aggroed && !wasAggroed) { spot = SPOT_SECONDS; habit = null; v[HY] -= 1.4; v[NOD] -= 3; }
+    if (input.aggroed && !wasAggroed) { spot = SPOT_SECONDS; habit = null; cue("spot"); v[HY] -= 1.4; v[NOD] -= 3; }
     wasAggroed = input.aggroed;
     spot = Math.max(0, spot - dt);
     if (reload >= 0 && (reload += dt / RELOAD_SECONDS) >= 1) reload = -1;

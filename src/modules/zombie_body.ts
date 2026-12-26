@@ -103,7 +103,7 @@ export function createZombieBody(THREE: any, root: any, model: any) {
   /** (hx, hz): the way the bullet travels in the body's frame. (atX, atY): where it went in, metres right and up. */
   function hurt(hx: number, hz: number, power: number, atX: number, atY: number) {
     const leg = atY < .85, high = atY > 1.55, side = atX >= 0 ? 1 : -1;
-    if (stumble <= 0 && (leg || power > 1.25) && atHand < 24) { stumble = STUMBLE_SECONDS; stumbleSide = side; }
+    if (stumble <= 0 && (leg || power > 1.25) && atHand < 24) { stumble = STUMBLE_SECONDS; stumbleSide = side; cue("stumble"); }
     power *= 2;
     v[HX] += hx * power * .9; v[HZ] += hz * power * 1.3;
     if (leg) {
@@ -118,6 +118,9 @@ export function createZombieBody(THREE: any, root: any, model: any) {
   }
 
   // ── State ──────────────────────────────────────────────────────────────────
+  /** Moves worth hearing. The game empties this list and plays them (`playBodyCue`). */
+  const cues: string[] = root.userData.cues ||= [];
+  const cue = (name: string) => { if (cues.length < 8) cues.push(name); };
   let next = 0, blow: Blow | null = null, blowTime = 0, cock = 0, armWeight = 0, detail = 1;
   let lean = 0, bank = 0, lookY = 0, lookX = 0, jaw = 0, jawGoal = 0, clock = Math.random() * 50;
   let leap = 0, leapWait = 1.5 + Math.random() * 3, stumble = 0, stumbleSide = 1, atHand = 60;
@@ -129,7 +132,7 @@ export function createZombieBody(THREE: any, root: any, model: any) {
   function strike(which = next) {
     if (!blow) hand.forEach((h, i) => handFrom[i].copy(h));
     next = which;
-    blow = BLOWS[next]; blowTime = 0;
+    blow = BLOWS[next]; blowTime = 0; cue("swing");
     v[NOD] -= 2; v[HY] -= .5;
   }
   function chooseNext() { let n = Math.floor(Math.random() * BLOWS.length); if (n === next) n = (n + 1) % BLOWS.length; next = n; }
@@ -173,7 +176,7 @@ export function createZombieBody(THREE: any, root: any, model: any) {
     leapWait -= dt; leap = Math.max(0, leap - dt * (blow ? 3 : 1)); stumble = Math.max(0, stumble - dt);
     if (near && input.hunting && leapWait <= 0 && !stumble && !blow && input.speed > 2.8 && input.distance > 2.3 && input.distance < 4.6 && Math.abs(input.bearing) < .35) {
       leapWait = 4 + Math.random() * 5;
-      if (Math.random() < .6) leap = LEAP_SECONDS;
+      if (Math.random() < .6) { leap = LEAP_SECONDS; cue("leap"); }
     }
     const jump = leap > 0 ? 1 - leap / LEAP_SECONDS : -1, air = jump >= 0 ? Math.sin(Math.PI * jump) : 0, open = jump >= 0 ? ease(jump / .3) * (1 - ease((jump - .7) / .3)) : 0;
     const fall = stumble > 0 ? ease((STUMBLE_SECONDS - stumble) / .18) * ease(stumble / .55) : 0;
@@ -277,7 +280,7 @@ export function createZombieBody(THREE: any, root: any, model: any) {
     }
   }
 
-  function act(name: Habit) { habit = name; habitTime = 0; habitSide = Math.random() < .5 ? 1 : -1; }
+  function act(name: Habit) { cue(name); habit = name; habitTime = 0; habitSide = Math.random() < .5 ? 1 : -1; }
   /** For the lab: start a move now. */
   function perform(name: string) { if (name === "leap") leap = LEAP_SECONDS; else if (name === "stumble") stumble = STUMBLE_SECONDS; else if (name in HABITS) act(name as Habit); }
   function reset() {
@@ -293,5 +296,5 @@ export function createZombieBody(THREE: any, root: any, model: any) {
     turn(neck, clamp(x[NOD], -.9, .8) * amount * .5, 0, clamp(x[SHAKE], -.8, .8) * amount * .5); neck.updateWorldMatrix(false, true);
     turn(head, clamp(x[NOD], -.9, .8) * amount * .5, 0, clamp(x[SHAKE], -.8, .8) * amount * .5);
   }
-  return { update, dying, perform, strike, hurt, reset, save, restore, nameToBlow, whole, get blowing() { return !!blow; }, _diag: () => ({ next: BLOW_NAMES[next], cock, armWeight, springs: Array.from(x, n => +n.toFixed(3)) }) };
+  return { cue, update, dying, perform, strike, hurt, reset, save, restore, nameToBlow, whole, get blowing() { return !!blow; }, _diag: () => ({ next: BLOW_NAMES[next], cock, armWeight, springs: Array.from(x, n => +n.toFixed(3)) }) };
 }

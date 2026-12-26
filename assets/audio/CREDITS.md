@@ -22,6 +22,9 @@ The game shows this credit under Settings → Audio. Keep it there while any of 
 | [Kenney](https://kenney.nl) Impact Sounds, Interface Sounds | footsteps, impacts, interface |
 | [OpenGameArt](https://opengameart.org) packs, by page name below | creatures, fire, magic, electricity, explosions, sci-fi |
 
+[FSD50K](https://huggingface.co/datasets/Fhrozen/FSD50k) clips released as CC0, for the enemies' voices, bodies and falls
+(`build-enemies.py`), each at `freesound.org/s/<id>`: 60002, 104030, 104032, 127167, 128227, 132929, 160350, 166943, 169811, 170671, 187136, 193759, 196718, 196720, 196721, 218893, 218894, 218895, 221650, 222589, 233141, 233146, 233148, 233152, 233155, 233157, 233171, 233173, 233186, 242622, 242623, 244926, 249791, 249811, 256603, 257926, 263619, 269483, 270383, 280206, 319104, 328816, 340510, 340512, 340606, 341090, 341178, 344712, 346692, 346693, 346694, 346695, 369589, 369590, 375530, 375531, 375549, 375550, 377337, 380156, 384213, 386289, 389523, 394732, 395423, 396240, 396536, 398077, 401756, 406197, 406678, 410343, 415136, 426229, 429124, 429130, 433735.
+
 OpenGameArt pages (`opengameart.org/content/<name>`): 150-combat-sound-effects,
 80-cc0-creature-sfx, 80-cc0-creture-sfx-2, 75-cc0-breaking-falling-hit-sfx, 50-cc0-sci-fi-sfx,
 100-cc0-sfx-2, misc-sfx-pack, catching-fire, zombies-sound-pack, flare-ignition,
@@ -35,5 +38,6 @@ compressed-gas-leak-sfx, 100-cc0-sfx (water), 100-cc0-metal-and-wood-sfx (splint
   (Apache-2.0) in `sing-takes.py`, given her invented story voice (below); no real singer is imitated.
 - **Announcer** (`vo/`): spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), then processed in `build-voice.py`.
 - **Story voices** (`vo/juno_*`, `you_*`, `vey_*`, `gran_*`, `end_*`): performed by [Qwen3-TTS VoiceDesign](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign) (Apache-2.0) from written acting directions in `act-juno.py`.
+- **The site crew** (`bank/crew_*`): six invented voices by the same model from `act-crew.py`; their grunts are FSD50K recordings.
 - **Slow time** (`bank/slow_*.ogg`, `pack_*.ogg`): synthesised in `build-sfx.py`, no recordings.
 - **Room reverbs** (`bank/ir_*.ogg`): simulated with pyroomacoustics.

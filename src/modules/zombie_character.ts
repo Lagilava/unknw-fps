@@ -252,7 +252,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
       const name = actions.dying && (Math.random() < .6 || !actions.death) ? "dying" : "death";
       if (actions[name]) {
         fadeTo(name, 0); rising = actions[name]; riseTime = 0; risen = true;
-        rising.timeScale = 0; onceLockUntil = elapsed + RISE_SECONDS;
+        body.cue("rise"); rising.timeScale = 0; onceLockUntil = elapsed + RISE_SECONDS;
       }
     }
     if (rising) {
@@ -265,7 +265,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     // ── Scream on first aggro (full-body one-shot; the AI brain reads the
     // exposed lock below and holds position, so the plant reads as intended) ──
     if (!rising) {
-      if (aggroed && !prevAggroed && actions.scream && !(risen && Math.random() < .5)) playOnce("scream", 0.18);
+      if (aggroed && !prevAggroed && actions.scream && !(risen && Math.random() < .5)) { playOnce("scream", 0.18); body.cue("scream"); }
       prevAggroed = aggroed;
     }
     // Expose the full-body lock so updateZombieCombatState can stop the mover

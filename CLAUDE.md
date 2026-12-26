@@ -878,6 +878,11 @@ Rules:
   occasional `ricochet`. A new surface needs its own `hit_` sound (`npm run test:sound` checks).
 - Announcer text lives once, in `VOICE_LINES`: subtitle and script. Change it → rerun `build-voice.py`.
 - Keep spells (`playSpell`) restrained: they repeat and carry long tails.
+- **Enemy voices and bodies** are built by `build-enemies.py` from CC0 recordings (ids in CREDITS.md). Moves drive the
+  sound: a body pushes what it just did onto `mesh.userData.cues` (leap, swing, reel, notice, enter, a habit's name) and
+  `playBodyCue` answers it, on hosts and guests alike. Give a new move a cue, never a timer. `sfxBodyFall` waits for the hips to land.
+- **The crew talk** (`crew_<worker>_<line>`, one voice per worker): `act-crew.py` records, `check-crew.py` checks the words and
+  picks takes. One speaks at a time (`crewSay`). They are site workers at work: no line may explain the clones or hint at a way out.
 - New sound: build it in `src/scripts/audio/build-sfx.py`, list it in `TAKES`, credit its source in
   `assets/audio/CREDITS.md`, run `npm run test:sound`. Diagnose in-game with `window.__rbAudio()`.
 

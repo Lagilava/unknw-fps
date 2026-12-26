@@ -190,6 +190,10 @@ export function createDronePerformance(kind: DroneKind) {
   let wasAggroed = false, habitIn = 3, pressure = 0, other = false, entering = 0, reeling = 0;
   // Whole turns (a dodge roll, a knocked top) go round once and come back to nothing, outside the springs.
   let turnAxis: Channel | null = null, turnTime = 0, turnLength = 1, turnWay = 1;
+  /** Moves worth hearing: the game empties this list and plays them (`playBodyCue`). */
+  const cues: string[] = [];
+  const cue = (name: string) => { if (cues.length < 8) cues.push(name); };
+  let guarding = false;
   let glitch = 0, glitchIn = 2, spin = 0, spinSpeed = .12;
 
   function reset() {
@@ -202,7 +206,7 @@ export function createDronePerformance(kind: DroneKind) {
   reset();
 
   /** Its entrance, once, when it joins a wave. */
-  function enter() { entering = ENTER_SECONDS; x.set(arrays[ENTER[kind][0][1]]); v.fill(0); play(ENTER[kind]); habitIn = 4 + Math.random() * 3; }
+  function enter() { cue("enter"); entering = ENTER_SECONDS; x.set(arrays[ENTER[kind][0][1]]); v.fill(0); play(ENTER[kind]); habitIn = 4 + Math.random() * 3; }
   function wholeTurn(axis: Channel, way: number, seconds: number) { if (turnAxis) return; turnAxis = axis; turnTime = 0; turnLength = seconds; turnWay = way < 0 ? -1 : 1; }
 
   const mix = (name: string, weight: number) => {
@@ -229,8 +233,8 @@ export function createDronePerformance(kind: DroneKind) {
     pressure = Math.min(4, pressure + power);
     if (wasWinding || wasOut || wasEmp || wasBarrage || wasChannel || entering > 0) return;
     // A heavy round sends it reeling. The Seraph rolls round some of the rest, and the Cherub is spun like a top.
-    if (power > 1.25 && reeling <= 0) { play(REEL); reeling = 2.2; if (kind === "cherub") wholeTurn("turn", hx, .8); }
-    else if (kind === "seraph" && pressure > 1.2 && Math.random() < .3) wholeTurn("bank", -hx || 1, .62);
+    if (power > 1.25 && reeling <= 0) { play(REEL); cue("reel"); reeling = 2.2; if (kind === "cherub") wholeTurn("turn", hx, .8); }
+    else if (kind === "seraph" && pressure > 1.2 && Math.random() < .3) { wholeTurn("bank", -hx || 1, .62); cue("dodge"); }
   }
 
   function update(dt: number, input: DroneInput): Pose {
@@ -294,13 +298,15 @@ export function createDronePerformance(kind: DroneKind) {
     pressure = Math.max(0, pressure - dt * .85); reeling = Math.max(0, reeling - dt);
     const acting = input.windUp >= 0 || input.barrage || input.channel > 0 || input.empCharge > 0 || input.phaseOut > .5;
     if (!acting && !score) mix("guard", ease((pressure - 1.1) / 1.4) * .9);
-    if (input.aggroed && !wasAggroed && !acting && entering <= 0 && !input.staged) { play(NOTICE[kind]); habitIn = 5 + Math.random() * 4; }
+    if (pressure > 1.7 && !guarding) { guarding = true; if (reeling <= 0) cue("guard"); } else if (pressure < .5) guarding = false;
+    if (input.aggroed && !wasAggroed && !acting && entering <= 0 && !input.staged) { play(NOTICE[kind]); cue("notice"); habitIn = 5 + Math.random() * 4; }
     wasAggroed = input.aggroed;
     habitIn -= dt;
     if (habitIn <= 0 && !input.staged) {
       const list = HABITS[kind][input.aggroed ? 1 : 0];
       if (!score && !acting && pressure < .4) {
         play(list[Math.floor(Math.random() * list.length)]);
+        cue("habit");
         if (kind === "seraph" && Math.random() < .35) wholeTurn("turn", Math.random() - .5, input.aggroed ? .8 : 1.5);
       }
       habitIn = input.aggroed ? 5 + Math.random() * 6 : 4.5 + Math.random() * 5;
@@ -396,5 +402,5 @@ export function createDronePerformance(kind: DroneKind) {
 
   // Elbows only bend one way, whatever the springs say.
   const elbow = (angle: number) => Math.min(.04, Math.max(-2.35, angle));
-  return { update, strike, reset, enter, elbow, get spin() { return spin; } };
+  return { cues, update, strike, reset, enter, elbow, get spin() { return spin; } };
 }
