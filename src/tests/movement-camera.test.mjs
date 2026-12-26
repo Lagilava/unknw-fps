@@ -28,7 +28,7 @@ function rig({ wall = () => false, aimView = 'shoulder' } = {}) {
   yaw.rotation.order = 'YXZ'; yaw.position.y = 1.65; yaw.add(pitch); pitch.add(camera);
   const state = {
     THREE, Math, Number, yaw, pitch, camera, window: {}, performance: { now: () => 0 },
-    game: { state: 'playing' }, player: { grounded: true, velX: 0, velZ: 0, speed: 3.5, sprintSpeed: 6.3, jumpVel: 0 },
+    game: { state: 'playing' }, player: { grounded: true, velX: 0, velZ: 0, speed: 3.5, sprintSpeed: 7.56, jumpVel: 0 },
     thirdPerson: { enabled: true, ready: true, lastMove: { sprinting: false }, switchPulse: 0 },
     mouse: { aiming: false }, keys: new Set(), gunState: { reloadTimer: 0 }, cutscene: { active: false }, moves: { low: false, rolling: false, drop: 0 },
     currentGun: 'rifle', GUNS: { RIFLE: 'rifle', SNIPER: 'sniper', SHOTGUN: 'shotgun', SMG: 'smg' },
@@ -61,7 +61,7 @@ test('the view never turns by itself while running, turning or stopping', () => 
     const s = rig();
     s.run(3, (dt, i) => {
       s.thirdPerson.lastMove.sprinting = i > fps;
-      s.player.velZ = i > fps * 2 ? 0 : -6.3;
+      s.player.velZ = i > fps * 2 ? 0 : -7.56;
       s.yaw.rotation.y += .02;
       assert.ok(Math.abs(s.camera.rotation.x) < 1e-9 && Math.abs(s.camera.rotation.y) < 1e-9);
     }, fps);
@@ -81,7 +81,7 @@ test('the camera is left behind on a start, runs on after a stop, and settles', 
 
 test('sprinting sits lower and further back', () => {
   const s = rig(); s.run(1); const { y, z } = s.camera.position.clone();
-  s.thirdPerson.lastMove.sprinting = true; s.player.velZ = -6.3; s.run(3);
+  s.thirdPerson.lastMove.sprinting = true; s.player.velZ = -7.56; s.run(3);
   assert.ok(s.camera.position.y < y - .1); assert.ok(s.camera.position.z > z + .2);
 });
 

@@ -1504,11 +1504,11 @@ declare module "three" {
     // can report the real timed rule without changing cheats or saved settings.
     waveInvulnerabilityTimer: 0,
     // Human scale for a 1.65 m operator in kit: 3.5 m/s is a combat jog
-    // (12.6 km/h), 6.3 m/s a hard sprint with a rifle (22.7 km/h). Was 5.8 / 9.2 —
+    // (12.6 km/h), 7.56 m/s a flat-out sprint (27 km/h; 6.3 made 1.2x faster on request). Was 5.8 / 9.2 —
     // a flat-out run as the walk and a world-record sprint, which every Mixamo
     // clip had to be played at 2–5× to keep up with. Enemies were scaled with it.
     speed: 3.5,
-    sprintSpeed: 6.3,
+    sprintSpeed: 7.56,
     // Direction penalties: people backpedal and side-step slower than they run
     // forwards (and can't sprint backwards — see updateMovement).
     backpedalMul: 0.75,
@@ -7883,7 +7883,7 @@ function createLightningEffect() {
       //
       // Clip choice is by direction family, then by measured stride speed (not the
       // Shift key): at this rig's scale "Strafe" covers 1.1 m/s and the Mixamo
-      // sprints 6.9 m/s, while the operator jogs 3.5 and sprints 6.3 (it was 5.8 / 9.2). The
+      // sprints 6.9 m/s, while the operator jogs 3.5 and sprints 7.56 (it was 5.8 / 9.2). The
       // old fixed choice played the 1.1 m/s strafe under a body several times faster (the legs
       // ice-skated) and the 2.75 m/s rifle run under a full sprint.
       //
@@ -9269,8 +9269,7 @@ function createLightningEffect() {
     const preferRange = enemy.tactics?.preferRange || 12;
     // Like the player: no sprinting backwards, and slower backwards and sideways.
     const sprinting = los && keyF > 0 && keyS === 0 && dist > preferRange + 2.5;
-    const playerSpeedRatio = player.sprintSpeed / Math.max(0.001, player.speed);
-    const speed = enemy.speed * (sprinting ? playerSpeedRatio : keyF < 0 ? 0.75 : keyF === 0 ? 0.9 : 1);
+    const speed = enemy.speed * (sprinting ? 1.8 : keyF < 0 ? 0.75 : keyF === 0 ? 0.9 : 1);
 
     // Target velocity from the held keys (diagonals normalized, like the player).
     const len = Math.max(1, Math.hypot(keyF, keyS));
@@ -9693,7 +9692,7 @@ function createLightningEffect() {
     { name: "Siege Drone", hp: 820, speed: 2.4, damage: [8, 12], attackRate: 1.2, color: 0x77cfff, emissive: 0x0a5cff, scale: 1.12, xp: 4, aura: null, angelModel: true, lightning: { range: 18.0, radius: 1.35, damage: [16, 24], strikes: [1, 1], streamInterval: [0.09, 0.15], damageInterval: 0.24, playerBias: 0.95, cooldown: 2.9 }, glow: 1.9 },
     { name: CLONED_GHOST_TYPE_NAME, hp: 270, speed: window.SJM?.config?.ghostSpeed ?? 3.0, damage: [5, 8], attackRate: 1.25, color: 0xff9b47, emissive: 0x7a3010, scale: 1, xp: 9, clonedGhost: true, ranged: { range: 29, cooldown: 0.9, pellets: 1, spread: 0.018, damage: [5, 8], gunType: GUNS.RIFLE, burst: [1, 2], burstGap: 0.12, aimJitter: 0.3, lead: 0.09 }, glow: 1.05 },
     { name: "Blink Seraph", hp: 560, speed: 1.7, damage: [7, 11], attackRate: 1.35, color: 0xb28cff, emissive: 0x6e31ff, scale: 0.96, xp: 6, angelModel: true, variant: "blink", lightning: { range: 10.8, radius: 0.95, damage: [10, 14], strikes: [1, 1], streamInterval: [0.1, 0.17], damageInterval: 0.28, playerBias: 0.60 }, teleport: { cooldown: 6, minRange: 4.8, maxRange: 8.2 }, glow: 1.6 },
-    // Speeds are human-scaled (player jog 3.5, backpedal 2.6, sprint 6.3 m/s). The
+    // Speeds are human-scaled (player jog 3.5, backpedal 2.6, sprint 7.56 m/s). The
     // three angel drones are deliberately slow, drifting hunters (Siege 2.4, Seraph
     // 1.7, Cherub 1.9): the threat is their ranged kit, not closing speed, and the
     // Seraph's blink covers distance for it. Their strafe/orbit is capped so the
@@ -11502,6 +11501,7 @@ async function spawnEnemies(wave, options: any = {}) {
     trailJump: 0.02,        // the same for take-off and falling
     sprintDrop: 0.15,       // m lower at a sprint
     sprintBack: 0.26,       // m further back at a sprint
+    moveBack: 0.9,          // m further back in a slide or a roll, so the body on the ground stays in view
     lookUp: 0.3,            // m closer when looking straight up, so the body stays out of the way
     lookDown: 0.28,         // m further when looking straight down
     sideRate: 9,            // how fast the camera changes shoulder
@@ -11540,6 +11540,7 @@ async function spawnEnemies(wave, options: any = {}) {
     boom: 1,             // third-person boom length, 1 = unobstructed
     side: 1, sideTarget: 1,  // which shoulder: 1 right, -1 left
     sprintT: 0,          // eased sprint framing
+    moveT: 0,            // eased framing of a slide or a roll
     lagX: 0, lagZ: 0, lagUp: 0, lagTurn: 0,   // what the camera has caught up with so far
     trailX: 0, trailY: 0, trailZ: 0,          // where that leaves it, in view space
     sightT: 0,           // 0 over the shoulder, 1 behind the gun's sight
@@ -18319,7 +18320,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const hipX = THIRD_PERSON_SHOULDER_X * (prefs.camShoulder / 100) * (1 + sprintT * 0.15 + up * 0.35);
     const hipY = THIRD_PERSON_SHOULDER_Y + eyeHeight - CF.sprintDrop * sprintT + up * 0.1
       + (1 - cameraFX.side * cameraFX.side) * 0.08;
-    const hipZ = THIRD_PERSON_DISTANCE * (prefs.camDistance / 100) + CF.sprintBack * sprintT
+    const hipZ = THIRD_PERSON_DISTANCE * (prefs.camDistance / 100) + CF.sprintBack * sprintT + CF.moveBack * (cameraFX.moveT || 0) * hip
       - CF.lookUp * Math.min(1, up / 1.2) + CF.lookDown * Math.min(1, down / 1.2);
     const x = (hipX + (aimProfile.view[0] - hipX) * aimT) * cameraFX.side;
     const y = hipY + (aimProfile.view[1] - hipY) * aimT;
@@ -19955,11 +19956,17 @@ async function spawnEnemies(wave, options: any = {}) {
   const moves = createMoves();
   let crouchWasDown = false, touchCrouch = false, touchRoll = false;
   /** Reads the keys, starts and ends moves. Returns whether the player is doing something that is not running. */
+  let rollWaits = false;
   function updateMoves(dt, f, s, sprinting, forward, right) {
     const shift = keys.has("ShiftLeft") || keys.has("ShiftRight") || touchInput.sprint;
     const crouch = keys.has("KeyC") || touchCrouch, space = keys.has("Space");
     // Straight ahead with Shift is the sprint jump; to a side or back it is a roll.
-    const wantsRoll = touchRoll || (space && !player.spaceWasDown && shift && (Math.abs(s) > .3 || f < -.3));
+    const rollKeys = space && shift && (Math.abs(s) > .3 || f < -.3);
+    // Pressed a moment before the last move is over, it waits for it instead of turning into a jump.
+    const settled = !moves.rolling && moves.rest <= 0;
+    if (rollKeys && !player.spaceWasDown && player.grounded && !settled) { player.spaceWasDown = player.spaceSpent = rollWaits = true; player.jumpBuffer = 0; }
+    const wantsRoll = touchRoll || (rollKeys && !player.spaceWasDown) || (rollWaits && settled && !!(f || s));
+    if (settled) rollWaits = false;
     if (touchRoll && !f && !s) f = 1;
     touchRoll = false;
     if (wantsRoll && player.grounded && (player.unlimitedSprint || player.stamina >= MOVES.roll.stamina)
@@ -21659,6 +21666,7 @@ async function spawnEnemies(wave, options: any = {}) {
       cameraFX.trailX = dampValue(cameraFX.trailX, clamp(wx * cy - wz * sy - cameraFX.lagTurn * CF.trailTurn, -0.2, 0.2) * cameraMotionScale, 14, dt);
       cameraFX.trailZ = dampValue(cameraFX.trailZ, clamp(wx * sy + wz * cy, -0.16, 0.26) * cameraMotionScale, 14, dt);
       cameraFX.trailY = dampValue(cameraFX.trailY, clamp((cameraFX.lagUp - vy) * CF.trailJump, -0.12, 0.12) * cameraMotionScale, 14, dt);
+      cameraFX.moveT = dampValue(cameraFX.moveT, moves.kind ? 1 : 0, moves.kind ? 9 : 4, dt);
       cameraFX.sprintT = dampValue(cameraFX.sprintT, sprinting ? 1 : 0, sprinting ? 3 : 4.5, dt);
       cameraFX.side = Math.abs(cameraFX.sideTarget - cameraFX.side) < 0.002 ? cameraFX.sideTarget
         : dampValue(cameraFX.side, cameraFX.sideTarget, CF.sideRate, dt);

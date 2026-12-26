@@ -1,13 +1,14 @@
-"""Fits recorded people to the player for the dodge roll, the slide and the crouch, and bakes src/modules/body_moves_clip.ts.
+"""Fits other people's movement to the player for the dodge roll, the slide and the crouch, and bakes src/modules/body_moves_clip.ts.
 
-Every pose here is a frame of a recording; nothing is keyed by hand. The bones are turned to point where the person's
-did, then the body is set down so its lowest skinned point rests on the floor. Arms are left out: they keep the gun
-(body_moves.ts). Two recordings of one actor, and a crouched walk that is brought lower by bending its own knees more.
+Every pose here is a frame of a recording (the roll) or of an animator's clip (slide, crouch); nothing is keyed here.
+The bones are turned to point where theirs did, then the body is set down so its lowest skinned point rests on the
+floor. Arms are left out: they keep the gun (body_moves.ts).
 
-    python src/scripts/fit-body-moves.py <folder with 128_11.bvh and 136_09.bvh> [check.png]      # needs numpy, pillow
+    python src/scripts/fit-body-moves.py <folder with the three files> [check.png]      # needs numpy, pillow
 
-The BVH files: https://github.com/una-dinosauria/cmu-mocap (data/<subject>/<file>.bvh)
-Motion data: mocap.cs.cmu.edu, created with funding from NSF EIA-0196217. Free for any use.
+127_23.bvh: https://github.com/una-dinosauria/cmu-mocap (data/127). Motion data: mocap.cs.cmu.edu, created with funding
+from NSF EIA-0196217. Free for any use.
+UAL1_Standard.glb, UAL2_Standard.glb: Universal Animation Library 1 and 2 by Quaternius (quaternius.com), CC0.
 """
 import json, struct, sys
 import numpy as np
@@ -15,10 +16,9 @@ import numpy as np
 SRC, SHEET = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else None)
 FPS = 30
 # recording, first and last frame (120 a second), seconds it takes in the game
-ROLL = ("128_11", 66, 206, .86)
-SLIDE = ("128_11", 141, 180, .70)       # down on one leg, the other out ahead, and up as far as the knee
-CROUCH = ("136_09", 420, None, None)    # one full stride is found from here on
-WALK_DROP = .17                         # metres lower than the actor walked
+ROLL = ("127_23", 42, 210, .95)         # the tightest tuck of the four rolls in the CMU set
+# clip, first and last frame (30 a second), seconds it takes in the game: down, along the floor, up as far as a crouch
+SLIDE = [("Slide_Start", 3, 18, .43), ("Slide_Loop", 0, 8, .22), ("Slide_Exit", 0, 9, .35)]
 BONES = ["Hips", "Spine", "Spine1", "Spine2", "Neck", "Head", "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase",
          "RightUpLeg", "RightLeg", "RightFoot", "RightToeBase"]
 FROM = dict(Hips="Hips", Spine="LowerBack", Spine1="Spine", Spine2="Spine1", Neck="Neck1", Head="Head")
@@ -49,6 +49,39 @@ def load(path):
         up = par[j] >= 0
         P.append(P[par[j]] + np.einsum("fij,fj->fi", R[par[j]], o) if up else o); R.append(R[par[j]] @ r if up else r)
     return dict(n={a: i for i, a in enumerate(names)}, off=off, P=np.array(P), R=np.array(R))
+def library(path, clips):
+    """Clips of an animated GLB, one after the other, in the shape `load` gives: turns and places in the world, 30 a second."""
+    raw = open(path, "rb").read(); n = struct.unpack("<I", raw[12:16])[0]; g = json.loads(raw[20:20 + n]); data = raw[28 + n:]; nodes = g["nodes"]
+    def acc(i):
+        a = g["accessors"][i]; v = g["bufferViews"][a["bufferView"]]; w = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[a["type"]]
+        return np.frombuffer(data, "<f4", a["count"] * w, v.get("byteOffset", 0) + a.get("byteOffset", 0)).reshape(-1, w).astype(float)
+    up = {c: i for i, x in enumerate(nodes) for c in x.get("children", [])}
+    side = lambda s, e: {s + "UpLeg": "thigh_" + e, s + "Leg": "calf_" + e, s + "Foot": "foot_" + e, s + "ToeBase": "ball_" + e}
+    names = dict(Hips="pelvis", LowerBack="spine_01", Spine="spine_02", Spine1="spine_03", Neck1="neck_01", Head="Head", **side("Left", "l"), **side("Right", "r"))
+    at = {x.get("name"): i for i, x in enumerate(nodes)}
+    def pose(tracks, t):
+        P, R = {}, {}
+        def go(i):
+            if i in P: return
+            v = {}
+            for k, d in (("translation", [0, 0, 0]), ("rotation", [0, 0, 0, 1])):
+                v[k] = np.array(nodes[i].get(k, d), float)
+                if (i, k) in tracks:
+                    ts, vs = tracks[i, k]; j = min(max(int(np.searchsorted(ts, t)) - 1, 0), max(0, len(ts) - 2)); b = min(j + 1, len(ts) - 1)
+                    f = 0 if b == j else min(1, max(0, (t - ts[j]) / (ts[b] - ts[j]))); e = vs[b] * (-1 if k == "rotation" and vs[j] @ vs[b] < 0 else 1)
+                    v[k] = vs[j] * (1 - f) + e * f
+            r = mat(v["rotation"] / np.linalg.norm(v["rotation"]))
+            if i in up: go(up[i]); P[i] = P[up[i]] + R[up[i]] @ v["translation"]; R[i] = R[up[i]] @ r
+            else: P[i], R[i] = v["translation"], r
+        for i in range(len(nodes)): go(i)
+        return P, R
+    P0, R0 = pose({}, 0); order = [at[x] for x in names.values()]; P, R = [], []
+    for clip, a, b, count in clips:
+        A = next(x for x in g["animations"] if x["name"] == clip); s = A["samplers"]
+        tracks = {(c["target"]["node"], c["target"]["path"]): (acc(s[c["sampler"]]["input"])[:, 0], acc(s[c["sampler"]]["output"])) for c in A["channels"]}
+        for f in np.linspace(a, b, count):
+            p, r = pose(tracks, f / 30); P.append([p[i] for i in order]); R.append([r[i] @ R0[i].T for i in order])
+    return dict(n={x: i for i, x in enumerate(names)}, off=np.array([P0[i] - P0[up[i]] for i in order]), P=np.array(P).swapaxes(0, 1), R=np.array(R).swapaxes(0, 1))
 def about(ax, a):
     a = np.atleast_1d(a); K = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])
     return np.eye(3) + np.sin(a)[:, None, None] * K + (1 - np.cos(a))[:, None, None] * (K @ K)
@@ -119,38 +152,30 @@ def fit(rec, frames, heading):
         poses.append([local, y])
     return poses
 def low(local, y): return skinned(*world(local, np.array([HIP0[0], y, HIP0[2]])))[:, 1].min()
-def bend(local, y, drop):
-    """Lower hips over feet that stay where they are: the knees fold further, in their own plane."""
-    R, P = world(local, np.array([HIP0[0], y, HIP0[2]])); out = dict(local); y2 = y - drop
-    for s in ("Left", "Right"):
-        a, b, c = (P[ID[s + j]].copy() for j in ("UpLeg", "Leg", "Foot")); u, l = np.linalg.norm(b - a), np.linalg.norm(c - b)
-        a2 = a - [0, drop, 0]; d = c - a2; D = min(np.linalg.norm(d), (u + l) * .999); d /= np.linalg.norm(d)
-        along = (u * u - l * l + D * D) / (2 * D); pole = (b - a) - d * ((b - a) @ d) + np.array([0, 0, .05]); pole -= d * (pole @ d); pole /= np.linalg.norm(pole)
-        b2 = a2 + d * along + pole * np.sqrt(max(0, u * u - along * along)); c2 = a2 + d * D
-        up, leg = arc(b - a, b2 - a2) @ R[ID[s + "UpLeg"]], arc(c - b, c2 - b2) @ R[ID[s + "Leg"]]
-        out[ID[s + "UpLeg"]] = R[ID["Hips"]].T @ up; out[ID[s + "Leg"]] = up.T @ leg; out[ID[s + "Foot"]] = leg.T @ R[ID[s + "Foot"]]
-    return out, y2
 def path(rec, a, b): d = rec["P"][0][b] - rec["P"][0][a]; return d * [1, 0, 1]
 def smooth(v, r=1): p = np.pad(v, r, mode="edge"); return np.convolve(p, np.ones(2 * r + 1) / (2 * r + 1), "valid")
 
-out, looks = {}, {}
-for name, (file, a, b, seconds) in dict(roll=ROLL, slide=SLIDE).items():
-    rec = load(f"{SRC}/{file}.bvh"); count = round(seconds * FPS) + 1
-    poses = fit(rec, np.linspace(a, b, count), path(rec, ROLL[1], ROLL[2]))
-    lift = np.array([low(*p) for p in poses])
-    # Through the air it keeps the actor's height; from the first touch on, the body rests on the floor.
-    first = next((i for i, v in enumerate(lift) if v < .03 and i > count * .2), 0) if name == "roll" else 0
-    down = np.where(np.arange(count) >= first, lift, np.minimum(lift, 0)); down[:first] += np.linspace(0, 1, first) ** 3 * lift[first] if first else 0
-    for p, d in zip(poses, smooth(down)): p[1] -= d
-    out[name] = poses; looks[name] = seconds
-rec = load(f"{SRC}/{CROUCH[0]}.bvh"); lf, rf = rec["n"]["LeftFoot"], rec["n"]["RightFoot"]; a = CROUCH[1]
-best = min(range(90, 260), key=lambda k: sum(np.abs(rec["R"][j][a] - rec["R"][j][a + k]).sum() + np.abs(rec["R"][j][a + 6] - rec["R"][j][a + 6 + k]).sum() for j in range(len(rec["n"]))))
-stride = np.linalg.norm(path(rec, a, a + best)) / (np.linalg.norm(rec["off"][rec["n"]["LeftLeg"]]) * 2) * LEG; seconds = best / 120
-count = round(seconds * FPS) + 1; poses = fit(rec, np.linspace(a, a + best, count), path(rec, a, a + best))
-poses = [list(bend(*p, WALK_DROP)) for p in poses]
-g = np.median([low(*p) for p in poses]); poses = [[l, y - g] for l, y in poses]; poses[-1] = poses[0]
-out["walk"] = poses; looks["walk"] = seconds
-print("crouched stride", best, "frames,", round(stride, 2), "m,", round(stride / seconds, 2), "m/s")
+out, AHEAD = {}, np.array([0, 0, 1.])
+file, a, b, seconds = ROLL; rec = load(f"{SRC}/{file}.bvh"); count = round(seconds * FPS) + 1
+poses = fit(rec, np.linspace(a, b, count), path(rec, a, b)); lift = np.array([low(*p) for p in poses])
+# The actor dives over something. Here there is nothing to dive over, so the body stays down on the floor all the way.
+for p, d in zip(poses, smooth(lift)): p[1] -= d
+out["roll"] = poses
+def rest(rec, hold=False):
+    """The library's clips, on the floor. `hold`: one height for the whole clip, so a stride keeps its own bob."""
+    poses = fit(rec, range(rec["P"].shape[1]), AHEAD); lift = np.array([low(*p) for p in poses])
+    for p, d in zip(poses, np.full(len(poses), np.median(lift)) if hold else smooth(lift)): p[1] -= d
+    return poses
+# The pieces of the slide share their end frames, so each one after the first leaves its first out.
+counts = [round(s * FPS) + (i == 0) for i, (_, _, _, s) in enumerate(SLIDE)]
+out["slide"] = rest(library(f"{SRC}/UAL2_Standard.glb", [(c, a + (b - a) / n * (i > 0), b, n) for i, ((c, a, b, _), n) in enumerate(zip(SLIDE, counts))]))
+rec = library(f"{SRC}/UAL1_Standard.glb", [("Crouch_Fwd_Loop", 0, 60, 41)]); out["walk"] = rest(rec, True); out["walk"][-1] = out["walk"][0]
+out["crouch"] = rest(library(f"{SRC}/UAL1_Standard.glb", [("Crouch_Idle_Loop", 0, 88, 2)]))
+# A stride is as long as the planted foot slides back under the hips in one round.
+at = []
+for local, y in out["walk"]: _, P = world(local, np.array([HIP0[0], y, HIP0[2]])); at.append([P[ID[s + "ToeBase"]] for s in ("Left", "Right")])
+at = np.array(at); v = np.diff(at[:, :, 2], axis=0); h = (at[1:, :, 1] + at[:-1, :, 1]) / 2
+stride = float(-np.median(v[(h < h.min() + .02) & (v < 0)]) * len(v)); print("crouched stride", round(stride, 2), "m")
 for k, p in out.items(): print(k, len(p), "hips", [round(y, 2) for _, y in p][::3], "lowest", [round(low(*x), 3) for x in p][::3])
 
 def rows(poses):
@@ -160,15 +185,15 @@ def rows(poses):
         if last is not None: q *= np.where((q * last).sum(1, keepdims=True) < 0, -1, 1)
         last = q; r.append([round(float(v), 4) for v in q.reshape(-1)] + [round(float(y - HIP0[1]), 4)])
     return r
-text = "// Made by src/scripts/fit-body-moves.py from recordings of real people (CMU 128_11 and 136_09). Do not edit by hand.\n"
+text = "// Made by src/scripts/fit-body-moves.py from a recorded person (CMU 127_23) and the Universal Animation Library (Quaternius, CC0). Do not edit by hand.\n"
 text += "// Each row: a turn (x, y, z, w) per bone in its parent, then how far the hips are above their standing height, in metres.\n"
 text += f"export const MOVE_FPS = {FPS};\nexport const MOVE_BONES = {json.dumps(BONES)};\n/** Metres one crouched stride covers. */\nexport const CROUCH_STRIDE = {stride:.3f};\n/** From hip to knee in the model the clips were fitted to, in metres. */\nexport const THIGH = {np.linalg.norm(T0[ID['LeftLeg']]):.4f};\n"
-text += "export const MOVE_CLIPS: Record<\"roll\" | \"slide\" | \"walk\", number[][]> = {\n" + "".join(f"  {k}: [\n" + "".join("    " + json.dumps(r, separators=(",", ":")) + ",\n" for r in rows(p)) + "  ],\n" for k, p in out.items()) + "};\n"
+text += "export const MOVE_CLIPS: Record<\"roll\" | \"slide\" | \"walk\" | \"crouch\", number[][]> = {\n" + "".join(f"  {k}: [\n" + "".join("    " + json.dumps(r, separators=(",", ":")) + ",\n" for r in rows(p)) + "  ],\n" for k, p in out.items()) + "};\n"
 open("src/modules/body_moves_clip.ts", "w").write(text)
 
 if SHEET:
     from PIL import Image, ImageDraw
-    im = Image.new("RGB", (1920, 3 * 400), "white"); d = ImageDraw.Draw(im)
+    im = Image.new("RGB", (1920, len(out) * 400), "white"); d = ImageDraw.Draw(im)
     for row, (k, p) in enumerate(out.items()):
         for c, i in enumerate(np.linspace(0, len(p) - 1, 12).astype(int)):
             V = skinned(*world(p[i][0], np.array([HIP0[0], p[i][1], HIP0[2]])))[::3]

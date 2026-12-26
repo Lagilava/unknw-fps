@@ -792,7 +792,7 @@ model finishes loading (~3 s) — it's absent very early in a session.
   (player: strafe 1.1, walk-back 0.76, rifle run 2.75, sprint 6.9 m/s).
   `tpLocoRate` = real speed / clip speed, capped at 4.2 steps/s (`TP_MAX_STEPS_PER_SEC` — a real run tops out ~4; the old 6.5 cap read as scrambling legs); `tpPickBySpeed`
   picks the best-fitting clip per direction (foot slide + distance from 1× rate;
-  at 3.5/6.3 m/s: jog → rifle run 1.27×, sprint → sprint clip 0.91× for BOTH
+  at 3.5/7.56 m/s: jog → rifle run 1.27×, sprint → sprint clip 1.1× for BOTH
   rifle and pistol, strafe → strafe 2.2×, backpedal → run-back 1.2×; pistol strafe
   → sidestep sprint clip 0.5×) and `tpLocoSign` plays a clip in reverse when
   the body moves against its measured direction ("Strafe" steps LEFT, "Pistol
@@ -852,7 +852,7 @@ cannot be judged from one still: film it as a strip.
 ## Player movement physics
 
 - **Human-scaled speeds** for a 1.65 m operator in kit: jog `player.speed` 3.5 m/s,
-  sprint `player.sprintSpeed` 6.3 m/s (were 5.8 / 9.2 — a flat-out run as the walk).
+  sprint `player.sprintSpeed` 7.56 m/s (6.3 made 1.2x faster on request; clones keep their own 1.8x sprint).
   `backpedalMul` 0.75 (2.6 m/s) and `strafeMul` 0.9 (3.15 m/s) scale the top speed
   by input direction, and there is **no sprinting backwards**. Ctrl+J boost and the
   animation-review hook read `PLAYER_BASE`, never literals.
@@ -875,7 +875,10 @@ cannot be judged from one still: film it as a strip.
 - **Dodge roll, slide, crouch** (`modules/body_moves.ts`; keys chosen by the user): Shift + Space with A, D or S rolls (straight ahead
   stays the sprint jump), Shift + C crouches while C is held, and at a sprint it slides first. Plain C still looks back. Nothing hurts in the
   first half of a roll (`moves.safe`); no firing or aiming in it. Slide and crouch keep the gun on the aim. Enemies aim lower at a low player.
-  - The poses are recordings of real people (CMU 128_11, 136_09) fitted by `src/scripts/fit-body-moves.py` into `body_moves_clip.ts`: never pose them by hand.
+  - The camera drops with the body and pulls back (`moveBack`), or the player never sees the move. A roll pressed too early waits (`rollWaits`).
+  - The roll is a recorded person (CMU 127_23); slide and crouch are clips of the Universal Animation Library (Quaternius, CC0). All fitted by
+    `src/scripts/fit-body-moves.py` into `body_moves_clip.ts`: never pose them by hand. The first slide was the end of a roll and was rejected:
+    a slide needs hips on the floor, the body lying back (`LIE`) and one leg out, and the arms brought down so the gun stays on the aim.
   - `legs()` goes on after the mixer and before the arms, `roll()` after the gun; `clearThirdPersonAimOffsets` takes them off in reverse order.
   - `npm run test:moves`; film it paused with `__rbTest.tickMovesForTest(["ShiftLeft","KeyD","Space"])` and `photographBody`.
 - **All camera motion is in `updateCameraFX`**, tuned by `CAMERA_FEEL` (`__rbCamera()`).

@@ -1,5 +1,5 @@
 // The dodge roll, the slide and the crouch. `createMoves` is the rules (when one starts, how fast the player goes, what
-// it costs), without three.js. `createMoveBody` is the picture: recordings of a real person, fitted to the player by
+// it costs), without three.js. `createMoveBody` is the picture: a recorded roll and an animator's slide and crouch, fitted by
 // src/scripts/fit-body-moves.py. The poses are only played here: do not pose them in code.
 //
 // Slide and crouch go on after the mixer and BEFORE the gun is placed: they own the hips and legs, and the chest is put
@@ -9,9 +9,9 @@ import { clamp, createBodyRig, ease, follow } from "./body_rig.js";
 import { CROUCH_STRIDE, MOVE_BONES, MOVE_CLIPS, THIGH } from "./body_moves_clip.js";
 
 export const MOVES = {
-  roll: { seconds: .86, fast: 6.4, slow: 3, safeFrom: .06, safeTo: .46, stamina: 22, rest: .3 },
-  slide: { seconds: .8, boost: 1.12, slow: 2, rest: .35 },
-  crouch: { speed: 1.7, drop: .47, slideDrop: .62, rollDrop: .62 },   // drops: metres the camera and the enemies' aim come down
+  roll: { seconds: .95, fast: 6.4, slow: 3, safeFrom: .06, safeTo: .46, stamina: 22, rest: .2 },
+  slide: { seconds: 1, boost: 1.12, slow: 2, rest: .2 },
+  crouch: { speed: 1.7, drop: .47, slideDrop: .8, rollDrop: .75 },   // drops: metres the camera and the enemies' aim come down
 };
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -64,7 +64,9 @@ export type Moves = ReturnType<typeof createMoves>;
 /** What the body needs to know, so a teammate's body can be driven from the network. */
 export type MoveView = { kind: string; t: number; dirX: number; dirZ: number; crouched: boolean };
 
-const KNEE = MOVE_CLIPS.slide[MOVE_CLIPS.slide.length - 1], HIPS = MOVE_BONES.length * 4;
+const KNEE = MOVE_CLIPS.crouch[0], RISEN = MOVE_CLIPS.slide[MOVE_CLIPS.slide.length - 1], HIPS = MOVE_BONES.length * 4;
+/** How much of the slide's lean the chest takes; the rest is given up to keep the gun on the aim. */
+const LIE = .85, LOWER = .04;
 const ARMS = ["LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder", "RightArm", "RightForeArm", "RightHand"];
 
 export function createMoveBody(THREE: typeof import("three"), root: any, model: any) {
@@ -124,7 +126,7 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
       const speed = Math.hypot(vx, vz), going = wrap(Math.atan2(-vx, -vz) - yaw);
       let turn = 0;
       slid = sliding ? 1 : Math.max(0, slid - dt / .2);
-      if (sliding) { sample(MOVE_CLIPS.slide, Math.pow(clamp(s.t / MOVES.slide.seconds, 0, 1), 1.25)); turn = heading(s, yaw); facing = yaw + turn; walk = 0; }
+      if (sliding) { sample(MOVE_CLIPS.slide, s.t / MOVES.slide.seconds); turn = heading(s, yaw); facing = yaw + turn; walk = 0; }
       else {
         // Walking crouched: the hips go the way the body goes, backwards in reverse. Standing: they stay put until the aim is too far round.
         const moving = speed > .25, back = moving && Math.abs(going) > 1.9;
@@ -133,23 +135,31 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
         facing += wrap(goal - facing) * (1 - Math.exp(-(moving ? 12 : 6) * dt));
         walk = follow(walk, moving || stepping ? 1 : 0, moving ? 14 : 9, dt);
         phase = (((phase + (moving ? speed * (back ? -1 : 1) : stepping ? 1.1 : 0) * dt / CROUCH_STRIDE) % 1) + 1) % 1;
-        sample(MOVE_CLIPS.walk, phase); mix(KNEE, 1 - ease(walk));
+        sample(MOVE_CLIPS.walk, phase); mix(KNEE, 1 - ease(walk)); mix(RISEN, ease(slid));   // out of a slide it goes on from where that ended
         turn = wrap(facing - yaw);
       }
       const w = ease(low);
       lay(w, turn);
-      // The chest faces the aim again, bent a little by the move; the turn back is shared along the spine.
-      const tip = (-.22 * slid + .2 * (1 - slid)) * w;
+      // The chest faces the aim again: bent forward a little in a crouch, lying back in a slide as far as the clip does.
+      // The turn back is shared along the spine.
+      const ahead = v.set(0, 0, -1).applyQuaternion(rig.rootQ), ax = ahead.x, az = ahead.z;
+      const bent = (of: any) => { hint.copy(UP).applyQuaternion(of); return Math.atan2(hint.x * ax + hint.z * az, hint.y); };
+      const back = (bent(rig.worldQ(chest, now)) - bent(chestQ)) * LIE * slid * w, tip = back + .2 * (1 - slid) * w;
       lean.setFromAxisAngle(v.copy(RIGHT).applyQuaternion(rig.rootQ), -tip);
       chestQ.premultiply(lean);
       for (let i = 0; i < 3; i++) { rig.worldQ(chest, now); q.copy(chestQ).multiply(now.invert()); rig.worldQ(spine[i], now); tq.copy(q).multiply(now); aim(spine[i], tq, 1 / (3 - i)); }
       aim(neck, neckQ, 1); aim(head, headQ, 1);
+      // Lying back would lift the gun over the head: the arms come down by as much, and a little more.
+      if (slid > 0) {
+        lean.setFromAxisAngle(v.copy(RIGHT).applyQuaternion(rig.rootQ), back - LOWER * slid * w);
+        for (const l of [left, right]) if (l) { rig.worldQ(l.a, now); tq.copy(lean).multiply(now); aim(l.a, tq, 1); }
+      }
     },
 
     /** The roll. After the gun is placed. `gun` is what the hands hold; `tuck` false leaves the arms to a reload. */
     roll(s: MoveView, yaw: number, gun: any, tuck: boolean) {
       if (s.kind !== "roll") return;
-      const T = MOVES.roll.seconds, w = ease(s.t / .09) * (1 - ease((s.t - T + .17) / .17));
+      const T = MOVES.roll.seconds, w = ease(s.t / .15) * (1 - ease((s.t - T + .17) / .17));
       if (w <= .001) return;
       rig.begin(); keepRoll.save(); rollOn = true;
       const held = gun?.parent, inHand = held && held !== root && held !== root.parent;
