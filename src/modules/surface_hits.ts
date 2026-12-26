@@ -287,7 +287,7 @@ export function createBulletMarks(THREE: any, scene: any, capacity = 128, life =
   const mat = new THREE.ShaderMaterial({
     uniforms: { uMarks: { value: markAtlas(THREE) } }, vertexShader: MARK_VERT, fragmentShader: MARK_FRAG,
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -18,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
     blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor,
     blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,

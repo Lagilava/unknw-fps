@@ -165,7 +165,7 @@ const ENTER: Record<DroneKind, Score> = {
 };
 /** Where a short circuit shows when it is badly hurt. */
 const FAULTS: HitRegion[] = ["head", "armL", "armR", "shoulderL", "chest"];
-const ENTER_HEIGHT = 2.6, ENTER_SECONDS = .72;
+const ENTER_HEIGHT = 2.6, ENTER_SECONDS = .72, SLIP_SECONDS = .62;
 const ARRIVE: Score = [[0, "arrive", 4.2], [.26, "arrive", 1], [.42, "", .85], [1, "", 1]];
 
 export interface DroneInput {
@@ -204,7 +204,8 @@ export function createDronePerformance(kind: DroneKind) {
   let tempo = 1, offset = 0, score: Score | null = null, scoreTime = 0, beat = 0;
   let wasWinding = false, wasOut = false, wasEmp = false, wasBarrage = false, wasChannel = false, hammer = 0, stiff = 1;
   let wasAggroed = false, habitIn = 3, pressure = 0, other = false, entering = 0, dodgeIn = 0, shock = 0, rocked = 0, rockedLeft = false;
-  // Whole turns (a dodge roll, a knocked top) go round once and come back to nothing, outside the springs.
+  let slipTime = 0, slipWay = 1;
+  // Whole turns (the Cherub knocked like a top) go round once and come back to nothing, outside the springs.
   let turnAxis: Channel | null = null, turnTime = 0, turnLength = 1, turnWay = 1;
   /** Moves worth hearing: the game empties this list and plays them (`playBodyCue`). */
   const cues: string[] = [];
@@ -216,7 +217,7 @@ export function createDronePerformance(kind: DroneKind) {
     tempo = .9 + Math.random() * .2; offset = Math.random() * 60;
     score = null; scoreTime = 0; hammer = 0; stiff = 1; glitch = 0; glitchIn = 1 + Math.random() * 3; spin = 0; spinSpeed = .12;
     wasWinding = wasOut = wasEmp = wasBarrage = wasChannel = false;
-    wasAggroed = other = false; habitIn = 2 + Math.random() * 4; rocked = pressure = entering = dodgeIn = shock = 0; turnAxis = null;
+    wasAggroed = other = false; habitIn = 2 + Math.random() * 4; rocked = pressure = entering = dodgeIn = slipTime = shock = 0; turnAxis = null;
     x.set(arrays.idle); v.fill(0);
   }
   reset();
@@ -281,8 +282,8 @@ export function createDronePerformance(kind: DroneKind) {
       return;
     }
     if (wasWinding || wasOut || wasEmp || wasBarrage || wasChannel || entering > 0 || score === REEL || score === REEL_LEFT) return;
-    // The Seraph rolls round some of what does not stop it.
-    if (kind === "seraph" && pressure > 1.2 && dodgeIn <= 0 && Math.random() < .3) { wholeTurn("bank", -hx || 1, .62); cue("dodge"); dodgeIn = 1.4; }
+    // The Seraph slips aside from some of what does not stop it. It leans and rights itself; it never goes right round.
+    if (kind === "seraph" && pressure > 1.2 && dodgeIn <= 0 && Math.random() < .3) { slipTime = SLIP_SECONDS; slipWay = hx < 0 ? -1 : 1; cue("dodge"); dodgeIn = 1.4; }
   }
 
   function update(dt: number, input: DroneInput): Pose {
@@ -356,7 +357,6 @@ export function createDronePerformance(kind: DroneKind) {
       if (!score && !acting && pressure < .4) {
         play(list[Math.floor(Math.random() * list.length)]);
         cue("habit");
-        if (kind === "seraph" && Math.random() < .35) wholeTurn("turn", Math.random() - .5, input.aggroed ? .8 : 1.5);
       }
       habitIn = input.aggroed ? 5 + Math.random() * 6 : 4.5 + Math.random() * 5;
     }
@@ -444,7 +444,8 @@ export function createDronePerformance(kind: DroneKind) {
     spinSpeed += (spinGoal - spinSpeed) * (1 - Math.exp(-2.2 * dt));
     spin = (spin + spinSpeed * dt) % (Math.PI * 2);
     for (let i = 0; i < size; i++) out[CHANNELS[i]] = x[i];
-    if (entering > 0) { entering = Math.max(0, entering - dt); const u = entering / ENTER_SECONDS; out.py += ENTER_HEIGHT * u * u; out.turn += u * u * 2.4; }
+    if (entering > 0) { entering = Math.max(0, entering - dt); const u = entering / ENTER_SECONDS; out.py += ENTER_HEIGHT * u * u; if (kind !== "seraph") out.turn += u * u * 2.4; }
+    if (slipTime > 0) { slipTime = Math.max(0, slipTime - dt); const u = Math.sin(Math.PI * slipTime / SLIP_SECONDS) ** 2; out.px += slipWay * .42 * u; out.bank -= slipWay * .5 * u; }
     if (turnAxis) { turnTime += dt; if (turnTime >= turnLength) turnAxis = null; else out[turnAxis] += turnWay * Math.PI * 2 * ease(turnTime / turnLength); }
     return out;
   }
