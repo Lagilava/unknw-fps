@@ -56,7 +56,7 @@ async function actor(kind) {
   }
   const rig = new THREE.Group(); mesh.add(rig);
   const body = createStormWarden(THREE, mergeGeometries, { plates: celestialPlates[NAMES[kind]] ?? celestialPlates['Storm Warden'],
-    palette: { accent: TINT[kind][0], accent2: TINT[kind][1], accent3: 0xb266ff } });
+    kind, palette: { accent: TINT[kind][0], accent2: TINT[kind][1], accent3: 0xb266ff } });
   const size = new THREE.Box3().setFromObject(body.root).getSize(new THREE.Vector3());
   body.root.scale.setScalar(1.65 * 2.95 / size.y);
   rig.add(body.root); rig.updateMatrixWorld(true);

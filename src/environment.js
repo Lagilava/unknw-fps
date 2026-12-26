@@ -224,7 +224,7 @@
     material.userData.impactSurface = kind === "plywood" ? "wood" : "concrete";
     applyPhotographicMaterial(THREE, renderer, material,
       kind === 'plywood' ? 'wood' : kind === 'block' ? 'block' : 'concrete', repeatX, repeatY);
-    patchConstructionSurface(material, kind);
+    patchConstructionSurface(THREE, material, kind);
     return material;
   }
 
@@ -306,6 +306,33 @@
     shader.vertexShader = "varying vec3 vRbWorld;\nvarying vec3 vRbNormal;\n" +
       shader.vertexShader.replace("#include <worldpos_vertex>", RB_WORLD_VERTEX);
   }
+
+  // Fine concrete grain (photoreal/grain.webp, bake-ground-textures.py), laid on in metres so close surfaces stay
+  // sharp. R = tone (.5 is no change), GB = slope. Mip levels fade it out by themselves.
+  const grainMap = { value: null };
+  function useGrain(THREE, shader) {
+    if (!grainMap.value) {
+      grainMap.value = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); // no change until it loads
+      grainMap.value.needsUpdate = true;
+      new THREE.TextureLoader().load("../assets/textures/photoreal/grain.webp", (t) => {
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.anisotropy = 4; t.name = "Concrete grain";
+        grainMap.value = t;
+      });
+    }
+    shader.uniforms.rbGrain = grainMap;
+  }
+  const RB_GRAIN_GLSL = `
+    uniform sampler2D rbGrain;
+    vec3 rbGrainAt(vec3 p, vec3 n, float size) {
+      vec3 a = abs(n);
+      return texture2D(rbGrain, (a.y > .6 ? p.xz * mat2(.8, -.6, .6, .8) : vec2(a.x > a.z ? p.z : p.x, p.y)) / size).rgb - vec3(.5);
+    }
+    vec3 rbGrainBump(vec3 g, vec3 n, float k) { // view space, to add to the normal
+      vec3 a = abs(n), w = a.y > .6 ? vec3(dot(g.yz, vec2(.8, -.6)), 0., dot(g.yz, vec2(.6, .8))) : a.x > a.z ? vec3(0., g.z, g.y) : vec3(g.y, g.z, 0.);
+      return mat3(viewMatrix) * w * k;
+    }
+  `;
 
   // Light on the slab, baked with the interior set: R = sky visibility, G = glow of
   // the festoon lamps (no real lights: the scene's light count must not change). Neutral until
@@ -584,15 +611,15 @@
     const vest = root.getObjectByName("Ch17_Vest");
     if (!vest?.isSkinnedMesh || vest.userData.siteFabric) return;
     const finishes = {
-      Vest: [0xfff5c7, .56, .72], Shirt: [0xadc5ce, .94, .58],
-      Pants: [0xbac8c8, .91, .64], Boots: [0xab9480, .73, .79],
+      Vest: [0xfff5c7, .56, .72], Shirt: [0xadc5ce, .94, .58, 1.5],
+      Pants: [0xbac8c8, .91, .64, 1.9], Boots: [0xab9480, .73, .79],
       Helmet: [0xffc151, .41, .45]
     };
-    for (const [part, [tint, rough, normal]] of Object.entries(finishes)) {
+    for (const [part, [tint, rough, normal, lift = 1]] of Object.entries(finishes)) {
       const mesh = root.getObjectByName("Ch17_" + part);
       if (!mesh?.material?.isMeshStandardMaterial) continue;
       const m = mesh.material.clone();
-      m.color.multiply(new THREE.Color(tint));
+      m.color.multiply(new THREE.Color(tint)).multiplyScalar(lift); // the scan's trousers were nearly black
       m.roughnessMap = null;
       m.metalnessMap = null;
       m.roughness = rough;
@@ -629,6 +656,82 @@
     vest.userData.siteFabric = true;
   }
 
+  // The Blender kits (yard-kit, yard-press, fleet, street, transit, district) and the cars carry flat vertex colours
+  // and no texture. This paints wear on them: brushed or chipped paint, scratches, worn corners, road dirt. It is laid on in
+  // metres in the part's own space, so it moves with the part. The sheet is the drones' (bake-drone-plate.py).
+  const propSheet = { value: null };
+  function dressProp(THREE, material, kind) {
+    if (material.userData.propFinish) return;
+    material.userData.propFinish = kind;
+    if (!propSheet.value) {
+      propSheet.value = new THREE.DataTexture(new Uint8Array([128, 128, 0, 255]), 1, 1); // plain until it loads
+      propSheet.value.needsUpdate = true;
+      new THREE.TextureLoader().load("../assets/textures/drones/plate.webp", (t) => {
+        t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 2; t.name = "Prop wear"; propSheet.value = t;
+      });
+    }
+    const prev = material.onBeforeCompile, key = (prev === THREE.Material.prototype.onBeforeCompile ? "" : material.customProgramCacheKey() + "|") + "prop-" + kind;
+    material.customProgramCacheKey = () => key;
+    material.onBeforeCompile = function (shader, renderer) {
+      prev.call(this, shader, renderer);
+      shader.uniforms.propSheet = propSheet;
+      shader.vertexShader = "varying vec3 vPropPos, vPropNor; varying float vPropY;\n" + shader.vertexShader.replace("#include <worldpos_vertex>", `
+        #include <worldpos_vertex>
+        {
+          mat4 propM = modelMatrix;
+          #ifdef USE_INSTANCING
+            propM = modelMatrix * instanceMatrix;
+          #endif
+          vPropPos = position * vec3(length(propM[0].xyz), length(propM[1].xyz), length(propM[2].xyz));
+          vPropNor = objectNormal; vPropY = (propM * vec4(transformed, 1.)).y;
+        }`);
+      shader.fragmentShader = "varying vec3 vPropPos, vPropNor; varying float vPropY; uniform sampler2D propSheet;\n" + shader.fragmentShader.replace("#include <color_fragment>", `
+        #include <color_fragment>
+        vec3 propA = abs(vPropNor);
+        vec2 propUv = propA.y > max(propA.x, propA.z) ? vPropPos.xz : propA.x > propA.z ? vPropPos.zy : vPropPos.xy;
+        vec3 propFine = texture2D(propSheet, propUv * 1.7).rgb, propBroad = texture2D(propSheet, propUv.yx * .47 + .3).rgb;
+        float propBend = length(fwidth(normalize(vPropNor))) / max(length(fwidth(vPropPos)), 1e-5); // rounded corners
+        float propWorn = smoothstep(9., 30., propBend) * smoothstep(.3, .6, propFine.g * .6 + propBroad.g * .5);
+        float propLow = 1. - smoothstep(.05, .75, vPropY + propBroad.g * .4 - .2);
+        float propUp = smoothstep(.6, .95, vPropNor.y);
+      ` + (kind === "coach" ? `
+        // Car paint: sound, but nobody has washed it. Dust on top, road film along the sills.
+        diffuseColor.rgb *= .80 + .12 * propBroad.g;
+        float propFilm = clamp(propLow * (.55 + .5 * propFine.g) + propUp * .34 * smoothstep(.35, .8, propBroad.g) + .1 * propBroad.g, 0., .85);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.19, .155, .115), propFilm);
+      ` : kind === "alloy" ? `
+        diffuseColor.rgb *= (.7 + .42 * propBroad.g) * (1. + (propFine.r - .5) * .7) * (1. + propWorn * .35);
+        float propFilm = clamp(propLow * .5 * propFine.g + smoothstep(.72, .9, propBroad.g) * .3, 0., .7);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.13, .085, .05), propFilm);
+      ` : `
+        diffuseColor.rgb *= .72 + .46 * propBroad.g;
+        float propChip = smoothstep(.75, .79, propBroad.g * .55 + propFine.g * .5 + propLow * .06);
+        propChip = max(propChip, propWorn * .9);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.17, .075, .035), vec3(.34, .33, .31), step(.5, propFine.g)), propChip * .85);
+        diffuseColor.rgb *= 1. - .3 * smoothstep(.6, .72, propFine.r);
+        float propFilm = clamp(propLow * (.4 + .4 * propFine.g) + propUp * .2 * propBroad.g, 0., .7);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.16, .13, .10), propFilm);
+      `)).replace("#include <roughnessmap_fragment>", `
+        #include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + (propBroad.g - .5) * .3 + (propFine.r - .5) * .3 + propFilm * .5 - propWorn * .12, .12, 1.);
+      `).replace("#include <metalnessmap_fragment>", `
+        #include <metalnessmap_fragment>
+        metalnessFactor *= 1. - propFilm * .8;
+      `);
+    };
+    material.needsUpdate = true;
+  }
+  /** Dress a whole loaded kit by its Blender material names. */
+  function dressProps(THREE, root, skip = /^$/) {
+    root?.traverse((o) => {
+      if (!o.isMesh) return;
+      for (let a = o; a; a = a.parent) if (skip.test(a.name)) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material])
+        if (/^(Enamel|Alloy)/.test(m.name)) dressProp(THREE, m, m.name.startsWith("Alloy") ? "alloy" : "enamel");
+    });
+    return root;
+  }
+
   function shadeActor(THREE, root, cast = false) {
     useSiteSky(THREE);
     workwear(THREE, root);
@@ -646,13 +749,14 @@
   }
 
   const RB_KIND_ID = { formwork: 0, block: 1, plywood: 2 };
-  function patchConstructionSurface(material, kind) {
+  function patchConstructionSurface(THREE, material, kind) {
     const kindId = RB_KIND_ID[kind] ?? 0;
-    material.customProgramCacheKey = () => `rb-construction-${kindId}`;
+    material.customProgramCacheKey = () => `rb-construction-2-${kindId}`;
     material.onBeforeCompile = (shader) => {
       patchWorldVertex(shader);
+      useGrain(THREE, shader);
       useAtmo(shader);
-      shader.fragmentShader = `#define RB_KIND ${kindId}\n#define RB_WALL_H ${WALL_H.toFixed(2)}\n${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n` +
+      shader.fragmentShader = `#define RB_KIND ${kindId}\n#define RB_WALL_H ${WALL_H.toFixed(2)}\n${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${RB_GRAIN_GLSL}\n` +
         shader.fragmentShader.replace("#include <map_fragment>", `
           #include <map_fragment>
           vec3 rbN = normalize(vRbNormal);
@@ -677,6 +781,10 @@
           // Broad mottling (metres) and fine speckle, both non-repeating.
           float rbMott = rbFbm(rbP * vec2(.42, .55) + rbFace);
           float rbFine = rbNoise(rbP * 3.3 + rbFace);
+          vec3 rbGr = rbGrainAt(vRbWorld + rbHash12(rbCell) * (RB_KIND == 1 ? 3. : 0.), rbN, 1.7);
+          #if RB_KIND != 2
+            diffuseColor.rgb *= 1. + rbGr.r * 1.7;
+          #endif
           vec3 rbC = diffuseColor.rgb * rbTint * rbTone * (.86 + .28 * rbMott) * (.95 + .1 * rbFine);
           // Rain streaks: run down from the wall head, only on some columns.
           // Clustered where the cap leaks (low-frequency mask), each run its own
@@ -746,6 +854,11 @@
           #include <roughnessmap_fragment>
           roughnessFactor = clamp(roughnessFactor - rbFoot * .18 - rbStreak * .08 + (rbTone - 1.) * .6, .45, 1.);
           roughnessFactor = mix(roughnessFactor, .3, rbWetWall * .75);
+        `).replace("#include <normal_fragment_maps>", `
+          #include <normal_fragment_maps>
+          #if RB_KIND != 2
+            normal = normalize(normal + rbGrainBump(rbGr, rbN, 1.));
+          #endif
         `).replace("#include <emissivemap_fragment>", `
           #include <emissivemap_fragment>
           #if RB_KIND != 2
@@ -769,15 +882,16 @@
   // Floor: texture bombing + a baked whole-slab site map (RGB = albedo multiplier
   // encoded x0.5, A = wetness). Wet areas go glossy and flat so puddles mirror
   // the sky; the site map carries contact shadows, dust, damp, oil and tracks.
-  function patchSiteFloor(material, siteMap, origin, size) {
-    material.customProgramCacheKey = () => "rb-site-floor";
+  function patchSiteFloor(THREE, material, siteMap, origin, size) {
+    material.customProgramCacheKey = () => "rb-site-floor-2";
     material.onBeforeCompile = (shader) => {
       shader.uniforms.rbSiteMap = { value: siteMap };
       shader.uniforms.rbSiteOrigin = { value: origin };
       shader.uniforms.rbSiteSize = { value: size };
       patchWorldVertex(shader);
       useAtmo(shader);
-      shader.fragmentShader = `${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${RB_RAIN_GLSL}\nuniform sampler2D rbSiteMap;\nuniform vec2 rbSiteOrigin;\nuniform vec2 rbSiteSize;\n` +
+      useGrain(THREE, shader);
+      shader.fragmentShader = `${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${RB_RAIN_GLSL}\n${RB_GRAIN_GLSL}\nuniform sampler2D rbSiteMap;\nuniform vec2 rbSiteOrigin;\nuniform vec2 rbSiteSize;\n` +
         shader.fragmentShader.replace("#include <map_fragment>", `
           #ifdef USE_MAP
             // Second read of the same slab texture, rotated ~38 deg and rescaled,
@@ -801,11 +915,18 @@
           diffuseColor.rgb *= 1. - .42 * rbDamp;
           rbWet = max(rbWet, rbPool * rbDamp);
           diffuseColor.rgb *= (.84 + .32 * rbFbm(vRbWorld.xz * .11 + 5.)) * (.95 + .1 * rbNoise(vRbWorld.xz * 2.7));
+          // Two sizes of grain, traded by a broad mask: float marks, pits, stones and hairlines.
+          vec3 rbGr = rbGrainAt(vRbWorld, vec3(0., 1., 0.), 1.7), rbGr2 = rbGrainAt(vRbWorld.zyx + 3.7, vec3(0., 1., 0.), 4.3);
+          float rbBare = smoothstep(.3, .7, rbNoise(vRbWorld.xz * .31 + 11.) * .7 + rbNoise(vRbWorld.xz * 1.1) * .3); // swept clean, or under cement dust
+          diffuseColor.rgb *= 1. + rbGr.r * (1. + 1.3 * rbBare) + rbGr2.r * 1.4;
+          diffuseColor.rgb *= mix(vec3(1.08, 1.05, 1.), vec3(.86, .88, .9), rbBare);
         `).replace("#include <roughnessmap_fragment>", `
           #include <roughnessmap_fragment>
+          roughnessFactor = clamp(roughnessFactor - rbBare * .2 - rbGr.r * .5, .5, 1.);
           roughnessFactor = mix(mix(roughnessFactor, .42, rbDamp * .8), .07, rbWet);
         `).replace("#include <normal_fragment_maps>", `
           #include <normal_fragment_maps>
+          normal = normalize(normal + rbGrainBump(rbGr * (.5 + rbBare) + rbGr2 * .5, vec3(0., 1., 0.), 1.1));
           normal = normalize(mix(normal, nonPerturbedNormal, rbWet));
           if (rbState.y > .01) {
             vec2 rbRip = rbRipples(vRbWorld.xz) * rbState.y * rbOpen * (.05 + .22 * rbWet) * smoothstep(26., 8., length(vViewPosition));
@@ -2137,7 +2258,7 @@
     });
     applyPhotographicMaterial(THREE, renderer, floorMat, 'slab', MAP_W * CELL / 6, MAP_H * CELL / 6);
     atmo.siteMap.value = siteMap.tex;
-    patchSiteFloor(floorMat, siteMap.tex, siteMap.origin, siteMap.size);
+    patchSiteFloor(THREE, floorMat, siteMap.tex, siteMap.origin, siteMap.size);
 
     const floorGeo = new THREE.PlaneGeometry(MAP_W * CELL, MAP_H * CELL, 1, 1);
     floorGeo.rotateX(-Math.PI * 0.5);
@@ -2831,11 +2952,13 @@
     installInteriorSet,
     roofedAt,
     shadeActor,
+    dressProp,
+    dressProps,
     lightStreet,
     soakWorld,
     wetnessAt,
     atmo,
-    atmoGLSL: { lines: RB_ATMO_GLSL, use: useAtmo },
+    atmoGLSL: { lines: RB_ATMO_GLSL, use: useAtmo, grain: RB_GRAIN_GLSL, useGrain },
     setInteriorLamps,
     applyDevOverrides,
     applyPhotographicMaterial,

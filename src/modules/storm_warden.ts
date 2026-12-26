@@ -1,5 +1,7 @@
 import { createDronePerformance } from './celestial_performance.js';
 import type { DroneKind } from './celestial_performance.js';
+import { finishCrystal, finishPlate, measurePlate, shadePlates } from './drone_finish.js';
+import type { FinishKind } from './drone_finish.js';
 
 // The Storm Warden — procedural skinned enemy character.
 //
@@ -23,96 +25,10 @@ import type { DroneKind } from './celestial_performance.js';
 // this project hands the dynamically-imported THREE to its helper modules), so we
 // never statically import three here — keeps a single THREE instance and avoids a
 // duplicate copy in the bundle.
-// ── Shared procedural detail textures ─────────────────────────────────────────
-// Built once per THREE instance (cached) and reused across every Warden/Seraph/
-// Cherub material — a small canvas-drawn scratched-metal noise map used as
-// roughnessMap + bumpMap. This is what gives the armor plating micro-detail
-// (scratches, worn patches, soot blotches) instead of a single flat color/
-// roughness value, without adding any new lights or per-instance texture cost
-// (the canvas is drawn once and shared by every pooled enemy instance).
+// The soft round glow, shared by every suit. The armour's own look is in drone_finish.ts.
 let _sharedWardenTex = null;
 function getSharedWardenTextures(THREE) {
   if (_sharedWardenTex) return _sharedWardenTex;
-  let state=7331;
-  const rand=()=>((state=Math.imul(1664525,state)+1013904223>>>0)/4294967296);
-  const size = 512; // higher-res so panel seams/rivets read cleanly up close
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  // Base: soft vertical value gradient (subtle top-lit plating read)
-  const bg = ctx.createLinearGradient(0, 0, 0, size);
-  bg.addColorStop(0, "#9c9c9c");
-  bg.addColorStop(1, "#7a7a7a");
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, size, size);
-  // Brushed metal grain (long, low, near-horizontal streaks — machined plate look)
-  for (let i = 0; i < 5200; i++) {
-    const v = rand() * 255;
-    ctx.fillStyle = `rgba(${v},${v},${v},${0.03 + rand() * 0.11})`;
-    const x = rand() * size, y = rand() * size;
-    const w = 6 + rand() * 46, h = 1 + rand() * 1.8;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate((rand() - 0.5) * 0.22);
-    ctx.fillRect(-w / 2, -h / 2, w, h);
-    ctx.restore();
-  }
-  // Panel-seam grid: darker recessed grooves so the bumpMap carves real plate edges
-  ctx.strokeStyle = "rgba(18,18,18,0.55)";
-  ctx.lineWidth = 2.4;
-  for (let gx = 72; gx < size; gx += 104) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, size); ctx.stroke(); }
-  for (let gy = 88; gy < size; gy += 128) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(size, gy); ctx.stroke(); }
-  // A brighter hairline beside each groove (raised bevel lip)
-  ctx.strokeStyle = "rgba(225,225,225,0.28)";
-  ctx.lineWidth = 1;
-  for (let gx = 74; gx < size; gx += 104) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, size); ctx.stroke(); }
-  // Rivets punched along the seams
-  for (let gx = 72; gx < size; gx += 104) {
-    for (let gy = 44; gy < size; gy += 64) {
-      ctx.fillStyle = "rgba(28,28,28,0.6)";
-      ctx.beginPath(); ctx.arc(gx, gy, 2.6, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "rgba(235,235,235,0.35)";
-      ctx.beginPath(); ctx.arc(gx - 0.8, gy - 0.8, 1.1, 0, Math.PI * 2); ctx.fill();
-    }
-  }
-  // Soft wear/soot blotches (breaks up uniform flatness at a larger scale)
-  for (let i = 0; i < 46; i++) {
-    const x = rand() * size, y = rand() * size, r = 14 + rand() * 68;
-    const dark = rand() > 0.42;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, dark ? "rgba(12,12,12,0.34)" : "rgba(240,240,240,0.20)");
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-  }
-  // Derive oxide, panel shadows and burnished edges from the same relief
-  // that drives roughness. Shared by every suit, never rebuilt per spawn.
-  const enamel=document.createElement("canvas");
-  enamel.width=enamel.height=size;
-  const paint=enamel.getContext("2d"), pixels=ctx.getImageData(0,0,size,size);
-  for(let i=0;i<pixels.data.length;i+=4){
-    const h=pixels.data[i], patina=Math.max(0,144-h);
-    const value=224+(h-143)*.56+rand()*13;
-    pixels.data[i]=value+patina*.22;
-    pixels.data[i+1]=value;
-    pixels.data[i+2]=value-patina*.21;
-  }
-  paint.putImageData(pixels,0,0);
-  for(let i=0;i<370;i++){
-    const x=rand()*size,y=rand()*size;
-    paint.strokeStyle=i%3?"rgba(50,42,33,.42)":"rgba(255,250,225,.8)";
-    paint.lineWidth=.55+rand()*1.3;
-    paint.beginPath();paint.moveTo(x,y);paint.lineTo(x+4+rand()*16,y+rand()*6-3);paint.stroke();
-  }
-  const coatMap=new THREE.CanvasTexture(enamel);
-  coatMap.colorSpace=THREE.SRGBColorSpace;
-  coatMap.wrapS=coatMap.wrapT=THREE.RepeatWrapping;
-  coatMap.anisotropy=4;
-  const detailMap = new THREE.CanvasTexture(canvas);
-  detailMap.wrapS = detailMap.wrapT = THREE.RepeatWrapping;
-  detailMap.repeat.set(1, 1);
-  detailMap.anisotropy = 4;
-  detailMap.needsUpdate = true;
   const haze=document.createElement("canvas");
   haze.width=haze.height=96;
   const brush=haze.getContext("2d");
@@ -123,7 +39,7 @@ function getSharedWardenTextures(THREE) {
   light.addColorStop(1,"rgba(255,255,255,0)");
   brush.fillStyle=light;
   brush.fillRect(0,0,96,96);
-  _sharedWardenTex = { detailMap, coatMap, hazeMap:new THREE.CanvasTexture(haze) };
+  _sharedWardenTex = { hazeMap:new THREE.CanvasTexture(haze) };
   return _sharedWardenTex;
 }
 
@@ -137,25 +53,24 @@ export const STORM_WARDEN_HOVER = 0.85;
 let flightSequence = 0;
 const flightOrigin = Math.random() * Math.PI * 2;
 
+// Finished body shapes by kind; suits share them.
+const bodies: Record<string, any> = {};
+
 export function createStormWarden(THREE: any, mergeGeometries: any, options: any = {}) {
   const palette = options.palette || {};
   const DIAG = !!options.diagnostics; // when true, expose rig.gait for warden_diagnostics.mjs
   const accent = new THREE.Color(palette.accent ?? 0x4fc3ff);
   const accent2 = new THREE.Color(palette.accent2 ?? 0x66d4ff);
   const accent3 = new THREE.Color(palette.accent3 ?? 0xb266ff);
-  const { detailMap,coatMap,hazeMap } = getSharedWardenTextures(THREE);
+  const { hazeMap } = getSharedWardenTextures(THREE);
 
   // ── Materials (per instance) ────────────────────────────────────────────────
-  // roughnessMap + bumpMap add scratch/wear micro-detail on top of the flat
-  // base color so the armor reads as worn metal under the game's point lights
-  // instead of a single flat-shaded blob. envMapIntensity is nudged up slightly
-  // so the scene's HDR sky contributes a believable specular response.
-  const metal = (color, rough = 0.5, metalness = 0.95, envMul = 1.0) =>
-    new THREE.MeshStandardMaterial({
-      color, roughness: rough, metalness,
-      map: coatMap, roughnessMap: detailMap, bumpMap: detailMap, bumpScale: 0.012,
-      envMapIntensity: 1.25 * envMul,
-    });
+  const kind: FinishKind = options.kind ?? "warden";
+  const metal = (slot) => {
+    const m = new THREE.MeshStandardMaterial();
+    finishPlate(THREE, m, kind, slot);
+    return m;
+  };
 
   // WebGPU-safe "energy" material: emissive, additive, untouched by tone mapping.
   const energyMats = [];
@@ -173,14 +88,8 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     return m;
   };
 
-  // Battle-worn celestial plate: deep gunmetal base, brighter machined steel for
-  // secondary plates, scorched under-armor, and a rich ceremonial gold for trim.
-  // Painted armor needs diffuse response too: nearly black, fully metallic
-  // plates lost their face-to-face shading and read as a single cutout silhouette.
-  const matMetalDark = metal(0x52606b, 0.72, 0.44, 1.05);
-  const matMetalSteel = metal(0xa8b6c1, 0.66, 0.54, 1.15);
-  const matMetalScorch = metal(0x303640, 0.7, 0.3, 0.9);
-  const matMetalGold = metal(0xd8a657, 0.58, 0.68, 1.15);
+  // Four finishes per suit: lacquer, brushed steel, burnt alloy and gold (drone_finish.ts).
+  const matMetalDark = metal("dark"), matMetalSteel = metal("steel"), matMetalScorch = metal("scorch"), matMetalGold = metal("gold");
   const matCoreGlow = energy(accent);
   const matVeinGlow = energy(accent2);
   const matCrownGlow = energy(accent3);
@@ -523,7 +432,12 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   // Bake the Blender reliefs into the same skin and material batches as the host.
   const wings = new Map<string,any>();
   rig.wings = wings;
-  const shellMats = [matMetalDark,matMetalSteel,matMetalScorch,matMetalGold,matCoreGlow];
+  const matCrystal = matCoreGlow.clone();
+  matCrystal.userData.baseColor = accent.clone();
+  finishCrystal(matCrystal);
+  allMaterials.push(matCrystal);
+  energyMats.push(matCrystal);
+  const shellMats = [matMetalDark,matMetalSteel,matMetalScorch,matMetalGold,matCrystal];
   for (const [joint, slot, vertices, triangles] of options.plates ?? []) {
     let anchor=rig[joint];
     if(joint.startsWith("wing")) {
@@ -542,9 +456,6 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     geo.setIndex(triangles);
     if(wings.has(joint)) geo.translate(0,-.21,.29);
     geo.computeVertexNormals();
-    const uv = [];
-    for (let i=0;i<vertices.length;i+=3) uv.push(vertices[i]*2,vertices[i+1]*2);
-    geo.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
     addMesh(anchor,geo,shellMats[slot]).userData.relief=true;
   }
 
@@ -601,17 +512,21 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       for (let i = 0; i < vCount; i++) { skinIndex[i * 4] = boneIdx; skinWeight[i * 4] = 1; }
       geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(skinIndex, 4));
       geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(skinWeight, 4));
+      if (!bodies[kind]) { measurePlate(THREE, geo, prepared.length); geo.deleteAttribute("uv"); }
       prepared.push({ geo, materialIndex: matIndexOf(mesh.material) });
       mesh.parent.remove(mesh);
       mesh.geometry?.dispose?.();
     });
 
     prepared.sort((a, b) => a.materialIndex - b.materialIndex);
-    const merged = mergeGeometries(prepared.map((p) => p.geo), false);
+    // Measuring takes a moment, and every suit of one kind is the same shape: do it once.
+    const merged = bodies[kind] ?? mergeGeometries(prepared.map((p) => p.geo), false);
+    const first = merged && !bodies[kind];
+    if (first) { shadePlates(merged); bodies[kind] = merged; }
     prepared.forEach((p) => p.geo.dispose?.());
     if (!merged) return null;
     let offset = 0;
-    prepared.forEach((p) => {
+    if (first) prepared.forEach((p) => {
       const count = p.geo.attributes.position.count;
       const previous = merged.groups[merged.groups.length - 1];
       if (previous && previous.materialIndex === p.materialIndex) previous.count += count;
@@ -629,6 +544,12 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     return skinnedMesh;
   }
   const body = buildSkinnedBody();
+  // The conductor rods stay loose, so they are measured by themselves.
+  backRig.traverse((o) => {
+    if (!o.isMesh || !armorMats.includes(o.material)) return;
+    if (o.geometry.index) o.geometry = o.geometry.toNonIndexed();
+    measurePlate(THREE, o.geometry, 1);
+  });
   // Soft emission without adding a per-enemy shadow or light pass.
   const auraMat=new THREE.SpriteMaterial({map:hazeMap,color:accent,transparent:true,
     blending:THREE.AdditiveBlending,depthWrite:false,toneMapped:false});
@@ -1285,7 +1206,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   }
   function dispose() {
     trails?.geometry.dispose();
-    warden.traverse((o) => { if (o.isMesh || o.isSkinnedMesh) o.geometry?.dispose?.(); });
+    warden.traverse((o) => { if (o.isMesh && o !== body) o.geometry?.dispose?.(); });
     allMaterials.forEach((m) => m.dispose?.());
     rig.rods.forEach((r) => r.tipMat?.dispose?.());
     rig.arcLines?.forEach(({ arcLine }) => arcLine.geometry?.dispose?.());

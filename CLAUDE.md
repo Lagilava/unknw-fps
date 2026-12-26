@@ -60,6 +60,7 @@ Room breach fps11/
 │   │   ├── chip_notice.ts                      ← Tells the player when the browser uses the weak chip
 │   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
+│   │   ├── drone_finish.ts                     ← The drones' lacquer, steel, gold and crystal
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
 │   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
@@ -131,6 +132,12 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     with the night. Never real lights.
   - `modules/skyline.ts` is everything past the playable street: one mesh, windows and night offices
     in the shader, near detail fading in by `fwidth`. WebGPU gets a small printed bay (`plain`).
+- **Fine surface detail** (asked for: "texture work in this game is done poorly"). The scanned images were repaired and extended by
+  `src/scripts/bake-ground-textures.py`: tar instead of red in the asphalt cracks, a number per paving stone in the blue of `paving-orm`,
+  and `grain.webp`, concrete seen from standing height (`useGrain` / `rbGrainAt` in `environment.js`, used by the slab, site walls,
+  paving, stone and plaster). `weatherSurface` turns the paving scan's moss to dirt, wears the road paint and patches the plaster.
+  - Blender kits and cars have flat vertex colours: `dressProps(THREE, root)` paints wear on any material named `Enamel*` / `Alloy*`,
+    `dressProp(THREE, material, 'coach')` does car paint. Call it when a new kit loads, before it is cloned or lit.
 - **The street's baked light** (`modules/street_light.ts`, `assets/world/street-light.bin`): three volumes
   over the street hold open sky per spot, shop-window glow, and sunlight coming back off the walls (one per
   wave, blended on a wave change). `useStreet` in `environment.js` reads them, for the world
@@ -746,6 +753,10 @@ See any of it without booting the game in `src/anim_lab.html` (`src/tests/static
 cannot be judged from one still: film it as a strip.
 - **Drones** (`modules/celestial_performance.ts`, used by `storm_warden.ts`): idle, flight, casts, hits and
   death are acted in code on the rig's own bones. Shared by the intro's Wardens. Rigs face +z; no legs.
+- **The drones' surfaces** (`modules/drone_finish.ts`): no unwrapped textures. `measurePlate` measures every part when a suit is
+  built (distance to hard edges, rounded normals, metres along the plate, cover), and the shader draws rims, wear, engraving and
+  dirt on that. Colours and character per drone are `FINISHES`; `applyAngelDroneVariant` must not recolour the plates. Judge it in the game:
+  the lab is much brighter, and near-black or fully metallic plates vanish in play (`PLATE_FILL`). Scratch sheet: `bake-drone-plate.py`.
 - **Zombie** (`modules/zombie_body.ts`): clips drive the legs, then hip weight, leg IK, look-at, springs and
   the blows are added on top. Blows are aimed at the target by IK, so there are no attack clips. Shots push the
   body from where they landed (`applyEnemyHitFeedback` writes `hitSerial`, `hitDirX/Z`, `hitPower`, `hitHigh`),

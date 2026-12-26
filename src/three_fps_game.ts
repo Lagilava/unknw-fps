@@ -1130,7 +1130,7 @@ declare module "three" {
   // `let` (not const) so a live dev re-apply can retune them without a reload.
   let THIRD_PERSON_DISTANCE = devVal("camera", "tpDistance", 1.34);
   let THIRD_PERSON_SHOULDER_X = devVal("camera", "tpShoulderX", 0.36);
-  let THIRD_PERSON_SHOULDER_Y = devVal("camera", "tpShoulderY", -0.52);
+  let THIRD_PERSON_SHOULDER_Y = devVal("camera", "tpShoulderY", -0.72);
   let THIRD_PERSON_CAMERA_HEIGHT = devVal("camera", "tpCameraHeight", -0.86);
   let THIRD_PERSON_CAMERA_CLEARANCE = devVal("camera", "tpCameraClearance", 0.34);
   const THIRD_PERSON_MODEL_HIDE_RADIUS = 0.72;
@@ -1391,7 +1391,7 @@ declare module "three" {
     MAX_JUMP_OFFSET = devVal("player", "maxJumpOffset", 1.12);
     THIRD_PERSON_DISTANCE = devVal("camera", "tpDistance", 1.34);
     THIRD_PERSON_SHOULDER_X = devVal("camera", "tpShoulderX", 0.36);
-    THIRD_PERSON_SHOULDER_Y = devVal("camera", "tpShoulderY", -0.52);
+    THIRD_PERSON_SHOULDER_Y = devVal("camera", "tpShoulderY", -0.72);
     THIRD_PERSON_CAMERA_HEIGHT = devVal("camera", "tpCameraHeight", -0.86);
     THIRD_PERSON_CAMERA_CLEARANCE = devVal("camera", "tpCameraClearance", 0.34);
     FP_CAM_OFF_X = devVal("camera", "fpOffsetX", 0);
@@ -9934,7 +9934,6 @@ function createLightningEffect() {
     //
     // Preserve lit armor faces in every variant; reserve strong emission for
     // the core and veins instead of flattening the entire silhouette.
-    const voidColor = new THREE.Color(0x253e37);
     const seen = new Set();
     root.traverse(obj => {
       if (!obj.isMesh || !obj.material) return;
@@ -9944,23 +9943,10 @@ function createLightningEffect() {
         seen.add(next);
         const isArmor = typeof next.roughness === "number"; // MeshStandard plating
         if (isArmor) {
-          if (next.color) {
-            if (variant === "blink") next.color.lerp(tint, 0.5);
-            else if (variant === "null") next.color.lerp(voidColor, 0.38).lerp(tint, 0.12);
-            else next.color.lerp(tint, 0.14);
-          }
+          // Colour and shine belong to the suit's own finish (modules/drone_finish.ts).
           // Armor emissive kept SUBTLE so plates read as lit metal, not neon.
           if (next.emissive) next.emissive.setHex(type.emissive);
           next.emissiveIntensity = variant === "null" ? 0.045 : variant === "blink" ? 0.06 : 0.035;
-          if (variant === "blink") {
-            next.roughness = Math.max(0.28, next.roughness - 0.12);
-            next.metalness = Math.max(0.25, next.metalness - 0.15);
-            next.envMapIntensity = 1.35;
-          } else if (variant === "null") {
-            next.roughness = Math.min(0.76, next.roughness + 0.12);
-            next.metalness = Math.max(0.2, next.metalness - 0.15);
-            next.envMapIntensity = 0.9;
-          }
         } else {
           // Energy / VFX glow parts (MeshBasicMaterial) — shift the glow hue to the
           // variant identity and re-base the rage-lerp origin so it stays coherent.
@@ -10226,6 +10212,7 @@ function createLightningEffect() {
       // code: WebGPU-safe, low-poly, self-animating — no external assets.
       const warden = createStormWarden(THREE, mergeGeometries, {
         plates: celestialPlates[type.name] ?? celestialPlates["Storm Warden"],
+        kind: type.variant === "blink" ? "seraph" : type.variant === "null" ? "cherub" : "warden",
         palette: { accent: type.color || 0x4fc3ff, accent2: type.emissive || 0x66d4ff, accent3: 0xb266ff },
       });
       const siegeModel = warden.root;
@@ -26495,7 +26482,7 @@ async function spawnEnemies(wave, options: any = {}) {
   async function bootGame() {
     try {
       const kitAsset = createGLTFLoader().loadAsync("../assets/world/yard-kit.glb")
-        .then(asset => asset.scene)
+        .then(asset => window.RoomBreachEnvironment.dressProps(THREE, asset.scene))
         .catch(error => { console.warn("Using fallback yard props", error); return null; });
       if (animationLabMode) {
         setLoadingProgress("Loading animation laboratory", .04);
@@ -26591,7 +26578,7 @@ async function spawnEnemies(wave, options: any = {}) {
       setLoadingProgress("Building breach room", 0.58);
       buildLevel(THREE, scene, renderer, wallMeshes);
       const pressAsset = createGLTFLoader().loadAsync("../assets/world/yard-press.glb")
-        .then(asset => asset.scene)
+        .then(asset => window.RoomBreachEnvironment.dressProps(THREE, asset.scene))
         .catch(error => { console.warn("Using fallback upgrade station", error); return null; });
       await loadInteriorSet(THREE, scene, renderer, wallMeshes, GLTFLoader);
       // Phase 3: mirror the interior wall grid into the Rapier world as fixed
