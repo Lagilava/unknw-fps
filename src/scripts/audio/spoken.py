@@ -1,4 +1,4 @@
-"""Compares a script with what a speech recogniser heard (check-voices.py, build-juno.py)."""
+"""Compares a script with what a speech recogniser heard (sing-takes.py, check-crew.py)."""
 import re
 
 ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()

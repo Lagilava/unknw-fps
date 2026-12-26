@@ -29,6 +29,7 @@ SUNG = str(SRC / "sung")
 VSCO = SRC / "vsco"
 BANK = Path(__file__).resolve().parents[3] / "assets/audio/bank"
 OUT = Path(__file__).resolve().parents[3] / "assets/audio/music"
+ROOMS = OUT.parent / "vo"
 BPM = 100
 BEAT = 60 / BPM
 BAR = 4 * BEAT
@@ -1427,13 +1428,62 @@ def cue_blackout():
     finish("cue_blackout", s, c["end"] + .2, 2.4)
 
 
+def story():
+    """Under the scenes with Juno: an upright piano in the next room, playing her tune as slowly as she sings it. It stops
+    before the last bar every time, until the way home. No beat, nothing on a cut: the pictures do that."""
+    e = .40
+    long = 8 * EIGHTHS * e
+
+    def piano(s, notes, start, gain, loud=.26, octave=0, dark=2200):
+        for at, note, length, much in phrased(notes):
+            s.add(lp(play("piano", n(note) + 12 * octave, max(2.2, length * e + 1.2), loud * (.6 + .4 * much), 0, 1.6), dark), start + at * e, gain, -.08, 0)
+
+    def strings(s, chords, start, gain, names=("celli", "violas"), loud=.34, each=2):
+        step = each * EIGHTHS * e
+        for k, chord in enumerate(chords.split()):
+            tones = voiced(chord, n("D3"))
+            for i, (name, m) in enumerate(((names[0], near(TONES[chord][0], n("C2"))), (names[0], tones[0]), (names[1], tones[1]), (names[1], tones[2]))):
+                s.add(fade(bow(name, m, step + .8, loud, i, 1.6), 1.5, 1.6), start + k * step, gain - 2 * (i > 1), -.3 + .2 * i, -1)
+
+    def out(name, s, target):
+        x = s.loop()
+        x = np.concatenate([x[-3 * SR:], x])
+        save(ROOMS / f"{name}.ogg", master(x, target, 1.2)[3 * SR:], 2, 4)
+        print(f"  {name}: {len(x) / SR - 3:.1f}s", flush=True)
+
+    broken, whole = tune(BROKEN), tune(WHOLE)
+    first = [x for x in broken if x[0] < 2 * EIGHTHS]
+    s = Score(long)                                              # the opening: hardly there, and it breaks off
+    strings(s, "Dm Bb F G", 0, -9); piano(s, broken, 0, -2)
+    out("story_opening", s, -27)
+    s = Score(long)                                              # a Wednesday
+    piano(s, broken, 0, -1, .28); piano(s, [(0, "D3", 9), (22, "G2", 9), (44, "A2", 9), (66, "F2", 9)], 0, -5, .24)
+    strings(s, "Dm G Am F", 0, -15, loud=.25)
+    out("story_visit", s, -28)
+    s = Score(long)                                              # the late ones: lower, with notes she has not the strength for
+    piano(s, [x for i, x in enumerate(broken) if i % 5 != 3], 0, -2, .22, 0, 1500); strings(s, "Dm Bb Gm Am", 0, -8, ("bass", "celli"), .3)
+    out("story_late", s, -28)
+    s = Score(long)                                              # nobody: one length of steel, and three notes that wait for a fourth
+    for k in range(4):
+        s.add(fade(bowed(n("D2"), 7.5), 2, 3), k * long / 4, -6, .2 * (-1) ** k, 0)
+    piano(s, first[:3], 2 * e, -5, .2, 0, 1300); piano(s, first[:3], long / 2 + 5 * e, -7, .2, 0, 1300)
+    out("story_gone", s, -31)
+    s = Score(long)                                              # being told: strings alone, falling a step at a time
+    strings(s, "Dm C Bb A", 0, -3, loud=.42); strings(s, "Dm C Bb A", .5, -12, ("violins", "violins"), .25)
+    out("story_ending", s, -27)
+    s = Score(2 * long)                                          # and home: the whole tune, twice, with the last bar in it
+    piano(s, whole, 0, 0, .32); strings(s, "Dm G Am Dm", 0, -8)
+    piano(s, whole, long, 0, .38); strings(s, "Bb G F Dm", long, -4, loud=.48); voice(s, "celli", whole, e, long, -7, -1)
+    out("story_home", s, -26)
+
+
 def finish(name, s, seconds, tail, target=-17, drive=3):
     x = master(fade(s.render(.6)[:round((seconds + tail) * SR)], .001, tail), target, drive)
     save(OUT / f"{name}.ogg", x, 2, 6)
     print(f"  {name}: {len(x) / SR:.2f}s", flush=True)
 
 
-PIECES = {f.__name__: f for f in (menu, stingers, cue_intro, cue_blackout)}
+PIECES = {f.__name__: f for f in (menu, stingers, story, cue_intro, cue_blackout)}
 for number, chapter in CHAPTERS.items():
     for part in (bed, drive, song, peak):
         # The blackout keeps its two stems under their own names; it has no peak, it is one.

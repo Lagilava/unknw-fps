@@ -4,7 +4,6 @@
 // file is already levelled there, so the volumes in the game code ARE the mix.
 // A sound with n takes is <name>_1.ogg … <name>_n.ogg; 0 takes means a single <name>.ogg.
 
-import STORY_LINES from "./juno_lines";
 import type { GunType } from "./gun_config";
 
 export type SoundBus = "weapons" | "voices" | "world" | "cinema" | "ui" | "music";
@@ -76,8 +75,9 @@ export const VOICE_LINES = {
 } as const;
 export type VoiceLine = keyof typeof VOICE_LINES;
 
-/** Juno, you and Vey: one clip each, named as in juno_lines.ts. */
-const STORY_URLS = (id: string) => [`${VOICE_URL}${id}.ogg`];
+/** The story scenes: their rooms (build-rooms.py) and the piano under them (build-score.py story). They have no voices. */
+const STORY_SOUNDS = ["visit_room", "visit_bus", "visit_rain", "visit_touch", "visit_chime", "visit_audience",
+  "story_opening", "story_visit", "story_late", "story_gone", "story_ending", "story_home"];
 
 export interface SoundDef { bus: SoundBus; urls: string[] }
 
@@ -92,7 +92,7 @@ function buildBank(): Map<string, SoundDef> {
   for (const [name, lines] of Object.entries(VOICE_LINES)) {
     bank.set(name, { bus: "ui", urls: lines.map((_, i) => `${VOICE_URL}${name}_${i + 1}.ogg`) });
   }
-  for (const id of [...Object.keys(STORY_LINES), "visit_room", "visit_bus", "visit_touch"]) bank.set(id, { bus: "ui", urls: STORY_URLS(id) });
+  for (const id of STORY_SOUNDS) bank.set(id, { bus: "ui", urls: [`${VOICE_URL}${id}.ogg`] });
   return bank;
 }
 export const SOUND_BANK = buildBank();

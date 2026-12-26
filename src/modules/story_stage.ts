@@ -1,7 +1,8 @@
 // The picture behind the story scenes: one small WebGL2 canvas over the game, drawing people
 // (story_people.ts: modelled in Blender) seen through glass. Blur grows with distance from the glass, so a
 // hand pressed on it is sharp and the person behind it is not; leaning in makes a face clear.
-// Three sets: the visitors' window, the night bus, and the bed under the studio.
+// Three sets with somebody in them: the visitors' window, the night bus, and the bed under the studio. Between them,
+// SHOTS: cutaways rendered in Blender (scripts/build-story-shots.py), filmed by the same camera on the same stock.
 // It is separate from the game's renderer, so it adds no lights and compiles no game shaders.
 // The last pass, FILM, makes it a print rather than a render: the scene is "shot" on worn 16 mm at
 // FILM_FPS, so grade, halation, weave, grain, scratches and dust all belong to one strip of film.
@@ -11,21 +12,69 @@ import { createCast } from "./story_people";
 export type SetName = "visit" | "bus" | "bed";
 const SET: Record<SetName, number> = { visit: 0, bus: 1, bed: 2 };
 
+/** How a scene is printed: tint of the shadows, tint of the lights, how much colour survives, and how hard it is. */
+interface Grade { shadow: [number, number, number]; light: [number, number, number]; colour: number; hard: number }
+const GRADES = {
+  glass: { shadow: [.50, 1.02, 1.22], light: [1.14, 1.0, .74], colour: .95, hard: 1.35 },   // cold room, warm corridor
+  night: { shadow: [.48, .92, 1.34], light: [1.16, 1.0, .72], colour: 1.05, hard: 1.0 },    // sodium lamps on a blue street
+  home: { shadow: [.92, .84, .80], light: [1.18, 1.0, .66], colour: 1.05, hard: .85 },      // one bulb over a table
+  show: { shadow: [.55, .80, 1.20], light: [1.20, 1.02, .70], colour: 1.0, hard: 1.15 },    // straight into the lamps
+  ice: { shadow: [.44, 1.0, 1.30], light: [.86, 1.04, 1.12], colour: .80, hard: 1.1 },
+  gone: { shadow: [.66, .96, 1.10], light: [1.0, 1.0, .92], colour: .42, hard: 1.4 },       // after Juno: the colour has left
+  morning: { shadow: [.70, .92, 1.12], light: [1.12, 1.02, .84], colour: .80, hard: .8 },
+} satisfies Record<string, Grade>;
+export type GradeName = keyof typeof GRADES;
+
+/** The cutaways. `from` and `to` are [x, y, zoom] of the framing, eased over `over` seconds. */
+interface Move { grade: GradeName; from: [number, number, number]; to: [number, number, number]; over: number }
+export const SHOTS = {
+  table: { grade: "home", from: [.0, -.03, 1.06], to: [.02, .05, 1.30], over: 9 },
+  sunday: { grade: "home", from: [0, 0, 1.04], to: [.05, .02, 1.22], over: 11 },
+  gone: { grade: "home", from: [.05, .02, 1.22], to: [.06, .02, 1.30], over: 8 },
+  bus: { grade: "night", from: [.05, .0, 1.12], to: [-.05, .0, 1.12], over: 7 },
+  phone: { grade: "night", from: [0, 0, 1.05], to: [0, -.03, 1.30], over: 7 },
+  studio: { grade: "show", from: [0, 0, 1.0], to: [0, -.02, 1.20], over: 14 },
+  frozen: { grade: "ice", from: [0, -.02, 1.05], to: [0, .05, 1.38], over: 11 },
+  library: { grade: "night", from: [0, 0, 1.02], to: [0, -.02, 1.45], over: 14 },
+  kerb: { grade: "night", from: [-.03, .05, 1.0], to: [0, .04, 1.14], over: 11 },
+  lights: { grade: "night", from: [0, .04, 1.14], to: [.01, .04, 1.22], over: 4 },
+  drawer: { grade: "gone", from: [-.04, -.05, 1.12], to: [.05, .04, 1.24], over: 14 },
+  shoes: { grade: "home", from: [0, 0, 1.04], to: [-.02, 0, 1.24], over: 10 },
+  empty: { grade: "morning", from: [0, 0, 1.24], to: [0, 0, 1.0], over: 14 },
+  supper: { grade: "home", from: [0, 0, 1.0], to: [.01, .02, 1.16], over: 14 },
+} satisfies Record<string, Move>;
+export type ShotName = keyof typeof SHOTS;
+
+const pictures = new Map<string, Promise<ImageBitmap | null>>();
+/** Fetch cutaways before they are needed. */
+export const fetchShot = (name: ShotName) => {
+  let file = pictures.get(name);
+  if (!file) {
+    file = fetch(`../assets/textures/story/${name}.webp`).then(r => { if (!r.ok) throw new Error(String(r.status)); return r.blob(); })
+      .then(blob => createImageBitmap(blob, { imageOrientation: "flipY", premultiplyAlpha: "none", colorSpaceConversion: "none" }))
+      .catch(error => { console.warn(`Story: shot ${name} could not be loaded`, error); pictures.delete(name); return null; });
+    pictures.set(name, file);
+  }
+  return file;
+};
+
 /** Twenty pictures a second: three screen refreshes each at 60 Hz, so the stutter is even. */
 const FILM_FPS = 20;
 
 /** Everything that moves. Values ease towards what a scene asks for. */
 export const REST = {
   x: 0, near: 0, yaw: 0, pitch: 0, roll: 0, talk: 0, shake: 0,
-  hand: 0, handX: .2, handY: 1.5, yours: 0, child: 0, wave: 0, childTurn: 0, lids: 1, focus: 0, light: 1, here: 1,
-  smile: 0, sad: .2, cry: 0, angry: 0, brows: 0,
+  hand: 0, handX: .2, handY: 1.5, lids: 1, focus: 0, light: 1, here: 1,
+  smile: 0, sad: .2, cry: 0, angry: 0, brows: 0, tired: 0,
+  /** The camera: how close, what it is centred on (in heights of the picture), and how far round their head it stands. */
+  zoom: 1, panX: 0, panY: 0, orbit: 0,
 };
 export type Pose = typeof REST;
 
 export interface Look {
   /** Which model: a file in assets/models/story. Hair, clothes, face and age come with it. */
   who: string; grey: number; coat: [number, number, number]; shirt?: [number, number, number];
-  height?: number; stoop?: number; paper?: boolean; skin?: [number, number, number];
+  height?: number; stoop?: number; skin?: [number, number, number];
 }
 
 const VERT = `#version 300 es
@@ -92,7 +141,7 @@ const GLASS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
 uniform sampler2D tex; uniform float uSet, uTime, uAspect, uLids, uFocus, uFade, uPrints, uBare;
-uniform vec3 uYours; // your own hand: amount, x, y
+uniform sampler2D uStill; uniform vec4 uFrame; uniform float uShot; // framing (x, y, zoom) and picture shape; 1 on a cutaway
 uniform sampler2D uText; uniform float uTitle, uLamps; // title card strength; seconds since the studio lights came on, or -1
 ${HAND}
 float hash(vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453); }
@@ -117,7 +166,15 @@ void main(){
   vec2 p = (uv-.5)*vec2(uAspect,1.);
   bool bed = uSet>1.5, bus = uSet>.5 && !bed;
   if (uBare > .5) { o = texture(tex, uv); return; }
-  vec2 at = uv; float wet = 0., clear = 0.;
+  if (uShot > .5) { // a cutaway: fill the picture whatever its shape, and move about in it
+    vec2 q = p/uFrame.z*min(1.,uFrame.w/max(uAspect,.001))+uFrame.xy;
+    vec2 e = q/vec2(uFrame.w,1.)+.5;
+    vec3 s = vec3(0.); for (int i=0;i<9;i++){ float a=float(i)*2.39996, r=sqrt(float(i)/9.); vec3 c = texture(uStill, e+vec2(cos(a),sin(a))*r*vec2(.0011/uFrame.w,.0011)).rgb; s += c*c*3.; }
+    vec3 c = s/9.*uFade; vec4 ink = texture(uText, vec2(uv.x,1.-uv.y)); c = mix(c, ink.rgb*ink.rgb*1.5, ink.a*uTitle);
+    o = vec4(sqrt(clamp(c/3.,0.,1.)), 1.); return;
+  }
+  vec2 at = (uv-.5-uFrame.xy*vec2(1./uAspect,1.))/uFrame.z+.5+uFrame.xy*vec2(1./uAspect,1.);
+  p = (at-.5)*vec2(uAspect,1.); float wet = 0., clear = 0.;
   if (bus) { vec3 d = drops(p, uTime); at += d.xy; wet = min(d.z,1.); }
   // Fine ripple of the pane, and the smears of everyone who has leaned on it.
   if (!bed && !bus) at += (vec2(noise(p*150.),noise(p*150.+9.))-.5)*.0030;
@@ -151,15 +208,6 @@ void main(){
     col += vec3(.02,.05,.065)*smoothstep(.55,.0,length((p-vec2(-.95,-.45))*vec2(1.,.8)))*.5; // your side's cold light
   }
   if (bus) col += vec3(.05,.06,.08)*wet*.35;
-  if (uYours.x > .01) { // your glove, this side of the glass: it does not age
-    vec2 q = (p-uYours.yz-vec2(0.,(1.-uYours.x)*-.5));
-    float d = palm(vec3(q/1.62,0.),1.);
-    d = min(d, cap(vec3(q/1.62,0.), vec3(0.,-.05,0.), vec3(.07,-.42,0.), .034));
-    float a = smoothstep(.0035,-.0015,d);
-    vec3 glove = vec3(.004,.005,.007)+vec3(.012,.026,.032)*smoothstep(-.006,.0,d)*(.5+.5*smoothstep(-.1,.1,q.x));
-    col = mix(col, glove, a*.96);
-    col *= 1.-.35*smoothstep(.05,.0,d)*(1.-a);
-  }
   float lid = bed ? smoothstep(uLids*.62+.02,uLids*.62-.10,abs(p.y+.02)+.10*p.x*p.x) : 1.;
   col *= lid*uFade;
   if (uLamps >= 0.) { // three studio lamps straight into the lens
@@ -177,7 +225,7 @@ void main(){
 const FILM = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
-uniform sampler2D pic; uniform float uAspect, uSet, uAge, uCalm, uLines, uBare; uniform int uFrame;
+uniform sampler2D pic; uniform vec3 uShadow, uLight; uniform vec2 uPrint; uniform float uAspect, uSet, uAge, uCalm, uLines, uBare; uniform int uFrame;
 float h1(float n){ return fract(sin(n*127.1+31.7)*43758.5453); }
 float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
@@ -215,7 +263,7 @@ void main(){
   c += vec3(1.5,.36,.07)*glow*1.5 + halo*.30 + veil*vec3(.09,.07,.05);
   // Exposure is never quite the same twice.
   c *= 1.+uCalm*((h1(f+70.)-.5)*.10+wander(t*1.7,9.)*.16);
-  c *= uSet>1.5 ? 1.15 : uSet>.5 ? 1.15 : .92;
+  c *= uSet>2.5 ? 1. : uSet>.5 ? 1.15 : .92;
   // Burnt start of the roll, and a leak in the magazine that comes and goes.
   float burn = exp(-uAge*2.6)*.9*uCalm, side = wander(t*.21,11.);
   float leak = smoothstep(.16,.5,abs(side))*smoothstep(.95,.05,abs(p.x-sign(side)*(gate.x+.02))*1.9+.25*noise(vec2(p.y*3.,t*1.2)));
@@ -227,13 +275,19 @@ void main(){
   float y = dot(x,vec3(.30,.59,.11));
   // Bleach bypass: silver left in the print, so contrast doubles up and colour drains out.
   vec3 silver = mix(2.*x*y, 1.-2.*(1.-x)*(1.-y), smoothstep(.35,.65,y));
+  // One strong red is allowed through: Juno's coat.
+  float red = smoothstep(.45,.80,(x.r-max(x.g,x.b))/max(x.r,.02))*smoothstep(.05,.20,x.r);
   x = mix(x, silver, .88);
   y = dot(x,vec3(.30,.59,.11));
-  x = mix(vec3(y), x, .62);
-  x = clamp((x-.06)/.80,0.,1.); y = clamp((y-.06)/.80,0.,1.);
-  // Faded dyes: green-blue in the blacks, tobacco in the lights.
-  x *= mix(vec3(.72,1.02,1.06), vec3(1.10,1.0,.76), smoothstep(.04,.62,y));
-  x += vec3(.010,.028,.030)*(1.-smoothstep(0.,.40,y));
+  x = mix(vec3(y), x, uPrint.x*mix(.74,1.25,red));
+  x = clamp((x-.06)/.80,0.,1.);
+  // Then graded for contrast: an S about a dark middle, so faces hold and everything round them falls away.
+  vec3 deep = x*x*(3.-2.*x); deep = mix(deep*sqrt(deep), deep, smoothstep(.0,.55,x));
+  x = mix(x, deep, clamp(.62*uPrint.y,0.,1.)); y = dot(x,vec3(.30,.59,.11));
+  // Shadows one way, lights the other: this pair is the mood of the scene (GRADES).
+  float up = smoothstep(.05,.58,y);
+  x *= mix(mix(uShadow, uLight, up), vec3(1.12,.86,.80), red*.75);
+  x += (uShadow-.5)*vec3(.012,.018,.022)*(1.-smoothstep(0.,.30,y));
   x *= 1.-1.05*(1.-.45*smoothstep(.6,1.,y))*smoothstep(.10,.95,rr*1.05+.05);
   // Grain in clumps, thickest in the middle greys.
   vec2 gp = gl_FragCoord.xy+vec2(h1(f+1.),h1(f+2.))*719.;
@@ -290,7 +344,7 @@ export function createStage() {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   const target = gl.createTexture(), frame = gl.createFramebuffer();
-  const negative = gl.createTexture(), camera = gl.createFramebuffer(), lettering = gl.createTexture();
+  const negative = gl.createTexture(), camera = gl.createFramebuffer(), lettering = gl.createTexture(), still = gl.createTexture();
   const surface = (texture: WebGLTexture | null, buffer: WebGLFramebuffer | null, tw: number, th: number) => {
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, tw, th, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -328,14 +382,17 @@ export function createStage() {
     const aspect = Math.max(.6, innerWidth / Math.max(1, innerHeight));
     const nh = Math.min(810, Math.round(innerHeight * Math.min(devicePixelRatio || 1, 1.25))), nw = Math.round(nh * aspect);
     if (nw === w && nh === h) return;
-    w = canvas.width = nw; h = canvas.height = nh; sh = Math.min(486, h); sw = Math.round(sh * aspect);
+    w = canvas.width = nw; h = canvas.height = nh; sh = Math.min(648, h); sw = Math.round(sh * aspect);
     surface(target, frame, sw, sh); surface(negative, camera, w, h);
     letter();
   };
   const cast = createCast(gl, canvas);
 
   const pose: Pose = { ...REST }, want: Pose = { ...REST };
-  let look: Look = { who: "", grey: 0, coat: [.1, .1, .1] }, set: SetName = "visit", time = 0, prints = 0, speed = 3;
+  let look: Look = { who: "", grey: 0, coat: [.1, .1, .1] }, set: SetName = "visit", time = 0, prints = 0;
+  const rates = Object.fromEntries(Object.keys(REST).map(key => [key, 3])) as Record<keyof Pose, number>;
+  let shot: Move | null = null, shotName = "", shotAge = 0, shape = 16 / 9, printed: Grade = GRADES.glass;
+  const HOME: Record<SetName, GradeName> = { visit: "glass", bus: "night", bed: "home" };
   let shown = -1, lamps = -1, title = 0, titleTo = 0;
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 1;
 
@@ -343,13 +400,26 @@ export function createStage() {
     canvas, pose,
     /** Story lab only: no glass, no film, to judge the models. */
     bare: false,
-    begin(name: SetName, person: Look, start: Partial<Pose> = {}, smears = 0, withChild = false) {
-      set = name; look = person; time = 0; prints = smears; speed = 3; shown = -1;
+    begin(name: SetName, person: Look, start: Partial<Pose> = {}, smears = 0, mood?: GradeName) {
+      set = name; look = person; time = 0; prints = smears; shown = -1; shot = null;
+      printed = GRADES[mood || HOME[name]];
+      for (const key in rates) rates[key as keyof Pose] = 3;
       Object.assign(want, REST, start); Object.assign(pose, want);
-      cast.cast(name, person, withChild);
+      cast.cast(name, person);
     },
     /** Ask for a pose; it is eased into. `rate` is how briskly. */
-    to(next: Partial<Pose>, rate = 3) { Object.assign(want, next); speed = rate; },
+    to(next: Partial<Pose>, rate = 3) { Object.assign(want, next); for (const key in next) rates[key as keyof Pose] = rate; if (rate >= 99) Object.assign(pose, next); }, // 99 is a cut
+    /** Cut to a cutaway, or back to whoever is in the scene. Resolves once it is on the screen. */
+    async cut(name: ShotName | "") {
+      shotName = name;
+      if (!name) { shot = null; shown = -1; return; }
+      const picture = await fetchShot(name);
+      if (shotName !== name || !picture) return;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, still); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      shot = SHOTS[name]; shotAge = 0; shape = picture.width / picture.height; shown = -1;
+    },
     snap(next: Partial<Pose>) { Object.assign(want, next); Object.assign(pose, next); },
     /** The words on the card, or nothing to take it away. */
     async title(big?: string, small = "") {
@@ -362,10 +432,9 @@ export function createStage() {
     /** Studio lights in your eyes, and the channel's bug in the corner. */
     lamps(on: boolean) { lamps = on ? 0 : -1; words = { big: "", small: "", live: on }; title = titleTo = on ? 1 : 0; letter(); },
     draw(dt: number, fade: number) {
-      time += dt; if (lamps >= 0) lamps += dt;
+      time += dt; shotAge += dt; if (lamps >= 0) lamps += dt;
       title += (titleTo - title) * (1 - Math.exp(-dt * 6));
-      const k = 1 - Math.exp(-dt * speed);
-      for (const key of Object.keys(pose) as Array<keyof Pose>) pose[key] += (want[key] - pose[key]) * (key === "talk" ? 1 - Math.exp(-dt * 14) : k);
+      for (const key of Object.keys(pose) as Array<keyof Pose>) pose[key] += (want[key] - pose[key]) * (1 - Math.exp(-dt * (key === "talk" ? 14 : rates[key])));
       const picture = Math.floor(time * FILM_FPS);
       if (picture === shown) return; // the same frame is still in the gate
       shown = picture;
@@ -377,22 +446,25 @@ export function createStage() {
       gl.uniform1f(scene.u("uSet"), SET[set]); gl.uniform1f(scene.u("uTime"), time); gl.uniform1f(scene.u("uAspect"), aspect);
       gl.uniform1f(scene.u("uLight"), pose.light);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      const people = cast.draw(target!, sw, sh, set, look, pose, time) || target;
+      const people = !shot && lamps < 0 && cast.draw(target!, sw, sh, set, look, pose, time) || target;
       gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
       gl.bindFramebuffer(gl.FRAMEBUFFER, camera); gl.viewport(0, 0, w, h);
       gl.useProgram(glass.program);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, lettering); gl.uniform1i(glass.u("uText"), 1);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, still); gl.uniform1i(glass.u("uStill"), 2);
+      let framing = [pose.panX, pose.panY, pose.zoom];
+      if (shot) { const { from, to, over } = shot, t = Math.min(1, shotAge / over), e = t * t * (3 - 2 * t) * .5 + t * .5; framing = from.map((a, i) => a + (to[i] - a) * (calm ? e : .5)); }
+      gl.uniform4f(glass.u("uFrame"), framing[0], framing[1], framing[2], shape); gl.uniform1f(glass.u("uShot"), +(!!shot && lamps < 0));
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, people);
       for (const [name, value] of [["uSet", SET[set]], ["uTime", time], ["uAspect", aspect], ["uLids", pose.lids], ["uFocus", pose.focus], ["uFade", fade], ["uPrints", prints], ["uTitle", title], ["uLamps", lamps], ["uBare", +stage.bare]] as const) gl.uniform1f(glass.u(name), value);
-      // Her palm in the picture: the camera is 1.05 m back, so this is where yours has to go.
-      const lens = 1.85 / (1.05 + .03);
-      gl.uniform3f(glass.u("uYours"), pose.yours, pose.handX * lens + .004, (pose.handY - 1.52) * lens - .018);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.useProgram(film.program);
       gl.bindTexture(gl.TEXTURE_2D, negative);
       gl.uniform1i(film.u("uFrame"), picture);
-      for (const [name, value] of [["uAspect", aspect], ["uSet", SET[set]], ["uAge", time], ["uCalm", calm], ["uLines", .85], ["uBare", +stage.bare]] as const) gl.uniform1f(film.u(name), value);
+      const print = lamps >= 0 ? GRADES.show : shot ? GRADES[shot.grade] : printed;
+      gl.uniform3f(film.u("uShadow"), ...print.shadow); gl.uniform3f(film.u("uLight"), ...print.light); gl.uniform2f(film.u("uPrint"), print.colour, print.hard);
+      for (const [name, value] of [["uAspect", aspect], ["uSet", shot ? 3 : SET[set]], ["uAge", time], ["uCalm", calm], ["uLines", .85], ["uBare", +stage.bare]] as const) gl.uniform1f(film.u(name), value);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
     /** True once whoever is in the scene can be seen. */

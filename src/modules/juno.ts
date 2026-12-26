@@ -1,29 +1,24 @@
-// The story, staged. Between waves Juno comes to the visitors' window and you see her: three years
-// older each time you go back in. Also the night bus before wave one and the bed at the end.
+// The story, staged. One wave is one weekly show, and the game is one year of them. Between shows you are frozen, and
+// on some Wednesdays Juno comes to the visitors' window. Then she stops coming. Also the opening and the endings.
 // The hidden layer is explained in CLAUDE.md, "The story".
-// Words, pauses and phrase timings are in juno_lines.ts, the picture is story_stage.ts, and SCENES
-// below is the acting: what she does on which phrase. Built in code for both entry points.
-import LINES from "./juno_lines";
+// There are no voices, only subtitles: the words are in juno_lines.ts, the picture is story_stage.ts, and SCENES below is
+// the acting: what somebody does on which line, and what the camera does about it.
+import LINES, { type Line } from "./juno_lines";
 import { fetchPerson } from "./story_people";
-import { createStage, type Look, type Pose, type Stage } from "./story_stage";
+import { createStage, fetchShot, type GradeName, type Look, type Pose, type ShotName, type Stage } from "./story_stage";
 
 export type LineId = keyof typeof LINES;
-interface Line { who: string; wave?: number; quote?: number[]; say: [string, number][]; cues?: [number, number][]; seconds?: number }
-export const LINE = LINES as unknown as Record<LineId, Line>;
-const SUNG = "♪";
-/** What a sung bar reads as: nobody should have to hear it to know what happened. */
-/** The words, each with the second she starts them (sing-story.py). */
-const SINGS: Partial<Record<LineId, Array<[number, string]>>> = {
-  juno_2: [[0, "Oh, who's that rowing in the dark?"], [5.8, "It's cold black water, wind and rain and foam."]],
-  juno_9: [[0, "It's cold black water, wind and rain and foam."], [7.4, "Let go the oars, you're home."]],
-};
+export const LINE = LINES as Record<LineId, Line>;
+export const phrases = (id: LineId) => LINE[id].say.map(said => typeof said === "string" ? said : said[0]);
 /** The whole message as text, for the archive. */
-export const textOf = (id: LineId) => LINE[id].say.map(([phrase]) => phrase === SUNG ? `(She sings: ${SINGS[id]!.map(([, words]) => words).join(" ")})` : phrase).join(" ");
+export const textOf = (id: LineId) => phrases(id).map(text => text.startsWith("♪") ? `(She sings: “${text.slice(2)}”)` : text).join(" ");
 /** One or two sentences of it, for the menu and the death screen. */
-export const quoteOf = (id: LineId) => (LINE[id].quote || [0]).map(i => LINE[id].say[i][0]).join(" ");
+export const quoteOf = (id: LineId) => (LINE[id].quote || [0]).map(i => phrases(id)[i]).join(" ");
 
-/** Seventeen when you left; three years pass outside for every wave you survive. */
-export const junoAge = (cleared: number) => 17 + 3 * cleared;
+/** The show runs for a year of weekly episodes. Clearing this wave is the end of the game. */
+export const LAST_WEEK = 52;
+/** The week Juno dies, on her way home from work. Nobody tells you until week 44. */
+export const LOST_WEEK = 33;
 /** Who is waiting once `cleared` waves are behind you, if anyone is. */
 export const messageFor = (cleared: number): LineId | null =>
   (Object.keys(LINE) as LineId[]).find(id => LINE[id].wave === cleared) || null;
@@ -35,54 +30,69 @@ export interface StoryAudio {
 }
 
 // ── The acting ─────────────────────────────────────────────────────────────
-type Cue = [phrase: number, pose: Partial<Pose>, rate?: number, after?: number];
-interface Scene { look: Look; from?: Partial<Pose>; cues: Cue[]; late?: number; stay?: number }
+/** On line `phrase`, `after` seconds in, ease to `pose` at `rate` (CUT is a cut), or cut to one of the SHOTS. */
+type Cue = [phrase: number, pose: Partial<Pose> | ShotName, rate?: number, after?: number];
+interface Scene { look: Look; from?: Partial<Pose>; cues: Cue[]; mood?: GradeName; late?: number }
+const CUT = 99;
+/** Framings of whoever is at the glass. A cut goes to one of these; the slow pushes happen inside them. */
+const WIDE: Partial<Pose> = { zoom: 1, panX: 0, panY: 0, orbit: 0 };
+const CLOSE: Partial<Pose> = { zoom: 1.62, panX: 0, panY: .10, orbit: 0 };
+const SIDE: Partial<Pose> = { zoom: 1.45, panX: .02, panY: .09, orbit: .62 };
+const HAND: Partial<Pose> = { zoom: 1.5, panX: .16, panY: -.06, orbit: 0 };
 
-const RED: Look["coat"] = [.20, .035, .02];
+/** On the bus you sit at the edge of the picture; a close-up brings you in from it. */
+const SEAT: Partial<Pose> = { ...WIDE, x: -.30 }, SEAT_CLOSE: Partial<Pose> = { ...CLOSE, x: -.05, panY: .07 }, SEAT_SIDE: Partial<Pose> = { ...SEAT_CLOSE, zoom: 1.35, orbit: -.45 };
+
+const RED: Look["coat"] = [.24, .028, .018], CARDIGAN: Look["coat"] = [.035, .095, .070];
+const SCHOOL: Look = { who: "juno_17", grey: 0, coat: RED }, WORK: Look = { who: "juno_library", grey: 0, coat: CARDIGAN, shirt: [.24, .22, .18] };
+const ADEYEMI: Look = { who: "adeyemi_60", grey: .55, coat: [.10, .055, .085], shirt: [.16, .13, .09], height: 1.60 };
+const VEY: Look = { who: "vey_52", grey: .35, coat: [.030, .032, .055], shirt: [.42, .40, .36], height: 1.80 };
+
 const SCENES: Partial<Record<LineId, Scene>> = {
   // Furious. Stands well back, comes at the glass, then can't look.
-  juno_1: { look: { who: "juno_20", grey: 0, coat: RED }, from: { near: -.5, yaw: .5, x: -.05, angry: .5, sad: 0 }, cues: [
-    [0, { yaw: .1, angry: .6 }, 4], [1, { yaw: .3, near: -.3, angry: .4, sad: .3 }, 2], [2, { yaw: 0, near: 0, brows: .3, angry: .6 }, 4], [3, { near: .3, pitch: -.04, angry: .95, brows: 0 }, 6], [4, { near: .55, x: 0, angry: .8, sad: .3 }, 2.5], [5, { near: .65, angry: .1, sad: .8, cry: .2 }, 1.6], [6, { near: .2, yaw: .45, pitch: .12, angry: .2, sad: .6, cry: 0 }, 2], [7, { yaw: 0, pitch: 0, angry: .8, brows: .2 }, 6], [7, { near: -.3, yaw: .75, x: -.10, angry: .2, sad: .9, cry: .35 }, 1.6, 3.4]] },
-  // End of a night shift. Sings without noticing, notices, stops.
-  juno_2: { look: { who: "juno_23", grey: 0, coat: [.10, .17, .15] }, from: { near: 0, pitch: .16, roll: .08, sad: .35 }, cues: [
-    [0, { pitch: .04, roll: 0 }], [1, { yaw: -.15, pitch: .06, smile: .15 }, 2], [2, { yaw: 0, pitch: 0, near: .3, smile: .2, sad: .3 }, 2], [3, { yaw: .4, brows: .2, smile: 0 }, 3], [3, { yaw: 0, near: .6, brows: .35, sad: .3 }, 2.5, 2.4], [4, { near: .45, sad: .5, smile: .1, brows: 0 }, 1.6], [5, { yaw: .3, pitch: .14, smile: .45, angry: .15, sad: .1 }, 4], [5, { yaw: .1, pitch: .06, smile: .3, angry: 0 }, 2, 2.6], [6, { yaw: .55, pitch: .18, roll: .07, near: .3, smile: .15, sad: .3 }, 1.2], [7, { yaw: 0, roll: 0, pitch: .12, smile: 0, sad: .8 }, 3], [8, { pitch: 0, near: .6, smile: .3, sad: .5, hand: 1, handX: .19, handY: 1.46 }, 2]] },
-  // Tells you what nobody else will, and enjoys the last bit until she doesn't.
-  juno_3: { look: { who: "juno_26", grey: 0, coat: [.02, .05, .10] }, from: { near: .1, yaw: .35 }, cues: [
-    [0, { yaw: -.35, brows: .2 }, 2], [0, { yaw: 0, near: .35 }, 2, 1.6], [1, { pitch: .03, sad: .4, brows: 0 }, 2], [2, { near: .5, sad: .5 }, 1.6], [3, { pitch: .05, sad: .4 }, 2], [3, { pitch: .24 }, 3, 3], [4, { pitch: 0, near: .75, smile: .3, sad: .2 }, 1.5], [5, { near: .85, roll: .06, smile: .6, brows: .4 }, 2], [6, { near: .5, roll: -.10, shake: .5, smile: 1, brows: .2 }, 3], [6, { shake: 0, roll: 0, smile: .2, brows: 0, sad: .6 }, 2, 1.8], [7, { near: .8, hand: 1, handX: .20, handY: 1.50, smile: .15, sad: .85, cry: .15 }, 1.6]] },
-  juno_5: { look: { who: "juno_32", grey: 0, coat: [.19, .16, .12], shirt: [.09, .05, .035] }, from: { near: .1, yaw: -.1, smile: .3, sad: 0 }, cues: [
-    [0, { near: .3, yaw: .1, smile: .55 }], [1, { roll: .1, pitch: .12, smile: .8, brows: .3 }, 3], [2, { roll: 0, pitch: 0, near: .6, smile: .2, sad: .5, brows: 0 }, 1.4], [3, { yaw: .3, smile: .15, angry: .25 }, 2], [3, { yaw: 0, angry: 0, smile: .6, brows: .3 }, 3, 3], [4, { shake: .35, smile: .9, brows: .1 }, 2], [4, { shake: 0, smile: .5, sad: .3 }, 1.6, 3.4], [5, { yaw: -.25, pitch: .08, smile: .15, sad: .4 }, 1.6], [6, { yaw: 0, pitch: 0, near: .75, hand: 1, handY: 1.52, smile: .1, sad: .8, cry: .1 }, 1.5]] },
-  // Brings someone. The someone hides, then does it when nobody is asking.
-  juno_7: { look: { who: "juno_38", grey: .06, coat: [.05, .06, .11] }, from: { near: .1, x: .08, child: 0, childTurn: -1, smile: .3, sad: 0 }, cues: [
-    [0, { child: 1, yaw: .1, smile: .5 }, 2], [1, { yaw: .35, pitch: .14, smile: .65 }, 2], [2, { yaw: .5, pitch: .2, childTurn: -1.2 }, 3], [3, { yaw: .55, brows: .3 }, 3], [3, { yaw: .1, pitch: 0, smile: .7, brows: 0 }, 2, 1.4], [4, { yaw: 0, childTurn: 0, smile: .5 }, 2], [4, { wave: 1 }, 5, 3], [5, { near: .4, smile: .4, sad: .4, wave: 0 }, 1.6], [6, { yaw: .4, pitch: .2, smile: .4, sad: .5 }, 1.6], [6, { yaw: 0, pitch: 0 }, 2, 2.2], [7, { near: .6, smile: .1, sad: .85, cry: .1 }, 1.4]], stay: 1 },
-  // Tells it from the beginning, then comes right up and finishes it.
-  juno_9: { look: { who: "juno_44", grey: .28, coat: [.09, .035, .06], stoop: .1 }, from: { near: 0, pitch: .2, yaw: .2, sad: .45 }, cues: [
-    [0, { pitch: .02, yaw: 0 }], [1, { near: .2, pitch: .08, yaw: .2, sad: .7 }, 1.6], [2, { near: .3, pitch: 0, yaw: 0 }, 1.5], [3, { yaw: .35, smile: .35, sad: .3 }, 2], [4, { yaw: 0, near: .55, smile: .25, sad: .5 }, 1.6], [5, { near: .75, pitch: .06, smile: .1 }, 1.4], [6, { near: 1, pitch: .10, roll: .09, hand: 1, handX: .21, handY: 1.50, smile: .1, sad: .7 }, 1.1], [7, { pitch: 0, roll: 0, sad: .6, smile: 0 }, 1.4], [8, { yaw: .25, pitch: .15, shake: .4, smile: .7, cry: .3 }, 3], [8, { shake: 0, yaw: 0, pitch: 0, smile: .3, cry: .15, sad: .6 }, 2, 1.8]], stay: 2 },
-  // Straight from the service.
-  juno_11: { look: { who: "juno_50", grey: .45, coat: [.012, .012, .015], shirt: [.05, .05, .05], stoop: .15 }, from: { near: .1, pitch: .25, sad: .7 }, cues: [
-    [0, { pitch: 0 }, 1.6], [1, { near: .3, yaw: -.15, smile: .2, sad: .5 }, 1.4], [2, { yaw: 0, near: .45, smile: 0, sad: .9, cry: .2 }, 1.4], [3, { near: .5, sad: .5, cry: 0 }, 1.4], [4, { roll: .10, yaw: .12, smile: .4, brows: .3 }, 2.5], [4, { roll: 0, yaw: 0, brows: 0, smile: .3, sad: .6 }, 2, 4], [5, { pitch: .15, sad: .8, smile: .1 }, 1.6], [5, { pitch: 0, hand: 1, handY: 1.44, near: .65 }, 1.5, 2]] },
-  // The window is empty for a while first.
-  juno_13: { look: { who: "juno_56", grey: .6, coat: [.07, .055, .045], stoop: .2 }, from: { here: 0, x: -.75, near: -.7, yaw: .6, sad: .5 }, late: 5, cues: [
-    [0, { yaw: .25, near: .1 }, 1.4], [1, { yaw: 0, near: .2, sad: .3 }, 2], [2, { yaw: -.25, near: .3, sad: .2, angry: .15 }, 2], [3, { yaw: 0, pitch: .22, sad: .9, cry: .2, angry: .2 }, 1.6], [4, { pitch: 0, near: .5, sad: .9, cry: .3, angry: 0 }, 1.4], [5, { near: .7, hand: 1, handY: 1.44, sad: .6, smile: .3, cry: .1 }, 1.4]] },
-  // Looks up, at somebody taller than you were.
-  juno_15: { look: { who: "juno_62", grey: .75, coat: [.06, .09, .075], stoop: .3, height: 1.61 }, from: { near: .3, pitch: .1, sad: .4 }, cues: [
-    [0, { pitch: 0 }, 2], [1, { pitch: -.24, near: .5, brows: .35 }, 1.5], [2, { pitch: -.05, smile: .3, sad: .5, brows: .1 }, 1.2], [3, { near: .75, smile: .1, sad: .6, brows: 0 }, 1.3], [3, { hand: 1, handX: .20, handY: 1.55, sad: .95, cry: .2 }, 1.3, 2.6]], stay: 1 },
-  // Not sure which window it is.
-  juno_18: { look: { who: "juno_71", grey: .95, coat: [.11, .085, .12], stoop: .45, height: 1.57 }, from: { near: 0, yaw: -.6, x: -.10, sad: .2, brows: .3 }, cues: [
-    [0, { yaw: .5, smile: .3 }, 1.3], [0, { yaw: 0, x: 0, near: .3, smile: .45, brows: .1 }, 1.4, 1.4], [1, { pitch: .12, sad: .5, smile: .1 }, 1.6], [2, { pitch: 0, near: .4, smile: .7, sad: .1, brows: .2 }, 2], [3, { near: .5, smile: .4, sad: .3, brows: 0 }, 1.6], [4, { roll: .08, near: .65, smile: .6 }, 1.6], [4, { hand: 1, handY: 1.40, roll: 0 }, 1.2, 1.8]], stay: 1 },
-  juno_20: { look: { who: "juno_77", grey: 1, coat: [.11, .085, .12], stoop: .6, height: 1.52 }, from: { near: .6, hand: 1, handX: .20, handY: 1.40, pitch: .18, sad: .5 }, cues: [
-    [0, { pitch: 0 }, 1.2], [1, { yaw: .2, roll: .06, sad: .3 }, 1.6], [2, { yaw: 0, roll: 0, near: .8, sad: .6 }, 1.2], [3, { smile: .35, sad: .3, brows: .2 }, 1.4], [4, { near: .9, smile: 0, sad: .95, cry: .3, brows: 0 }, 1], [5, { near: 1, smile: .55, sad: .4, cry: .1 }, .9], [6, { hand: 0, pitch: .2, near: .4, sad: .6, smile: .1, cry: 0 }, 1.5], [7, { pitch: 0, near: .2, yaw: .25, smile: .5, sad: .4 }, 1.4]], stay: 1 },
-  // Juno's red coat, on somebody else.
-  gran_22: { look: { who: "gran_16", grey: 0, coat: RED, paper: true, height: 1.68 }, from: { near: -.2, pitch: .3, brows: .2, sad: .2 }, cues: [
-    [0, { pitch: 0, yaw: .1, smile: .35, brows: .3 }, 4], [1, { yaw: 0, near: 0, smile: .1, sad: .4, brows: .1 }, 2], [2, { pitch: .3, yaw: -.1, smile: .35, sad: .2 }, 2], [2, { pitch: 0, yaw: 0 }, 2.5, 1.8], [3, { pitch: .28, smile: 0, brows: .1 }, 3], [4, { pitch: .28 }], [4, { pitch: 0, brows: .3, smile: .2 }, 3, 2.4], [5, { near: .5, yaw: -.1, sad: .5, smile: .3, brows: 0 }, 1.4], [5, { hand: 1, handY: 1.52, yaw: 0 }, 1.6, 2]], stay: 1 },
+  juno_1: { look: SCHOOL, from: { near: -.5, yaw: .5, x: -.05, angry: .5, sad: 0 }, cues: [
+    [0, { yaw: .1, angry: .6 }, 4], [1, { yaw: .3, near: -.3, angry: .4, sad: .3 }, 2], [2, { yaw: 0, near: 0, brows: .3, angry: .6 }, 4], [3, { ...CLOSE, near: .2 }, CUT], [3, { pitch: -.04, angry: .95, brows: 0 }, 6],
+    [4, { ...WIDE, near: .55 }, CUT], [4, { x: 0, angry: .8, sad: .3 }, 2.5], [5, { near: .65, angry: .1, sad: .8, cry: .2, zoom: 1.25, panY: .06 }, .8], [6, { near: .2, yaw: .45, pitch: .12, angry: .2, sad: .6, cry: 0 }, 2], [7, WIDE, CUT], [7, { yaw: 0, pitch: 0, angry: .8, brows: .2 }, 6], [7, { near: -.3, yaw: .75, x: -.10, angry: .2, sad: .9, cry: .35 }, 1.6, 3]] },
+  // Straight from school. Sings without noticing, notices, stops.
+  juno_2: { look: SCHOOL, from: { near: 0, pitch: .1, roll: .04, sad: .2 }, cues: [
+    [0, { pitch: 0, roll: 0, smile: .3 }], [1, { yaw: .4, brows: .2, smile: .1 }, 3], [2, { yaw: 0, near: .6, brows: .35, sad: .3, smile: 0, zoom: 1.35, panY: .08 }, 1.2], [3, { near: .45, sad: .5, smile: .1, brows: 0, zoom: 1, panY: 0 }, 1.6], [4, { yaw: .3, pitch: .1, smile: .6, sad: .1 }, 4],
+    [5, SIDE, CUT], [5, { yaw: .1, pitch: .16, roll: .05, smile: .2, sad: .3 }, 1.4], [6, { pitch: .05, smile: 0, sad: .8 }, 3], [6, { ...CLOSE, yaw: 0, roll: 0 }, CUT, 1.8], [7, WIDE, CUT], [7, { pitch: 0, near: .6, smile: .3, sad: .5, hand: 1, handX: .19, handY: 1.46 }, 2]] },
+  juno_4: { look: SCHOOL, from: { near: .1, yaw: .3, sad: .3 }, cues: [
+    [0, { yaw: 0, near: .3, smile: .2 }, 2], [1, { yaw: .3, brows: .4, smile: .35 }, 2.5], [2, { ...CLOSE }, CUT], [2, { yaw: 0, near: .5, sad: .5, smile: 0, brows: 0 }, 1.6], [3, { ...WIDE }, CUT], [3, { yaw: -.3, smile: .3, brows: .4 }, 3], [4, { yaw: 0, shake: .3, smile: .9 }, 3], [4, { shake: 0, smile: .4, sad: .4 }, 2, 2], [5, { hand: 1, handY: 1.48, near: .6 }, 1.8]] },
+  // The one happy visit. Holds the badge up to the glass, then says what it is for.
+  juno_7: { look: WORK, from: { near: .3, smile: .9, brows: .4, sad: 0 }, cues: [
+    [0, { near: .6, smile: 1 }, 5], [1, { yaw: .15, roll: .05, smile: .8, brows: .2 }, 2], [2, { hand: 1, handX: .15, handY: 1.34, smile: 1 }, 3], [2, HAND, CUT, .9], [3, { ...WIDE, hand: 0 }, CUT], [3, { near: .5, smile: .3, sad: .4, brows: 0 }, 1.5],
+    [4, { ...CLOSE }, CUT], [4, { sad: .7, smile: .15, near: .65 }, 1.2], [5, { zoom: 1.85, panY: .12, pitch: .04, sad: .95, cry: .15, smile: 0 }, .5]] },
+  juno_11: { look: { ...WORK, stoop: .06 }, from: { near: 0, pitch: .2, tired: .35, sad: .5 }, cues: [
+    [0, { pitch: 0, near: .2 }, 1.6], [1, { yaw: .25, tired: .4 }, 1.6], [2, { yaw: 0, shake: .2, smile: .5 }, 2], [2, "bus", 0, 2], [3, { ...WIDE, shake: 0, smile: .35 }, CUT], [4, { ...CLOSE }, CUT], [4, { near: .5, smile: .3, sad: .6 }, 1.6], [5, { roll: .08, smile: .55, sad: .5, cry: .1 }, 1.6]] },
+  // Knows she has done something wrong. Turns it round.
+  juno_16: { look: { ...WORK, stoop: .10 }, from: { near: -.2, yaw: .5, pitch: .15, tired: .55, sad: .4 }, cues: [
+    [0, { yaw: .1, pitch: .06 }, 2], [1, { near: .1, yaw: -.2 }, 2], [2, { yaw: 0, smile: .25, brows: .2 }, 2], [3, { ...SIDE }, CUT], [3, { smile: .1, brows: 0, pitch: .05 }, 1.5], [4, { ...CLOSE, yaw: 0, pitch: 0 }, CUT], [4, { zoom: 1.9, panY: .12, sad: .9, smile: 0, cry: .2, near: .5 }, .45], [5, { ...WIDE, cry: 0 }, CUT], [5, { smile: .35, sad: .5, pitch: .08 }, 1.5]] },
+  // Says what the whole story has been waiting for her to say.
+  juno_21: { look: { ...WORK, stoop: .16 }, from: { near: -.1, yaw: .6, pitch: .2, tired: .8, sad: .5 }, cues: [
+    [0, { yaw: .25, smile: .15 }, 2], [1, { yaw: 0, pitch: .05, shake: .25, smile: .55 }, 2], [2, { shake: 0, smile: 0, sad: .5 }, 2], [2, "table", 0, 1.4], [3, { ...CLOSE, pitch: .1, smile: 0 }, CUT], [3, { sad: .9, cry: .35 }, 1], [4, { zoom: 1.95, panY: .13, pitch: 0, near: .6, cry: .25, smile: .15 }, .4], [5, { ...WIDE }, CUT], [5, { hand: 1, handX: .19, handY: 1.46, near: .7, smile: .4, sad: .6, cry: .1 }, 1.4]] },
+  juno_26: { look: { ...SCHOOL, stoop: .08 }, from: { near: .2, tired: .5, smile: .3, sad: .1 }, cues: [
+    [0, { roll: .06, smile: .8, brows: .4 }, 3], [1, { roll: 0, smile: .6, brows: .1 }, 2], [2, { near: .4, smile: .4 }, 2], [3, { ...SIDE }, CUT], [3, { smile: .55, pitch: .05, sad: .2 }, 1.4], [4, { ...CLOSE, pitch: 0 }, CUT], [4, { near: .75, hand: 1, handX: .19, handY: 1.50, smile: .5, sad: .7, cry: .2, zoom: 1.4 }, .8]] },
+  // The last one. Nothing in it says so, except that she is so tired, and that she has finished.
+  juno_31: { look: { ...SCHOOL, stoop: .24 }, from: { near: 0, pitch: .3, tired: 1.1, sad: .5 }, cues: [
+    [0, { pitch: .08, smile: .2 }, 1.2], [1, { yaw: .2, pitch: .14 }, 1.2], [2, { yaw: 0, pitch: .04, near: .3, smile: .35 }, 1.4], [3, { ...SIDE }, CUT], [3, { smile: .4, pitch: .1 }, 1], [4, { ...CLOSE, pitch: 0 }, CUT], [4, { zoom: 1.85, panY: .12, near: .5, smile: .3, sad: .5, brows: .3 }, .4], [5, { pitch: .34, lids: .72, tired: 1.6, smile: 0, brows: 0 }, .9], [5, { pitch: 0, lids: 1, tired: .9 }, 5, 2.4],
+    [6, { ...WIDE }, CUT], [6, { hand: 1, handX: .20, handY: 1.44, near: .7, smile: .45, sad: .6 }, 1.2]] },
+  // Nobody. The window, the lamp, and the marks of her hands.
+  nobody_36: { look: { ...SCHOOL }, mood: "gone", from: { here: 0 }, late: 6, cues: [[0, { light: .35 }, .8]] },
+  vey_40: { look: VEY, mood: "gone", from: { near: -.3, yaw: .2, smile: .7, sad: 0, brows: .3 }, cues: [
+    [0, { near: .3, yaw: 0, smile: 1, brows: .4 }, 2], [1, { roll: .06, smile: .5, brows: .3 }, 2], [2, { roll: 0, smile: .9, near: .6 }, 2], [3, { ...CLOSE }, CUT], [3, { smile: .8, brows: .5 }, 2], [4, { ...SIDE, yaw: .95 }, CUT], [4, { smile: 0, brows: 0, angry: .35, near: 0 }, 5]] },
+  adeyemi_44: { look: ADEYEMI, mood: "gone", from: { near: 0, pitch: .12, sad: .5 }, cues: [
+    [0, { pitch: 0, smile: .2 }, 1.6], [1, { yaw: .5, brows: .3, smile: .3 }, 3], [1, { yaw: 0, smile: 0, brows: 0, near: .4 }, 2.5, 2.2], [2, { ...CLOSE }, CUT], [2, { zoom: 1.9, panY: .12, sad: 1, cry: .3 }, .35], [3, { ...WIDE }, CUT], [3, { near: .6, angry: .35, sad: .7, cry: .1 }, 2], [4, { near: .8, angry: 0, sad: .9, cry: .3 }, 2]] },
 };
 
 /** Get whoever comes after this wave ready, so nobody waits for her at the glass. */
 export function expect(wave: number) {
-  const id = messageFor(wave); if (id && SCENES[id]) void fetchPerson(SCENES[id]!.look.who);
-  if (id === "juno_7") void fetchPerson("child_3");
+  const id = messageFor(wave), scene = id && SCENES[id];
+  if (scene) { void fetchPerson(scene.look.who); for (const cue of scene.cues) if (typeof cue[1] === "string") void fetchShot(cue[1]); }
+  if (wave === LAST_WEEK) { void fetchPerson("adeyemi_60"); void fetchPerson("you_21"); for (const name of ["frozen", "library", "kerb", "lights", "drawer", "shoes", "empty"] as const) void fetchShot(name); }
 }
-/** And the passenger, for the opening. */
-export const expectPrologue = () => { void fetchPerson("you_21"); };
+/** And everything the opening shows. */
+export const expectPrologue = () => { void fetchPerson("you_21"); for (const name of ["table", "sunday", "gone", "bus", "phone", "studio", "frozen"] as const) void fetchShot(name); };
 
 // ── The frame around it ────────────────────────────────────────────────────
 const el = (cls: string, text = "") => { const n = document.createElement("div"); n.className = cls; n.textContent = text; return n; };
@@ -118,8 +128,9 @@ export const coversGame = () => covering;
 export const speaking = () => performance.now() < busyUntil;
 let busyUntil = 0;
 
+type Room = "visit_room" | "visit_bus" | "visit_rain" | null;
 /** One scene on screen: canvas, captions, clock, skip keys. Everything it starts, `end` stops. */
-function openScene(audio: StoryAudio, room: "visit_room" | "visit_bus" | null) {
+function openScene(audio: StoryAudio, room: Room) {
   style(); hush();
   const root = el(""); root.id = "rb-story"; root.setAttribute("role", "dialog"); root.setAttribute("aria-label", "Story scene");
   const cap = el("rb-cap"), when = el("rb-when"), keys = el("rb-keys");
@@ -130,9 +141,12 @@ function openScene(audio: StoryAudio, room: "visit_room" | "visit_bus" | null) {
   try { stage = createStage(); } catch (error) { console.warn("Story stage unavailable", error); }
   if (stage) root.prepend(stage.canvas);
   let live = true, raf = 0, last = performance.now(), fade = 0, fadeTo = 0, fadeRate = 1.4;
-  let voice: Voice | null = null;
-  let playing: { id: LineId; started: number; cues: Cue[]; done: Set<Cue>; rate: number } | null = null;
-  const tone = room ? audio.play(room, { loop: true, volume: .8, jitter: 0, priority: 1 }) : null;
+  let playing: { id: LineId; at: number; since: number; cues: Cue[]; said(): void } | null = null;
+  let music: Voice | null = null;
+  let tone: Voice | null = null;
+  let hurry = () => {}; // the same key moves a title card on
+  const inRoom = (name: Room) => { tone?.stop(.8); tone = name ? audio.play(name, { loop: true, volume: .8, jitter: 0, priority: 1 }) : null; };
+  inRoom(room);
   audio.duck(HUSHED, .94, 180, .8);
   covering = true;
   const handlers: Record<string, () => void> = {};
@@ -151,46 +165,61 @@ function openScene(audio: StoryAudio, room: "visit_room" | "visit_bus" | null) {
     const dt = Math.min(.1, (now - last) / 1000); last = now;
     fade += Math.sign(fadeTo - fade) * Math.min(Math.abs(fadeTo - fade), dt * fadeRate);
     if (playing) {
-      const t = (now - playing.started) / 1000, line = LINE[playing.id], cues = line.cues || [];
-      const at = cues.findIndex(([a, b], i) => t >= a && t < Math.min(b + .55, cues[i + 1]?.[0] ?? 1e9));
-      const speakingNow = at >= 0 && t < cues[at][1];
-      caption(at >= 0 ? line.say[at][0] : "", playing.id, at >= 0 ? t - cues[at][0] : 0);
-      stage?.to(speakingNow ? { talk: .25 + .55 * Math.abs(Math.sin(t * 9.1) * Math.sin(t * 5.3)) } : { talk: 0 }, playing.rate);
-      for (const cue of playing.cues) {
-        if (playing.done.has(cue) || t < (cues[cue[0]]?.[0] ?? 0) + (cue[3] || 0) - (cue[3] ? 0 : .25)) continue;
-        playing.done.add(cue); playing.rate = cue[2] ?? 2.5;
-        stage?.to(cue[1], playing.rate);
-        if (cue[1].hand === 1) audio.play("visit_touch", { volume: .6, delay: .75, jitter: .05 });
-      }
+      const { id, cues, at } = playing, t = playing.since += dt, text = phrases(id)[at], long = holds(id, at);
+      // The mouth stops when the words would, not when the subtitle goes.
+      const moving = t < Math.min(long - .5, .3 + text.length * .055) && !text.startsWith("(");
+      stage?.to({ talk: moving ? .25 + .55 * Math.abs(Math.sin(t * 9.1) * Math.sin(t * 5.3)) : 0 });
+      for (const cue of cues.filter(([phrase, , , after = 0]) => phrase === at && t >= after)) { cues.splice(cues.indexOf(cue), 1); act(cue[1], cue[2]); }
+      if (t >= long) next();
     }
     stage?.draw(dt, fade); // black film is still film: dust and scratches run over the cards
   };
-  const caption = (text: string, id?: LineId, into = 0) => {
-    const shown = text === SUNG ? `♪ ${SINGS[id!]!.filter(([from]) => into >= from).at(-1)![1]}` : text;
-    if (id) cap.dataset.who = LINE[id].who;
-    if (shown) { if (cap.textContent !== shown) cap.textContent = shown; cap.classList.toggle("sung", text === SUNG); }
-    cap.classList.toggle("on", !!shown);
+  /** How long a subtitle stays: long enough for a slow reader, and longer where the line needs air after it. */
+  const holds = (id: LineId, at: number) => { const said = LINE[id].say[at], text = phrases(id)[at]; return Math.max(1.7, 1.1 + text.length * .060) + (typeof said === "string" ? 0 : said[1]); };
+  const act = (pose: Partial<Pose> | ShotName, rate = 2.5) => {
+    if (typeof pose === "string") { void stage?.cut(pose); return; }
+    if (rate === CUT) void stage?.cut("");
+    stage?.to(pose, rate);
+    if (pose.hand === 1) audio.play("visit_touch", { volume: .6, delay: .75, jitter: .05 });
+  };
+  /** On to the next subtitle; whatever the last one still had to do is done first. */
+  const next = () => {
+    if (!playing) { hurry(); return; }
+    for (const cue of playing.cues.filter(([phrase]) => phrase === playing!.at)) { playing.cues.splice(playing.cues.indexOf(cue), 1); act(cue[1], cue[2]); }
+    playing.at++; playing.since = 0;
+    if (playing.at >= LINE[playing.id].say.length) { const { said } = playing; playing = null; stage?.to({ talk: 0 }); caption(""); said(); }
+    else caption(phrases(playing.id)[playing.at], LINE[playing.id].who);
+  };
+  const caption = (text: string, who = "") => {
+    if (text) {
+      if (who) cap.dataset.who = who; else delete cap.dataset.who;
+      cap.textContent = text; cap.classList.toggle("sung", text.startsWith("♪") || text.startsWith("("));
+      cap.classList.remove("on"); void cap.offsetWidth;
+    }
+    cap.classList.toggle("on", !!text);
   };
   raf = requestAnimationFrame(tick);
   const scene = {
     root, over, get stage() { return stage; }, get live() { return live; }, caption, handlers,
     fade(to: number, seconds: number) { fadeTo = to; fadeRate = 1 / Math.max(.05, seconds); },
     async wait(seconds: number) { await Promise.race([wait(seconds), over]); return live; },
+    /** A wait that "Next line" may cut short. */
+    async pause(seconds: number) { await Promise.race([scene.wait(seconds), new Promise<void>(resolve => { hurry = resolve; })]); return live; },
     async title(big: string, small: string, seconds: number) {
       // Photographed with the scene; the copy in the page is for screen readers, and for no WebGL.
       when.innerHTML = "<b></b><span></span>"; when.children[0].textContent = big; when.children[1].textContent = small;
       void stage?.title(big, small); when.classList.toggle("on", !stage);
-      const go = await scene.wait(seconds); when.classList.remove("on"); void stage?.title(); return go;
+      const go = await scene.pause(seconds); when.classList.remove("on"); void stage?.title(); return go;
     },
-    /** Says a line, acting out `cues`; resolves when it has been said. */
-    async say(id: LineId, cues: Cue[] = [], cut = false) {
+    /** Shows a line, one subtitle at a time, acting out `cues`; resolves when it has been read. */
+    async say(id: LineId, cues: Cue[] = []) {
       if (!live) return false;
-      voice = audio.play(id, { jitter: 0, priority: 1 });
-      playing = { id, started: performance.now(), cues, done: new Set(), rate: 2.5 };
-      const go = await scene.wait((cut ? LINE[id].cues!.at(-1)![1] : LINE[id].seconds!) + .05);
-      if (go) { playing = null; stage?.to({ talk: 0 }); caption(""); }
-      return go;
+      await Promise.race([new Promise<void>(said => { playing = { id, at: 0, since: 0, cues: [...cues], said }; caption(phrases(id)[0], LINE[id].who); }), over]);
+      return live;
     },
+    /** For whoever would rather read faster than the film runs. */
+    next, get talking() { return !!playing; },
+    async cut(name: ShotName | "", pose?: Partial<Pose>) { if (live) { await stage?.cut(name); if (pose) stage?.to(pose, CUT); } },
     buttons(list: Array<[code: string, key: string, label: string, act: () => void]>) {
       keys.replaceChildren(...list.map(([code, key, label, act]) => {
         handlers[code] = act;
@@ -199,11 +228,15 @@ function openScene(audio: StoryAudio, room: "visit_room" | "visit_bus" | null) {
       }));
       keys.classList.toggle("on", list.length > 0);
     },
+    /** The piano under the scene. */
+    score(name: string) { if (!live) return; music?.stop(1.5); music = name ? audio.play(name, { volume: .8, jitter: 0, priority: 1, loop: true }) : null; },
+    hushMusic() { music?.stop(.05); music = null; },
+    room(name: Room) { if (live) inRoom(name); },
     end() {
       if (!live) return;
       live = false; covering = false; if (open === scene) open = null;
       cancelAnimationFrame(raf); window.removeEventListener("keydown", onKey, true);
-      voice?.stop(.25); tone?.stop(.5);
+      tone?.stop(.5); music?.stop(1.2);
       audio.duck(HUSHED, 0, 0, .5);
       stage?.dispose(); root.remove(); finish();
     },
@@ -214,98 +247,115 @@ function openScene(audio: StoryAudio, room: "visit_room" | "visit_bus" | null) {
 
 export function hush() {
   open?.end();
-  voiceOver?.stop(.2); voiceOver = null; busyUntil = 0;
+  busyUntil = 0;
   document.querySelector("body > .rb-cap")?.classList.remove("on");
 }
 
 // ── A visit ────────────────────────────────────────────────────────────────
-const NUMBERS = ["", "Three", "Six", "Nine", "Twelve", "Fifteen", "Eighteen", "Twenty-one", "Twenty-four", "Twenty-seven"];
+type Scenery = ReturnType<typeof openScene>;
+const NEXT = (scene: Scenery): [string, string, string, () => void] => ["Space", "Space", "Next line", () => scene.next()];
 
-/** She comes to the window. Resolves when you have gone back in. `timed` never waits for you (co-op). */
+/** Someone comes to the window. Resolves when you have gone back in. `timed` never waits for you (co-op). */
 export async function visit(audio: StoryAudio, id: LineId, timed = false) {
-  const line = LINE[id], acting = SCENES[id]!, wave = line.wave!;
+  const line = LINE[id], acting = SCENES[id]!, wave = line.wave!, juno = id.startsWith("juno_");
   const scene = openScene(audio, "visit_room");
   const { stage } = scene;
-  const visitsBefore = (Object.keys(LINE) as LineId[]).filter(other => (LINE[other].wave || 1e9) < wave).length;
-  stage?.begin("visit", acting.look, acting.from, Math.max(0, visitsBefore - 1), id === "juno_7");
-  let left = false, spoken = false, touched = false;
-  let leave = () => {};
+  const visitsBefore = (Object.keys(LINE) as LineId[]).filter(other => other.startsWith("juno_") && LINE[other].wave! < wave).length;
+  stage?.begin("visit", acting.look, { ...acting.from }, Math.max(0, visitsBefore - 1), acting.mood);
+  let left = false, leave = () => {};
   const leaving = new Promise<void>(resolve => { leave = () => { left = true; resolve(); }; });
   const goBack = () => leave();
   scene.handlers.Escape = goBack;
-  const touch = () => {
-    if (touched || left) return;
-    touched = true;
-    // Hers comes up to meet yours if it is not there already.
-    stage?.to({ yours: 1, hand: 1, near: Math.max(.6, stage.pose.near), yaw: 0, pitch: .04, smile: Math.max(.25, stage.pose.smile), sad: .6, angry: 0 }, 2.2);
-    audio.play("visit_touch", { volume: .7, delay: .35, jitter: .05 });
-    scene.buttons([["Space", "Space", spoken ? "Go back in" : "Leave", goBack]]);
+  // She puts her hand up and waits for yours. You are frozen, so it never comes, and she takes hers down.
+  const reach = async () => {
+    scene.buttons([["Space", "Space", "Next show", goBack]]);
+    if (stage && stage.pose.hand < .5) audio.play("visit_touch", { volume: .7, delay: .35, jitter: .05 });
+    stage?.to({ ...WIDE, hand: 1, near: Math.max(.6, stage.pose.near), yaw: 0, pitch: .04, smile: .3, sad: .4, angry: 0, brows: .3 }, 2.2);
+    await scene.wait(1.6);
+    if (scene.live && !left) scene.caption("You try to lift your hand. You can't. You are frozen until the next show.");
+    await scene.wait(4);
+    if (scene.live && !left) stage?.to({ hand: 0, pitch: .2, smile: 0, sad: .9, brows: 0 }, 1);
+    await scene.wait(1.6);
+    if (scene.live) scene.caption("");
   };
 
-  // Time first, so it is never in doubt: how long it has been, and who got older.
-  await scene.wait(.5);
-  const years = NUMBERS[wave] || String(wave * 3);
-  const who = id === "gran_22" ? "Visiting day. You are still 21." : `Visiting day. Juno is ${junoAge(wave)}. You are still 21.`;
-  await Promise.race([scene.title(`${years} years have passed outside`, who, 3.6), leaving]);
+  // Time first, so it is never in doubt: which week this is, and that she has been away.
+  await scene.wait(.4);
+  const before = (Object.keys(LINE) as LineId[]).filter(other => other.startsWith("juno_") && LINE[other].wave! < wave).map(other => LINE[other].wave!);
+  const missed = wave - Math.max(0, ...before) - 1;
+  const under = wave === 1 ? "Wednesday. Visiting day. You are frozen until the next show." : juno && missed > 0 ? `Wednesday. Juno has missed ${missed === 1 ? "one week" : `${missed} weeks`}.` : id === "nobody_36" ? "Wednesday. Visiting day." : id === "adeyemi_44" ? "Wednesday. Somebody has come to see you." : "Wednesday. Visiting day.";
+  await Promise.race([scene.title(`Week ${wave} of ${LAST_WEEK}`, under, 3.4), leaving]);
   if (scene.live && !left) {
-    scene.fade(1, 1.6);
-    scene.buttons([["Space", "Space", "Leave", goBack], ...(id === "gran_22" ? [] : [["KeyE", "E", "Put your hand on the glass", touch] as [string, string, string, () => void]])]);
-    if (acting.late) {
-      await Promise.race([scene.wait(acting.late), leaving]);
-      if (!left) stage?.to({ here: 1, x: 0, near: 0 }, 1.1);
-    }
-    if (!left) await Promise.race([scene.wait(1.5), leaving]);
+    scene.fade(1, 1.6); scene.score(acting.mood === "gone" ? "story_gone" : wave >= 21 ? "story_late" : "story_visit");
+    scene.buttons([NEXT(scene), ["Escape", "Esc", "Skip", goBack]]);
+    await Promise.race([scene.wait(acting.late || 1.5), leaving]);
     if (!left) await Promise.race([scene.say(id, acting.cues), leaving]);
-    spoken = true;
+    // They were listening.
+    if (id === "adeyemi_44" && scene.live && !left) { stage?.to({ ...WIDE, hand: 1, handX: .20, handY: 1.44, cry: .7, near: .9 }, 1.4); await Promise.race([scene.say("sound_off"), leaving]); stage?.to({ talk: 0 }); }
   }
   if (scene.live && !left) {
-    if (!timed) {
-      scene.buttons([...(touched || id === "gran_22" ? [] : [["KeyE", "E", "Put your hand on the glass", touch] as [string, string, string, () => void]]), ["Space", "Space", "Go back in", goBack]]);
-      // She stays as long as she can. If you say nothing, she is the one who goes.
+    if (!timed && (juno || id === "adeyemi_44")) {
+      if (stage) stage.to(WIDE, 1.2);
+      scene.buttons([["KeyE", "E", "Reach for her hand", () => void reach()], ["Space", "Space", "Next show", goBack]]);
+      // She stays as long as she can. If you do nothing, she is the one who goes.
       await Promise.race([scene.wait(16), leaving]);
-    } else await scene.wait(1.5 + (acting.stay || 0));
-    if (scene.live && !left) { stage?.to({ hand: 0, yaw: .8, near: -.4, x: -.2, child: 0 }, 1.2); await scene.wait(1.4); }
+    } else await scene.wait(2);
+    if (scene.live && !left && id !== "nobody_36") { stage?.to({ hand: 0, yaw: .8, near: -.4, x: -.2 }, 1.2); await scene.wait(1.4); }
   }
   if (scene.live) { scene.buttons([]); scene.fade(0, left ? .45 : 1.1); await scene.wait(left ? .5 : 1.3); }
   scene.end();
 }
 
 /** A line over the action, for when the game must not stop. */
-let voiceOver: Voice | null = null;
 export function speak(audio: StoryAudio, id: LineId) {
   if (open) return;
   style(); hush();
-  const line = LINE[id];
   let cap = document.querySelector<HTMLElement>("body > .rb-cap");
   if (!cap) { cap = el("rb-cap"); document.body.append(cap); }
-  voiceOver = audio.play(id, { jitter: 0, priority: 1 });
-  audio.duck(["music", "world", "voices"], .5, line.seconds, .8);
-  const mine = busyUntil = performance.now() + line.seconds! * 1000;
-  line.say.forEach(([phrase], i) => setTimeout(() => { if (busyUntil === mine) { cap!.dataset.who = line.who; cap!.textContent = phrase; cap!.classList.add("on"); } }, line.cues![i][0] * 1000));
-  setTimeout(() => { if (busyUntil === mine) cap!.classList.remove("on"); }, line.seconds! * 1000 + 300);
+  const each = 3, long = phrases(id).length * each;
+  audio.duck(["music", "world", "voices"], .5, long, .8);
+  const mine = busyUntil = performance.now() + long * 1000;
+  phrases(id).forEach((text, i) => setTimeout(() => { if (busyUntil === mine) { cap!.dataset.who = LINE[id].who; cap!.textContent = text; cap!.classList.add("on"); } }, i * each * 1000));
+  setTimeout(() => { if (busyUntil === mine) cap!.classList.remove("on"); }, long * 1000 + 300);
 }
 
 // ── Before wave one ────────────────────────────────────────────────────────
-/** The number 40, then the studio lights. Returns a check that turns true once it is over. */
+const YOU: Look = { who: "you_21", grey: 0, coat: [.07, .09, .12], skin: [.36, .185, .105] };
+/** Last Sunday, the number 40, then the studio. Returns a check that turns true once it is over. */
 export function prologue(audio: StoryAudio) {
   let done = false;
   void (async () => {
-    const scene = openScene(audio, "visit_bus");
-    scene.stage?.begin("bus", { who: "you_21", grey: 0, coat: [.07, .09, .12], skin: [.36, .185, .105] }, { x: -.30, near: .3, yaw: -.35, pitch: .12 });
-    scene.buttons([["Space", "Space", "Skip", () => scene.end()]]);
-    await scene.wait(.5);
-    if (scene.live) await scene.title("The last bus, tonight", `You are 21. Your sister Juno is ${junoAge(0)}. It is just the two of you.`, 4.6);
-    scene.fade(1, 1.6);
-    await scene.wait(1.5);
-    if (scene.live) await scene.say("you_ferry", [
-      [0, { pitch: .04, smile: .35 }], [1, { yaw: -.1, smile: .5 }, 1.6], [2, { yaw: -.3, smile: .25 }, 1.6], [3, { yaw: -.1, roll: .06, shake: .25, smile: .8 }, 2], [4, { roll: 0, shake: 0, yaw: -.4, smile: .1, sad: .4 }, 2], [5, { yaw: -.2, smile: .3 }, 2], [6, { pitch: .2, yaw: -.15, smile: 0, sad: .7 }, 1.4], [7, { near: .4, pitch: .26, sad: .9 }, 1], [8, { near: .5, pitch: .08, yaw: 0, cry: .15 }, 1.4], [9, { pitch: .05 }, 2]], true);
+    const scene = openScene(audio, null), { stage } = scene;
+    const beat = (seconds: number) => scene.pause(seconds);
+    stage?.begin("bus", YOU, { x: -.30, near: .3, yaw: -.35, pitch: .12 });
+    scene.buttons([NEXT(scene), ["Escape", "Esc", "Skip", () => scene.end()]]);
+    // Last Sunday: the bills first, then what they made you say.
+    if (await beat(.4)) await scene.title("Number 12, Block 9", "You are 21. Your little sister Juno is 17. It is just the two of you.", 4.6);
+    scene.score("story_opening");
+    await scene.cut("table"); scene.fade(1, 1.4); await beat(3.6);
+    await scene.cut("sunday"); await beat(1.2);
+    await scene.say("sunday_song"); await scene.say("sunday_you");
+    await scene.cut("gone"); await beat(3.6);
+    scene.fade(0, 1); await beat(1.2);
+    // The night you left.
+    if (scene.live) await scene.title("Four days later", "The last bus, the number 40.", 3);
+    scene.room("visit_bus");
+    await scene.cut("bus"); scene.fade(1, .8); await beat(3.8);
+    await scene.cut("");
+    await scene.say("you_ferry", [
+      [0, { pitch: .04, smile: .35 }], [1, { yaw: -.1, smile: .5 }, 1.6], [2, { yaw: -.3, smile: .25 }, 1.6], [3, { yaw: -.1, roll: .06, shake: .25, smile: .8 }, 2], [4, { roll: 0, shake: 0, yaw: -.4, smile: .1, sad: .4 }, 2],
+      [5, { ...SEAT_SIDE, yaw: -.2 }, CUT], [5, { smile: .3 }, 2], [6, { pitch: .1, yaw: -.15, smile: 0, sad: .6 }, 1.4], [7, { ...SEAT_CLOSE }, CUT], [7, { near: .4, pitch: .20, sad: .9 }, 1], [8, "gone"], [9, { ...SEAT_CLOSE }, CUT], [9, { near: .5, pitch: .04, yaw: 0, cry: .2, zoom: 1.9, panY: .12 }, .5], [10, { cry: .35 }, 1]]);
     // The bus tells the truth for you, and you hang up.
-    if (scene.live) await scene.say("bus_stop", [[0, { yaw: -.55, pitch: -.12, brows: .5, sad: .5, cry: 0 }, 6], [1, { yaw: -.2, pitch: .3, brows: 0, sad: .9 }, 1.6]]);
+    if (scene.live) audio.play("visit_chime", { volume: .8, jitter: 0, priority: 1 });
+    await scene.say("bus_stop", [[0, { ...SEAT }, CUT], [0, { yaw: -.55, pitch: -.12, brows: .5, sad: .5, cry: 0 }, 6], [1, { yaw: -.2, pitch: .3, brows: 0, sad: .9 }, 1.6]]);
+    await scene.cut("phone"); await beat(3.6);
     if (scene.live) {
-      scene.fade(0, .05); scene.stage?.lamps(true);
-      await scene.say("vey_welcome");
-      scene.stage?.lamps(false);
-      await scene.wait(.4);
+      scene.fade(0, .05); scene.score(""); scene.room(null); await beat(.7);
+      stage?.lamps(true); await beat(1.6);
+      stage?.lamps(false); await scene.cut("studio"); scene.fade(1, .05);
+      if (scene.live) audio.play("visit_audience", { volume: .9, jitter: 0, priority: 1 });
+      await scene.say("vey_welcome", [[3, "frozen"], [4, "studio"]]);
+      scene.fade(0, .05); await beat(.6);
     }
     scene.end();
     done = true;
@@ -313,41 +363,97 @@ export function prologue(audio: StoryAudio) {
   return () => done;
 }
 
-// ── The ending ─────────────────────────────────────────────────────────────
-/** You wake. `cleared` waves decide how old she is; the last line never changes. */
-export async function playEnding(audio: StoryAudio, cleared: number, done: () => void) {
-  const age = junoAge(cleared), old = age >= 45;
-  const scene = openScene(audio, "visit_room");
+// ── The endings ────────────────────────────────────────────────────────────
+/** Eyes that have not been used for a long time. */
+async function wake(scene: Scenery) {
   const { stage } = scene;
-  const base = cleared >= 18 ? SCENES.juno_20! : cleared >= 15 ? SCENES.juno_15! : cleared >= 9 ? SCENES.juno_11! : cleared >= 6 ? SCENES.juno_7! : cleared >= 3 ? SCENES.juno_3! : SCENES.juno_1!;
-  const coat: Look["coat"] = cleared >= 9 ? [.07, .055, .045] : base.look.coat;
-  stage?.begin("bed", { ...base.look, coat, height: Math.min(base.look.height ?? 1.64, 1.56) - .04 }, { x: .06, pitch: .55, roll: .28, lids: 0, focus: 0, near: -.1 });
-  scene.handlers.Escape = () => scene.end();
-  await scene.wait(1);
-  if (scene.live) await scene.title("You wake up under the studio", `${cleared * 3} years have passed. Juno is ${age}. You are still 21.`, 4.6);
-  await scene.wait(.6);
   scene.fade(1, .1);
-  // Eyes that have not been used for a long time.
-  for (const [lids, hold] of [[.35, .8], [0, .9], [.55, 1], [.1, .5], [1, 2.6]] as const) { if (!scene.live) break; stage?.to({ lids, focus: lids * .55 }, 3); await scene.wait(hold); }
+  for (const [lids, hold] of [[.35, .8], [0, .9], [.55, 1], [.1, .5], [1, 2.2]] as const) { if (!scene.live) break; stage?.to({ lids, focus: lids * .55 }, 3); await scene.wait(hold); }
   stage?.to({ focus: .75 }, .8);
-  await scene.wait(2.2);
-  stage?.to({ pitch: .1, roll: .05 }, 5); await scene.wait(.9);         // something wakes her
-  stage?.to({ pitch: -.02, roll: 0, near: .35, brows: .7, sad: .3 }, 1.2); await scene.wait(4.5); // she looks for a long time
-  // What the bed is, and the lie you left on, so the last line lands.
-  if (scene.live) await (age < 35
-    ? scene.say("end_shout", [[0, { near: .5, sad: .7, cry: .3 }, 3], [1, { angry: .9, brows: 0, cry: 0 }, 5], [2, { near: .6, angry: .7 }, 3], [3, { yaw: .4, pitch: .15, angry: .3, sad: .8 }, 2]])
-    : scene.say(old ? "end_wake_old" : "end_wake_young", [[0, { near: .5, sad: .7, cry: .3 }, 2], [1, { yaw: .3, pitch: -.12, smile: .3, brows: .3, cry: .1 }, 1.8], [1, { yaw: 0, pitch: 0, smile: .5 }, 2, 3], [2, { near: .6, smile: .2, sad: .8, brows: 0, cry: .2 }, 1.4], [3, { near: .65, pitch: .05, smile: .35, sad: .6 }, 1.6]]));
-  if (scene.live) { stage?.to({ yaw: 0, pitch: 0, near: .7, angry: 0, brows: 0, sad: .6 }, 1.1); await scene.wait(1.9); }
-  if (scene.live) await scene.say(old ? "end_little_old" : "end_little_young", [[0, { near: .85, roll: .08, smile: .4, cry: .2 }, 1]]);
-  await scene.wait(1.9);
-  if (scene.live) await scene.say("end_ferry");
+  await scene.wait(1.4);
+}
+const bedside = (look: Look): Look => ({ ...look, height: 1.52 });
+
+/** Mrs. Adeyemi tells you. `won` is week 52; otherwise you stopped after Juno had died. */
+async function told(scene: Scenery, won: boolean) {
+  const { stage } = scene, beat = (seconds: number) => scene.wait(seconds);
+  scene.score("story_ending");
+  stage?.begin("bed", bedside(ADEYEMI), { x: .06, pitch: .30, roll: .1, lids: 0, focus: 0, near: -.1, sad: .5 });
+  await wake(scene);
+  stage?.to({ pitch: 0, roll: 0, near: .3, smile: .3 }, 1.4); await beat(1.6);
+  await scene.say("end_told", [
+    [0, { smile: .4, near: .4 }, 1.5], [1, { smile: .1, sad: .7 }, 1.4], [2, { yaw: .25, sad: .7 }, 1.2], [2, "library", 0, 2.2], [4, "kerb"], [5, { zoom: 1.5, panY: .09, yaw: 0, sad: 1, cry: .3 }, CUT], [6, { pitch: .15, cry: .5 }, 1.2]]);
+  // The one thing nobody says. There is no sound on it, and nothing is shown.
+  if (scene.live) { scene.hushMusic(); scene.room("visit_rain"); await scene.cut("lights"); await beat(1.7); scene.fade(0, .04); scene.room(null); await beat(3); }
+  if (!scene.live) return;
+  scene.score("story_home");
+  await scene.cut("", { ...WIDE, near: .5, pitch: .1, sad: .8, cry: .3 }); scene.fade(1, 1.2); await beat(1);
+  if (won) {
+    await scene.cut("drawer"); await beat(1);
+    await scene.say("end_rent");
+  }
+  await scene.cut("shoes"); await scene.say("end_shoes"); await beat(1.2);
+  await scene.cut("", { zoom: 1.3, panY: .06, near: .7, pitch: .12, cry: .2, smile: .15 }); await scene.say("end_song", [[1, { pitch: 0, smile: .35 }, 1.2]]);
+  scene.fade(0, 1); await beat(1.2);
+  // Home, on the same bus.
+  if (scene.live) {
+    scene.room("visit_bus"); stage?.begin("bus", YOU, { x: -.30, near: .3, yaw: -.35, pitch: .28, sad: .8, zoom: 1.1 }, 0, "gone");
+    scene.fade(1, 1.4); await beat(3);
+    await scene.say("last_song", [[0, { pitch: .2 }, 1], [1, { ...SEAT_CLOSE, pitch: .05, yaw: -.1 }, CUT], [1, { cry: .7, zoom: 1.9, panY: .12, pitch: -.03 }, .4]]);
+    await beat(2.4); scene.fade(0, 1.2); await beat(1.3); scene.room(null);
+  }
+  await scene.cut("empty"); scene.fade(1, 2.4); await beat(9);
+  scene.fade(0, 2); await beat(2.3);
+}
+
+/** Juno tells you off. `spelled` is whether she had started her sentence. */
+async function reunited(scene: Scenery, spelled: boolean) {
+  const { stage } = scene, beat = (seconds: number) => scene.wait(seconds);
+  scene.score("story_home");
+  stage?.begin("bed", bedside(SCHOOL), { x: .06, pitch: .55, roll: .28, lids: 0, focus: 0, near: -.1, sad: .3 });
+  await wake(scene);
+  stage?.to({ pitch: .1, roll: .05 }, 5); await beat(.9);                                             // something wakes her
+  stage?.to({ pitch: -.02, roll: 0, near: .35, brows: .7, sad: .3 }, 1.2); await beat(3.4);          // she looks for a long time
+  await scene.say("alive_wake", [[0, { near: .5, sad: .7, cry: .3 }, 2], [1, { angry: .9, brows: 0, cry: 0 }, 5], [2, { near: .6, angry: .7 }, 3], [3, { zoom: 1.5, panY: .09 }, CUT], [3, { angry: .1, sad: 1, cry: .5 }, 1.2]]);
+  if (spelled) await scene.say("alive_letters", [[0, { ...WIDE }, CUT], [0, { smile: .4, cry: .4, near: .8 }, 1.4]]);
+  await beat(1); await scene.say("alive_ferry"); await beat(.6);
   // She laughs until it turns into the other thing.
-  await scene.wait(.7);
-  stage?.to({ shake: .8, pitch: -.12, smile: 1, cry: .1 }, 4); await scene.wait(2.6);
-  stage?.to({ shake: .55, pitch: .45, roll: .12, near: 1, smile: 0, cry: 1, sad: .6 }, .9); await scene.wait(4.2);
-  stage?.to({ shake: .2, lids: .5 }, .8); await scene.wait(1.4);
-  stage?.to({ lids: 0 }, 2); scene.fade(0, 1.4); await scene.wait(2.2);
-  if (scene.live) { await scene.title("The Ferry Job", `You were gone ${cleared * 3} years. Juno is ${age}. You are still 21.`, 4.5); await scene.wait(.8); }
-  scene.end();
-  done();
+  stage?.to({ ...WIDE, shake: .8, pitch: -.12, smile: 1, cry: .1, sad: 0, angry: 0 }, 4); await beat(2.4);
+  stage?.to({ shake: .55, pitch: .45, roll: .12, near: 1, smile: 0, cry: 1, sad: .6 }, .9); await beat(3.6);
+  stage?.to({ shake: 0, pitch: 0, roll: 0, near: .7, cry: .3, smile: .5 }, 1.4); await beat(1.2);
+  await scene.say("alive_home", [[0, { smile: .8, brows: .2 }, 2]]);
+  scene.fade(0, 1); await beat(1.2);
+  await scene.cut("supper"); scene.fade(1, 1.6); await beat(2);
+  await scene.say("alive_song"); await beat(2.6);
+  scene.fade(0, 2); await beat(2.2);
+}
+
+/** Week 52: the show keeps its word. */
+export async function playFinale(audio: StoryAudio, done: () => void) {
+  const scene = openScene(audio, null), { stage } = scene;
+  scene.buttons([NEXT(scene), ["Escape", "Esc", "Skip", () => scene.end()]]);
+  stage?.begin("bed", bedside(ADEYEMI));
+  await scene.title(`Week ${LAST_WEEK} of ${LAST_WEEK}`, "The last show.", 3.4);
+  stage?.lamps(true); await scene.wait(1.4); stage?.lamps(false);
+  await scene.cut("studio"); scene.fade(1, .05);
+  if (scene.live) audio.play("visit_audience", { volume: 1, jitter: 0, priority: 1 });
+  await scene.say("vey_win", [[2, "frozen"]]);
+  await scene.wait(1.6); scene.fade(0, .8); await scene.wait(1.2);
+  if (scene.live) await scene.title("You wake up under the studio", "It has been one year.", 3.8);
+  await told(scene, true);
+  if (scene.live) { await scene.title("The Ferry Job", "Fifty-two weeks. The rent was paid.", 5.5); await scene.wait(.8); }
+  scene.end(); done();
+}
+
+/** You put the gun down and let them win. After `cleared` weeks, who is there when you wake? */
+export async function playEnding(audio: StoryAudio, cleared: number, done: () => void) {
+  const scene = openScene(audio, null), alive = cleared < LOST_WEEK;
+  scene.buttons([NEXT(scene), ["Escape", "Esc", "Skip", () => scene.end()]]);
+  scene.stage?.begin("bed", bedside(alive ? SCHOOL : ADEYEMI));
+  const weeks = cleared === 1 ? "one week" : `${cleared} weeks`;
+  await scene.wait(.8);
+  await scene.title("You wake up under the studio", `You put the gun down, so the show has let you go. You were gone ${weeks}.`, 5);
+  if (alive) await reunited(scene, cleared >= 4); else await told(scene, false);
+  if (scene.live) { await scene.title("The Ferry Job", alive ? `You were gone ${weeks}. You still owe the rent. Juno is home.` : `You were gone ${weeks}.`, 5.5); await scene.wait(.8); }
+  scene.end(); done();
 }

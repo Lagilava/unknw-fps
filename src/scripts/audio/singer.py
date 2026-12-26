@@ -18,7 +18,7 @@ import numpy as np
 
 from audiolib import *
 
-# Her song, one list per two-bar phrase. It has a last line, sung once, in the story after wave 9 (sing-story.py).
+# Her song, one list per two-bar phrase. It has a last line, only ever read, in the endings of the story.
 # The soundtrack never sings that line: there she leaves the words and holds a vowel.
 LYRIC = [line.split() for line in (
     "oh who's that row- -ing in the dark",

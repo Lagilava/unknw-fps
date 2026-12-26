@@ -1,29 +1,156 @@
-// Every spoken line of the story: caption, script and timing in one. `say` is [phrase, silence after
-// it in seconds]; "♪" is a bar she sings; `quote` picks the phrases shown where there is room for one.
-// The body is plain JSON because scripts/audio/build-juno.py reads it and writes `cues` (when each
-// phrase starts and ends) and `seconds` back. (A .json file cannot be imported by the plain dev server.)
-// The first letters of the twelve visits, in order, spell what the show will not let her say.
-export default {
-  "you_ferry": {"who": "You", "say": [["Juno, it's me.", 0.5], ["Listen, I got that job on the ferries.", 0.6], ["It's all night crossings, so I'll be away for a while.", 0.5], ["Don't laugh. I know I get sick on the number 40 bus.", 0.9], ["The first money comes on Friday. Take it straight to Mrs. Adeyemi for the rent, before she puts us out.", 0.6], ["We owe her eight months. She'll say it's nine. It's eight.", 1.2], ["And, Juno, about Sunday.", 1.0], ["You came in singing, and I'd just been adding up what we owe, and I said you were a weight round my neck.", 1.1], ["You're not a weight.", 0.9], ["You stopped singing. You didn't even finish the song, and I", 0]], "cues": [[0.15, 1.27], [1.77, 4.41], [5.01, 8.0], [8.5, 12.2], [13.1, 19.72], [20.32, 25.4], [26.6, 28.92], [29.92, 36.42], [37.52, 38.34], [39.24, 43.88]], "seconds": 43.88},
-  "bus_stop": {"who": "The bus", "say": [["Next stop, Meridian Television Studios.", 0.5], ["Contestants, please have your forms ready.", 0.6]], "cues": [[1.1, 3.91], [4.41, 6.9]], "seconds": 7.5},
-  "vey_welcome": {"who": "Lucan Vey", "say": [["Good evening, Meridian!", 0.5], ["Welcome to the show that pays your debts.", 0.7], ["Tonight, all the way from Block 9, somebody who is eight months behind with the rent. Isn't that lovely.", 0.7], ["Every wave they hold, we pay the family. When they go down, the money stops.", 0.8], ["Now, one wave in there is three years out here. They won't age a day. Their families will.", 0.6], ["But let's not dwell on it.", 0.7], ["Stay in, stay lively!", 0.3]], "cues": [[0.9, 2.49], [2.99, 6.04], [6.74, 14.09], [14.79, 20.51], [21.31, 28.69], [29.29, 31.2], [31.9, 34.57]], "seconds": 34.87},
-  "vey_stop": {"who": "Lucan Vey", "say": [["No. No, you're doing so well. Pick up the gun.", 0.6], ["Pick it up, love. If you stop, the money stops.", 0.5], ["Think of your sister.", 0]], "cues": [[0.15, 4.87], [5.47, 9.15], [9.65, 10.97]], "seconds": 10.97},
-  "juno_1": {"who": "Juno", "wave": 1, "quote": [2, 3], "say": [["Listen. They said you can hear me but you can't answer. Good.", 1.0], ["The bus company found your phone, so I've heard your message.", 0.8], ["A job on the ferries.", 1.0], ["You absolute liar.", 1.2], ["I was in the chip shop, and I looked up, and there you were on the big screen with a gun, and I got vinegar all down my top.", 1.1], ["That was three years ago. You look like you left this morning.", 1.3], ["Mrs. Adeyemi's had her rent. Nobody's putting us out.", 1.0], ["But you still said what you said, so don't think we're all right.", 1]], "cues": [[0.15, 5.71], [6.71, 9.74], [10.54, 11.99], [12.99, 14.55], [15.75, 21.95], [23.05, 30.74], [32.04, 35.4], [36.4, 39.75]], "seconds": 40.75},
-  "juno_2": {"who": "Juno", "wave": 2, "quote": [4, 5], "say": [["All right? Sorry, I've come straight from work.", 0.7], ["The show's money put me through a pharmacy course, so I do nights now, counting out other people's tablets.", 1.0], ["I come every Wednesday, you know. That's visiting day.", 0.9], ["There's things I'm not allowed to tell you. They switch the sound off. So I have to be careful how I start.", 1.2], ["I keep your shoes by the front door, for when you come home.", 1.1], ["Which is stupid. They're horrible shoes. They're the same brown as the door.", 1.5], ["♪", 1.1], ["I still can't do the end of it. Not since that Sunday.", 1.4], ["See you Wednesday.", 1]], "cues": [[0.15, 5.14], [5.84, 11.0], [12.0, 15.3], [16.2, 22.14], [23.34, 26.17], [27.27, 32.22], [33.72, 46.76], [47.86, 52.33], [53.73, 54.82]], "seconds": 55.82},
-  "juno_3": {"who": "Juno", "wave": 3, "quote": [5, 6], "say": [["You won't hear this from anybody in there, so I'll say it.", 1.0], ["Every wave you get through in there, three years go by out here.", 1.2], ["I'm here every single Wednesday. You only see me once a wave.", 1.2], ["So it's been nine years since you got on that bus. I've counted it on my fingers.", 1.3], ["You're still twenty-one, and I'm twenty-six.", 1.4], ["You always looked after me, and now I'm your big sister.", 1.0], ["How disgusting is that?", 1.5], ["Come home, will you? Before I get any older.", 1.2]], "cues": [[0.15, 3.14], [4.14, 7.82], [9.02, 13.47], [14.67, 20.31], [21.61, 24.32], [25.72, 29.3], [30.3, 31.69], [33.19, 36.49]], "seconds": 37.69},
-  "juno_5": {"who": "Juno", "wave": 5, "quote": [2, 6], "say": [["I got married on Saturday.", 1.0], ["He's called Femi, he's a dentist, shut up.", 1.1], ["I put an empty chair at the front, for you.", 1.3], ["Mrs. Adeyemi said it was morbid, like you'd died. I said, they're not dead, they're on channel four.", 0.8], ["So she sat next to it all night, telling it who's sleeping with who.", 1.5], ["The show paid for everything. The hall, the food, my dress.", 1.0], ["I'd have swapped the lot to have you in that chair.", 1.4]], "cues": [[0.15, 1.86], [2.86, 5.36], [6.46, 8.89], [10.19, 16.24], [17.04, 20.61], [22.11, 26.63], [27.63, 30.19]], "seconds": 31.59},
-  "juno_7": {"who": "Juno", "wave": 7, "quote": [6, 7], "say": [["There's somebody here to meet you.", 0.9], ["This is my little girl. She's three.", 1.0], ["Go on, say hello.", 1.9], ["No? You were loud enough in the car.", 1.5], ["She's only ever seen you on the telly, so she thinks you live in there. I haven't got a better explanation.", 1.1], ["I told her you looked after me when I was small.", 1.2], ["She asked me when you're coming home, and I said soon.", 1.2], ["I've been saying soon for twenty-one years.", 1.2]], "cues": [[0.15, 1.93], [2.83, 5.35], [6.35, 7.54], [9.44, 13.04], [14.54, 20.78], [21.88, 24.07], [25.27, 28.25], [29.45, 31.59]], "seconds": 32.79},
-  "juno_9": {"who": "Juno", "wave": 9, "quote": [4], "say": [["Do you remember the last Sunday you were home?", 1.0], ["I came in singing, and you said I was a weight round your neck.", 1.2], ["So I stopped, right before the last line, and I've never been able to finish it.", 1.3], ["Twenty-seven years. That's a bit much, isn't it, even for me.", 1.4], ["I know you didn't mean it. I've still got your message.", 1.5], ["So here's the end of it.", 1.3], ["♪", 1.8], ["There.", 1.0], ["It's not even a good song.", 1.2]], "cues": [[0.15, 2.74], [3.74, 7.23], [8.43, 13.0], [14.3, 19.12], [20.52, 23.84], [25.34, 26.72], [28.02, 41.64], [43.44, 44.22], [45.22, 50.12]], "seconds": 51.32},
-  "juno_11": {"who": "Juno", "wave": 11, "quote": [2], "say": [["Our Mrs. Adeyemi died. We buried her this morning.", 1.6], ["When you left, she only came round for the rent. Then it was paid, and she kept coming round.", 1.3], ["She brought me up, really.", 1.4], ["I stood up at the service and told everybody that you paid her, every penny.", 1.1], ["And I told them it was nine months we owed her, not eight. I've seen her rent book. She was right.", 1.4], ["She's left me the chair from the wedding. Your chair.", 1.3]], "cues": [[0.15, 3.66], [5.26, 11.22], [12.52, 14.07], [15.47, 19.55], [20.65, 27.11], [28.51, 32.14]], "seconds": 33.44},
-  "juno_13": {"who": "Juno", "wave": 13, "quote": [4], "say": [["Would you believe it, I nearly didn't come today.", 1.2], ["I've not missed a Wednesday in thirty-nine years.", 1.0], ["But I had a hair appointment, and I thought, leave it for once. They're not going anywhere.", 1.4], ["Then I sat in the car park for an hour, hating myself.", 1.4], ["I just wanted one day where I wasn't waiting for you.", 1.6], ["I'm fifty-six, and you've still got the spot on your chin you left home with.", 1.2]], "cues": [[0.15, 2.66], [3.86, 6.29], [7.29, 13.27], [14.67, 17.66], [19.06, 21.59], [23.19, 27.07]], "seconds": 28.27},
-  "juno_15": {"who": "Juno", "wave": 15, "quote": [3], "say": [["Now, don't laugh.", 1.1], ["Were you taller than me?", 2.5], ["I've been telling people you were.", 1.4], ["I can stand here and look at you all day long. I just can't remember you standing next to me.", 1.5]], "cues": [[0.15, 1.48], [2.58, 3.66], [6.16, 8.25], [9.65, 17.12]], "seconds": 18.62},
-  "juno_18": {"who": "Juno", "wave": 18, "quote": [3, 4], "say": [["Now then, hello. It's Juno. I'm your sister.", 1.1], ["I always say that first now, in case you don't recognise me.", 1.6], ["I've got a granddaughter. She's four. She waves at the telly when you're on.", 1.3], ["I've had our front door painted, so you can find the house when you come home.", 1.2], ["Blue, the same as it always was.", 1.5]], "cues": [[0.15, 4.39], [5.49, 9.09], [10.69, 15.32], [16.62, 21.25], [22.45, 24.6]], "seconds": 26.1},
-  "juno_20": {"who": "Juno", "wave": 20, "quote": [4], "say": [["Oh, I'm not going to ask you to come home.", 1.3], ["I asked you for years, every way I know, a little bit at a time. You just kept going.", 1.4], ["I know why. You did it for me.", 1.5], ["You kept a roof over us. You paid for my wedding, and my teeth.", 1.1], ["I'd have given it all back for one more Sunday with you in the house.", 2.0], ["You were so good at it, though. I was quite proud, if you want to know.", 2.0], ["Anyway. I've left some rice on. I'll burn it.", 1.3], ["See you Wednesday.", 1.4]], "cues": [[0.15, 3.25], [4.55, 12.37], [13.77, 16.57], [18.07, 23.0], [24.1, 28.02], [30.02, 35.49], [37.49, 42.2], [43.5, 44.52]], "seconds": 45.92},
-  "gran_22": {"who": "Her granddaughter", "wave": 22, "quote": [5], "say": [["Well, hi. Um. You don't know me. I'm Juno's granddaughter.", 1.0], ["She can't manage the journey any more, so she's asked me to do her Wednesdays.", 1.2], ["This is her coat. She wore it the first time she came to see you.", 1.3], ["She wrote me a list. She even wrote down how I have to start. And she got the front door wrong. It was never blue, it was brown.", 1.2], ["And it was nine months, not eight. She said you'd know what that meant.", 1.4], ["She sings that song all the time now, right to the end.", 1.5]], "cues": [[0.15, 6.54], [7.54, 11.86], [13.06, 16.91], [18.21, 26.47], [27.67, 32.18], [33.58, 36.61]], "seconds": 38.11},
-  "end_shout": {"who": "Juno", "say": [["You're awake.", 1.0], ["Don't you dare say anything.", 0.9], ["You told me you had a job on the ferries.", 0.8], ["I've got years of shouting saved up.", 0.4]], "cues": [[0.15, 1.15], [2.15, 4.37], [5.27, 7.6], [8.4, 10.71]], "seconds": 11.11},
-  "end_wake_young": {"who": "Juno", "say": [["You're awake.", 1.6], ["All those Wednesdays I came to see you, and you were asleep downstairs the whole time.", 1.5], ["I kept telling you. One letter at a time.", 1.2], ["And you told me you had a job on the ferries.", 0.6]], "cues": [[0.15, 3.58], [5.18, 9.97], [11.47, 14.27], [15.47, 18.19]], "seconds": 18.79},
-  "end_wake_old": {"who": "Juno", "say": [["You're awake.", 1.6], ["All those Wednesdays I came to see you, and you were asleep downstairs the whole time.", 1.5], ["I kept telling you. One letter at a time.", 1.2], ["And you told me you had a job on the ferries.", 0.6]], "cues": [[0.15, 2.92], [4.52, 10.21], [11.71, 15.43], [16.63, 19.43]], "seconds": 20.04},
-  "end_little_young": {"who": "Juno", "say": [["Look how little you are.", 0.4]], "cues": [[0.15, 2.45]], "seconds": 2.85},
-  "end_little_old": {"who": "Juno", "say": [["Look how little you are.", 0.4]], "cues": [[0.15, 3.75]], "seconds": 4.15},
-  "end_ferry": {"who": "You", "say": [["Ferry was late.", 0.2]], "cues": [[0.15, 1.88]], "seconds": 2.08}
-}
+// Every line of the story, as it is shown: there are no voices, only these words (asked for).
+// `say` is one subtitle at a time, or [subtitle, extra seconds to hold it]. "♪" marks what Juno sings.
+// `wave` is the week the visit follows. `quote` picks the lines shown where there is room for one.
+// The first letters of Juno's nine visits, in order, spell what the show will not let her say (CLAUDE.md, "The story").
+export type Said = string | [text: string, hold: number];
+export interface Line { who: string; wave?: number; quote?: number[]; say: Said[] }
+
+const LINES = {
+  // ── The first scene ──
+  sunday_song: { who: "Juno", say: ["♪ Oh, who's that rowing in the dark?", "♪ It's cold black water, wind and rain and foam."] },
+  sunday_you: { who: "You", say: ["Juno, please. I'm adding up what we owe.", ["You're like a weight round my neck.", 1.2]] },
+  you_ferry: { who: "You", say: [
+    "Juno, it's me.",
+    "Listen, I got that job on the ferries.",
+    "It's all night crossings, and it's for a whole year. I know. I'm sorry.",
+    "Don't laugh. I know I get sick on the number 40 bus.",
+    "They pay it all in one go, at the end. It's enough to clear everything we owe Mrs. Adeyemi.",
+    "Eight months' rent. She'll say it's nine. It's eight.",
+    "There's some money in the biscuit tin. Make it last, and stay in school.",
+    ["And, Juno, about Sunday.", .8],
+    "You came in singing, and I said you were a weight round my neck.",
+    ["You're not a weight.", 1],
+    ["You stopped singing. You didn't even finish the song, and I", .2]] },
+  bus_stop: { who: "The bus", say: ["Next stop, Meridian Television Studios.", "Contestants, please have your forms ready."] },
+  vey_welcome: { who: "Lucan Vey", say: [
+    "Good evening, Meridian! Welcome to the show that pays your debts.",
+    "Tonight, all the way from Block 9, somebody who owes eight months' rent. Isn't that lovely.",
+    "The rules are simple. One wave a week, for fifty-two weeks.",
+    "Between shows, we freeze them. They won't move, and they won't age a day.",
+    "Last the whole year, and we pay every penny they owe.",
+    "Go down before that, and the family gets nothing.",
+    "Stay in, stay lively!"] },
+  vey_stop: { who: "Lucan Vey", say: ["No. No, you're doing so well. Pick up the gun.", "Pick it up, love. If you stop, you get nothing.", "Think of your sister."] },
+
+  // ── The visits ──
+  juno_1: { who: "Juno", wave: 1, quote: [2, 3], say: [
+    "Listen. They freeze you till the next show, so you can hear me, but you can't move and you can't answer. Good.",
+    "The bus company found your phone, so I've heard your message.",
+    "A job on the ferries.",
+    ["You absolute liar.", .8],
+    "I was in the chip shop, and I looked up, and there you were on the big screen with a gun, and I got vinegar all down my top.",
+    "It's been a week. I've felt sick every single day of it.",
+    "They let families visit on Wednesdays, so I'll come on Wednesdays.",
+    "But you still said what you said, so don't think we're all right."] },
+  juno_2: { who: "Juno", wave: 2, quote: [4, 5], say: [
+    "All right? I've come straight from school.",
+    "My teacher asked where you were, and I said you'd got a job on the ferries. It just came out.",
+    "There's things I'm not allowed to tell you. They switch the sound off. So I have to be careful how I start.",
+    "I've put your shoes by the front door, for when you come home.",
+    "They're horrible shoes. They're the same brown as the door.",
+    ["♪ Oh, who's that rowing in the dark? It's cold black water, wind and rain and foam.", .8],
+    "There's one more line. I can't do it. Not since that Sunday.",
+    "See you Wednesday."] },
+  juno_4: { who: "Juno", wave: 4, quote: [3], say: [
+    "You'll have to forgive me for last week. I had a maths test, and then Mrs. Adeyemi came up about the rent.",
+    "I told her you get paid at the end of the year. She said she can't eat the end of the year.",
+    "So I'm going to pay her a bit at a time. Don't worry about how.",
+    "Everybody at school watches you now. There's a girl in my class with your face on her lunchbox.",
+    ["I had to ask her for a pen.", .8],
+    "See you Wednesday."] },
+  juno_7: { who: "Juno", wave: 7, quote: [0, 1], say: [
+    "I've got a job!",
+    "It's at the library, after school. I put the books back, and I tell old men to be quiet.",
+    "I've got a badge and everything.",
+    "It's only till you're home. Somebody has to pay the rent, and you're in there.",
+    "I know why you did it. You did it for me.",
+    ["I just think you could have asked me first.", 1]] },
+  juno_11: { who: "Juno", wave: 11, quote: [4], say: [
+    "Three weeks I've missed. I'm sorry. I was asleep. I got in from work, and I sat down, and I was asleep.",
+    "They've given me the late shift. I lock up at ten, and then I get the number 40 home.",
+    "Last week I slept right through our stop. I woke up at the depot.",
+    "The driver was nice about it. He wakes me up now, when it's our stop.",
+    ["It was your birthday on Sunday. You're twenty-two. You don't look it.", .8],
+    "I had some cake for you. It was toast. I put a candle in it."] },
+  juno_16: { who: "Juno", wave: 16, quote: [4, 5], say: [
+    "Don't be cross.",
+    "I've stopped going to school on Fridays. It's an extra shift, and it's nearly a week's rent.",
+    "I'll catch up. I always catch up.",
+    "You used to do this, didn't you? You used to come in late and say you'd already eaten.",
+    ["I used to believe you.", 1.2],
+    "Mrs. Adeyemi leaves a plate outside my door now. She says it's leftovers. It's never leftovers."] },
+  juno_21: { who: "Juno", wave: 21, quote: [4], say: [
+    "Oh, don't look at me. I look terrible.",
+    "I put my library badge in the fridge last night. I had the milk in my bag.",
+    "I was at the kitchen table, adding up what we owe, and somebody went past the window singing.",
+    ["And I was so tired, I nearly shouted at them.", 1.2],
+    "So I get it now, about that Sunday. You weren't cross with me. You were just tired.",
+    ["That's all. I came to say I get it.", 1]] },
+  juno_26: { who: "Juno", wave: 26, quote: [3, 4], say: [
+    "Well, I'm eighteen.",
+    "Mrs. Adeyemi made a cake, a real one. She lit an extra candle for you.",
+    "We're halfway. Twenty-six weeks done, and twenty-six to go.",
+    "I've been practising the end of that song, on the bus. I'm going to sing you the last line when you get home.",
+    ["So you have to come home. That's the deal.", 1]] },
+  juno_31: { who: "Juno", wave: 31, quote: [2], say: [
+    "Not long today. I'm on at five.",
+    "I know I've missed a few. I keep falling asleep before I get here.",
+    "There's a calendar on the kitchen wall. Twenty-one squares left, and then you're out.",
+    "I've nearly paid off Mrs. Adeyemi, all by myself. She won't even count it any more. She just puts it in a drawer.",
+    "And I've told you everything now. Everything I came to tell you. It took me long enough.",
+    ["Sorry. I'm just tired.", 1.4],
+    "See you Wednesday."] },
+
+  // ── She stops coming ──
+  nobody_36: { who: "Loudspeaker", wave: 36, quote: [0], say: ["Visiting time is over."] },
+  vey_40: { who: "Lucan Vey", wave: 40, quote: [1], say: [
+    "Evening, love. Only me.",
+    "You'll have noticed your sister's not been in. She's busy. Exams.",
+    "She sends her love. She says keep going.",
+    ["Twelve weeks left. Nobody has ever got this far. The whole country's watching you.", .8],
+    ["Nobody tells them. Not until it's over.", 1]] },
+  adeyemi_44: { who: "Mrs. Adeyemi", wave: 44, quote: [2], say: [
+    "You know me. I'm Mrs. Adeyemi, from downstairs.",
+    "They said I could come in if I kept it cheerful. So I'll have to be quick.",
+    ["Juno died, my love. It was eleven weeks ago.", 2.4],
+    "They've kept it from you because of the show. I don't think that's right.",
+    ["She was on her way home from work, and", .1]] },
+  sound_off: { who: "", say: [["(The studio has switched the sound off.)", 2.6]] },
+
+  // ── Week 52 ──
+  vey_win: { who: "Lucan Vey", say: [
+    "Fifty-two weeks! They've only gone and done it!",
+    "Every penny they owe, paid in full.",
+    ["You can go home now, love.", .8]] },
+  end_told: { who: "Mrs. Adeyemi", say: [
+    "There you are. Don't get up yet.",
+    "I said I'd be the one to tell you the rest. They can't switch the sound off in here.",
+    "It was a Thursday night. Juno was on the late shift at the library.",
+    ["She'd been at school all day, and she'd worked every night that week.", .8],
+    "She locked up at ten, and she went out to get the bus home.",
+    ["She was so tired. She stepped off the kerb, and she didn't look.", .6],
+    ["It was the number 40.", 1.6],
+    ["The driver knew her. He used to wake her up when it was her stop.", 1],
+    ["It was quick. They told me it was quick, and I've decided to believe them.", 1]] },
+  end_rent: { who: "Mrs. Adeyemi", say: [
+    "The show's paid me your rent. I put it in the drawer with the rest.",
+    ["Juno had already paid it, you see. A bit every week. She'd only just finished.", 1],
+    ["It was nine months, by the way. She checked.", .6]] },
+  end_shoes: { who: "Mrs. Adeyemi", say: [["Your shoes are by the front door. I've left them where she put them.", 1.2]] },
+  end_song: { who: "Mrs. Adeyemi", say: [
+    "And this was in her coat. It's the end of that song of hers.",
+    ["She wrote it down, for when you got back.", 1]] },
+  last_song: { who: "Juno's note", say: [["♪ It's cold black water, wind and rain and foam.", 1.6], ["♪ Let go the oars, you're home.", 3]] },
+
+  // ── If you put the gun down while she is alive ──
+  alive_wake: { who: "Juno", say: [
+    ["You're awake.", 1],
+    "Don't you dare say anything.",
+    "You told me you had a job on the ferries.",
+    "I stood at that glass, going on and on, and you never moved, and I didn't know if you could hear me."] },
+  alive_letters: { who: "Juno", say: [["I was spelling it out for you. One letter at a time.", .8]] },
+  alive_ferry: { who: "You", say: [["Ferry was late.", .8]] },
+  alive_home: { who: "Juno", say: ["We still owe the rent, you know.", ["Come on. I'll sing you the end of it on the bus.", .6]] },
+  alive_song: { who: "Juno", say: [["♪ It's cold black water, wind and rain and foam.", 1], ["♪ Let go the oars, you're home.", 2.4]] },
+} satisfies Record<string, Line>;
+export default LINES;

@@ -1,5 +1,5 @@
 // Archive chapter prints. Objects and light move independently of the page.
-const ink = "#102e34", green = "#25665e", sea = "#75afa0", paper = "#f8eac7", gold = "#ffba62", red = "#eb623c", blue = "#386ca7";
+const ink = "#102e34", green = "#25665e", sea = "#75afa0", paper = "#f8eac7", gold = "#ffba62", red = "#eb623c", blue = "#386ca7", brown = "#7a4526";
 const repeat = (n:number, draw:(i:number)=>string) => Array.from({length:n},(_,i)=>draw(i)).join("");
 const p = (fill:string,d:string) => '<path fill="'+fill+'" d="'+d+'"/>';
 const r = (fill:string,x:number,y:number,w:number,h:number,rx=0) => '<rect fill="'+fill+'" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+rx+'"/>';
@@ -45,10 +45,21 @@ export const chapterPrints: Record<string,()=>string> = {
     +at(389,213,p(ink,'M-218 4L-213-40L-129-56L-52-117H60L131-57L207-37L219 9H-218Z')+p(blue,'M-215-5L-210-37L-124-52L-49-111H58L129-52L205-34L212 0Z')
       +p(ink,'M-108-55L-44-104H-7V-55ZM1-104H54L108-55H1Z')+p(sea,'M13-99H49L71-80H36Z')+stroke(paper,3,'M-204-23H201')+r(red,-215,-35,22,14)+r(gold,181,-32,23,12)
       +[-133,135].map(x=>c(ink,x,2,39)+c(sea,x,2,24)+c(ink,x,2,15)+c(paper,x,2,6)).join(''))+at(674,240,cup),
-  door:()=>sky(gold)+repeat(12,i=>r(red,0,i*26,800,2))+r(ink,258,0,288,300)+r(paper,266,0,268,300)+r(ink,283,6,234,294)+r(blue,292,14,216,286)
-    +repeat(4,i=>at(308+i%2*93,31+Math.floor(i/2)*143,r(ink,0,0,79,109)+r(sea,5,6,74,104)+r(blue,5,6,69,97)))
+  door:()=>sky(gold)+repeat(12,i=>r(red,0,i*26,800,2))+r(ink,258,0,288,300)+r(paper,266,0,268,300)+r(ink,283,6,234,294)+r(brown,292,14,216,286)
+    +repeat(4,i=>at(308+i%2*93,31+Math.floor(i/2)*143,r(ink,0,0,79,109)+r(gold,5,6,74,104)+r(brown,5,6,69,97)))
     +r(ink,356,145,88,18)+r(gold,359,146,82,10)+c(ink,482,154,15)+c(gold,485,151,11)
     +group('',p('#102e3455','M0 0H585L0 205ZM800 0V300H453L584 232L646 236L582 202L729 129L592 155Z'),'sway')+at(206,174,stem,-15)+p(ink,'M161 238H246L235 300H172Z'),
+  bus:()=>sky(ink)+group('',glints,'light')+town(green)+r(ink,0,205,800,95)+road()
+    +at(196,40,r(ink,-6,-6,412,190,14)+r(green,0,0,400,178,10)+r(paper,0,82,400,9)+repeat(6,i=>r(gold,14+i*56,16,46,52,3)+r(gold,14+i*56,102,46,44,3))+r(gold,352,102,36,62,3)+r(ink,340,14,52,40,3)
+      +'<text x="366" y="43" text-anchor="middle" font-family="Archivo,sans-serif" font-weight="800" font-size="26" fill="'+gold+'">40</text>'
+      +p(ink,'M140 68Q140 47 156 42Q149 21 166 20Q184 21 177 42Q184 45 184 68Z')+p(red,'M141 68Q143 52 158 50H172Q183 53 183 68Z')
+      +[78,318].map(x=>c(ink,x,178,31)+c(sea,x,178,17)+c(ink,x,178,8)).join(''))
+    +group('',repeat(46,i=>stroke(sea,2,'M'+i*97%800+' '+i*53%210+'l-7 26')),'drift'),
+  library:()=>sky(green)+repeat(3,j=>r(ink,0,86+j*94,800,10)+repeat(38,i=>i*7%11===3&&j===1?'':r([red,gold,sea,paper,blue][(i*3+j*2)%5],4+i*21,86+j*94-(48+(i*19+j*31)%30),16,48+(i*19+j*31)%30)))
+    +at(452,64,r(ink,7,9,250,164,8)+r(paper,0,0,250,164,8)+r(red,0,0,250,48,8)+r(ink,107,12,36,9,4)
+      +'<text x="125" y="122" text-anchor="middle" font-family="Besley,Georgia,serif" font-weight="700" font-size="52" fill="'+ink+'">Juno</text>',7),
+  calendar:()=>wood+at(250,22,r(ink,8,10,300,250,4)+r(paper,0,0,300,250,4)+r(red,0,0,300,40,4)
+    +repeat(52,i=>{const x=22+i%9*29,y=54+Math.floor(i/9)*31;return r(sea,x,y,24,25,2)+(i<31?stroke(ink,3,'M'+(x+5)+' '+(y+5)+'l14 15m0-15l-14 15'):i===51?c(red,x+12,y+12,8):'')}),-4)+at(655,196,pen,22,.8),
   echo:()=>wood+at(258,145,phone+repeat(9,i=>r(i%2?sea:gold,-53,-81+i*16,85-i%3*13,6,3))+group('',c(gold,0,69,5),'light'),-9)
     +at(416,9,r(ink,5,7,208,266)+r(paper,0,0,208,266)+at(20,22,lines(12,168))+repeat(6,i=>stroke(ink,3,'M15 '+(92+i*17)+'l149 -6l-121 11'))+stroke(red,4,'M19 220L168 216M20 227L142 224'),8)+at(679,249,pen,10),
 };

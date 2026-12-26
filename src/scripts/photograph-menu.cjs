@@ -2,32 +2,27 @@
 //   node src/tests/static-server.cjs &   then
 //   node src/scripts/photograph-menu.cjs /tmp/photos [guns,machines,people]
 //   python3 src/scripts/print-menu-photos.py /tmp/photos
-// Vey and Mrs. Adeyemi only exist for this: build them first with
-//   build-story-people.py --base <mpfb2>/src/mpfb/data --only vey_52,adeyemi_60
 const fs = require("node:fs");
 const { chromium } = require("playwright");
 
 const out = process.argv[2], want = (process.argv[3] || "guns,machines,people").split(",");
 const GUNS = ["pistol", "rifle", "shotgun", "sniper", "smg", "lmg", "dmr", "akimbo", "flak"];
-const RED = [.20, .035, .02];
+const RED = [.20, .035, .02], GREEN = [.035, .095, .070];
 // name: who, the pose (story_stage.ts), and how grey. Juno is as she stands on that visit.
 const easy = { near: .55, yaw: -.22, pitch: 0, roll: .04, smile: .35, sad: 0, brows: .1 };
 const juno = (who, grey, coat, height = 1.66, stoop = 0, more = {}) => ({ look: { who, grey, coat, height, stoop }, pose: { ...easy, ...more } });
 const PEOPLE = {
-  empty: juno("juno_20", 0, RED, 1.66, 0, { here: 0 }),   // the room alone, to cut the others out of it
+  empty: juno("juno_17", 0, RED, 1.64, 0, { here: 0 }),   // the room alone, to cut the others out of it
   you: juno("you_21", 0, [.05, .07, .10], 1.76, 0, { smile: 0, yaw: .15 }),
-  juno_1: juno("juno_20", 0, RED, 1.66, 0, { smile: 0, angry: .6 }),
-  juno_2: juno("juno_23", 0, [.10, .17, .15], 1.66, 0, { yaw: .2 }),
-  juno_3: juno("juno_26", 0, [.02, .05, .10], 1.66, 0, { smile: .7, roll: .08 }),
-  juno_5: juno("juno_32", 0, [.19, .16, .12], 1.66, 0, { yaw: .2, smile: .55 }),
-  juno_7: juno("juno_38", .06, [.05, .06, .11]),
-  juno_9: juno("juno_44", .28, [.09, .035, .06], 1.66, .1, { yaw: .2, smile: .2, sad: .2 }),
-  juno_11: juno("juno_50", .45, [.012, .012, .015], 1.66, .15, { smile: 0, sad: .6 }),
-  juno_13: juno("juno_56", .6, [.07, .055, .045], 1.66, .2, { yaw: .25, smile: 0, sad: .5 }),
-  juno_15: juno("juno_62", .75, [.06, .09, .075], 1.61, .3),
-  juno_18: juno("juno_71", .95, [.11, .085, .12], 1.57, .45, { yaw: .2, smile: .5 }),
-  juno_20: juno("juno_77", 1, [.11, .085, .12], 1.52, .6, { smile: .4, sad: .2 }),
-  gran_22: juno("gran_16", 0, RED, 1.68),
+  juno_1: juno("juno_17", 0, RED, 1.64, 0, { smile: 0, angry: .6 }),
+  juno_2: juno("juno_17", 0, RED, 1.64, 0, { yaw: .2 }),
+  juno_4: juno("juno_17", 0, RED, 1.64, 0, { smile: .7, roll: .08, brows: .4 }),
+  juno_7: juno("juno_library", 0, GREEN, 1.64, 0, { smile: 1, brows: .4 }),
+  juno_11: juno("juno_library", 0, GREEN, 1.64, .06, { yaw: .2, smile: .2, sad: .3, tired: .5 }),
+  juno_16: juno("juno_library", 0, GREEN, 1.64, .10, { yaw: .35, smile: 0, sad: .6, tired: .6 }),
+  juno_21: juno("juno_library", 0, GREEN, 1.64, .16, { smile: .1, sad: .8, tired: .9, pitch: .05 }),
+  juno_26: juno("juno_17", 0, RED, 1.64, .08, { smile: .8, tired: .4 }),
+  juno_31: juno("juno_17", 0, RED, 1.64, .24, { smile: .3, sad: .5, tired: 1.2, pitch: .1 }),
   vey: juno("vey_52", .55, [.10, .02, .03], 1.80, 0, { smile: 1, brows: .5, yaw: .18 }),
   adeyemi: juno("adeyemi_60", .55, [.12, .07, .16], 1.60, .1, { smile: .15, angry: .25 }),
 };
@@ -108,9 +103,8 @@ const PEOPLE = {
     page.on("pageerror", error => console.error(error.message));
     await page.goto("http://127.0.0.1:8000/src/story_lab.html"); await page.waitForSelector("body[data-ready]", { state: "attached" });
     const shoot = (name, { look, pose }) => page.evaluate(([look, pose]) => window.pose("visit", look,
-      { near: 0, yaw: 0, pitch: 0, roll: 0, x: 0, smile: 0, sad: 0, angry: 0, brows: 0, cry: 0, talk: 0, shake: 0, hand: 0, handX: .2, handY: 1.5, child: 0, childTurn: 0, wave: 0, here: 1, light: 1, ...pose }, 0, 1, true), [look, pose]).then(url => save(name, url));
+      { near: 0, yaw: 0, pitch: 0, roll: 0, x: 0, smile: 0, sad: 0, angry: 0, brows: 0, cry: 0, talk: 0, shake: 0, hand: 0, handX: .2, handY: 1.5, tired: 0, zoom: 1, panX: 0, panY: 0, orbit: 0, here: 1, light: 1, ...pose }, 0, 1, true), [look, pose]).then(url => save(name, url));
     for (const name in PEOPLE) await shoot(name, PEOPLE[name]).catch(error => console.error(name, error.message));
-    await shoot("child", juno("juno_38", .06, [.05, .06, .11], 1.66, 0, { child: 1, childTurn: 0, wave: 1 }));
   })());
   await Promise.all(jobs);
   await browser.close();

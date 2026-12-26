@@ -73,7 +73,7 @@ const LOADING_SHOTS = [
   { from: 0, shot: "shaft", line: "You are 21, and eight months behind with the rent." },
   { from: .2, shot: "kitchen", line: "You told your little sister, Juno, that you had a job on a ferry." },
   { from: .5, shot: "lamps", line: "You signed up for a TV show instead." },
-  { from: .8, shot: "grid", line: "For every wave you survive, the show pays her." },
+  { from: .8, shot: "grid", line: "Last one year, one wave a week, and they pay it all." },
 ];
 const SHOT_MS = 2600; // long enough to read the line, however fast the loading goes
 const COUNT_FROM = 60;

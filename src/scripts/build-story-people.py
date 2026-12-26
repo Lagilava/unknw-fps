@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Models everyone in the story scenes, in Blender: Juno at every age she is seen, her daughter,
-her granddaughter, and the passenger on the night bus.
+"""Models everyone in the story scenes, in Blender: Juno in the year she visits, Mrs. Adeyemi, Lucan Vey, and
+the passenger on the night bus.
 
-  python3 src/scripts/build-story-people.py --base <mpfb2>/src/mpfb/data [--only juno_3,...] [--blend]
+  python3 src/scripts/build-story-people.py --base <mpfb2>/src/mpfb/data [--only juno_17,...] [--blend]
   node src/scripts/pack-weapons.mjs assets/models/story/*.glb
 
 Needs `pip install bpy` (Blender 5.x), numpy, scipy and Pillow. The bare human underneath is the CC0 MakeHuman
@@ -29,23 +29,11 @@ DATA = Path(ARGS.base)
 # ── Who ────────────────────────────────────────────────────────────────────
 # age picks the body; hair and clothes are builders below; tall is standing height in metres.
 PEOPLE = {
-    "juno_20": dict(age=20, hair="ponytail", wear="coat", tall=1.66),
-    "juno_23": dict(age=23, hair="ponytail", wear="scrubs", tall=1.66),
-    "juno_26": dict(age=26, hair="curls", wear="jacket", tall=1.66),
-    "juno_32": dict(age=32, hair="curls", wear="cardigan", tall=1.66),
-    "juno_38": dict(age=38, hair="bob", wear="coat", tall=1.66),
-    "juno_44": dict(age=44, hair="bob", wear="jacket", tall=1.66),
-    "juno_50": dict(age=50, hair="bob", wear="coat", tall=1.66),
-    "juno_56": dict(age=56, hair="bob", wear="cardigan", tall=1.66, glasses=True),
-    "juno_62": dict(age=62, hair="set", wear="cardigan", tall=1.61, glasses=True),
-    "juno_71": dict(age=71, hair="set", wear="cardigan", tall=1.57, glasses=True),
-    "juno_77": dict(age=77, hair="set", wear="cardigan", tall=1.52, glasses=True),
-    "gran_16": dict(age=16, hair="curls", wear="coat", tall=1.68, who="gran"),
+    "juno_17": dict(age=17, hair="ponytail", wear="coat", tall=1.64),       # her red coat
+    "juno_library": dict(age=17.6, hair="ponytail", wear="cardigan", tall=1.64), # straight from the library
     "you_21": dict(age=21, hair="cropped", wear="jacket", tall=1.76, sex="male", who="you"),
-    # Only photographed for the menus (photograph-menu.cjs), so their GLBs are not committed.
     "vey_52": dict(age=52, hair="set", wear="coat", tall=1.80, sex="male", who="vey"),
     "adeyemi_60": dict(age=60, hair="cropped", wear="cardigan", tall=1.60, who="adeyemi", glasses=True),
-    "child_3": dict(age=3, hair="puffs", wear="puffer", tall=.95, who="child"),
 }
 
 # ── The human underneath ───────────────────────────────────────────────────
@@ -83,13 +71,13 @@ def body(age, sex="female", who="juno"):
     else: b = (12 - age) / 11; mix = {"baby": b, "child": 1 - b}
     V = BASE.copy()
     old = mix.get("old", 0)
-    heavy = {"juno": .10 + .30 * old * (1 - old) * 2, "gran": 0, "you": 0, "child": 0, "vey": .12, "adeyemi": .62}[who]
+    heavy = {"juno": .10 + .30 * old * (1 - old) * 2, "you": 0, "vey": .12, "adeyemi": .62}[who]
     for a, w in mix.items():
         for r, rw in RACE.items(): add(V, f"macrodetails/{r}-{sex}-{a}", w * rw)
         add(V, f"macrodetails/universal-{sex}-{a}-averagemuscle-averageweight", w * (1 - heavy))
         add(V, f"macrodetails/universal-{sex}-{a}-averagemuscle-maxweight", w * heavy)
     both = lambda n, w: (add(V, n.format("l"), w), add(V, n.format("r"), w))
-    if who in ("juno", "gran"):
+    if who == "juno":
         # One family's face: broad cheekbones, a short straight nose, a full mouth, deep-set wide eyes.
         both("cheek/{}-cheek-bones-incr", .45); both("eyes/{}-eye-scale-incr", .22); both("eyes/{}-eye-corner2-up", .25)
         add(V, "mouth/mouth-scale-horiz-incr", .15); add(V, "mouth/mouth-lowerlip-volume-incr", .18); add(V, "chin/chin-width-decr", .30)
@@ -97,7 +85,6 @@ def body(age, sex="female", who="juno"):
         add(V, "neck/neck-scale-horiz-decr", .25 * (1 - old)); add(V, "asym/asym-mouth-1-l", .25); add(V, "asym/asym-brown-1-r", .3)
         both("cheek/{}-cheek-volume-decr", .35 * min(1, old * 1.6)); both("eyes/{}-eye-bag-incr", .7 * old)
         both("eyes/{}-eye-eyefold-down", .5 * old); add(V, "mouth/mouth-laugh-lines-in", .8 * old); add(V, "head/head-age-incr", .5 * old)
-        if who == "gran": add(V, "chin/chin-height-decr", .2); both("cheek/{}-cheek-volume-incr", .3); add(V, "nose/nose-scale-horiz-incr", .15)
     if who == "you":
         add(V, "chin/chin-width-incr", .15); add(V, "head/head-oval", .3); add(V, "chin/chin-bones-incr", .2); both("cheek/{}-cheek-bones-incr", .3)
     if who == "vey":
@@ -341,7 +328,7 @@ def tubes(paths, radius, sides=3):
 
 def style_hair(fig, headV, headF, headsrc):
     """Locks grown from the scalp and combed, one style each. Lengths in metres on an adult head."""
-    kind = fig.spec["hair"]; rng = np.random.default_rng(sum(map(ord, kind)) + fig.spec["age"])
+    kind = fig.spec["hair"]; rng = np.random.default_rng(sum(map(ord, kind)) + int(fig.spec["age"]))
     tree = BVHTree.FromPolygons([Vector(v) for v in headV], headF)
     s = head_size(fig)
     mid = (fig.eye_l[0] + fig.eye_r[0]) / 2; c = mid + np.array([0, .085, .025]) * s
@@ -723,10 +710,6 @@ def build(name, at=0.):
         w = WORN[n]
         if n == "trim" and spec.get("glasses"): head = V[:, 2] > fig.heads["neck_01"][2] + .03; w[head] = np.eye(len(BONES))[H]
         pieces.append((n, V, F, w, None, grey(AO[n]), None))
-    if name == "gran_16":  # the letter, held between finger and thumb of her right hand
-        kn = np.mean([fig.heads[f"{f}_01_r"] for f in ("index", "middle", "ring", "pinky")], 0); d = unit3(fig.heads["middle_01_r"] - fig.heads["hand_r"]); ac = unit3(fig.heads["index_01_r"] - fig.heads["pinky_01_r"]); nrm = unit3(np.cross(d, ac)); nrm *= np.sign(nrm[0])
-        rows = [np.array([kn + d * (.02 + v * .20) + ac * (.035 + (u - .5) * .148) + nrm * (.020 + .030 * (v - .2) ** 2 + .010 * math.sin(u * 3.1)) for u in np.linspace(0, 1, 9)]) for v in np.linspace(0, 1, 13)]
-        V, F = thick(*strip(rows), .0008); w = np.zeros((len(V), len(BONES))); w[:, BONES.index("hand_r")] = 1; pieces.append(("paper", V, F, w, None, grey(np.ones(len(V))), None))
     # Bones, bound as she stands.
     arm = bpy.data.armatures.new(name); rig = bpy.data.objects.new(name, arm); coll.objects.link(rig); bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT")
     for b in BONES: e = arm.edit_bones.new(b); e.head = fig.heads[b]; e.tail = Vector(fig.heads[b]) + Vector((0, 0, .04)); e.roll = 0   # all world-aligned: the runtime thinks in world axes

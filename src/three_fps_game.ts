@@ -1735,8 +1735,8 @@ declare module "three" {
   let onboardingSeen = savedSettings?.onboardingSeen === true;
   let introPlayedThisSession = false;
   // Story state, declared early: the HUD and the frame loop reach it during boot.
-  let junoHeard = 0; // waves whose message has been played this run
-  let shownWave = 0;
+  let junoHeard = 0; // waves whose visit has been played this run
+  let yearOver = false; // the last wave of the year has been cleared
   let storyPrologue: (() => boolean) | null = null;
   const surrender = { idle: 0, still: 0, pleaded: 0, shots: 0 };
   // The player's ability on G. Declared early for the same reason. See "Slow time" further down.
@@ -17537,15 +17537,25 @@ async function spawnEnemies(wave, options: any = {}) {
     return isCoopGuest() || game.state === before;
   }
 
-  // From wave 3 the corner stops counting waves and starts counting her.
+  /** Week 52 is over, and so is the show: the last scenes, then the score card. */
+  async function finishYear() {
+    if (yearOver) return;
+    yearOver = true;
+    game.state = "transition";
+    syncGameplayBodyClass();
+    const run = game.startTime, over = () => game.state !== "transition" || game.startTime !== run;
+    await new Promise(resolve => setTimeout(resolve, 1300));
+    if (over()) return;
+    mouse.down = mouse.aiming = false;
+    keys.clear();
+    if (prefs.storyToasts) await juno.playFinale(audio, () => {});
+    if (!over()) endGame("won");
+  }
+
   function showWaveCounter() {
     if (!hud.waveVal) return;
-    const badge = hud.waveVal.parentElement;
-    const hers = game.wave >= 3 && gameMode !== "pvp";
-    const value = String(hers ? juno.junoAge(game.wave - 1) : game.wave);
-    if (hud.waveVal.textContent === value && shownWave === game.wave) return;
-    shownWave = game.wave;
-    if (badge?.firstChild) badge.firstChild.textContent = hers ? "JUNO, " : "WAVE ";
+    const value = gameMode === "pvp" ? String(game.wave) : `${game.wave} of ${juno.LAST_WEEK}`;
+    if (hud.waveVal.textContent === value) return;
     hud.waveVal.textContent = value;
   }
 
@@ -17555,7 +17565,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function updateStory(dt: number) {
     if (game.state !== "playing" || cutscene.active) { surrender.idle = surrender.still = 0; return; }
     // The host's last kill reaches a guest in its snapshot; the host is at its own window then.
-    if (isCoopGuest() && game.totalEnemies > 0 && game.killed >= game.totalEnemies) void seeJuno(game.wave);
+    if (isCoopGuest() && game.totalEnemies > 0 && game.killed >= game.totalEnemies) void (game.wave >= juno.LAST_WEEK && gameMode !== "pvp" ? finishYear() : seeJuno(game.wave));
     if (net?.active || darkWaveActive) return;
     const fighting = mouse.down || player.meleeTimer > 0 || player.shotsFired !== surrender.shots;
     surrender.shots = player.shotsFired;
@@ -17573,6 +17583,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function resetStory() {
     juno.hush();
     junoHeard = 0;
+    yearOver = false;
     surrender.idle = surrender.still = surrender.pleaded = 0;
   }
 
@@ -17610,6 +17621,7 @@ async function spawnEnemies(wave, options: any = {}) {
         audio.music.stinger("sting_clear");
       }
       recordWaveCleared(game.wave);
+      if (game.wave >= juno.LAST_WEEK && gameMode !== "pvp") { await finishYear(); return; }
       // She has been waiting. The wave does not start until you have gone back in.
       if (!(await seeJuno(game.wave))) return;
       game.wave++;
@@ -17843,10 +17855,10 @@ async function spawnEnemies(wave, options: any = {}) {
     const timeStr = `${minutes}:${String(seconds).padStart(2, "0")}`;
 
     if (stateTitle) {
-      stateTitle.textContent = kind === "won" || kind === "waveclear" ? "Grid held" : stopped ? "You stopped" : "You went under";
+      stateTitle.textContent = kind === "won" || kind === "waveclear" ? "One year" : stopped ? "You stopped" : "You went under";
       stateTitle.className = kind === "won" || kind === "waveclear" ? "won" : "dead";
     }
-    if (hud.objective) hud.objective.textContent = kind === "won" || kind === "waveclear" ? "Grid held" : "Under water";
+    if (hud.objective) hud.objective.textContent = kind === "won" || kind === "waveclear" ? "One year" : "Under water";
     if (stateActions) stateActions.classList.toggle("hidden", false);
     renderResult(stateOverlay, {
       won: kind !== "dead",

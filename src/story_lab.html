@@ -5,12 +5,13 @@
 // Dev only: look at one pose of a story scene without booting the game.
 import { createStage } from "./modules/story_stage.ts";
 const stage = createStage(); document.body.append(stage.canvas);
-window.pose = async (set, look, pose, smears = 0, time = 1, bare = false) => { stage.bare = bare; stage.begin(set, look, pose, smears, !!pose.child); for (let i = 0; i < 200 && !stage.ready; i++) await new Promise(r => setTimeout(r, 50)); await new Promise(r => setTimeout(r, 300)); stage.draw(time, 1); return stage.canvas.toDataURL("image/jpeg", .92); };
+window.shot = async (name, time = 1) => { stage.begin("visit", { who: "juno_17", grey: 0, coat: [.2, .03, .02] }); await stage.cut(name); stage.draw(.01, 1); stage.draw(time, 1); return stage.canvas.toDataURL("image/jpeg", .92); };
+window.pose = async (set, look, pose, smears = 0, time = 1, bare = false) => { stage.bare = bare; stage.begin(set, look, pose, smears); for (let i = 0; i < 200 && !stage.ready; i++) await new Promise(r => setTimeout(r, 50)); await new Promise(r => setTimeout(r, 300)); stage.draw(time, 1); return stage.canvas.toDataURL("image/jpeg", .92); };
 document.body.dataset.ready = "1";
 </script>
 <script type="module">
-// The real scenes, silent: storyLab.visit("juno_3"), storyLab.prologue(), storyLab.ending(20).
+// The real scenes, silent: storyLab.visit("juno_4"), storyLab.prologue(), storyLab.ending(20), storyLab.finale().
 import * as juno from "./modules/juno.ts";
 const mute = { play: () => ({ stop() {} }), duck() {} };
-window.storyLab = { visit: id => juno.visit(mute, id), prologue: () => juno.prologue(mute), ending: n => juno.playEnding(mute, n, () => {}) };
+window.storyLab = { visit: id => juno.visit(mute, id), prologue: () => juno.prologue(mute), ending: n => juno.playEnding(mute, n, () => {}), finale: () => juno.playFinale(mute, () => {}) };
 </script>

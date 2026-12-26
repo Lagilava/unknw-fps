@@ -172,7 +172,7 @@ type Actor = ReturnType<typeof createActor>;
 /** The cast, drawn into a texture the glass pass can read. Shares the stage's WebGL context. */
 export function createCast(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement) {
   let kit: { THREE: Three; renderer: ThreeTypes.WebGLRenderer; scene: ThreeTypes.Scene; camera: ThreeTypes.PerspectiveCamera; plate: ThreeTypes.Mesh; behind: ThreeTypes.Texture; target: ThreeTypes.WebGLRenderTarget; uniforms: Record<string, { value: any }> } | null = null;
-  let lead: Actor | null = null, child: Actor | null = null, seat: Actor | null = null, dead = false, wanted = "", blinkAt = 1.5, last = 0;
+  let lead: Actor | null = null, seat: Actor | null = null, dead = false, wanted = "", blinkAt = 1.5, last = 0;
 
   const setup = (THREE: Three) => {
     const renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false });
@@ -198,10 +198,9 @@ export function createCast(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement
 
   return {
     /** Who is in this scene. They appear as soon as they are loaded. */
-    cast(set: SetName, look: Look, withChild: boolean) {
-      wanted = look.who; leave(lead); leave(child); leave(seat); lead = child = seat = null; blinkAt = 1.5; last = 0;
+    cast(set: SetName, look: Look) {
+      wanted = look.who; leave(lead); leave(seat); lead = seat = null; blinkAt = 1.5; last = 0;
       void join(look.who).then(a => { if (a && wanted === look.who && !lead) lead = a; else leave(a); });
-      if (withChild) void join("child_3").then(a => { child = a; });
       if (set === "bed") void join("chair").then(a => { seat = a; });
     },
     get ready() { return !!lead; },
@@ -215,9 +214,9 @@ export function createCast(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement
       u.key.value.set(...(bed ? [.8, .35, .1] : bus ? [-.45, -.45, .85] : [-.75, .35, .55]) as [number, number, number]).normalize();
       u.back.value.set(...(bed ? [.7, .5, -.6] : [.35, .75, -.6]) as [number, number, number]).normalize();
       const flicker = 1 + .08 * Math.sin(time * 11) * Math.sin(time * 3.7);
-      u.keyC.value.set(...(bed ? [2.1, 1.25, .66] : bus ? [.62, .92, 1.3] : [.52 * flicker, .60 * flicker, .70 * flicker]) as [number, number, number]);
+      u.keyC.value.set(...(bed ? [2.1, 1.25, .66] : bus ? [.72, 1.06, 1.5] : [.62 * flicker, .76 * flicker, .92 * flicker]) as [number, number, number]);
       u.backC.value.set(...(bed ? [2, 1.3, .7] : bus ? [.5, .3, .14] : [3.4, 2, .95]) as [number, number, number]);
-      u.fill.value.set(...(bed ? [.17, .18, .21] : [.045, .046, .052]) as [number, number, number]);
+      u.fill.value.set(...(bed ? [.085, .10, .14] : [.026, .030, .038]) as [number, number, number]);
       u.dim.value = pose.light;
 
       // ── Her.
@@ -242,21 +241,13 @@ export function createCast(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement
       a.root.position.set(pose.x + idle(.7, .006) - head.x, H - .11 - rise - head.y + pose.shake * .008 * Math.sin(time * 17), -(depth - stoop * .10) - head.z);
       a.root.updateMatrixWorld(true);
 
-      // The hand that comes up to the glass, palm flat, meeting yours.
+      // The hand that comes up to the glass, palm flat.
       if (pose.hand > .002) {
         const up = clamp(pose.hand), touch = smooth(.55, .95, up), from = a.at("hand_l"), palm = v(pose.handX, pose.handY - .055 * a.size, -.034 - .02 * (1 - touch));
         const wrist = from.lerp(palm, up); wrist.z += .10 * Math.sin(up * 3.14159) * (1 - up);
         const tip = v(0, 1, 0).applyAxisAngle(v(1, 0, 0), .5 * (1 - touch)), face = v(0, 0, 1).applyAxisAngle(v(1, 0, 0), .5 * (1 - touch));
         a.reach("l", wrist, tip.add(v(-.04, 0, 0)), face, up, v(.55, -1, -.35), touch);
       }
-      // The other one: a letter, or a child on the hip.
-      const held = look.paper ? 1 : pose.child;
-      if (held > .002) {
-        const chest = a.at("spine_03"), top = a.at("neck_01");
-        if (look.paper) a.reach("r", v(top.x - .135, top.y - .375, top.z + .25), v(.35, .80, .12), v(.18, .40, -.85), held, v(-.7, -1, -.1));
-        else a.reach("r", v(top.x - .20, top.y - .38, chest.z + .315), v(.95, .22, -.05), v(.05, .1, -1), held, v(-.8, -1, .1));
-      }
-
       // Eyes: on you, unless she cannot look at you.
       const away = smooth(.22, .5, Math.abs(pose.yaw) + Math.max(0, pose.pitch) * 1.1), dart = Math.floor(time * 1.3), jump = (k: number) => (Math.sin(dart * 91.7 + k) * 43758.5 % 1) * .035;
       const look3 = (actor: Actor, at: ThreeTypes.Vector3, lookAway: number) => {
@@ -269,38 +260,25 @@ export function createCast(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement
         }
       };
       camera.position.set(0, bed ? 1.02 : 1.52, bed ? .80 : 1.05);
-      look3(a, camera.position, look.paper && pose.pitch > .2 ? 1 : away);
+      look3(a, camera.position, away);
 
       // Face.
       blinkAt -= dt; if (blinkAt < -.18) blinkAt = 1.2 + 3.2 * Math.abs(Math.sin(time * 77.7));
       const blink = blinkAt < 0 ? Math.sin(clamp(-blinkAt / .18) * 3.14159) : 0, talk = pose.talk, mouth = Math.sin(time * 7.3) * Math.sin(time * 3.1 + 1), cry = clamp(pose.cry);
       a.face({ open: talk * .95 + cry * .12, wide: talk * Math.max(0, mouth) * .8, round: talk * Math.max(0, -mouth) * .9, smile: pose.smile * (1 - talk * .35), sad: pose.sad * (1 - .5 * pose.smile), cry: cry * .8,
-        angry: pose.angry, brows: pose.brows + talk * .18 * Math.max(0, Math.sin(time * 2.3)), blink: Math.max(blink, cry * .30, Math.max(0, pose.pitch) * .55) });
+        angry: pose.angry, brows: pose.brows + talk * .18 * Math.max(0, Math.sin(time * 2.3)), blink: Math.max(blink, cry * .30, Math.max(0, pose.pitch) * .55, pose.tired * .42) });
       a.own.grey.value = look.grey; a.own.seen.value = clamp(pose.here);
       a.tints.shirt?.setRGB(...(look.shirt ?? [.19, .18, .165]) as [number, number, number], THREE.LinearSRGBColorSpace);
       a.tints.coat?.setRGB(...look.coat, THREE.LinearSRGBColorSpace); a.tints.skin?.setRGB(...(look.skin ?? [.36, .185, .105]) as [number, number, number], THREE.LinearSRGBColorSpace);
 
-      // ── The someone she brings, hiding against her neck.
-      if (child) {
-        child.root.visible = pose.child > .02;
-        if (child.root.visible) {
-          const c = child, hip = a.at("neck_01"), hide = pose.childTurn;
-          const q = -hide * .75;
-          c.root.position.set(0, 0, 0); c.root.rotation.set(0, q * .45, .06, "YXZ");
-          c.turn("spine_03", .05, q * .1, 0); c.turn("neck_01", .10 * Math.abs(hide), q * .5, 0); c.turn("head", .10 * Math.abs(hide), q * .75, -.10 * hide);
-          for (const s of ["l", "r"]) { c.turn(`upperarm_${s}`, -.35, 0, 0); c.turn(`lowerarm_${s}`, -.9, 0, 0); c.turn(`hand_${s}`, 0, 0, 0); }
-          c.root.updateMatrixWorld(true);
-          const ch = c.at("head"); c.root.position.set(hip.x - .205 - ch.x, hip.y - .045 - (1 - pose.child) * .5 - ch.y + idle(1.1, .004), hip.z + .10 - ch.z); c.root.updateMatrixWorld(true);
-          if (pose.wave > .01) { const sh = c.at("upperarm_r"); c.reach("r", v(sh.x - .085 + .030 * Math.sin(time * 9), sh.y + .125, sh.z + .10), v(-.1 + .35 * Math.sin(time * 9), 1, .05), v(0, .05, 1), pose.wave, v(-1, -.8, 0), pose.wave); }
-          look3(c, hide > -.35 ? camera.position : a.at("head"), 0);
-          c.face({ smile: .5 * pose.wave, brows: .3, blink });
-          c.own.grey.value = 0; c.tints.coat?.setRGB(.52, .29, .035, THREE.LinearSRGBColorSpace); c.tints.skin?.setRGB(.36, .19, .11, THREE.LinearSRGBColorSpace); c.tints.shirt?.setRGB(.5, .48, .44, THREE.LinearSRGBColorSpace);
-        }
-      }
       if (seat) { seat.root.position.set(pose.x, H - 1.36, -.86); seat.tints.chair?.setRGB(.05, .075, .08, THREE.LinearSRGBColorSpace); seat.root.updateMatrixWorld(true); }
 
       // ── Camera: the same lens the room was painted with.
-      camera.fov = 2 * Math.atan(.5 / (bed ? 1.42 : bus ? 2.1 : 1.85)) * 180 / Math.PI; camera.aspect = w / h; camera.rotation.set(bed ? .20 : 0, 0, bed ? .10 : 0, "ZYX"); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+      camera.fov = 2 * Math.atan(.5 / (bed ? 1.42 : bus ? 2.1 : 1.85)) * 180 / Math.PI; camera.aspect = w / h; camera.rotation.set(bed ? .20 : 0, 0, bed ? .10 : 0, "ZYX");
+      if (Math.abs(pose.orbit) > .001) { // round to the side of their head, for a profile
+        const o = a.at("head"), arm = camera.position.clone().sub(o).applyAxisAngle(v(0, 1, 0), pose.orbit);
+        camera.position.copy(o).add(arm); camera.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(v(0, 1, 0), pose.orbit));
+      } camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
       if (target.width !== w || target.height !== h) target.setSize(w, h);
       const known = (renderer.properties as any).get(kit.behind); known.__webglTexture = plate; known.__webglInit = true;
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
@@ -308,6 +286,6 @@ export function createCast(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement
       gl.bindVertexArray(null); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
       return (renderer.properties as any).get(target.texture).__webglTexture as WebGLTexture;
     },
-    dispose() { dead = true; leave(lead); leave(child); leave(seat); lead = child = seat = null; if (kit) { kit.target.dispose(); kit.plate.geometry.dispose(); (kit.plate.material as ThreeTypes.Material).dispose(); kit.renderer.dispose(); } },
+    dispose() { dead = true; leave(lead); leave(seat); lead = seat = null; if (kit) { kit.target.dispose(); kit.plate.geometry.dispose(); (kit.plate.material as ThreeTypes.Material).dispose(); kit.renderer.dispose(); } },
   };
 }

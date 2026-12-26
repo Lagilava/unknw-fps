@@ -408,12 +408,12 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
   the Archive), and in pause a card with the run so far. The nav ids are unchanged. A hovered ticket slides
   by transform only, so rows never move under the cursor.
 - `modules/archive.ts` turns `#intelPanel` into The Archive, full screen: an index on the left and
-  Story, Memories, People, Depths, Timeline, Found, Case Files. Each chapter is drawn as its own
+  Story, Visits, People, Timeline, Found. Each chapter is drawn as its own
   kind of document (`DOCUMENTS`: voice message, cue cards, chat, night log...). Story text is
   `modules/lore_data.ts`, art is SVG in `modules/lore_art.ts`. Entries unlock by best wave
   cleared (`modules/career.ts`).
 - `modules/result_screen.ts` draws the death screen into `#state-overlay` (score, the
-  punch card, years gone and Juno's age, next locked chapter). `modules/screens.ts` rebuilds Armory and Briefing (its numbered plan is `renderOverlayScan`) from the
+  punch card, weeks lasted out of 52, next locked chapter; never anything about Juno's death). `modules/screens.ts` rebuilds Armory and Briefing (its numbered plan is `renderOverlayScan`) from the
   shared markup and draws the first-run coach card (`#mission-help`). Their CSS is at the end of
   `menu_halo.css`, along with Settings, Multiplayer, Quit and notice styling.
 - `modules/player_prefs.ts` holds the newer preferences (`rb-prefs-v1`); add one to
@@ -424,50 +424,47 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
 
 ### The story ("The Ferry Job")
 
-Every wave survived is three years outside; the operator's sister Juno was 17 and gets older. Nothing
-in the game or menus may tell the player they can stop, except Juno's list (chapter `gran`). No clones backstory, stopped clocks or "depths".
-- **A new player must follow it from the scenes alone, without the Archive.** Testers could not follow the first script.
-  Say who, where and why the first time a thing comes up, in whole sentences; set it up in one visit, pay it off in a later one:
-  Sunday, the weight and the unfinished song (bus → waves 1, 2 → 9, 22), the rent, eight months or nine (bus → 11 → 22), the brown door
-  (2 → 18 → 22), Wednesdays (2 → 3, 13, 20 → 22), "come home" (3 → 7 → 20), the empty chair (5 → 11), the red coat (1 → 22), the ferry lie
-  (bus → 1 → ending). Change one line and check its partners. You are never given a gender or a name: "you" or "they".
-- **The hidden layer (asked for; a first-time player should not notice it).** The show cuts the sound if a visitor says how to
-  leave, so Juno hides it: the first letters of the twelve visits, in order, spell LAY IT DOWN NOW, which is the secret ending. Never change
-  the first word of a visit without keeping its letter. Hints: "careful how I start" (wave 2), "a little bit at a time" (20), "how I have
-  to start" (22), the big first letters on the Archive's Visits page, the staff rules on the wall, and "one letter at a time" when you wake.
-  Her song is about a ferryman who cannot stop rowing; the line she could never sing is "Let go the oars, you're home" (wave 9). Keep that
-  line out of everything before it. Nothing else may say it outright.
-- She is SEEN, not read about. After a wave, `seeJuno` stops the game for a visit: Juno stands behind
-  frosted glass, older each time. E puts your hand on the glass, Space goes back in, and she leaves if
-  you wait. The next wave starts only after it. In co-op the visit is timed.
-- `modules/story_stage.ts` is the picture: its own small WebGL2 canvas (room, people, glass, film), blurred by
-  distance from the glass (the user likes them blurred: keep it). Sets: `visit`, `bus`, `bed`. Pose and look are
-  numbers, so acting is easing.
-- The people are Blender models, one GLB per age in `assets/models/story`, all built by
-  `src/scripts/build-story-people.py` (`--only juno_44` for one; then `pack-weapons.mjs`; `--blend` saves
-  `art/story-people.blend`, not committed: 50 MB). Never hand-edit the GLBs. Only head, neck and hands are skin; there is no body under the clothes.
-  Colours and grey are runtime numbers in `SCENES`. `modules/story_people.ts` poses them (bones bound
-  world-aligned, two-bone reach for the hand on the glass, eyes, blinks, face shapes `smile sad cry angry brows`)
-  and draws them with their own lights. `juno.expect(wave)` fetches the next one during the wave.
-  `storyLab`'s `pose(..., true)` shows them bare, without glass or film. Its last pass, `FILM`, is a harsh worn 16 mm print: 20 pictures a second, gate,
-  weave, bleach bypass, halation, grain, scratches, dirt. Title cards and the studio lamps are photographed
-  through it (`stage.title`, `stage.lamps`). This look is for the story scenes and the loading screen only, never the game cutscenes.
-- `modules/juno.ts` directs it: `SCENES` (who she is at each age, and an acting cue per phrase),
-  `visit`, `prologue` (the night bus, then Vey explaining the show, before the arrival cutscene), `playEnding`, and `speak` (Vey's plea
-  over the action). While `coversGame()` is true the main scene is not rendered.
-- `modules/juno_lines.ts` is every spoken line, phrase by phrase with its pauses (text = subtitle =
-  script; `quote` picks the phrases the menu and death screen show). The voices are Qwen3-TTS takes: `act-juno.py` records several per line from acting directions,
-  `check-voices.py` scores every take (words, naturalness, emotion, pitch, same voice), and `build-juno.py` cuts
-  the chosen ones to the script and writes the cue times back. What she sings (after waves 2 and 9) comes from `sing-story.py`. Never ship a line that has not been checked. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
-- The corner reads `JUNO, <age>` from wave 3 (`showWaveCounter`). The ending: solo, from wave 2, hold
-  fire and touch no movement key until you go down (`updateStory` / `loweredGun`); Vey pleads first.
-- `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_3')`,
-  `storyLab.prologue()`, `storyLab.ending(20)`. In game, the backquote prompt `wave 4` jumps through a visit.
-- Not built: the city ageing between waves.
+**One wave is one week, one weekly live show, and the game is one year: it ends when wave 52 is cleared** (`LAST_WEEK`; all of
+this was asked for, after "one wave is three years" was called stupid and dull). Time is the same inside and out. The player is
+frozen between shows, so they hear a visitor but never answer, and Juno never sees them reach back.
+- The show pays **only at week 52**; go down earlier and the family gets nothing. So Juno has to pay the rent herself: she misses
+  weeks, takes a job at the library, works later and later, and in week 33 (`LOST_WEEK`) she is hit by the number 40 bus on her way
+  home, tired. The player sees it coming before they are told: nobody comes in week 36, Vey lies in 40, Mrs. Adeyemi tells them in
+  44 (and is cut off), and how it happened is only said in the last scene. **Nothing readable before wave 44 may say she dies, or before 52 how.**
+- **A new player must follow it from the scenes alone, without the Archive.** Testers could not follow the first script. Whole
+  plain sentences; set a thing up in one visit, pay it off in a later one: Sunday and the unfinished song (opening → 2, 21, 26 → end),
+  "a weight round my neck" (opening → 21), eight months or nine (opening → end), the shoes by the brown door (2 → end), the number 40
+  (opening → 11 → end), the driver who wakes her (11 → end), "already eaten" (16), being tired (11 → 31 → end), the drawer (31 → end),
+  the ferry lie (opening → 1 → 2 → the good ending). Change one line and check its partners. You are never given a gender or a name.
+- **The hidden layer (asked for; a first-time player should not notice it).** The show cuts the sound if a visitor says how to leave,
+  so Juno hides it: the first letters of her nine visits spell LAY IT DOWN. Put the gun down before week 33 and she is alive when you
+  wake. Never change the first word of a visit without keeping its letter. Hints: "careful how I start" (2), "I've told you
+  everything now" (31), the big first letters on the Archive's Visits page (hers only), the staff rules on the wall, "one letter at a
+  time" when you wake. Nothing may say it outright. The last line of her song, "Let go the oars, you're home", is only in the endings and the last chapter.
+- **No voices in the scenes, only subtitles** (asked for), a room, and a quiet piano (`story` in `build-score.py`, `build-rooms.py`).
+  Space is the next line, Esc skips. A subtitle stays as long as a slow reader needs (`holds`).
+- `modules/juno_lines.ts` is every line. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
+- `modules/juno.ts` directs: `SCENES` (who comes, and a cue per line: a pose to ease to, a `CUT` to another framing, or the name of a
+  cutaway), `visit`, `prologue` (last Sunday, the bus, the studio), `playFinale` (week 52), `playEnding` (you put the gun down) and
+  `speak` (Vey's plea over the action). While `coversGame()` is true the main scene is not rendered. In co-op visits run by themselves.
+- `modules/story_stage.ts` is the picture: its own small WebGL2 canvas (room, people, glass, film), blurred by distance from the
+  glass (the user likes them blurred: keep it). Sets: `visit`, `bus`, `bed`. Pose, look and camera (`zoom`, `panX`, `panY`, `orbit`) are numbers.
+  - `SHOTS` are the cutaways (the bills, last Sunday, the number 40, the cell, the library, the kerb, the shoes...): Blender renders
+    from `src/scripts/build-story-shots.py`, then `print-story-shots.py`, moved about in by the same camera. The kit is `shot_kit.py`, shared with
+    the loading screen. **The accident is never shown**: headlights, then black and silence.
+  - `FILM` is a harsh worn 16 mm print, then a hard, high-contrast grade (asked for) with a mood per scene in `GRADES`: shadows one
+    way, lights the other, and after Juno dies the colour goes. Her red coat is the one red that stays. This look is for the story
+    scenes and the loading screen only, never the game cutscenes.
+- The people are Blender models in `assets/models/story` (`juno_17`, `juno_library`, `you_21`, `vey_52`, `adeyemi_60`), built by
+  `src/scripts/build-story-people.py` (`--only juno_17` for one; then `pack-weapons.mjs`). Never hand-edit the GLBs. Only head, neck
+  and hands are skin; there is no body under the clothes. `modules/story_people.ts` poses and lights them.
+- `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_4')`, `prologue()`, `ending(20)`, `finale()`, and
+  `shot('kerb', 3)` for a cutaway. In game, the backquote prompt `wave 4` jumps through a visit, and `wave 53` plays the finale.
+- There is no save: a year is one sitting of 52 waves.
 
 ### Story beats in the world
 
-Readable props (notes, plates, the clock board, the blue door) are `BEATS` in `modules/lore_data.ts`
+Readable props (notes, plates, the tally, the brown door) are `BEATS` in `modules/lore_data.ts`
 (text, position, facing); `modules/story_beats.ts` paints and places them and runs the E-to-read card.
 Found ones are kept in `rb-story-found-v1` and listed on the Archive's Found tab. Place a new one
 flat against a real wall (check it in `map_photo.html`).
@@ -872,7 +869,7 @@ Plain Web Audio, no library. Five files, each with one job:
   With nobody near, only a low bed plays, so the ambience is heard.
 - **`modules/ambience.ts`** — the place by itself: loops mixed by zone, wind gusts, weather and night
   (`window.__rbWeather`, or a sky per wave without it), and `HAPPENINGS`, single sounds in real
-  places (crane, scaffold, hoist, trains, dogs; a mop bucket in the dark). Juno sings behind the blue
+  places (crane, scaffold, hoist, trains, dogs; a mop bucket in the dark). Juno sings behind the brown
   door on Union Street. Diagnose with `window.__rbAmbience()`.
 - **`three_fps_game.ts` "Sound" section** — what each event plays. `updateSoundscape` (every frame:
   listener, ambience, heartbeat, score) and `updateEnemySounds` (10 Hz: hover loops, footfalls,
@@ -896,10 +893,10 @@ Rules:
   `src/scripts/audio/build-score.py`. Move a cut in the game and you must move it there and rebuild.
   `introSpots()` / `blackoutSpots()` hold the sound effects, on the cutscene clock.
 - **Nobody sings while you play** (asked for): no voice, choir or sampled vowel in any wave, stinger, blackout, ability or
-  cutscene. Juno's voice belongs to the menu, the blue door on Union Street and the story scenes. During play her tune is
+  cutscene, and the story scenes have no voices either. Juno's voice belongs to the menu and the brown door on Union Street, where it stops for good after wave 33. During play her tune is
   an instrument: `glow` (the soft synth lead), flute, horns.
 - **The score has two signatures; keep both in anything new.** The song: Juno's tune (`JUNO` in `build-score.py`, first
-  notes D F A B). It breaks off before its last bar everywhere except wave 9 and `sting_grid`. The number: eleven eighths to
+  notes D F A B). It breaks off before its last bar everywhere except wave 9, `sting_grid` and the way home (`story_home`). The number: eleven eighths to
   the bar, 3+3+3+2, everywhere but cutscenes and stingers. Around them: struck and bowed scaffolding, site percussion, Tron
   synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
 - **The blackout is synthesizers only, like Tron** (asked for): `dark_base` (rolling bass and arpeggio), `dark_drive` (drum

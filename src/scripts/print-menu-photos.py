@@ -17,9 +17,8 @@ OUT = Path(__file__).resolve().parents[2] / "assets/textures/menu"
 GUNS = "pistol rifle shotgun sniper smg lmg dmr akimbo flak".split()
 MACHINES = "warden seraph cherub clone".split()
 # Where the face is: centre across, top of the picture, and how wide a piece to cut out (all as parts of the width).
-FACES = dict(you=(.52, .13, .50), juno_1=(.52, .28, .46), juno_2=(.52, .28, .46), juno_3=(.52, .26, .50), juno_5=(.50, .26, .50),
-             juno_7=(.54, .28, .46), juno_9=(.52, .28, .46), juno_11=(.53, .28, .46), juno_13=(.51, .28, .46), juno_15=(.51, .37, .46),
-             juno_18=(.51, .42, .46), juno_20=(.51, .50, .46), gran_22=(.51, .22, .50), vey=(.52, .08, .52), adeyemi=(.51, .38, .46), child=(.17, .50, .42))
+FACES = dict(you=(.52, .13, .50), vey=(.52, .08, .52), adeyemi=(.51, .38, .46),
+             **{f"juno_{week}": (.52, .35, .46) for week in (1, 2, 4, 7, 11, 16, 21, 26, 31)})
 
 
 def screen(ink, cell, angle=45):
@@ -79,3 +78,7 @@ for name, (cx, top, wide) in FACES.items():
     ink = tone(grey_of(shot), shape, gamma=1.2, bite=1.2)
     backdrop = (1 - shape) * np.linspace(.10, .24, 600, dtype="float32")[:, None]
     save(name, screen(np.clip(ink + backdrop, 0, 1), 6))
+
+# Week 36: the window with nobody at it.
+bare = np.linspace(.10, .24, 600, dtype="float32")[:, None] * np.ones((1, 480), dtype="float32")
+save("nobody", screen(bare, 6))

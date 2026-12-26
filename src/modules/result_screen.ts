@@ -1,8 +1,8 @@
 // The end-of-run screen. The water has closed over you (menu_halo.css draws it); the run is
-// printed on a card: how far you got, what it cost outside, and what the next wave gives back.
+// printed on a card: how far you got, what it cost at home, and what the next wave gives back.
 import { CHAPTERS, MEMORIES } from "./lore_data";
 import { loadCareer } from "./career";
-import { junoAge } from "./juno";
+import { LAST_WEEK } from "./juno";
 import { punchCard, escapeHtml as escape } from "./ferry_ui";
 
 export interface RunResult {
@@ -18,9 +18,9 @@ export interface RunResult {
 
 const VEY = [
   "Isn't that a shame. Same time next week.",
-  "Don't worry, love. The family's been paid for what you managed.",
-  "Lovely effort from Block 9. You're looking ever so well.",
-  "Chin up. Somebody at home is very proud of you.",
+  "Rules are rules, love. No year, no money.",
+  "Lovely effort from Block 9. So close to the rent. Well, not that close.",
+  "Give them a big hand, everybody. Now, who's next?",
 ];
 
 export function renderResult(root: HTMLElement | null, run: RunResult) {
@@ -30,10 +30,10 @@ export function renderResult(root: HTMLElement | null, run: RunResult) {
   const career = loadCareer();
   const best = career.bestWaveCleared;
   const newBest = run.score > 0 && run.score >= run.bestScore;
-  const cleared = Math.max(0, run.wave - 1);
+  const cleared = run.won ? run.wave : Math.max(0, run.wave - 1);
   const chapter = CHAPTERS.find(c => c.wave > best);
   const memory = [...MEMORIES].reverse().find(m => m.wave <= best);
-  const outside = cleared ? `${cleared * 3} years gone outside. Juno is ${junoAge(cleared)}.` : `No time gone outside. Juno is ${junoAge(0)}.`;
+  const outside = run.won ? "You lasted the whole year. The rent was paid." : cleared ? `You lasted ${cleared === 1 ? "one week" : `${cleared} weeks`} of ${LAST_WEEK}.` : `You didn't last the first week. There are ${LAST_WEEK}.`;
 
   const facts: [string, string | number][] = [["Wave", run.wave], ["Kills", run.kills], ["Accuracy", `${run.accuracy}%`], ["Shots", run.shots], ["Time", run.time]];
   panel.innerHTML = `
@@ -47,7 +47,7 @@ export function renderResult(root: HTMLElement | null, run: RunResult) {
     </div>`;
 
   const sub = root.querySelector<HTMLElement>("#state-sub");
-  if (sub) sub.textContent = run.won ? "The grid is yours for tonight." : `Lucan Vey: “${VEY[career.runs % VEY.length]}”`;
+  if (sub) sub.textContent = run.won ? "Fifty-two weeks. Nobody has ever done that before." : `Lucan Vey: “${VEY[career.runs % VEY.length]}”`;
 }
 
 /** Relabels the two buttons once, so both HTML entry points get the same screen. */

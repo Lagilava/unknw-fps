@@ -6,6 +6,7 @@
 // each wave still gets a plausible sky of its own.
 
 import type { PlayOptions, Point, Voice } from "./audio_engine";
+import { LOST_WEEK } from "./juno";
 
 export interface Weather { wind: number; rain: number; dust: number; night: number; storm: number; lightning: number }
 export interface Surroundings {
@@ -160,10 +161,10 @@ export function createAmbience(play: Play) {
       if (stormAt) thunder(s);
       stormAt = s.now + 9 + Math.random() * 14;
     }
-    // You have to go and stand by it.
+    // You have to go and stand by it. After the week Juno dies there is nobody behind it, and nothing says so.
     const toDoor = Math.hypot(s.listener.x - DOOR.x, s.listener.z - DOOR.z);
-    if (outside && toDoor < 24 && (!door || door.ended)) door = play("door_song", { at: DOOR, loop: true, volume: .001, near: 3, inSight: true, room: .2, priority: .7 });
-    else if (door && (!outside || toDoor > 28)) { door.stop(1); door = null; }
+    if (outside && s.wave <= LOST_WEEK && toDoor < 24 && (!door || door.ended)) door = play("door_song", { at: DOOR, loop: true, volume: .001, near: 3, inSight: true, room: .2, priority: .7 });
+    else if (door && (!outside || toDoor > 28 || s.wave > LOST_WEEK)) { door.stop(1); door = null; }
     door?.move(DOOR); // which is also how it clears up as you come closer
     door?.setVolume(.8 * (1 - .6 * s.intensity) * s.level, .5);
   }

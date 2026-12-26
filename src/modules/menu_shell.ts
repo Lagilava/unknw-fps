@@ -19,7 +19,7 @@ interface ShellHooks { run: () => RunSnapshot; onMove?: () => void; }
 
 /** `stock` is the card colour; the screen a ticket opens is printed on the same card. */
 const ENTRIES: Record<string, { label: string; sub: string; stock: string; desc: string; photo?: string }> = {
-  startBtn: { label: "Enter the Grid", sub: "Alone", stock: "yellow", photo: "juno_1", desc: "Every wave you survive, three years pass outside." },
+  startBtn: { label: "Enter the Grid", sub: "Alone", stock: "yellow", photo: "juno_1", desc: "One wave is one week. Last all 52 and the show pays the rent." },
   resumeBtn: { label: "Resume", sub: "Back in", stock: "yellow", desc: "Go back to where you were standing." },
   restartBtn: { label: "Restart", sub: "Wave one", stock: "white", desc: "Give up this run and start again from the first wave." },
   multiplayerBtn: { label: "Multiplayer", sub: "With friends", stock: "orange", photo: "clone", desc: "Fight the waves together, or each other. One of you hosts, the rest type in the code." },

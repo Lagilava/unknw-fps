@@ -39,10 +39,10 @@ const lockNote = (wave: number) => wave % 10 === 0 ? `Survive the blackout on wa
 // ── The documents ───────────────────────────────────────────────────────────
 type Kind = "voice" | "cards" | "scratch" | "chat" | "log" | "diary" | "spoken";
 const DOCUMENTS: Record<string, [Kind, string]> = {
-  draw: ["voice", "Voice message"], grid: ["cards", "Host's cards"], relay: ["log", "Rent book"],
-  older: ["chat", "Staff chat"], chair: ["spoken", "At the wedding"], telly: ["scratch", "School book"],
-  song: ["diary", "Juno's diary"], adeyemi: ["spoken", "Funeral speech"], carpark: ["log", "Gate log"],
-  door: ["diary", "Decorator's note"], gran: ["voice", "Voice message"],
+  draw: ["voice", "Voice message"], grid: ["cards", "Host's cards"], rent: ["log", "Rent book"],
+  homework: ["scratch", "Homework"], library: ["log", "Staff notes"], depot: ["log", "Bus driver's log"],
+  school: ["diary", "Letter"], sunday: ["diary", "Juno's notebook"], eighteen: ["spoken", "Birthday speech"],
+  calendar: ["diary", "Calendar"], orders: ["chat", "Staff chat"], goodbye: ["spoken", "Funeral speech"], home: ["diary", "Juno's note"],
 };
 const stamp = (label: string) => `<span class="ar-stamp">${escape(label)}</span>`;
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -202,9 +202,9 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
 
   // ── Memories ─────────────────────────────────────────────────────────────
   renderers.memories = () => {
-    pages.memories.innerHTML = heading("Visits", "What Juno has said to you between waves. Each wave is three years for her, so she is older every time.")
+    pages.memories.innerHTML = heading("Visits", "What was said to you between shows. Visiting day is Wednesday. You can hear it all, but you are frozen, so you can't answer.")
       + `<ol class="ar-memories">${MEMORIES.map(m => isOpen(m.wave)
-        ? `<li>${photo(visitPhoto(m.wave))}<div><span>${escape(m.who)}, ${m.wave * 3} years after you left</span><strong>${escape(m.about)}</strong><p>${escape(m.line)}</p></div></li>`
+        ? `<li${m.who === "Juno" ? " data-juno" : ""}>${photo(visitPhoto(m.wave))}<div><span>${escape(m.who)}, week ${m.wave}</span><strong>${escape(m.about)}</strong><p>${escape(m.line)}</p></div></li>`
         : `<li class="locked"><span>Clear wave ${m.wave} for this visit.</span></li>`).join("")}</ol>`;
   };
 
@@ -230,7 +230,7 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
 
   // ── Timeline ─────────────────────────────────────────────────────────────
   renderers.timeline = () => {
-    pages.timeline.innerHTML = heading("Timeline", "What happens at home, counted from the day you left. You are 21 the whole time.")
+    pages.timeline.innerHTML = heading("Timeline", "One year, counted from the night you left. One wave is one week.")
       + `<ol class="ar-timeline">${TIMELINE.map(t => isOpen(t.wave)
         ? `<li><time>${t.when}</time><p>${escape(t.what)}</p></li>`
         : `<li class="locked"><time>${t.when}</time><p>${lockNote(t.wave)}</p></li>`).join("")}</ol>`;

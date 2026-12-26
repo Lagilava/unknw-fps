@@ -56,7 +56,7 @@ function paint(beat: Beat): HTMLCanvasElement {
     lines([beat.face[2]], H * 0.805, 0, "700 26px Arial", "#14100a");
   } else if (beat.look === "door") {
     c.fillStyle = "#e9e4d8"; c.fillRect(0, 0, W, H);
-    c.fillStyle = "#1747c9"; c.fillRect(30, 30, W - 60, H - 30);
+    c.fillStyle = "#5e3219"; c.fillRect(30, 30, W - 60, H - 30);
     c.strokeStyle = "rgba(0,0,0,0.35)"; c.lineWidth = 12;
     for (const [y, hh] of [[0.1, 0.34], [0.52, 0.4]]) c.strokeRect(90, H * y, W - 180, H * hh);
     lines(beat.face, H * 0.065, 0, "700 70px Georgia, serif", "#e8d9a0");
