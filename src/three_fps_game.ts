@@ -7269,13 +7269,15 @@ function createLightningEffect() {
   // The body only follows the view 7 degrees up or down (limitWeaponElevation): past that the arms
   // break. With the eye at the sights only the arms and gun are drawn, so the rest of the way the
   // whole rig is turned about the head as one piece. The pose code works on the untilted body.
-  const rigTilt = { on: false, p: new THREE.Vector3(), q: new THREE.Quaternion() };
+  const rigTilt = { on: false, p: new THREE.Vector3(), r: new THREE.Euler() };
   const tiltTurnTmp = new THREE.Quaternion(), tiltAxisTmp = new THREE.Vector3();
   function untiltRig() {
     if (!rigTilt.on) return;
     rigTilt.on = false;
     thirdPerson.root.position.copy(rigTilt.p);
-    thirdPerson.root.quaternion.copy(rigTilt.q);
+    // Angles, not the quaternion: past 90 degrees of turn a quaternion comes back as (180, 180 - yaw, 180),
+    // and setting yaw on that faces the body the wrong way while the arms still reach for the aim.
+    thirdPerson.root.rotation.copy(rigTilt.r);
     thirdPerson.root.updateMatrixWorld(true);
   }
   function tiltRig() {
@@ -7284,7 +7286,7 @@ function createLightningEffect() {
     const angle = (pitch.rotation.x - limitWeaponElevation(pitch.rotation.x)) * amount;
     if (!root || Math.abs(angle) < 1e-4) return;
     rigTilt.on = true;
-    rigTilt.p.copy(root.position); rigTilt.q.copy(root.quaternion);
+    rigTilt.p.copy(root.position); rigTilt.r.copy(root.rotation);
     // The root hangs straight off the scene, so its own space is the world's.
     tiltTurnTmp.setFromAxisAngle(tiltAxisTmp.set(Math.cos(yaw.rotation.y), 0, -Math.sin(yaw.rotation.y)), angle);
     root.position.sub(yaw.position).applyQuaternion(tiltTurnTmp).add(yaw.position);
@@ -7829,7 +7831,7 @@ function createLightningEffect() {
     if (thirdPerson.cutsceneAction === "fallenIdle") thirdPerson.root.position.y -= 0.62;
     thirdPerson.root.position.addScaledVector(recoilForward, -bodyRecoilBack);
     thirdPerson.root.position.y += Math.min(0.055, bodyRecoilBack * 0.35);
-    thirdPerson.root.rotation.y = yaw.rotation.y + bodyRecoilYaw;
+    thirdPerson.root.rotation.set(0, yaw.rotation.y + bodyRecoilYaw, 0);
     if (thirdPerson.model) {
       // Recoil rocks the whole body. The aim lean does not belong here: it tilted the
       // feet through the floor, so it bends the spine instead (see the aim lean below).
@@ -24882,6 +24884,13 @@ async function spawnEnemies(wave, options: any = {}) {
         choirIds: (intro.choir || []).map(w => w.root.uuid),
         hidden: !intro.wireGroup?.visible && (intro.choir || []).every(w => !w.root.visible),
       }),
+      /** Put the gun in hand at an upgrade level; `press` also plays the moment it comes out of the machine. */
+      setGunLevel: (level = 1, press = false) => {
+        gunUpgradeLevels[currentGun] = level; applyGunUpgradeStats(currentGun, true);
+        applyGunPackVisual(weapon, level); applyGunPackVisual(thirdPerson.weapon, level);
+        if (press) { weaponAnim.packAnim = 1; weaponAnim.packAnimTotal = 0.85; }
+        return level;
+      },
       grantGun: (gt) => { if (GUN_SPECS[gt]) { grantWeapon(gt); switchGun(gt, { fromBox: true }); } return currentGun; },
       freeCam: (x, y, z, tx, ty, tz, fov = 50) => {
         cutscene.active = true; cutscene.introMode = true; cutscene.phase = 0;
