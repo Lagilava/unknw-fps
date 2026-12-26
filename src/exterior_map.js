@@ -1137,6 +1137,12 @@
       cell('litter', 250, 250, (w, h) => { const r = seededRandom('litter'); for (let i = 0; i < 34; i++) { g.save(); g.translate(16 + r() * (w - 32), 16 + r() * (h - 32)); g.rotate(r() * 6.3); g.fillStyle = ['#d9d4c4', '#b9b3a2', '#94714a', '#a8b9bb', '#c9a75a'][i % 5]; g.fillRect(-6, -4, 5 + r() * 11, 4 + r() * 8); g.restore(); } });
       cell('leaves', 250, 250, (w, h) => { const r = seededRandom('leaves'); for (let i = 0; i < 120; i++) { const a = r() * 6.283, d = Math.sqrt(r()) * w * .46; g.save(); g.translate(w / 2 + Math.cos(a) * d, h / 2 + Math.sin(a) * d); g.rotate(r() * 6.3); g.fillStyle = ['#8a6a2c', '#6f5a26', '#a2783a', '#5b5a2a'][i % 4]; g.beginPath(); g.ellipse(0, 0, 5, 2.6, 0, 0, 7); g.fill(); g.restore(); } });
       cell('soot', 200, 400, (w, h) => { const k = g.createLinearGradient(0, 0, 0, h); k.addColorStop(0, 'rgba(18,14,10,.5)'); k.addColorStop(1, 'rgba(18,14,10,0)'); const r = seededRandom('soot'); g.fillStyle = k; for (let i = 0; i < 34; i++) { const x = r() * w; g.globalAlpha = .16; g.fillRect(x, 0, 6 + r() * 34, h * (.3 + .7 * r())); } });
+      ['LIMES', 'TOMATOES', 'LEMONS', 'LINE 7   /   FERRY PIER', 'OB 04', 'CABLE'].forEach((title, i) => {
+        cell('kit-' + i, i === 3 ? 400 : 154, 52, (w, h) => {
+          board(w, h, i === 3 ? '#103c40' : '#17242b');
+          text(title, w / 2, 27, i === 3 ? 32 : 28, i >= 4 ? '#ffbd53' : '#fff2cc', '800', 'center', w - 12);
+        });
+      });
     }
     const signTex = new THREE.CanvasTexture(signCanvas);
     signTex.colorSpace = THREE.SRGBColorSpace;
@@ -2144,7 +2150,20 @@
       scene.add(mesh);
     }
 
-    function buildStreetLife() {
+    async function districtModels() {
+      if (window.__mobileMode || profile.tier === "low") return null;
+      try {
+        const loader = await createExteriorGLTFLoader();
+        const { scene: kit } = await loader.loadAsync("../assets/world/district.glb");
+        if (["Flight", "Spool", "Shelter", "Bistro", "Market", "Lime", "Tomato", "Lemon"].every(name => kit.getObjectByName(name))) return kit;
+      } catch (err) {
+        console.warn("[Exterior] Using basic district props", err);
+      }
+      return null;
+    }
+
+    function buildStreetLife(kit) {
+      const pieces = { Flight: [], Spool: [], Shelter: [], Bistro: [], Market: [], Lime: [], Tomato: [], Lemon: [] };
       const rng = seededRandom('street-life');
       const crate = (x, y, z, s, mat = M.wood, ry = 0) => { fittings.Freight.push({ cx:x, y, cz:z, ry, size:s }); queueBox(s, s * .8, s, x, y + s * .4, z, mat, ry); };
       const barrier = (x, z, ry = 0) => { contact(x,.04,z,2.48,.93,ry); fittings.Barricade.push({ cx:x, cz:z, ry }); const c = Math.cos(ry), s = -Math.sin(ry); for (const [y, m] of [[.95, M.white], [.62, PAINT.rust]]) queueBox(2, .22, .05, x, y, z, m, ry); for (const k of [-.85, .85]) { queueBox(.07, 1.05, .07, x + c * k, .55, z + s * k, M.metalDark, ry); queueBox(.1, .06, .6, x + c * k, .08, z + s * k, M.metalDark, ry); } put(redLamp, x + c * .85 - .07, 1.08, z + s * .85 - .07, x + c * .85 + .07, 1.24, z + s * .85 + .07); };
@@ -2201,10 +2220,49 @@
       }
       // Kit for the broadcast: cases, cable drums, cables run to the truss.
       buildBroadcastTruck(-6.5, 210.5);
-      for (const [x, z, s] of [[-2.9, 212.6, 1.1], [-1.7, 212.7, 1.1], [-2.9, 214, .9]]) { crate(x, .1, z, s, PAINT.black); put(M.metal, x - s / 2 - .01, .1 + s * .78, z - s / 2 - .01, x + s / 2 + .01, .1 + s * .82, z + s / 2 + .01); addCollider(x, z, s, s); }
-      crate(-2.3, .98, 212.6, .85, PAINT.black);
-      for (const [x, z] of [[2.6, 213.6], [4.5, 212.8]]) { for (const s of [-.45, .45]) queueGeo(new THREE.CylinderGeometry(.75, .75, .08, 20), M.wood, x + s, .8, z, 0, 0, Math.PI / 2); queueGeo(new THREE.CylinderGeometry(.42, .42, .84, 14), PAINT.black, x, .8, z, 0, 0, Math.PI / 2); addCollider(x, z, 1.1, 1.5); }
-      for (const [ax, az, bx, bz] of [[-5.2, 213, -2, 216.4], [-2, 216.4, 20.6, 216.9], [-5.2, 213.4, -20.6, 216.6], [3, 213.6, 6, 216.7]]) queueBar(ax, .07, az, bx, .07, bz, .06, PAINT.black);
+      for (const [cx, cz, size, y] of [[-2.9,212.6,1.1,.11], [-1.7,212.7,1.1,.11], [-2.9,214,.9,.1], [-2.3,212.6,.85,1.06]]) {
+        if (kit) {
+          pieces.Flight.push({cx, cz, size, y, ry:0});
+          queueBox(size, size*.8, size, cx, y+size*.4, cz, PAINT.navy, 0);
+          for (const s of [-1,1]) sign('kit-4', cx, y+.445*size, cz+s*.506*size, .24*size, s>0 ? 0 : Math.PI);
+        } else crate(cx, y < 1 ? .05 : .93, cz, size, PAINT.black);
+        if (y < 1) {
+          contact(cx,.04,cz,size*1.7,size*1.7);
+          addCollider(cx,cz,size,size);
+        }
+      }
+      for (const [x, z] of [[2.6, 213.6], [4.5, 212.8]]) {
+        for (const s of [-1, 1]) {
+          queueGeo(new THREE.CylinderGeometry(.75,.75,.08,32), M.wood, x+s*.45,.8,z,0,0,Math.PI/2);
+          if (kit) sign('kit-5', x+s*.501,1.35,z,.38,s*Math.PI/2);
+        }
+        if (kit) pieces.Spool.push({cx:x,cz:z,ry:0});
+        else queueGeo(new THREE.CylinderGeometry(.42,.42,.84,14),PAINT.black,x,.8,z,0,0,Math.PI/2);
+        contact(x,.04,z,1.85,1.64);
+        addCollider(x,z,1.1,1.5);
+      }
+      // Slack at the reel and truck connectors, straight runs to the gantry feet.
+      const cable = points => {
+        const path = new THREE.CatmullRomCurve3(points.map(([x,z,h=.061]) => new THREE.Vector3(x,h,z)));
+        // Clamp the spline's vertical overshoot where the leads meet the road.
+        const tube = new THREE.TubeGeometry(path, points.length*9, .019, 6, false);
+        const pos = tube.attributes.position;
+        for (let i=0; i<pos.count; i+=7) {
+          const lift = Math.max(0, .061 - (pos.getY(i) + pos.getY(i+3))*.5);
+          for (let k=i; k<i+7; k++) pos.setY(k, pos.getY(k)+lift);
+        }
+        queueGeo(tube, PAINT.black, 0,0,0);
+      };
+      cable([[-5.23,211.75,1.03],[-5.02,212,.62],[-4.98,213.1,.15],[-4.67,213.45],[-4.23,215.2],[-3.79,215.66],
+        [-2.08,215.58],[-.19,216.21],[4.8,216.5],[12.6,216.72],[20.7,216.9]]);
+      cable([[-5.23,211.93,1.03],[-4.99,212.3,.56],[-4.92,213.47,.12],[-4.8,214],[-5.47,215.19],[-8,215.96],[-20.7,216.6]]);
+      cable([[2.65,214.13,.71],[2.67,214.24,.26],[2.58,214.53,.092],[2,214.81],[1.7,215.21],
+        [2.12,215.51],[2.65,215.25],[2.35,214.9,.11],[1.61,214.98],[.8,215.32],[-1.34,214.99],[-2.12,214.51],[-2.27,214.29,.072],[-2.45,214.22,.31]]);
+      cable([[4.48,213.34,.64],[4.53,213.49,.14],[4.94,213.81],[5.61,214.68],[5.93,216.49],[10,216.59],[20.65,216.76]]);
+      for (const [x, z] of [[-1.24,215.86],[.48,216.29],[6.13,216.55]]) {
+        queueBox(.43,.058,1.12,x,.071,z,PAINT.black,0);
+        for (const dz of [-.38,-.15,.08,.31]) queueBox(.38,.017,.11,x,.104,z+dz,PAINT.ochre,0);
+      }
 
       // Tram stop.
       put(PAINT.ochre, 16.3, .04, 194, 16.7, .06, 214);
@@ -2213,10 +2271,45 @@
       for (const z of [202, 205]) put(M.metalDark, 17.9, 0, z - .05, 18.05, .5, z + .05);
       sign('stop', 18.32, 1.5, 200.2, .9, -Math.PI / 2); put(M.metalDark, 18.33, .1, 199.7, 18.4, 2.3, 200.7); addCollider(18.1, 203.2, .8, 7.2);
 
+      if (kit) {
+        pieces.Shelter.push({cx:17.75,cz:203.5,ry:0});
+        sign('kit-3',16.743,2.665,203.5,1.46,-Math.PI/2,signGlow);
+        put(PAINT.green,18.28,.63,205.12,18.32,2.21,206.18);
+        sign('poster-tram',18.269,1.425,205.65,1,-Math.PI/2);
+        sign('poster-live',18.397,1.425,205.65,1,Math.PI/2);
+      }
+      contact(17.96,.04,203.5,1.21,5.1);
+      contact(18.34,.04,200.2,.73,1.57);
+
       // Market stall, cafe tables, hardware on the pavement.
-      for (const z of [131.2, 133, 134.8]) { put(M.wood, -42.9, .5, z - .75, -41.9, .62, z + .75); for (const k of [-.6, .6]) put(M.wood, -42.8, .1, z + k - .05, -42, .5, z + k + .05); for (let i = 0; i < 2; i++) for (let j = 0; j < 3; j++) { const m = [PAINT.rust, PAINT.ochre, PAINT.green][(i + j) % 3], cx = -42.65 + i * .48, cz = z - .5 + j * .5; put(M.wood, cx - .22, .62, cz - .22, cx + .22, .74, cz + .22); for (let k = 0; k < 5; k++) queueGeo(new THREE.IcosahedronGeometry(.085, 0), m, cx + (rng() - .5) * .28, .79, cz + (rng() - .5) * .28); } }
+      for (const [stall, z] of [131.2, 133, 134.8].entries()) {
+        contact(-42.4,.122,z,1.7,2.21);
+        if (kit) {
+          pieces.Market.push({cx:-42.4,cz:z,ry:0});
+          const types = ["Lime", "Tomato", "Lemon"];
+          for (let row=0; row<2; row++) for (let j=0; j<3; j++) {
+            const kind = (j + stall + row) % 3;
+            const cx = -42.16 - row*.48, cz = z-.5+j*.5, y = .62+row*.175;
+            pieces[types[kind]].push({cx, cz, y, ry:0});
+            sign('kit-'+kind, cx+.249, y+.089, cz, .302, Math.PI/2);
+          }
+          // Preserve the seeded layout of the remaining pavement decorations.
+          for (let i=0;i<60;i++) rng();
+          continue;
+        }
+        put(M.wood, -42.9, .5, z - .75, -41.9, .62, z + .75); for (const k of [-.6, .6]) put(M.wood, -42.8, .1, z + k - .05, -42, .5, z + k + .05); for (let i = 0; i < 2; i++) for (let j = 0; j < 3; j++) { const m = [PAINT.rust, PAINT.ochre, PAINT.green][(i + j) % 3], cx = -42.65 + i * .48, cz = z - .5 + j * .5; put(M.wood, cx - .22, .62, cz - .22, cx + .22, .74, cz + .22); for (let k = 0; k < 5; k++) queueGeo(new THREE.IcosahedronGeometry(.085, 0), m, cx + (rng() - .5) * .28, .79, cz + (rng() - .5) * .28); }
+      }
       addCollider(-42.4, 133, 1.1, 5.2);
-      for (const z of [204, 206.6, 212, 214.4]) { const x = -41.2; queueCyl(.38, .38, .04, x, .84, z, PAINT.cream, 16); queueCyl(.035, .035, .72, x, .48, z, M.metalDark, 6); queueCyl(.24, .24, .03, x, .14, z, M.metalDark, 12); for (const s of [-1, 1]) { put(PAINT.rust, x - .2, .52, z + s * .68 - .2, x + .2, .57, z + s * .68 + .2); put(PAINT.rust, x - .2, .57, z + s * .87 - .02, x + .2, 1.0, z + s * .87 + .02); for (const a of [-.16, .16]) for (const b of [-.16, .16]) put(M.metalDark, x + a - .012, .12, z + s * .68 + b - .012, x + a + .012, .52, z + s * .68 + b + .012); } addCollider(x, z, .8, 1.9); }
+      for (const z of [204, 206.6, 212, 214.4]) {
+        const x = -41.2;
+        contact(x,.122,z,1.18,2.53);
+        if (kit) pieces.Bistro.push({cx:x,cz:z,ry:z===204 ? -.125 : z===212 ? .14 : Math.PI});
+        else {
+          queueCyl(.38, .38, .04, x, .84, z, PAINT.cream, 16); queueCyl(.035, .035, .72, x, .48, z, M.metalDark, 6); queueCyl(.24, .24, .03, x, .14, z, M.metalDark, 12); for (const s of [-1, 1]) { put(PAINT.rust, x - .2, .52, z + s * .68 - .2, x + .2, .57, z + s * .68 + .2); put(PAINT.rust, x - .2, .57, z + s * .87 - .02, x + .2, 1.0, z + s * .87 + .02); for (const a of [-.16, .16]) for (const b of [-.16, .16]) put(M.metalDark, x + a - .012, .12, z + s * .68 + b - .012, x + a + .012, .52, z + s * .68 + b + .012); }
+        }
+        addCollider(x,z,.8,1.9);
+      }
+      if (kit) fitDetails(kit, pieces);
       for (let i = 0; i < 6; i++) queueTilt(.05, 2.1, .16, 42.95, 1.12, 184 + i * .26, M.wood, 0, 0, -.16);
       for (const z of [186.6, 187.5]) { queueCyl(.27, .22, .5, 42.4, .37, z, M.metal, 14); }
       addCollider(42.6, 185.8, .9, 4.4);
@@ -2511,6 +2604,7 @@
 
     // ── Assemble ─────────────────────────────────────────────────────────
     buildBoundaries();
+    const district = districtModels();
     await setupExtSky();
     setupExtLighting();
     buildGround();
@@ -2520,7 +2614,7 @@
     buildCrossing();
     buildGantry(217);
     buildTram(14.5, 204, true);
-    buildStreetLife();
+    buildStreetLife(await district);
     plantBeds();
     buildBoundaryDressing();
     buildBenches();
