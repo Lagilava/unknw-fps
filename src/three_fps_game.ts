@@ -11721,12 +11721,66 @@ async function spawnEnemies(wave, options: any = {}) {
   function pointAt(x, y, z) { soundPoint.x = x; soundPoint.y = y; soundPoint.z = z; return soundPoint; }
   function chestOf(enemy) { return pointAt(enemy.mesh.position.x, enemy.mesh.position.y + 1.4, enemy.mesh.position.z); }
   const occlusionFrom = new THREE.Vector3(), occlusionDir = new THREE.Vector3();
+  // Listener-local early reflections. Sample one of eight world directions per
+  // tick, never one mesh raycast per enemy. The collision grid still resolves
+  // distant walls. Only nearby, direction-matched surfaces colour transmission.
+  const acousticRay = new THREE.Raycaster();
+  const acousticHits: import("three").Intersection[] = [];
+  const acoustics = Array.from({ length: 8 }, (_, i) => ({
+    dir: new THREE.Vector3(Math.cos(i * Math.PI / 4), 0, Math.sin(i * Math.PI / 4)),
+    distance: Infinity, reflect: 0, block: 0,
+  }));
+  const acousticSurfaces: Partial<Record<ImpactSurface, [number, number]>> = {
+    concrete: [.88, 1], brick: [.75, .92], metal: [.97, .8], wood: [.5, .54],
+    glass: [.77, .4], rubber: [.19, .36], dirt: [.22, .65], water: [.44, .1],
+  };
+  const roomShape = { left: 0, right: 0, enclosure: 0 };
+  const probeOrigin = new THREE.Vector3();
+  let nextProbe = 0, sector = 0;
+  function sampleRoom(forward: import("three").Vector3) {
+    const now = performance.now();
+    if (now < nextProbe || !audio.running) return roomShape;
+    nextProbe = now + (lowEndMode ? 110 : 48);
+    const p = yaw.position;
+    if (probeOrigin.distanceToSquared(p) > 16) {
+      for (const sample of acoustics) sample.distance = Infinity;
+      probeOrigin.copy(p);
+    }
+    const sample = acoustics[sector++ % 8];
+    occlusionFrom.set(p.x, 1.6 + (player.jumpOffset || 0), p.z);
+    acousticRay.set(occlusionFrom, sample.dir);
+    acousticRay.near = .12; acousticRay.far = 14;
+    acousticHits.length = 0;
+    acousticRay.intersectObjects(wallMeshes, true, acousticHits);
+    const hit = acousticHits[0];
+    sample.distance = hit ? hit.distance : Infinity;
+    if (hit) [sample.reflect, sample.block] = acousticSurfaces[getImpactSurface(hit)] ?? acousticSurfaces.concrete!;
+    acousticHits.length = 0;
+    let left = 0, right = 0, enclosure = 0;
+    for (const side of acoustics) {
+      const weight = side.reflect * Math.max(0, 1 - side.distance / 14);
+      const pan = forward.x * side.dir.z - forward.z * side.dir.x;
+      left += weight * Math.max(0, -pan);
+      right += weight * Math.max(0, pan);
+      enclosure += weight;
+    }
+    roomShape.left = Math.min(1, left / 2.4);
+    roomShape.right = Math.min(1, right / 2.4);
+    roomShape.enclosure = enclosure / 8;
+    return roomShape;
+  }
   audio.setOcclusion(at => {
-    occlusionFrom.set(yaw.position.x, 1.5, yaw.position.z);
+    occlusionFrom.set(yaw.position.x, 1.6 + (player.jumpOffset || 0), yaw.position.z);
     occlusionDir.set(at.x - occlusionFrom.x, 0, at.z - occlusionFrom.z);
     const distance = occlusionDir.length();
     if (distance < 1.5) return 0;
-    return firstWallHitDistance(occlusionFrom, occlusionDir.multiplyScalar(1 / distance), distance) < distance - 0.6 ? 1 : 0;
+    occlusionDir.multiplyScalar(1 / distance);
+    const wall = firstWallHitDistance(occlusionFrom, occlusionDir, distance);
+    const side = acoustics[Math.round(Math.atan2(occlusionDir.z, occlusionDir.x) * 4 / Math.PI + 8) % 8];
+    const match = side.distance < distance - .6 && side.dir.dot(occlusionDir) > .96;
+    if (wall < distance - .6) return match && Math.abs(side.distance - wall) < .9 ? side.block : 1;
+    // A mesh without a solid wall behind it may only partly cover the path.
+    return match && Math.abs(at.y - occlusionFrom.y) * side.distance / distance < .75 ? side.block * .52 : 0;
   });
   const listenerForward = new THREE.Vector3();
   let indoors = 1;               // smoothed: 1 in the concrete shell, 0 on the street
@@ -12197,12 +12251,14 @@ async function spawnEnemies(wave, options: any = {}) {
   let breath: Voice | null = null, nullHum: Voice | null = null, nullLocked = false;
   function updateSoundscape(dt) {
     const outside = yaw.position.z > 122;
-    indoors += ((outside ? 0 : 1) - indoors) * Math.min(1, dt * 2.5);
+    const edge = clamp01((yaw.position.z - 117) / 10);
+    indoors += (1 - edge * edge * (3 - 2 * edge) - indoors) * (1 - Math.exp(-4 * dt));
     camera.getWorldDirection(listenerForward);
     const inMenu = game.state === "menu";
     audio.update({
       position: pointAt(yaw.position.x, 1.6 + (player.jumpOffset || 0), yaw.position.z),
       forward: listenerForward.setY(0).normalize(),
+      roomShape: sampleRoom(listenerForward),
       indoors,
       health: inMenu || player.unlimitedHealth ? 1 : clamp01(player.hp / Math.max(1, player.maxHp || 100)),
     });
