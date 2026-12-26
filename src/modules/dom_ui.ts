@@ -68,7 +68,7 @@ export function getMenuElements(doc = document) {
   };
 }
 
-/** The loading screen's four pictures (menu_halo.css, assets/textures/loading) and the line under each. */
+/** The loading screen's four pictures (menu_halo.css, assets/textures/loading). */
 const LOADING_SHOTS = [
   { from: 0, shot: "shaft" },
   { from: .2, shot: "kitchen" },
@@ -76,19 +76,15 @@ const LOADING_SHOTS = [
   { from: .8, shot: "grid" },
 ];
 const SHOT_MS = 2600; // long enough to look at the picture, however fast the loading goes
-const COUNT_FROM = 60;
 
 export function createLoadingController(doc = document) {
   const screen = doc.getElementById("loading-screen");
   const status = doc.getElementById("loading-status");
   const pct = doc.getElementById("loading-pct");
-  const count = doc.getElementById("loading-count");
-  let progressValue = 0, shown = COUNT_FROM, shot = 0, cutAt = performance.now();
+  let progressValue = 0, shot = 0, cutAt = performance.now();
 
   if (screen) screen.dataset.shot = LOADING_SHOTS[0].shot;
-  // The count runs down to where the loading has got to, one number at a time.
   const clock = window.setInterval(() => {
-    if (shown > Math.ceil((1 - progressValue) * COUNT_FROM)) setTextIfChanged(count, --shown);
     const next = LOADING_SHOTS[shot + 1];
     if (!screen || !next || progressValue < next.from || performance.now() - cutAt < SHOT_MS) return;
     shot++; cutAt = performance.now();
@@ -96,7 +92,7 @@ export function createLoadingController(doc = document) {
   }, 70);
 
   function setProgress(label, progress) {
-    // Monotonic: never let the count jump backwards on out-of-order calls.
+    // Monotonic: never let the percentage jump backwards on out-of-order calls.
     progressValue = Math.max(progressValue, Math.max(0, Math.min(1, progress)));
     if (screen && typeof label === "string") screen.dataset.step = label; // for whoever is debugging a slow start
     setTextIfChanged(pct, Math.round(progressValue * 100) + "%");
@@ -105,7 +101,6 @@ export function createLoadingController(doc = document) {
   function hide() {
     window.clearInterval(clock);
     setTextIfChanged(pct, "100%");
-    setTextIfChanged(count, 0);
     if (!screen) return;
     screen.dataset.ready = "true";
     screen.classList.add("hidden");

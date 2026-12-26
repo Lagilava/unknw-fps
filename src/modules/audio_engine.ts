@@ -60,6 +60,7 @@ const CARRY_RANGE = 170; // the building end to end
 export function createAudioEngine() {
   let ctx: AudioContext | null = null;
   let graph: ReturnType<typeof buildGraph> | null = null;
+  let activity = 0, lastEvent = 0, mixPressure = 0;
   let spatialSerial = 0;
   let lite = false;
   let masterVolume = 1;
@@ -143,6 +144,27 @@ export function createAudioEngine() {
 
     // Broad, small cuts leave space for movement and speech under sustained fire.
     // Only shared buses get EQ. No compressors or analysers per emitter.
+    // Two fixed early paths off the existing room send. Vary energy instead
+    // of moving delay taps, so turning near a wall cannot bend the pitch.
+    function earlyPath(pan: number, seconds: number) {
+      const delay = ac.createDelay(.04);
+      delay.delayTime.value = seconds;
+      const side = ac.createStereoPanner();
+      side.pan.value = pan;
+      const amount = gain(0, muffle);
+      send.connect(delay).connect(side).connect(amount);
+      return amount.gain;
+    }
+    const early = lite ? null : {
+      left: earlyPath(-.74, .013), right: earlyPath(.74, .019),
+    };
+    // Keep the first shot intact, then leave room for nearby attack cues.
+    const localFire = gain(1);
+    const weaponBody = filter("peaking", 310, -1.8);
+    const scorePresence = filter("peaking", 2200, -1.4);
+    const background = gain(1);
+    const backgroundTone = filter("highshelf", 1850, 0);
+    background.connect(backgroundTone);
     const bus = {} as Record<SoundBus, GainNode>;
     const duck = {} as Record<SoundBus, GainNode>;
     const roomBus = {} as Record<SoundBus, GainNode>;
@@ -155,7 +177,7 @@ export function createAudioEngine() {
       const input = duck[name];
       switch (name) {
         case "weapons":
-          input.connect(filter("highpass", 35)).connect(filter("peaking", 310, -1.8))
+          input.connect(filter("highpass", 35)).connect(weaponBody)
             .connect(filter("highshelf", 5900, -1)).connect(muffle);
           break;
         case "voices":
@@ -165,7 +187,7 @@ export function createAudioEngine() {
           input.connect(filter("highpass", 42)).connect(filter("peaking", 370, -1.3)).connect(muffle);
           break;
         case "music":
-          input.connect(filter("peaking", 2200, -1.4)).connect(muffle);
+          input.connect(scorePresence).connect(muffle);
           break;
         case "ui": input.connect(glue); break;
         default: input.connect(muffle);
@@ -175,7 +197,9 @@ export function createAudioEngine() {
     // without applying speech EQ to menu clicks, piano or ambience.
     const speech = filter("highpass", 78);
     speech.connect(filter("peaking", 2700, 1.6, .84)).connect(bus.ui);
-    return { master, limiter, glue, muffle, bus, duck, roomBus, roomDuck, send, room, convolvers, speech };
+    localFire.connect(bus.weapons);
+    backgroundTone.connect(bus.world);
+    return { early, localFire, background, backgroundTone, weaponBody, scorePresence, master, limiter, glue, muffle, bus, duck, roomBus, roomDuck, send, room, convolvers, speech };
   }
 
   function busVolume(name: SoundBus) {
@@ -309,7 +333,26 @@ export function createAudioEngine() {
     const level = ctx.createGain();
     level.gain.value = volume * (jitter ? .94 + Math.random() * .12 : 1);
     source.connect(level);
-    return connectVoice(name, source, level, options, options.bus ?? def.bus, heard, now + delay);
+    const bus = options.bus ?? def.bus;
+    // Explicit timelines (including impactDelay), local controls and threat
+    // warnings take precedence over propagation. Keep gun bodies and tails aligned.
+    const distant = heard && !loop && options.delay == null && !options.inSight &&
+      (/^(gun_|far_|site_|city_|thunder_|explosion)/.test(name));
+    const travel = distant ? Math.min(.24, Math.max(0, heard.distance - 5) / 343) : 0;
+    const start = now + delay + travel;
+    const voice = connectVoice(name, source, level, options, bus, heard, start);
+    if (!loop && (bus === "weapons" || bus === "world" || bus === "voices") &&
+        /^(gun_|far_|explosion|pw_|.+_(attack|fire|charge)$)/.test(name)) {
+      // Short decaying energy estimate, independent of frame rate. A distant
+      // exchange must not suppress the listener's whole environment.
+      const strength = Math.min(1, volume * busVolume(bus)) *
+        Math.min(1, (options.near ?? 5) / Math.max(1, heard?.distance ?? 1));
+      if (strength > .02 && delay < .1) {
+        activity = Math.min(1, activity * Math.exp((lastEvent - now) / .42) + .34 * strength);
+        lastEvent = now;
+      }
+    }
+    return voice;
   }
 
   /** Anything with a place in the world, and the ambience beds. The rest is in the player's hands or head. */
@@ -380,7 +423,11 @@ export function createAudioEngine() {
       path.gain.value = transmission(heard.blocked);
       out.connect(path).connect(g.bus[bus]);
     } else {
-      out.connect(bus === "ui" && name.startsWith("vo_") ? g.speech : g.bus[bus]);
+      const bed = bus === "world" && name.startsWith("amb_");
+      if (bed) out.connect(g.background);
+      else if (bus === "weapons" && name.startsWith("gun_")) out.connect(g.localFire);
+      else if (bus === "ui" && name.startsWith("vo_")) out.connect(g.speech);
+      else out.connect(g.bus[bus]);
     }
     let distance = heard?.distance ?? 0;
     let nextCheck = start + .04 + (spatialSerial++ % 11) * .006;
@@ -507,7 +554,7 @@ export function createAudioEngine() {
   }
 
   /** Per frame. `indoors` 0..1 crossfades the rooms; `health` 0..1 dulls the world near death. */
-  function update(state: { position: Point; forward: Point; indoors: number; health: number }) {
+  function update(state: { position: Point; forward: Point; indoors: number; health: number; roomShape?: { left: number; right: number; enclosure: number } }) {
     if (!ctx || !graph || ctx.state !== "running") return;
     const t = ctx.currentTime, l = ctx.listener;
     Object.assign(listener, state.position);
@@ -524,7 +571,26 @@ export function createAudioEngine() {
       (l as any).setOrientation(state.forward.x, 0, state.forward.z, 0, 1, 0);
     }
     for (const voice of live) voice.refresh(t);
-    const mix = Math.max(0, Math.min(1, state.indoors)) * Math.PI / 2;
+    const shape = state.roomShape;
+    if (graph.early && shape) {
+      graph.early.left.setTargetAtTime(.16 * shape.left, t, .085);
+      graph.early.right.setTargetAtTime(.16 * shape.right, t, .085);
+    }
+    // Keep the spatial bed audible, but clear low mids and articulation
+    // frequencies for rapid fire and enemy cues. Leave VO and footsteps alone.
+    const pressure = activity * Math.exp((lastEvent - t) / .42);
+    if (Math.abs(pressure - mixPressure) > .025 || (pressure < .01 && mixPressure > 0)) {
+      const glide = pressure > mixPressure ? .035 : .22;
+      mixPressure = pressure < .01 ? 0 : pressure;
+      const sustained = Math.max(0, (mixPressure - .4) / .6);
+      graph.localFire.gain.setTargetAtTime(1 - .23 * sustained, t, glide);
+      graph.background.gain.setTargetAtTime(1 - .32 * mixPressure, t, glide);
+      graph.backgroundTone.gain.setTargetAtTime(-2.6 * mixPressure, t, glide);
+      graph.weaponBody.gain.setTargetAtTime(-1.8 - 1.9 * mixPressure, t, glide);
+      graph.scorePresence.gain.setTargetAtTime(-1.4 - 2.2 * mixPressure, t, glide);
+    }
+    const inside = Math.max(0, Math.min(1, state.indoors));
+    const mix = (inside + (1 - inside) * .48 * (shape?.enclosure ?? 0)) * Math.PI / 2;
     graph.room.hall.gain.setTargetAtTime(.51 * Math.sin(mix), t, .16);
     graph.room.street.gain.setTargetAtTime(.35 * Math.cos(mix), t, .16);
     vitality = Math.min(1, state.health / .35);
@@ -556,6 +622,7 @@ export function createAudioEngine() {
     setCategoryVolume(category: VolumeCategory, v: number) { volumes[category] = Math.max(0, Math.min(1, v)); applyVolumes(); },
     stats: () => ({
       state: ctx?.state ?? "off", loaded: buffers.size, total: SOUND_BANK.size, missing: [...missing],
+      localFireGain: graph?.localFire.gain.value ?? 1, combatPressure: mixPressure, reflectionL: graph?.early?.left.value ?? 0, reflectionR: graph?.early?.right.value ?? 0,
       mixReductionDb: graph?.glue.reduction ?? 0, peakReductionDb: graph?.limiter.reduction ?? 0,
       voices: [...live].map(v => v.name), muffleHz: Math.round(graph?.muffle.frequency.value ?? 0), music: music.stats(),
     }),
