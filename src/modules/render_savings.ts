@@ -243,10 +243,10 @@ export function skipHiddenSurfaces(THREE: typeof ThreeTypes, renderPass: any, st
   const materials = new Map<ThreeTypes.Side, ThreeTypes.Material>();
   const doubles = new Map<any, any>(), stats = { occluders: 0, enabled: true };
 
-  /** Only solid surfaces that sit exactly where their geometry says: a shader that moves vertices must not qualify
+  /** Only solid surfaces that sit exactly where their geometry says, or a hair nearer (layerSurface): a shader that moves vertices must not qualify
    *  (the swaying leaves are cut out with alphaTest, so they do not). */
   const solid = (m: any) => m.visible && !m.transparent && m.opacity >= 1 && !m.alphaTest && !m.alphaMap && !m.alphaHash && !m.wireframe
-    && !m.displacementMap && !m.polygonOffset && m.colorWrite && m.depthWrite && m.depthTest;
+    && !m.displacementMap && !(m.polygonOffset && m.polygonOffsetUnits > 0) && m.colorWrite && m.depthWrite && m.depthTest;
   const shown = (o: any, scene: any) => { for (; o; o = o.parent) { if (!o.visible) return false; if (o === scene) return true; } return false; };
 
   function gather(scene: any) {

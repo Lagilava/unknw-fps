@@ -797,6 +797,12 @@
     for (const name of ['ground','asphalt','wetRoad','sidewalk','concrete','brick','brickDark','stone','wood','white','yellow'])
       weatherSurface(M[name], ['ground','asphalt','wetRoad'].includes(name));
 
+    // Trim, frames and signs share planes with the walls that carry them: say once who is in front (layerSurface).
+    const layer = window.RoomBreachEnvironment.layerSurface;
+    ['stone winLit winLitCool winBlue winDim winOff', 'concrete metal wood', 'metalDark white yellow'].forEach((names, i) => {
+      for (const name of names.split(' ')) if (M[name]) layer(M[name], i + 1);
+    });
+
     // Buckets merge geometry by material, so material tags survive the merge.
     for (const [name, mat] of Object.entries(M)) {
       mat.name = `Exterior / ${name}`;
@@ -1131,6 +1137,7 @@
         surfaceTileSize.set(m,1.6);
       }
       m.name = `Exterior / paint ${name}`;
+      if (!/plaster|tile|black/.test(name)) layer(m, 1);
       m.userData.impactSurface = name === 'plaster' || name === 'tile' ? 'concrete' : 'metal';
       weatherSurface(m, false);
       PAINT[name] = m;
@@ -1200,8 +1207,9 @@
     signTex.colorSpace = THREE.SRGBColorSpace;
     signTex.anisotropy = Math.min(8, renderer.capabilities?.getMaxAnisotropy?.() || 1);
     const signBoard = std({ map: signTex, roughness: .7 }), signGlow = std({ map: signTex, roughness: .5, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: .12 });
-    const signPaint = std({ map: signTex, roughness: .9, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const signPaint = std({ map: signTex, roughness: .9, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -18 });
     const screenMat = std({ color: 0x050708, map: signTex, roughness: .25, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 1.6 });
+    for (const m of [signBoard, signGlow, screenMat]) layer(m, 5);
     signBoard.name = 'Exterior / signs'; signGlow.name = 'Exterior / lit signs'; signPaint.name = 'Exterior / painted marks'; screenMat.name = 'Exterior / broadcast screens';
     signBoard.userData.impactSurface = signGlow.userData.impactSurface = 'metal'; signPaint.userData.impactSurface = 'concrete'; screenMat.userData.impactSurface = 'glass';
     weatherSurface(signPaint, false); weatherSurface(signBoard, false);
@@ -1307,7 +1315,7 @@
     }
 
     const plywood = M.wood.clone();
-    plywood.color.setRGB(2.1, 1.75, 1.3); plywood.name = 'Exterior / set plywood'; surfaceTileSize.set(plywood, 2); weatherSurface(plywood, false);
+    plywood.color.setRGB(2.1, 1.75, 1.3); plywood.name = 'Exterior / set plywood'; layer(plywood, 1); surfaceTileSize.set(plywood, 2); weatherSurface(plywood, false);
     // The stage-set back: what looks like a street from the avenue is a front held up from behind.
     function setBack(f, h, rng, label) {
       on(f, plywood, 0, f.len, 0, h, -REVEAL, -.24);
@@ -1457,7 +1465,7 @@
         on(f, spec.body, 0, f.len, 0, G, -REVEAL, 0); on(f, M.stone, 0, f.len, 0, .5, 0, .06);
         const spots = upper(f); cornice(f, spec, style, h, false);
         if (!near) return spots;
-        for (const u of [.35, f.len - .5]) { on(f, M.metalDark, u, u + .13, .2, h - .3, .02, .15, 0); for (let y = 2; y < h; y += 3) on(f, M.metalDark, u - .04, u + .17, y, y + .08, 0, .17, 0); }
+        for (const u of [.35, f.len - .5]) { const pier = style.piers || 0; on(f, M.metalDark, u, u + .13, .2, h - .3, .02, .15 + pier, 0); for (let y = 2; y < h; y += 3) on(f, M.metalDark, u - .04, u + .17, y, y + .08, 0, .17 + pier, 0); }
         for (const s of spots) if (rng() < .22) { on(f, M.metal, s.mid - .42, s.mid + .42, s.wy - .02, s.wy + .55, -.2, .5, 0); on(f, M.metalDark, s.mid - .36, s.mid + .36, s.wy + .06, s.wy + .47, .5, .52, 0); }
         for (const s of spots) if (rng() < .3) signOn(f, 'soot', s.mid, s.wy - .95, .012, .8, signPaint);
         return spots;
@@ -1492,7 +1500,7 @@
     }
 
     const lampLens = std({ color: 0xffedcc, roughness: 0.38, metalness: 0, emissive: 0xffcf88, emissiveIntensity: 0.25 });
-    lampLens.name = 'Exterior / lamp lens'; lampLens.userData.impactSurface = 'glass';
+    lampLens.name = 'Exterior / lamp lens'; layer(lampLens, 3); lampLens.userData.impactSurface = 'glass';
     scene.userData.streetLampLens = lampLens; // brightened after dark by arena_weather.ts
 
     function buildAllBuildings() {
@@ -1973,7 +1981,7 @@
     const queuePlan = (shape, h, x, y, z, mat, bevel = 0) => queueGeo(new THREE.ExtrudeGeometry(shape, { depth: h, curveSegments: 6, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelOffset: -bevel, bevelSegments: 2 }), mat, x, y, z, -Math.PI / 2);
     const carGlass = std({ color: 0x10181d, roughness: .06, metalness: .35 });
     coachFinish(carGlass, true);
-    carGlass.name = 'Exterior / vehicle glass'; carGlass.userData.impactSurface = 'glass';
+    carGlass.name = 'Exterior / vehicle glass'; layer(carGlass, 2); carGlass.userData.impactSurface = 'glass';
     const redLamp = std({ color: 0x300406, roughness: .3, emissive: 0xff2430, emissiveIntensity: 1.2 });
     redLamp.name = 'Exterior / red lamp'; redLamp.userData.impactSurface = 'glass';
 
@@ -2103,6 +2111,7 @@
         const loader = await createExteriorGLTFLoader();
         const kit = await loader.loadAsync("../assets/world/street.glb");
         const { Freight, Refuse, Barricade, Post } = fittings;
+        kit.scene.traverse(o => { if (o.material) layer(o.material, 4); }); // drawn over the plain props they dress
         fitDetails(kit.scene, { Freight, Refuse, Barricade, Post });
       } catch (err) {
         console.warn("[Exterior] Using basic street furniture", err);
@@ -2643,7 +2652,7 @@
         for (let z = 123; z <= 230; z += 9) queueBox(1.2, 2.65, 1.2, side * 71.5, 1.325, z, M.stone);
         queueBox(46, 0.6, 0.6, side * 48, 0.3, 229.7, M.concrete);
         addCollider(side * 48, 229.7, 46, 0.6);
-        for (const y of [0.75, 1.4]) queueBox(46, 0.08, 0.08, side * 48, y, 229.7, M.metalDark);
+        for (const y of [0.75, 1.4]) queueBox(46, 0.08, 0.06, side * 48, y, 229.7, M.metalDark);
         for (let x = 26; x < 71; x += 2) queueBox(0.08, 1.5, 0.08, side * x, 0.75, 229.7, M.metalDark);
       }
       for (let x = -24; x <= 24; x += 4) {

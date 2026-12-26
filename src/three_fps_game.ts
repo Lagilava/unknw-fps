@@ -2885,7 +2885,7 @@ declare module "three" {
     side: THREE.DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -3,
-    polygonOffsetUnits: -3,
+    polygonOffsetUnits: -18,
   });
 
   
@@ -21570,7 +21570,9 @@ async function spawnEnemies(wave, options: any = {}) {
     // For sniper ADS, blend the near plane forward past the gun so it gets cleanly clipped.
     const sniperNearPush = aimGun === GUNS.SNIPER ? viewState.ads * 0.88 : 0;
     cameraFX.sightT = inTP && sightsView() ? smootherstep01(viewState.ads) : 0;
-    const targetNear = inTP ? 0.10 - 0.055 * cameraFX.sightT : (0.05 + sniperNearPush);
+    // Through the full scope the gun is out of the picture, and far walls need the depth precision.
+    const scopeNear = aimGun === GUNS.SNIPER ? 0.105 * smootherstep01((cameraFX.sightT - 0.85) / 0.15) : 0;
+    const targetNear = inTP ? 0.10 - 0.055 * cameraFX.sightT + scopeNear : (0.05 + sniperNearPush);
     if (Math.abs(camera.near - targetNear) > 0.002) {
       camera.near = targetNear;
       camera.updateProjectionMatrix();
