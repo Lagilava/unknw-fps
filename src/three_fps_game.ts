@@ -26470,7 +26470,7 @@ async function spawnEnemies(wave, options: any = {}) {
   async function bootGame() {
     try {
       const kitAsset = createGLTFLoader().loadAsync("../assets/world/yard-kit.glb")
-        .then(asset => asset.scene)
+        .then(asset => window.RoomBreachEnvironment.dressProps(THREE, asset.scene))
         .catch(error => { console.warn("Using fallback yard props", error); return null; });
       if (animationLabMode) {
         setLoadingProgress("Loading animation laboratory", .04);
@@ -26566,7 +26566,7 @@ async function spawnEnemies(wave, options: any = {}) {
       setLoadingProgress("Building breach room", 0.58);
       buildLevel(THREE, scene, renderer, wallMeshes);
       const pressAsset = createGLTFLoader().loadAsync("../assets/world/yard-press.glb")
-        .then(asset => asset.scene)
+        .then(asset => window.RoomBreachEnvironment.dressProps(THREE, asset.scene))
         .catch(error => { console.warn("Using fallback upgrade station", error); return null; });
       await loadInteriorSet(THREE, scene, renderer, wallMeshes, GLTFLoader);
       // Phase 3: mirror the interior wall grid into the Rapier world as fixed

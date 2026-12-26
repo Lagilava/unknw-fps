@@ -132,6 +132,12 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     with the night. Never real lights.
   - `modules/skyline.ts` is everything past the playable street: one mesh, windows and night offices
     in the shader, near detail fading in by `fwidth`. WebGPU gets a small printed bay (`plain`).
+- **Fine surface detail** (asked for: "texture work in this game is done poorly"). The scanned images were repaired and extended by
+  `src/scripts/bake-ground-textures.py`: tar instead of red in the asphalt cracks, a number per paving stone in the blue of `paving-orm`,
+  and `grain.webp`, concrete seen from standing height (`useGrain` / `rbGrainAt` in `environment.js`, used by the slab, site walls,
+  paving, stone and plaster). `weatherSurface` turns the paving scan's moss to dirt, wears the road paint and patches the plaster.
+  - Blender kits and cars have flat vertex colours: `dressProps(THREE, root)` paints wear on any material named `Enamel*` / `Alloy*`,
+    `dressProp(THREE, material, 'coach')` does car paint. Call it when a new kit loads, before it is cloned or lit.
 - **The street's baked light** (`modules/street_light.ts`, `assets/world/street-light.bin`): three volumes
   over the street hold open sky per spot, shop-window glow, and sunlight coming back off the walls (one per
   wave, blended on a wave change). `useStreet` in `environment.js` reads them, for the world

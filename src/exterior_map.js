@@ -516,8 +516,8 @@
     const M = {
       // polygonOffset pushes the exterior ground slightly deeper so it never
       // z-fights with the interior floor where the two overlap near the exits.
-      ground:    std({ color:0xa5a6aa, roughness:0.96, metalness:0, normalScale:new THREE.Vector2(0.04,0.04), polygonOffset:true, polygonOffsetFactor:1.5, polygonOffsetUnits:1.5 }),
-      asphalt:   std({ color:0xe1e3e5, roughness:0.94, metalness:0, normalScale:new THREE.Vector2(0.035,0.035) }),
+      ground:    std({ color:0xa5a6aa, roughness:0.96, metalness:0, polygonOffset:true, polygonOffsetFactor:1.5, polygonOffsetUnits:1.5 }),
+      asphalt:   std({ color:0xe1e3e5, roughness:0.94, metalness:0 }),
       wetRoad:   std({ color:0x646a70, roughness:0.24, metalness:0, normalScale:new THREE.Vector2(0.6,0.6), envMapIntensity:0.7 }),
       sidewalk:  std({ color:0xe7e0d4, roughness:0.88, metalness:0 }),
       concrete:  std({ color:0xf0eade, roughness:0.85, metalness:0 }),
@@ -592,10 +592,15 @@
     // lights, extra meshes, or per-frame CPU work. WebGPU keeps the scanned maps.
     function weatherSurface(material, road) {
       const paint = /^Exterior \/ paint (green|rust|cream|navy|ochre)$/.test(material.name);
-      const wall = [M.brick, M.brickDark, M.concrete, M.stone].includes(material);
-      material.customProgramCacheKey = () => "street-v4-" + (road ? "road" : paint ? "paint" : wall ? "wall" : "base");
+      const plaster = material.name === 'Exterior / paint plaster';
+      const wall = plaster || [M.brick, M.brickDark, M.concrete, M.stone].includes(material);
+      const paving = material === M.sidewalk, marking = material === M.white || material === M.yellow;
+      const grain = plaster || paving || material === M.concrete || material === M.stone;
+      material.customProgramCacheKey = () => "street-v5-" + (road ? "road" : paint ? "paint" : plaster ? "plaster" : wall ? "wall" : paving ? "paving" : marking ? "marking" : "base") + (grain ? "-g" : "");
       material.onBeforeCompile = shader => {
         ARENA.use(shader);
+        if (grain) ARENA.useGrain(THREE, shader);
+        if (marking) shader.uniforms.roadMap = { value: M.asphalt.map };
         shader.vertexShader = 'varying vec3 vPhotoWorld;\n' + shader.vertexShader;
         shader.vertexShader = shader.vertexShader.replace('#include <worldpos_vertex>', `
           #include <worldpos_vertex>
@@ -607,6 +612,8 @@
         `);
         shader.fragmentShader = `varying vec3 vPhotoWorld;
           ${ARENA.lines}
+          ${grain ? ARENA.grain : ''}
+          ${marking ? 'uniform sampler2D roadMap;' : ''}
           float photoHash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
           float photoNoise(vec2 p) {
             vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
@@ -619,6 +626,39 @@
           float photoDamp = ${road ? 'smoothstep(.48,.84,photoMottle)*.4' : '(1.-smoothstep(.1,1.25,vPhotoWorld.y))*smoothstep(.2,.8,photoMottle)*.5'};
           diffuseColor.rgb *= mix(vec3(.91,.89,.85),vec3(1.04,1.03,1.01),photoMottle);
           diffuseColor.rgb *= 1.-photoDamp*.28;
+          ${grain || marking ? 'vec3 flatN = normalize(cross(dFdx(vPhotoWorld), dFdy(vPhotoWorld)));' : ''}
+          ${grain ? `
+          vec3 grit = rbGrainAt(vPhotoWorld, flatN, 1.6);
+          diffuseColor.rgb *= 1. + grit.r * ${plaster ? '1.1' : '1.5'};` : ''}
+          ${paving ? `
+          float stoneId = texture2D(roughnessMap, vRoughnessMapUv).b;
+          if (flatN.y > .6) {
+            // The scan has bright moss in every joint. Turn it to sandy dirt, and let moss live in a few damp patches.
+            float moss = smoothstep(.015, .09, diffuseColor.g - max(diffuseColor.r, diffuseColor.b)), lum = dot(diffuseColor.rgb, vec3(.33));
+            float damp = smoothstep(.62, .8, photoNoise(vPhotoWorld.xz * .31 + 5.) + .16 * photoNoise(vPhotoWorld.xz * 2.3));
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.62, .54, .44), vec3(.42, .55, .22), damp) * lum * .8, moss);
+            // Every stone its own tone: its number is in the blue of the ORM map, shuffled per tile.
+            float turnId = photoHash(floor(vRoughnessMapUv));
+            float tone = .5 + .5 * sin(6.2832 * (stoneId + turnId)), warm = .5 + .5 * sin(6.2832 * (stoneId * 2. + turnId * 3.));
+            diffuseColor.rgb *= mix(vec3(1.), mix(vec3(.72, .74, .78), vec3(1.16, 1.12, 1.06), tone) * mix(vec3(1.04, .98, .92), vec3(.97, 1., 1.03), warm), 1. - moss);
+            // Foot traffic: trodden gum and dark spills.
+            vec2 gc = vPhotoWorld.xz / .7, gi = floor(gc); float gh = photoHash(gi);
+            float gum = step(.62, gh) * (1. - smoothstep(.024, .034, length(fract(gc) - .2 - .6 * vec2(gh, photoHash(gi + 9.))) * (.7 + .6 * photoHash(gi + 3.))));
+            diffuseColor.rgb *= 1. - .5 * gum;
+            float spill = smoothstep(.7, .86, photoNoise(vPhotoWorld.xz * .9 + 21.) * .8 + .25 * photoNoise(vPhotoWorld.xz * 4.));
+            diffuseColor.rgb *= 1. - .34 * spill;
+          }` : ''}
+          ${marking ? `
+          vec3 tar = texture2D(roadMap, vPhotoWorld.xz / 3.).rgb;
+          if (flatN.y > .6 && vPhotoWorld.y < .12) {
+            // Road paint: tyres polish it off the stones, it cracks with the road and greys where it is driven on.
+            float stones = tar.g * 9.;
+            float track = 1. - smoothstep(.25, .8, abs(abs(abs(vPhotoWorld.x) - 8.6) - .85));
+            float loss = photoNoise(vPhotoWorld.xz * .8) * .42 + photoNoise(vPhotoWorld.xz * 5.1) * .26 + photoNoise(vPhotoWorld.xz * 21.) * .24 + track * .1;
+            loss = smoothstep(.5, .66, loss + (stones - .55) * .16);
+            diffuseColor.rgb *= (.5 + .26 * photoNoise(vPhotoWorld.xz * 1.9 + 7.)) * (1. - .2 * track) * mix(.55, 1., smoothstep(.12, .3, stones));
+            diffuseColor.rgb = mix(diffuseColor.rgb, tar * 1.1, loss * .92);
+          }` : ''}
           ${!road ? '' : `
           if (vPhotoWorld.z > 121.) {
             // Years of repairs: trenches dug and refilled, tar run into the cracks, lanes
@@ -645,6 +685,15 @@
           diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.073,.023),.82*rust);
           diffuseColor.rgb*=.76+.35*run+.15*pits;
           ` : ''}
+          ${plaster ? `
+          {
+            // Render over brick: patched, floated in uneven bays, crazed here and there.
+            vec2 w = vec2(vPhotoWorld.x + vPhotoWorld.z, vPhotoWorld.y);
+            float bays = photoNoise(w * vec2(.55, .4) + 3.), mend = smoothstep(.70, .715, photoNoise(w * vec2(.8, 1.1) + 31.) + .03 * photoNoise(w * 9.));
+            diffuseColor.rgb *= (.8 + .3 * bays) * mix(vec3(1.), vec3(.86, .88, .9), mend);
+            float craze = photoNoise(w * 1.3 + 50.) + .4 * photoNoise(w * 3.7), thin = fwidth(craze);
+            diffuseColor.rgb *= 1. - .35 * (1. - smoothstep(.002, .008 + thin, abs(craze - .72))) * (1. - smoothstep(.01, .05, thin)) * smoothstep(.4, .7, bays);
+          }` : ''}
           ${wall ? `
           vec3 facing=abs(normalize(cross(dFdx(vPhotoWorld),dFdy(vPhotoWorld))));
           vec2 facade=vec2(vPhotoWorld.x+vPhotoWorld.z,vPhotoWorld.y);
@@ -659,6 +708,9 @@
           #include <roughnessmap_fragment>
           roughnessFactor = clamp(roughnessFactor - photoDamp*.22, .32, 1.);
           roughnessFactor = mix(roughnessFactor, ${road ? 'mix(.38,.12,smoothstep(.45,.7,photoMottle))' : '.4'}, photoWet*.85);
+        `).replace('#include <normal_fragment_maps>', `
+          #include <normal_fragment_maps>
+          ${grain ? 'normal = normalize(normal + rbGrainBump(grit, flatN, .9));' : ''}
         `).replace('#include <emissivemap_fragment>', `
           #include <emissivemap_fragment>
           if (rbState.w > .3 && vPhotoWorld.z > 118. && vPhotoWorld.z < 232.) {
@@ -742,7 +794,7 @@
       };
     }
     for (const name of ['winDim','winOff','winBlue','winLit','winLitCool']) roomSurface(M[name]);
-    for (const name of ['ground','asphalt','wetRoad','sidewalk','concrete','brick','brickDark','stone','wood'])
+    for (const name of ['ground','asphalt','wetRoad','sidewalk','concrete','brick','brickDark','stone','wood','white','yellow'])
       weatherSurface(M[name], ['ground','asphalt','wetRoad'].includes(name));
 
     // Buckets merge geometry by material, so material tags survive the merge.
@@ -1691,6 +1743,7 @@
           #include <opaque_fragment>
         `);
       };
+      if (!glass) window.RoomBreachEnvironment.dressProp(THREE, material, 'coach');
     }
 
     function buildCar(cx, cz, ry, bodyColor) {
@@ -1797,6 +1850,7 @@
     // Keep the alarm lenses and damage surfaces on the original car. The trim
     // is instanced per material so all seven vehicles share the fittings.
     function fitDetails(template, groups) {
+      window.RoomBreachEnvironment.dressProps(THREE, template);
       template.updateMatrixWorld(true);
       const matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
       for (const [name, locations] of Object.entries(groups)) {
@@ -2155,7 +2209,7 @@
       try {
         const loader = await createExteriorGLTFLoader();
         const { scene: kit } = await loader.loadAsync("../assets/world/district.glb");
-        if (["Flight", "Spool", "Shelter", "Bistro", "Market", "Lime", "Tomato", "Lemon"].every(name => kit.getObjectByName(name))) return kit;
+        if (["Flight", "Spool", "Shelter", "Bistro", "Market", "Lime", "Tomato", "Lemon"].every(name => kit.getObjectByName(name))) return window.RoomBreachEnvironment.dressProps(THREE, kit, /^(Lime|Tomato|Lemon)$/);
       } catch (err) {
         console.warn("[Exterior] Using basic district props", err);
       }
