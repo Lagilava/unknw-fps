@@ -18,14 +18,16 @@ export interface NightSky {
 
 /** A place in a shot: on the site (x, y, z), or from the player: [metres ahead, metres to their right, height]. */
 export type Spot = [number, number, number];
-export interface View { eye: Spot; look: Spot; fov: number; roll?: number; site?: boolean; still?: boolean }
-export type Mark = [at: number, what: "ring" | "lamps" | "level" | "dark" | "bolt" | "flash" | "lower" | "pilot" | "shot" | "unveil", value?: number | number[]];
+export interface View { eye: Spot; look: Spot; fov: number; roll?: number; site?: boolean; still?: boolean; shake?: number }
+/** The dark as a thing that moves (arena_post.ts): a wall of smoke travelling south over the site, or a ring round the player. */
+export interface MovingDark { ring?: boolean; reach: number; height: number; shadow: number; day: Spot }
+export type Mark = [at: number, what: "ring" | "lamps" | "level" | "dark" | "strike" | "glimmer" | "flash" | "burst" | "lower" | "pilot" | "shot" | "unveil", value?: number | number[]];
 export type FilmSound = [at: number, sound: string, volume: number, pan?: number, rate?: number];
 
 export interface Film {
   cue: string;
   /** The weather it opens in, and what is different about it. */
-  opens: number; air?: { stars?: number; haze?: number; mist?: number };
+  opens: number; air?: { stars?: number; haze?: number; mist?: number; shaft?: number };
   /** Metres of free ground it needs ahead of the player and behind them. */
   room: [number, number];
   /** When each shot starts, when the picture fades to black, when it is gone. */
@@ -35,6 +37,17 @@ export interface Film {
   sounds: FilmSound[];
   /** Where the drones are: [metres ahead, metres right] of the player or, with `site`, on the map. Null hides one. */
   drones?(t: number): { site?: boolean; at: Array<[number, number] | null> };
+  /** How far the player has turned from where they first faced, in radians. */
+  turn?(t: number): number;
+  /** The flamethrower working: how hard, and how far below level it is aimed. */
+  fire?(t: number): { throttle: number; down: number } | null;
+  dark?(t: number): MovingDark | null;
+  /** The current from the strike: how far down the crane, how far over the ground (0..1). */
+  current?(t: number): [number, number];
+  /** A little light on a face: where it hangs, its colour, how strong. */
+  key?(t: number): { at: Spot; color: number; power: number } | null;
+  /** How much a flash lights the front of things. Low leaves them black against the sky. */
+  fill?: number;
 }
 
 export interface Blackout {
@@ -86,60 +99,81 @@ const STAGED: Blackout = {
   },
 };
 
-/** Wave 30. Nobody planned this one, and something uses it. Everything goes at once. */
+/** Wave 30. Nobody planned this one, and something uses it. We follow the stroke: down the sky, down the crane, over the wet
+ *  ground, out. Then only the flashes show anything, and they come from behind, so what you see is shapes. */
 const STORM: Blackout = {
   feed: "LIGHTNING TOOK THE POWER. ×2 XP.", goal: "The storm took the power. Look for them in the flashes.", hunted: true, ringed: false,
   squad: [WARDEN, SERAPH, CLONE, SERAPH, CHERUB],
   sky: { eclipse: 0, fire: 0, grid: 0, stars: 0, cloud: [.07, .095, .13], above: 0x86a2b8, below: 0x55646f, fill: 2, fog: 0x1b2833, haze: .015, lines: 0, rain: .8, storm: 1, beams: false },
   film: {
-    cue: "cue_blackout_30", opens: 7, room: [20, 4.2], cuts: [BLACK, 4.4, 9.8], fade: 12, out: 12.7,
+    cue: "cue_blackout_30", opens: 7, air: { haze: .0055, mist: .012 }, room: [6, 12], cuts: [BLACK, 2.7, 4.8, 7.6, 10, 11.7], fade: 14, out: 14.7, fill: 1.1,
     view(shot, t) {
-      const k = span(t, .5, 4.4), u = span(t, 9.8, 12.7);
-      if (shot === 0) return { site: true, eye: move([-12, 2, 30], [-10.8, 2.1, 27.2], k), look: move([0, 17, 2], [0, 18, 2], k), fov: mix(58, 56, k) };
-      if (shot === 1) return { eye: [-4.2, 1, 1.7], look: [12, -.3, 1.5], fov: 44, still: true };
-      return { eye: move([11.8, .5, 2.4], [11.3, .5, 2.3], u), look: [0, .1, 1.5], fov: 40 };
+      if (shot === 0) { const k = span(t, .5, 2.7); return { site: true, eye: move([4.4, .9, 11.4], [3.7, 1, 10], k), look: move([0, 20, 2], [0, 27, 2], cine(k)), fov: mix(66, 60, k), roll: mix(-.10, -.04, k) }; }
+      if (shot === 1) return { site: true, eye: move([-22, 9, 58], [-21.4, 9.2, 57], span(t, 2.7, 4.8)), look: [-3, 34, 2], fov: 58, still: true, shake: .5 * Math.exp(-Math.max(0, t - 3.5) * 5) * +(t > 3.5) };
+      if (shot === 2) { const y = Math.max(2.4, 34 * (1 - down(t)) - 1.5); return { site: true, eye: [mix(5.5, 8.5, down(t)), Math.max(1.3, y + mix(3, -.6, down(t))), mix(11, 14.5, down(t))], look: [0, y + 2.6 * (1 - down(t)), 2.4], fov: mix(46, 58, down(t)), roll: .05, shake: .05 + .25 * Math.exp(-Math.max(0, t - 6.55) * 5) * +(t > 6.55) }; }
+      if (shot === 3) { const k = span(t, 7.6, 10); return { eye: move([2.7, .75, 1.35], [2.2, .6, 1.42], k), look: [-.5, -.35, 1.62], fov: 40 }; }
+      if (shot === 4) { const k = span(t, 10, 11.7); return { eye: move([-2.6, 8.6, .32], [-3.4, 8.2, .32], k), look: move([-2.6, 0, 1.75], [-3.4, 0, 1.75], k), fov: 47, still: true }; }
+      const k = out(span(t, 11.7, 14.2));
+      return { eye: move([2.7, -1.5, .75], [2.1, -1.35, .85], k), look: [-6, .5, 2.1], fov: mix(56, 52, k), shake: .025 * +(t > 12.4) };
     },
-    marks: [[2.9, "bolt"], [3, "dark"], [5.4, "flash"], [7.2, "flash"], [9, "flash"], [10.7, "pilot", 13]],
-    sounds: [[0, "amb_rain", .5], [2.95, "thunder_near", 1], [3, "breaker", .6], [6.7, "thunder_far", .6, -.2], [8.5, "thunder_far", .45, .3],
-      [8, "cine_hover", .5], [10.6, "flame_ignite", .3], [10.7, "flame_pilot", .7]],
-    // The last shot looks out between the two of them, so they stand wider for it: the cut hides the step.
-    drones: t => t >= 9.8 ? { at: [[7.4, -2.5], [7.4, 3.5]] } : t < 5.75 ? { at: [] } : t < 8 ? { at: t > 7.1 ? [[20, -1.2], [20, 3.6]] : [] } : { at: t > 8.9 ? [[7, -.9], [7, 3]] : [] },
+    marks: [[1.1, "glimmer", 2.4], [2, "glimmer", 1.2], [3.2, "strike"], [5.1, "burst", [0, 1, 2, 3]], [5.1, "level", .8], [5.7, "burst", [4, 7, 8]], [5.7, "level", .6], [6.3, "burst", [5, 6, 9, 10]], [6.3, "level", .42], [6.95, "dark"],
+      [8.4, "flash", [-46, 4, .8]], [9.3, "flash", [-40, -7, .9]], [10.35, "flash", [-9, -52, 1]], [11.05, "flash", [2, -58, .8]], [12, "pilot", 13], [13.2, "flash", [-48, 9, .9]]],
+    sounds: [[0, "amb_rain", .5], [1.25, "thunder_far", .4, -.2], [3.5, "thunder_near", 1], [4.8, "pw_beamLoop", .45], [5.1, "lamp_flicker", .5, -.2], [5.1, "hit_glass", .7, -.1], [5.7, "hit_glass", .6, .25], [6.3, "hit_glass", .6, -.3], [6.55, "blast_metal", .55], [6.95, "breaker", .6],
+      [8.55, "thunder_far", .55, -.1], [9.2, "cine_hover", .5], [9.45, "thunder_far", .6, .2], [9.6, "cloth", .5], [10.4, "thunder_near", .55, .1], [11.2, "thunder_far", .5], [11.8, "flame_ignite", .4], [12, "flame_pilot", .5], [12.4, "flame_roar", .9], [13.3, "warden_reel", .5, .2], [13.35, "thunder_near", .5]],
+    key: t => t > 7.6 && t < 9.7 ? { at: [2, 1.7, 2.3], color: 0x9db9d8, power: 9 } : null,
+    current: t => [down(t) * 1.02 + span(t, 6.55, 6.9) * .25, span(t, 6.5, 7.3) * 1.5],
+    // They are behind the player, nearer each time there is light to see them by.
+    drones: t => ({ at: t < 7.6 ? [] : t < 9 ? [[-11, 3.1], [-12.5, -2.2]] : t < 10 ? [[-7.4, 2.8], [-8, -2.3]] : t < 11.7 ? [[-6.6, .6]] : [[-6.8 - 1.7 * cine(span(t, 12.8, 14)), 1.9], [-7.6 - 1.4 * cine(span(t, 13, 14.2)), -1.6]] }),
+    turn: t => Math.PI * cine(span(t, 9.45, 9.95)),
+    fire: t => t < 12.35 ? null : { throttle: span(t, 12.35, 12.6), down: -.05 },
   },
 };
+/** The current's way down the crane: it hesitates, then drops. */
+function down(t: number) { const k = span(t, 4.75, 6.55); return .4 * k + .6 * k * k; }
 
-const ring = (t: number): Array<[number, number]> => {
-  const k = out(span(t, 6.9, 9.4)), r = mix(13, 5.5, k), turn = k * .44;
-  return Array.from({ length: 6 }, (_, i) => [Math.cos(i * Math.PI / 3 + .35 + turn) * r, Math.sin(i * Math.PI / 3 + .35 + turn) * r]);
-};
-/** Wave 40. The dark is their weapon and fire is the answer to it. It comes towards you, then closes round you. */
+const ring = (r: number, turn: number): Array<[number, number]> => Array.from({ length: 6 }, (_, i) => [Math.cos(i * Math.PI / 3 + .35 + turn) * r, Math.sin(i * Math.PI / 3 + .35 + turn) * r]);
+const front = (t: number) => t < 3.5 ? mix(-150, -26, cine(span(t, -.6, 3.9))) : t < 5.9 ? mix(18, 101, span(t, 3.5, 5.75) ** 1.5) : mix(57.5, 63.8, span(t, 5.9, 7.9));
+/** Wave 40. The dark comes off them like smoke. It rolls over the city, over the ground, and closes round you; then you push
+ *  the same circle open again with fire. */
 const BROUGHT: Blackout = {
   feed: "THE DRONES TOOK THE LIGHT. ×2 XP.", goal: "They brought the dark with them. Burn your way out of the circle.", hunted: true, ringed: true,
   squad: [WARDEN, SERAPH, CHERUB],
   sky: { eclipse: 0, fire: 0, grid: 0, stars: 0, cloud: [.030, .034, .038], above: 0x9aa4ab, below: 0x5e666c, fill: 2.1, fog: 0x24292d, haze: .020, lines: 0, rain: 0, storm: 0, beams: false },
   film: {
-    cue: "cue_blackout_40", opens: 9, air: { haze: .019 }, room: [5.5, 5.5], cuts: [BLACK, 6.9, 9.9], fade: 12.2, out: 12.9,
+    cue: "cue_blackout_40", opens: 9, air: { haze: .0034, mist: .006, shaft: .1 }, room: [6, 6], cuts: [BLACK, 3.5, 5.9, 7.9, 10.4, 12.2], fade: 14.5, out: 15.2,
     view(shot, t, roofed) {
-      if (shot === 0) return { site: true, eye: [0, 1.5, 112], look: [0, 2.4, 60], fov: 38, still: true };
-      if (shot === 1) {
-        const k = span(t, 6.9, 9.9);
-        return roofed ? { eye: move([-5, 0, 3.9], [-4.4, 0, 3.6], k), look: [1, 0, 1], fov: 62 }
-          : { eye: move([-3.2, 0, 16], [-2.2, 0, 14], k), look: [.3, 0, .8], fov: 56, roll: .07 * k };
+      if (shot === 0) { const k = span(t, .5, 3.5); return { site: true, eye: move([20, 30, 116], [17, 26, 110], k), look: move([-6, 17, 20], [-5, 20, 20], k), fov: 54 }; }
+      if (shot === 1) { const k = span(t, 3.5, 5.9); return { site: true, eye: move([1.4, 1.05, 99], [1, 1.25, 105], k * k), look: move([.4, 4.4, 60], [.2, 3.6, 70], k), fov: 50, roll: .03 * k, shake: .02 + .13 * k * k }; }
+      if (shot === 2) { const k = span(t, 5.9, 7.9); return { site: true, eye: [-4.4, 3.1, mix(58.9, 65, k)], look: [1.5, 3.1, mix(58.6, 64.4, k)], fov: 47 }; }
+      if (shot === 3) {
+        const k = cine(span(t, 7.9, 10.4));
+        return roofed ? { eye: move([-5, 0, 3.9], [-4.4, 0, 3.6], k), look: [1, 0, 1], fov: 62 } : { eye: move([-1.4, 0, 27], [-.7, 0, 14], k), look: [.2, 0, .8], fov: 54, roll: mix(-.35, .25, k) };
       }
-      const k = out(span(t, 9.9, 12.9));
-      return { eye: move([2.3, 2, 1.42], [1.9, 1.7, 1.46], k), look: [.3, 0, 1.8], fov: mix(50, 47, k) }; // from the side, or the weapon hides the face
+      if (shot === 4) { const k = out(span(t, 10.4, 12.2)); return { eye: move([2.5, 1.35, 1.35], [2, 1.15, 1.45], k), look: [-.4, -.1, 1.72], fov: 44 }; }
+      const k = out(span(t, 12.2, 14.9));
+      return roofed ? { eye: move([-3.6, 1.6, 3.7], [-4.4, 1.6, 3.9], k), look: [1.5, 0, 1], fov: 64, shake: .02 } : { eye: move([-.8, 0, 12.5], [-1.2, 0, 19], k), look: [.2, 0, .8], fov: 54, roll: mix(.25, .5, k), shake: .02 };
     },
-    marks: [[1.5, "lamps", [0, 1, 2, 3]], [1.5, "level", .76], [2.4, "lamps", [4, 5, 6]], [2.4, "level", .56], [3.3, "lamps", [7]], [3.3, "level", .42], [3.7, "lamps", [8]], [5.6, "lamps", [9, 10]], [5.6, "level", .3],
-      [6.9, "level", .22], [9.4, "dark"], [10.9, "pilot", 7]],
-    sounds: [[2.6, "cine_hover", .7], [6.2, "warden_move", .6], [7, "cine_hover", .6, -.2], [8.2, "seraph_loop", .3, .3], [10.8, "flame_ignite", .3], [10.9, "flame_pilot", .7], [11.4, "warden_notice", .4, -.3, .8]],
+    marks: [[3.9, "burst", [9, 10]], [4.4, "level", .85], [4.6, "burst", [7, 8]], [4.6, "level", .74], [5.2, "level", .6], [5.9, "level", .8], [6.7, "burst", [5, 6]], [10.4, "dark"], [11.3, "pilot", 9]],
+    sounds: [[.5, "amb_wind", .6], [1.4, "cine_hover", .4], [3.5, "amb_dust", .6], [3.9, "hit_glass", .5, -.3], [4.6, "hit_glass", .6, .3], [4.7, "warden_move", .7], [5.9, "warden_loop", .6], [6.7, "hit_glass", .4, .4], [7, "cloth", .3], [8, "cine_hover", .6, -.2], [9, "seraph_loop", .35, .3], [10.4, "slow_in", .3],
+      [11.2, "flame_ignite", .4], [11.3, "flame_pilot", .6], [12.3, "flame_roar", 1], [13, "warden_reel", .5, -.4], [13.5, "warden_reel", .4, .4, .85]],
     drones(t) {
-      if (t < 6.9) {
-        const a = span(t, 3, 4.6), b = span(t, 4.6, 6.85), k = b * b, w = (from: number) => mix(78, 100, span(t, from, 6.9) ** 1.4);
-        return { site: true, at: [t < 3 ? null : b > 0 ? [mix(2.6, .2, out(b)), mix(92, 110.9, k * .55 + b * .45)] : [2.6, mix(84, 92, a)], t < 3.6 ? null : [-5.6, w(3.6)], t < 3.9 ? null : [5.9, w(3.9)]] };
-      }
-      if (t < 9.9) return { at: ring(t) };
-      const back = 5.5 + .9 * cine(span(t, 11.3, 12.2)); // the fire is what they give way to
-      return { at: [-2.3, 2.3].map(side => [-.68 * back - .73 * side, -.73 * back + .68 * side] as [number, number]) };
+      if (t < 3.5) return { at: [] };
+      if (t < 5.9) { const r = front(t), lead = Math.min(110, r + mix(-7, 5, span(t, 4.4, 5.6))); return { site: true, at: [[1.5, lead], [-5.6, Math.min(103, r + mix(-9, 1.5, span(t, 4.4, 5.8)))], [7, Math.min(101, r + mix(-10, .5, span(t, 4.5, 5.8)))]] }; }
+      if (t < 7.9) return { site: true, at: [[1.5, mix(58.4, 64.7, span(t, 5.9, 7.9))]] };
+      if (t < 12.2) { const k = cine(span(t, 7.9, 10.4)); return { at: ring(mix(14.5, 5.4, k), k * .5) }; }
+      return { at: ring(mix(5.4, 10.5, out(span(t, 12.5, 14.3))), .5) }; // the fire is what they give way to
     },
+    dark(t) {
+      if (t < 3.5) return { reach: front(t), height: 62, shadow: 60, day: [.95, 1, 1.05] };
+      if (t < 5.9) return { reach: front(t), height: 24, shadow: 26, day: [.62, .67, .72] };
+      if (t < 7.9) return { reach: front(t), height: 7.5, shadow: 5, day: [.7, .76, .82] };
+      if (t < 10.4) return { ring: true, reach: mix(15, 2.1, cine(span(t, 7.9, 10.4))), height: 4.6, shadow: 3.5, day: [.6, .66, .72] };
+      if (t < 12.2) return null;
+      return { ring: true, reach: mix(3.4, 11.5, out(span(t, 12.4, 14.4))), height: 4.2, shadow: 1.5, day: [1.5, .52, .13].map(x => x * span(t, 12.3, 12.7)) as Spot };
+    },
+    key: t => t > 10.4 && t < 11.3 ? { at: [2, 1.6, 2.2], color: 0x8fb4e0, power: 9 } : null,
+    turn: t => 2.15 * Math.PI * (1 - (1 - span(t, 12.45, 14.7)) ** 1.35),
+    fire: t => t < 12.25 ? null : { throttle: span(t, 12.25, 12.5), down: .2 },
   },
 };
 
@@ -165,5 +199,5 @@ const LATER = [STAGED, STORM, BROUGHT, YOURS];
 export const blackoutFor = (wave: number): Blackout => wave < 20 ? FIRST : LATER[(Math.floor(wave / 10) - 2) % LATER.length];
 export const LATER_FILMS = LATER.map(b => b.film!);
 
-/** The three flashes: up, held, gone (seconds since it struck). */
-export const flashAt = (s: number) => s < 0 || s > .55 ? 0 : s < .08 ? s / .08 : s < .2 ? 1 : 1 - (s - .2) / .35;
+/** A flash as the eye gets it: a stroke, a dip, a second stroke that dies slowly (seconds since it struck). */
+export const flashAt = (s: number) => s < 0 || s > .8 ? 0 : s < .05 ? s / .05 : s < .12 ? 1 : s < .18 ? .25 : s < .3 ? .9 : .9 * (1 - (s - .3) / .5) ** 1.6;

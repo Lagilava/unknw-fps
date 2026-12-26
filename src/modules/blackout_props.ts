@@ -57,39 +57,117 @@ export function createPowerBox(THREE: typeof ThreeTypes) {
   };
 }
 
-/** One big stroke of lightning from the clouds to `to`: flat ribbons that taper and fork, kept hidden until it strikes. */
-export function createSkyBolt(THREE: typeof ThreeTypes, from: ThreeTypes.Vector3, to: ThreeTypes.Vector3) {
-  let seed = 41; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - .5;
-  const points: number[] = [], colors: number[] = [];
-  const stroke = (a: ThreeTypes.Vector3, b: ThreeTypes.Vector3, wide: number, bright: number, wild: number) => {
-    const count = 20, path = Array.from({ length: count + 1 }, (_, i) => {
-      const p = a.clone().lerp(b, i / count), loose = wild * Math.sin(Math.PI * i / count);
-      return p.add(new THREE.Vector3(rnd() * 2 * loose, rnd() * .4 * loose, rnd() * 2 * loose));
+/** The storm's lightning: glowing ribbons that always face the camera, one shader, four shapes, all built with the world and
+ *  kept hidden. `sky` is the stroke that hits the crane, `mast` the current running down it, `ground` what spreads over the
+ *  wet slab from its foot, `behind` a stroke that can be put anywhere, to stand figures against. */
+export function createLightning(THREE: typeof ThreeTypes, crane: { x: number; z: number; tip: number; half: number }) {
+  type V = ThreeTypes.Vector3;
+  let seed = 41;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, side = () => rnd() * 2 - 1, v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
+    uniforms: { uGain: { value: 0 }, uGrown: { value: 0 }, uBand: { value: 0 }, uTime: { value: 0 } },
+    vertexShader: /* glsl */`
+      attribute vec3 along; attribute vec4 trait; // across -1..1, half width in metres, brightness, when it is reached 0..1
+      attribute float seed; varying float vX, vGain, vAt, vSeed;
+      void main() {
+        vec4 p = modelMatrix * vec4(position, 1.); vec3 look = p.xyz - cameraPosition; float far = length(look);
+        float w = max(trait.y, far * .0024);
+        p.xyz += normalize(cross(normalize(mat3(modelMatrix) * along), look / far) + vec3(1e-5)) * trait.x * w * 9.;
+        vX = trait.x; vGain = trait.z * min(1., trait.y / w + .35); vAt = trait.w; vSeed = seed;
+        gl_Position = projectionMatrix * viewMatrix * p;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform float uGain, uGrown, uBand, uTime; varying float vX, vGain, vAt, vSeed;
+      void main() {
+        float on = step(vAt, uGrown);
+        if (uBand > 0.) { // short-lived: only what the head has just passed, and it stutters
+          float n = fract(sin(vSeed * 91.7 + floor(uTime * 26.) * 7.13) * 4371.3);
+          on *= smoothstep(uBand, 0., uGrown - vAt) * step(.42, n) * (.5 + n);
+        }
+        float x = abs(vX), core = exp(-x * x * 420.), halo = exp(-x * x * 30.) * .16 + pow(1. - x, 3.) * .05;
+        gl_FragColor = vec4((vec3(.86, .93, 1.) * core * 9. + vec3(.30, .48, 1.) * halo * 7.) * vGain * uGain * on, 1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  function build(name: string, write: (stroke: (path: V[], wide: number, bright: number, from: number, to: number, seed?: number) => void) => void) {
+    const position: number[] = [], along: number[] = [], trait: number[] = [], seeds: number[] = [], index: number[] = [];
+    write((path, wide, bright, from, to, id = 0) => {
+      const first = position.length / 3;
+      path.forEach((p, i) => {
+        const t = path[Math.min(i + 1, path.length - 1)].clone().sub(path[Math.max(i - 1, 0)]).normalize(), k = i / (path.length - 1);
+        for (const s of [-1, 1]) { position.push(p.x, p.y, p.z); along.push(t.x, t.y, t.z); trait.push(s, wide * (1 - .55 * k), bright * (1 - .35 * k), from + (to - from) * k); seeds.push(id); }
+        if (i) { const a = first + i * 2; index.push(a - 2, a - 1, a, a, a - 1, a + 1); }
+      });
     });
-    // A broad dim ribbon under a thin white one, each twice, crossed, so it has width from every side.
-    for (const [w, k] of [[3.2, .07], [1, 1]]) for (const side of [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)])
-      for (let i = 0; i < count; i++) {
-        const w0 = wide * w * (1 - .6 * i / count), w1 = wide * w * (1 - .6 * (i + 1) / count);
-        const q = [path[i].clone().addScaledVector(side, -w0), path[i].clone().addScaledVector(side, w0), path[i + 1].clone().addScaledVector(side, -w1), path[i + 1].clone().addScaledVector(side, w1)];
-        for (const j of [0, 1, 2, 2, 1, 3]) { points.push(q[j].x, q[j].y, q[j].z); colors.push(.72 * k * bright, .82 * k * bright, k * bright); }
-      }
-    return path;
+    const geometry = new THREE.BufferGeometry();
+    for (const [key, list, size] of [["position", position, 3], ["along", along, 3], ["trait", trait, 4], ["seed", seeds, 1]] as const) geometry.setAttribute(key, new THREE.Float32BufferAttribute(list, size));
+    geometry.setIndex(index);
+    const mesh = new THREE.Mesh(geometry, material.clone());
+    mesh.name = `Lightning / ${name}`; mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 6; mesh.userData.noInstancing = true;
+    return mesh;
+  }
+  /** A path broken again and again at its middle, the way a discharge wanders. */
+  function jag(a: V, b: V, wild: number, depth: number): V[] {
+    if (!depth) return [a, b];
+    const m = a.clone().lerp(b, .5 + side() * .12).add(v(side(), side() * .35, side()).multiplyScalar(wild));
+    return [...jag(a, m, wild * .54, depth - 1).slice(0, -1), ...jag(m, b, wild * .54, depth - 1)];
+  }
+  type Stroke = Parameters<Parameters<typeof build>[1]>[0];
+  /** One stroke with its forks. Everything hangs down, and thins out as it goes. */
+  function fork(stroke: Stroke, a: V, b: V, wide: number, bright: number, from: number, to: number, forks: number, deep = 0) {
+    const path = jag(a, b, a.distanceTo(b) * .085, deep ? 5 : 7);
+    stroke(path, wide, bright, from, to);
+    for (let i = 0; i < forks; i++) {
+      const k = .12 + .7 * (i + rnd()) / forks, at = path[Math.floor(k * (path.length - 1))], long = a.distanceTo(b) * (.16 + .26 * rnd()) * (1 - .4 * k);
+      const way = b.clone().sub(a).normalize().multiplyScalar(.55).add(v(side(), -.35 * rnd(), side() * .7)).normalize();
+      const born = from + (to - from) * k;
+      fork(stroke, at.clone(), at.clone().addScaledVector(way, long), wide * .5, bright * .6, born, born + (to - from) * .35, deep ? 0 : 2 + Math.floor(rnd() * 2), deep + 1);
+    }
+  }
+  const { x: cx, z: cz, tip, half } = crane;
+  const sky = build("sky", stroke => fork(stroke, v(cx - 26, 150, cz - 46), v(cx, tip, cz), .62, 1, 0, 1, 11));
+  const behind = build("behind", stroke => fork(stroke, v(14, 120, 0), v(0, 0, 0), .42, 1, 0, 1, 9));
+  const mast = build("mast", stroke => {
+    const legs = [[1, 1], [1, -1], [-1, -1], [-1, 1]];
+    for (let i = 0; i < 150; i++) {
+      const y = tip - (tip - 1) * (i + rnd()) / 150, leg = Math.floor(rnd() * 4), next = (leg + (rnd() < .5 ? 1 : 3)) % 4, out = (y < 5.6 ? 2.15 : half) * (1.04 + .25 * rnd()), born = (tip - y) / tip;
+      const a = v(cx + legs[leg][0] * out, y, cz + legs[leg][1] * out), down = 1 + 2.6 * rnd(), hop = rnd() < .55 ? next : leg;
+      const b = v(cx + legs[hop][0] * out, Math.max(.1, y - down), cz + legs[hop][1] * out);
+      stroke(jag(a, b, .34, 4), .018 + .02 * rnd(), 1.1, born, born + down / tip, i);
+      if (rnd() < .4) stroke(jag(a, a.clone().add(v(legs[leg][0] * (.5 + 1.5 * rnd()), side(), legs[leg][1] * (.5 + 1.5 * rnd()))), .3, 4), .012, .8, born, born + .02, i + 200);
+    }
+  });
+  const ground = build("ground", stroke => {
+    for (let i = 0; i < 26; i++) {
+      const angle = (i + rnd() * .8) / 26 * Math.PI * 2, long = 9 + 15 * rnd(), start = 1.9;
+      const at = (r: number, a = angle) => v(cx + Math.cos(a) * r, .05, cz + Math.sin(a) * r);
+      const flat = (path: V[]) => path.map(p => p.setY(.05 + .05 * rnd()));
+      stroke(flat(jag(at(start), at(long), 1.5, 6)), .03, 1, start / 24, long / 24, i);
+      for (let k = 0; k < 3; k++) { const r = start + (long - start) * (.25 + .6 * rnd()); stroke(flat(jag(at(r), at(r + 2 + 3 * rnd(), angle + side() * .3), .7, 4)), .018, .7, r / 24, (r + 4) / 24, i + 50 + k * 30); }
+    }
+  });
+  const set = (mesh: ThreeTypes.Mesh, gain: number, grown = 1, band = 0, time = 0) => {
+    const u = (mesh.material as ThreeTypes.ShaderMaterial).uniforms;
+    mesh.visible = gain > .002; u.uGain.value = gain; u.uGrown.value = grown; u.uBand.value = band; u.uTime.value = time;
   };
-  const main = stroke(from, to, .13, 3, 3.2);
-  stroke(main[6], main[6].clone().add(new THREE.Vector3(17, -22, 4)), .1, 1.4, 3);
-  stroke(main[11], main[11].clone().add(new THREE.Vector3(-13, -15, 5)), .08, 1.1, 2.4);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
-  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  const material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.name = "Lightning over the crane"; mesh.visible = false; mesh.renderOrder = 5;
+  /** A stroke's life, in seconds since its leader left the cloud: it feels its way down, strikes, and strikes again twice. */
+  const life = (s: number, leader: number) => {
+    if (s < 0) return [0, 0];
+    if (s < leader) return [.05, (s / leader) ** 1.3];
+    const t = s - leader, burst = (at: number, much: number) => t < at ? 0 : much * Math.exp(-(t - at) * 11);
+    return [Math.min(1.5, burst(0, 1.5) + burst(.17, .9) + burst(.36, 1.1) + (t < .7 ? .10 * (1 - t / .7) : 0)), 1];
+  };
   return {
-    mesh,
-    /** Seconds since it struck: it flares twice and is gone. */
-    age(s: number) {
-      const k = s < 0 ? 0 : s < .09 ? 1 : s < .14 ? .25 : Math.max(0, 1 - (s - .14) / .3);
-      mesh.visible = k > 0; material.opacity = k;
+    parts: [sky, mast, ground, behind],
+    strike(s: number, leader = .3) { const [gain, grown] = life(s, leader); set(sky, gain, grown); },
+    /** 0..1: how far down the crane the current has come, then how far out over the ground. */
+    run(down: number, over: number, time: number) {
+      set(mast, down > 0 && down < 1.25 ? 1 : 0, Math.min(1.25, down), .16, time);
+      set(ground, over > 0 && over < 1.5 ? 1.1 * Math.min(1, (1.5 - over) * 2) : 0, over, .5, time);
     },
+    back(s: number, at?: V, size = 1) { if (at) { behind.position.copy(at); behind.scale.setScalar(size); behind.rotation.y = at.x + at.z; } const [gain, grown] = life(s, .05); set(behind, gain, grown); },
+    off() { for (const mesh of [sky, mast, ground, behind]) set(mesh, 0); },
   };
 }

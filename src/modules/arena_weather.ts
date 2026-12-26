@@ -595,19 +595,19 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
 
   // ── Lightning ──
   const falling = () => dark ? night.rain : now.rain;
-  let flash = 0, nextFlash = 4, strikes = 0, restrike = 0;
+  let flash = 0, nextFlash = 4, strikes = 0, restrike = 0, peak = 1;
   function updateLightning(dt: number) {
     flash = Math.max(0, flash - dt * 5.5);
     if ((dark ? night.storm : now.storm) > .5) {
       nextFlash -= dt;
       if (nextFlash <= 0) {
-        nextFlash = 5 + Math.random() * 9; flash = 1; strikes++; restrike = Math.random() < .6 ? .13 : 0;
+        nextFlash = 5 + Math.random() * 9; flash = 1; strikes++; restrike = Math.random() < .6 ? .13 : 0; peak = 1;
         skyU.uFlashAz.value = Math.random() * 6.283;
       } else if (restrike > 0 && (restrike -= dt) <= 0) flash = .8;
     }
-    skyU.uFlash.value = flash * flash;
+    skyU.uFlash.value = flash * flash * peak;
     const hemi = (window as any).__extHemi;
-    if (hemi && !dark) hemi.intensity = flash * flash * 2.6;
+    if (hemi && !dark) hemi.intensity = flash * flash * peak * 2.6;
   }
 
   const weather: any = ((window as any).__rbWeather = { name: current.name, wind: 0, rain: 0, dust: 0, night: 0, storm: 0, lightning: 0 });
@@ -641,7 +641,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     /** Baked light for the street (street_light.ts), once it has loaded. */
     setStreet(light: StreetLight | null) { street = light; lightStreet(); },
     /** For the opening of a blackout: change something about the weather that is on, dim its sky, put lamps out. */
-    stage(over: Partial<Record<"stars" | "haze" | "mist", number>>, level = 1, lampsLit = 1) {
+    stage(over: Partial<Record<"stars" | "haze" | "mist" | "sheets" | "wind" | "motes" | "shaft", number>>, level = 1, lampsLit = 1) {
       copy(now, to, to, 0); Object.assign(now, over); lamps = lampsLit;
       for (const k of ["zenith", "mid", "horizon", "glow", "cloudLit", "cloudShade", "sunColor", "moteColor"] as const) (now as any)[k].multiplyScalar(level);
       now.env *= level; now.night *= level;
@@ -649,9 +649,12 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     },
     /** A ring runs down the dome, from overhead to the horizon, in `seconds`. */
     ring(seconds: number) { sweep = 0; announced = false; ringSpeed = 1 / seconds; },
-    strike(az: number) { flash = 1; strikes++; restrike = .13; nextFlash = 9; skyU.uFlashAz.value = az; },
+    /** Lightning now, over there. `power` under 1 keeps it in the clouds, so a stroke still stands out against them. */
+    strike(az: number, power = 1) { flash = 1; strikes++; restrike = .13; nextFlash = 9; peak = power; skyU.uFlashAz.value = az; },
+    /** No lightning of its own accord for this long. */
+    hush(seconds: number) { nextFlash = Math.max(nextFlash, seconds); },
     /** 0..1: how much of a lightning flash is in the sky now. */
-    get flash() { return flash * flash; },
+    get flash() { return flash * flash * peak; },
     /** Blackout on or off. The game owns the lights while it is on. */
     setDark(on: boolean, left = { lines: 0, rain: 0, storm: 0, beams: false }) {
       dark = on; night = left; lightStreet();

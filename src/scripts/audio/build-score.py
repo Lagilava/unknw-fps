@@ -46,8 +46,8 @@ CUTS = {
                  "floor": 11.5, "fade": 15.3, "out": 16.1, "end": 17.5},
     # The later blackouts (modules/blackouts.ts): "in" is where the pulse starts, "out" where the wave does.
     "blackout_20": {"note": 7.8, "in": 10.8, "out": 13.4, "end": 14.8},
-    "blackout_30": {"note": 9.8, "pilot": 10.7, "out": 12.7, "end": 14.1},
-    "blackout_40": {"note": 3.0, "cut": 6.7, "in": 11.3, "out": 12.9, "end": 14.3},
+    "blackout_30": {"note": 7.6, "pilot": 12.0, "fire": 12.35, "out": 14.7, "end": 16.1},
+    "blackout_40": {"note": 3.5, "cut": 5.75, "ring": 7.9, "shut": 10.4, "in": 12.25, "out": 15.2, "end": 16.6},
     "blackout_50": {"stars": 8.6, "in": 11.2, "out": 13.0, "end": 14.4},
 }
 
@@ -1727,12 +1727,16 @@ def storm(s, c):
     """The storm is the score. One bare fifth under the flame."""
     s.add(pad([n("D2"), n("A2")], c["out"] - c["note"], 140, 900, 1.0, .3), c["note"], -7, 0, -5, True)
     s.add(pad([n("Eb3")], c["out"] - c["pilot"], 200, 900, 1.4, .3), c["pilot"], -17, .2, -4, True)
+    later_pulse(s, c["fire"], c["out"], -9)
 
 
 def brought(s, c):
-    """One bass note that comes at you and stops dead as the body covers the lens. Then nothing until they give way."""
+    """One bass note that comes at you and stops dead as the body covers the lens. Another closes with the circle and
+    stops with it. Then nothing until the fire pushes them back."""
     x = reese(n("Eb1"), round(c["cut"] - c["note"], 3), 700, .66)
     s.add(fade(x * (np.linspace(0, 1, len(x)) ** 1.8)[:, None], .3, .012), c["note"], 1, 0, None)
+    x = reese(n("Bb0"), round(c["shut"] - c["ring"], 3), 480, .5)
+    s.add(fade(x * (np.linspace(0, 1, len(x)) ** 1.6)[:, None], .3, .012), c["ring"], -4, 0, None)
     later_pulse(s, c["in"], c["out"], -8)
 
 

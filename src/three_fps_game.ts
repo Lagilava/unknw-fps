@@ -13,7 +13,7 @@ import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { BLACK, blackoutFor, flashAt, LATER_FILMS, WAKE } from "./modules/blackouts";
-import { createPowerBox, createSkyBolt } from "./modules/blackout_props";
+import { createLightning, createPowerBox } from "./modules/blackout_props";
 import { createArenaWeather, installArenaFog, type ArenaWeather } from "./modules/arena_weather";
 import { createArenaPost, prepareDepth } from "./modules/arena_post";
 import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, STANDARD_LOOK } from "./modules/color_grade";
@@ -4688,7 +4688,7 @@ function createLightningEffect() {
     if (!darkWaveActive) { nightFlash = 0; return; }
     const { sky } = blackoutFor(game.wave), hemi = window.__extHemi;
     nightFlash = Math.max(sky.storm ? arenaWeather?.flash ?? 0 : 0, cutscene.active ? cutscene.flash || 0 : 0);
-    if (hemi && sky.storm && !cutscene.lightBoosted) hemi.intensity = sky.fill + nightFlash * 9;
+    if (hemi && sky.storm && !cutscene.lightBoosted) hemi.intensity = sky.fill + nightFlash * (cutscene.film?.fill ?? 9);
   }
   refreshEnvironmentLightRegistry();
   // (Removed: a stray `dirLight.shadow.mapSize.set(512,512)` on the first
@@ -16985,7 +16985,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (flameState.throttle <= 0.001) {
       flameState.lightActive = false;
       // Next pull starts a fresh stream from wherever the muzzle is then.
-      flameJetFX?.stop();
+      if (!cutscene.burning) flameJetFX?.stop();
       // The nozzle keeps a pilot light lit whenever the weapon is out during the
       // blackout, so it reads as a flamethrower before the trigger is pulled.
       if (idle && particleFX) {
@@ -18862,6 +18862,17 @@ async function spawnEnemies(wave, options: any = {}) {
   // ── The later blackouts ────────────────────────────────────────────────────
   // Waves 20 to 50 have films of their own (modules/blackouts.ts says what happens when; this carries it out). They end like
   // the first one: black, then the wave. The player is turned to the freest ground first, so a wall never cuts a shot short.
+  const filmShake = new THREE.Euler();
+  /** What only the films throw into the air. */
+  function defineFilmFx() {
+    if (!particleFX || cutscene.fxReady) return;
+    cutscene.fxReady = true;
+    particleFX.definePreset("filmSparks", { layer: "add", shape: 1, count: 34, speed: [3, 15], spread: 1, life: [.7, 1.7], size: [.5, .1], color: [0xf4f8ff, 0xff9a3c], gravity: 13, drag: .7, hard: 2.4, bounce: .4, rise: .5 });
+    particleFX.definePreset("filmDrip", { layer: "add", shape: 1, count: 3, speed: [1, 6], spread: 1, life: [.5, 1.3], size: [.34, .06], color: [0xe8f2ff, 0x5f9cff], gravity: 13, drag: .5, hard: 2.4, bounce: .35, rise: .2 });
+    particleFX.definePreset("filmLampFlash", { layer: "add", count: 1, speed: [0, .1], life: [.16, .22], size: [5, .6], color: [0xfff4dc, 0x9cc4ff], gravity: 0, hard: 1.3, jitter: 0 });
+    particleFX.definePreset("filmSmoke", { layer: "alpha", shape: 4, count: 6, speed: [.4, 1.6], spread: 1, life: [1.4, 2.6], size: [.7, 3], color: [0x6b7076, 0x2c3034], alpha: .4, gravity: -.4, drag: 2, attack: .15, rise: .6 });
+    particleFX.definePreset("filmMote", { layer: "add", shape: 1, count: 1, life: [.5, .62], size: [.16, .30], color: [0xfff2d2, 0x7fc4ff], alpha: .9, gravity: 0, drag: 0, attack: .3, hard: 2.6 });
+  }
   const FILM_FEET = Math.PI / 8, filmSpot = new THREE.Vector3(), filmWay = new THREE.Vector3();
   function filmRoom(heading, metres) {
     const x = -Math.sin(heading), z = -Math.cos(heading);
@@ -18877,11 +18888,14 @@ async function spawnEnemies(wave, options: any = {}) {
     for (let i = 1; i < 16; i++) { const h = yaw.rotation.y + i * FILM_FEET, f = free(h); if (f > best + .05) { best = f; heading = h; } }
     yaw.rotation.y = heading; pitch.rotation.x = 0;
     mouse.down = mouse.aiming = false;
-    cutscene.film = film;
+    cutscene.film = film; cutscene.heading = heading;
     cutscene.mark = 0; cutscene.flash = 0; cutscene.boltFrom = cutscene.flashFrom = cutscene.pilotFrom = cutscene.unveilFrom = cutscene.lowerFrom = -1;
     cutscene.lampsOut = []; cutscene.level = 1; cutscene.armed = false;
     cutscene.ahead = filmRoom(heading, film.room[0]) / film.room[0];
     cutscene.behind = filmRoom(heading + Math.PI, film.room[1]) / film.room[1];
+    cutscene.aside = Math.min(filmRoom(heading - Math.PI / 2, 9.5), 9.5) / 9.5;
+    cutscene.sparkAcc = cutscene.burnT = 0;
+    defineFilmFx();
     cutscene.roofed = sheltered(yaw.position.x, yaw.position.z);
     cutscene.durA = film.out; cutscene.durC = WAKE; cutscene.relight = true;
     applyWaveLighting(film.opens, false);
@@ -18902,17 +18916,25 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   /** A spot given from the player ([ahead, right, up]) in the world; the ground there is only so long. */
   function placeFilm([f, r, y], target) {
-    const s = f > 0 ? cutscene.ahead : cutscene.behind, sin = Math.sin(yaw.rotation.y), cos = Math.cos(yaw.rotation.y), a = f * Math.max(.45, s), b = r * Math.max(.7, s);
+    const s = f > 0 ? cutscene.ahead : cutscene.behind, sin = Math.sin(cutscene.heading), cos = Math.cos(cutscene.heading), a = f * Math.max(.45, s), b = r * (r > 6 ? cutscene.aside : Math.max(.7, s));
     return target.set(yaw.position.x - sin * a + cos * b, y, yaw.position.z - cos * a - sin * b);
   }
   function doFilmMark(what, value, at) {
     if (what === "ring") arenaWeather?.ring(value);
-    else if (what === "bolt") {
-      arenaWeather?.strike(Math.atan2(-28, 12));
-      cutscene.boltFrom = at; filmWay.set(0, 35, 2);
-      for (let i = 0; i < 5; i++) particleFX?.emit("bulletMetal", filmWay, flameUpNormal, { intensity: 1.6, scale: 2.2 });
+    else if (what === "strike") cutscene.boltFrom = at; // the leader takes .3 s to come down; playFilm does the rest
+    else if (what === "glimmer") arenaWeather?.strike(value, .16);
+    else if (what === "burst") { // lamps blowing out, glass and all
+      for (const i of value) {
+        filmWay.fromArray(window.RoomBreachEnvironment.SITE_FLOODS[i].at);
+        particleFX?.emit("filmLampFlash", filmWay, flameUpNormal);
+        for (let k = 0; k < 2; k++) particleFX?.emit("filmSparks", filmWay, flameUpNormal);
+        particleFX?.emit("filmSmoke", filmWay, flameUpNormal);
+      }
+      doFilmMark("lamps", value, at);
     } else if (what === "lamps" || what === "level") {
-      if (what === "lamps") cutscene.lampsOut.push(...value); else cutscene.level = value;
+      if (what === "lamps") cutscene.lampsOut.push(...value); 
+      // Without the pass that draws the rolling dark (low settings, WebGPU) the daylight itself has to go down instead.
+      else cutscene.level = cutscene.film.dark && !arenaPass?.enabled ? Math.min(cutscene.level, value ** 2.5) : value;
       if (darkWaveActive) return;
       scene.userData.siteFloodsOut?.(cutscene.lampsOut);
       arenaWeather?.stage(cutscene.film.air || {}, cutscene.level, 1 - cutscene.lampsOut.length / 11);
@@ -18921,7 +18943,12 @@ async function spawnEnemies(wave, options: any = {}) {
       applyWaveLighting(filmWave(), false);
       const veil = window.__rbFireSkyDome?.material?.uniforms?.uVeil;
       if (veil && cutscene.film.marks.some(m => m[1] === "unveil")) veil.value = 0;
-    } else if (what === "flash") cutscene.flashFrom = at;
+    } else if (what === "flash") { // a stroke behind them, [ahead, right] of the player, and how big
+      cutscene.flashFrom = at;
+      cutscene.flashSpot = placeFilm([value[0], value[1], 0], new THREE.Vector3()).clone(); cutscene.flashSize = value[2];
+      const sin = Math.sin(cutscene.heading), cos = Math.cos(cutscene.heading); // the sky is as far as it is, whatever the walls do
+      cutscene.flashSpot.set(yaw.position.x - sin * value[0] + cos * value[1], 0, yaw.position.z - cos * value[0] - sin * value[1]);
+    }
     else if (what === "unveil") { cutscene.unveilFrom = at; cutscene.unveilFor = value; }
     else if (what === "lower") { if (!keptFlame.owned) { cutscene.lowerFrom = at; hangFlamethrower(value); } }
     else if (what === "pilot") {
@@ -18968,7 +18995,23 @@ async function spawnEnemies(wave, options: any = {}) {
       doFilmMark(what, value, at);
     }
     cutscene.flash = cutscene.flashFrom < 0 ? 0 : flashAt(t - cutscene.flashFrom);
-    if (cutscene.boltFrom >= 0) skyBolt?.age(t - cutscene.boltFrom);
+    if (lightning) {
+      const struck = cutscene.boltFrom < 0 ? -1 : t - cutscene.boltFrom - .3;
+      lightning.strike(cutscene.boltFrom < 0 ? -1 : t - cutscene.boltFrom);
+      if (struck >= 0 && !cutscene.boltHit) { cutscene.boltHit = true; arenaWeather?.strike(Math.atan2(-48, -26), .34); filmWay.set(0, 35, 2); particleFX?.emit("filmLampFlash", filmWay, flameUpNormal, { scale: 2 }); for (let i = 0; i < 6; i++) particleFX?.emit("filmSparks", filmWay, flameUpNormal, { scale: 1.5 }); }
+      const [ran, spread] = film.current?.(t) ?? [0, 0];
+      lightning.run(ran, spread, t);
+      if (cutscene.flashFrom >= 0) lightning.back(t - cutscene.flashFrom, cutscene.flashSpot, cutscene.flashSize);
+      if (ran > 0 && ran < 1.1) { // sparks fall from wherever the current has got to, and it lights the steel round it
+        gunFlashMuzzleTmp.set(1.6, Math.max(1, 35 * (1 - ran)), 4.4);
+        placeCutsceneGlow(0x9cc4ff, 60 * (.6 + .4 * Math.sin(t * 71) * Math.sin(t * 43)));
+        gunFlash.distance = 24;
+        for (cutscene.sparkAcc += dt * 34; cutscene.sparkAcc >= 1; cutscene.sparkAcc--) { filmWay.set(Math.random() * 2 - 1, Math.max(.4, 35 * (1 - ran) + Math.random() * 2), 2 + Math.random() * 2 - 1); particleFX?.emit("filmDrip", filmWay, flameUpNormal); }
+      } else if (ran >= 1.1 && cutscene.pilotFrom < 0) gunFlash.intensity = 0;
+    }
+    const key = film.key?.(t);
+    if (key) { placeFilm(key.at, gunFlashMuzzleTmp); placeCutsceneGlow(key.color, key.power); gunFlash.distance = 7; }
+    if (film.turn) yaw.rotation.y = cutscene.heading + film.turn(t);
     if (cutscene.unveilFrom >= 0) {
       const veil = window.__rbFireSkyDome?.material?.uniforms?.uVeil;
       if (veil) veil.value = Math.min(1, (t - cutscene.unveilFrom) / cutscene.unveilFor);
@@ -18982,6 +19025,7 @@ async function spawnEnemies(wave, options: any = {}) {
     cutsceneEyeTmp.x += Math.sin(cutscene.t * .8) * breathe; cutsceneEyeTmp.y += Math.sin(cutscene.t * .7 + 2) * breathe * .7;
     cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
     if (view.roll) cutsceneQuatTmp.multiply(cutsceneRollQuatTmp.setFromAxisAngle(CUTSCENE_ROLL_AXIS, view.roll));
+    if (view.shake) cutsceneQuatTmp.multiply(cutsceneRollQuatTmp.setFromEuler(filmShake.set(view.shake * .09 * Math.sin(t * 47) * Math.sin(t * 13 + 1), view.shake * .09 * Math.sin(t * 41 + 2) * Math.sin(t * 17), view.shake * .05 * Math.sin(t * 37 + 4))));
     applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, view.fov);
 
     const stage = film.drones?.(t);
@@ -18999,6 +19043,28 @@ async function spawnEnemies(wave, options: any = {}) {
       mesh.scale.setScalar(1); // some are still growing into the world
       mesh.visible = true;
     });
+    if (arenaPass) {
+      const dark = arenaPass.dark, now = film.dark?.(t);
+      dark.amount = now ? 1 : 0;
+      if (now) {
+        dark.ring = !!now.ring; dark.reach = now.reach; dark.height = now.height; dark.shadow = now.shadow; dark.time = t; dark.coreFall = now.height > 40 ? .012 : .7; dark.day.fromArray(now.day);
+        dark.x = now.ring ? yaw.position.x : 0; dark.z = now.ring ? yaw.position.z : 1;
+        for (let i = 0; i < 6; i++) {
+          const mesh = cutscene.cast[i]?.enemy.mesh, core = dark.cores[i];
+          if (mesh && mesh.position.y > -30) core.set(mesh.position.x, mesh.position.y + 2.4, mesh.position.z, now.height > 15 ? .8 : .42);
+          else if (now.height > 40) core.set(-70 + i * 28, 10 + 9 * (i % 3), now.reach - 9 - 7 * (i % 2), 1.1 * Math.max(0, Math.sin(t * (2.1 + i * .6) + i * 2)) ** 6); // too far off to be shapes: only something alive in there
+          else core.set(0, 0, 0, 0);
+        }
+      }
+    }
+    // Light comes loose from the ground and goes into them.
+    if (film.dark && t > 5.9 && t < 7.9 && cutscene.cast[0]) {
+      const at = cutscene.cast[0].enemy.mesh.position;
+      for (cutscene.sparkAcc += dt * 130; cutscene.sparkAcc >= 1; cutscene.sparkAcc--) {
+        const x = at.x - 3 + Math.random() * 7, y = Math.random() ** 2 * 5, z = at.z + 2 + Math.random() * 6, life = .55;
+        particleFX?.spawn("filmMote", x, y, z, (at.x - x) / life * .8, (at.y + 2.5 - y) / life * .8, (at.z + .5 + 3 * life - z) / life * .8);
+      }
+    }
 
     if (cutscene.prop && cutscene.lowerFrom >= 0) {
       const k = Math.min(1, (t - cutscene.lowerFrom) / 1.7), rest = Math.max(0, t - cutscene.lowerFrom - 1.7);
@@ -19021,6 +19087,17 @@ async function spawnEnemies(wave, options: any = {}) {
         const lit = cutsceneEase((t - cutscene.pilotFrom) / .35);
         placeCutsceneGlow(0xff8a3c, lit * (2.4 + .3 * Math.sin(cutscene.t * 17) + .5 * Math.exp(-(t - cutscene.pilotFrom) * 3)) * (cutscene.pilotReach > 8 ? 2.2 : 1));
         gunFlash.distance = cutscene.pilotReach;
+        const fire = film.fire?.(t);
+        if (fire) {
+          cutscene.burning = true; cutscene.burnT += dt; pitch.rotation.x = -fire.down;
+          const flat = Math.cos(fire.down), high = flameMuzzleTmp.y - .06, lands = fire.down > .06 ? high / Math.sin(fire.down) : 99;
+          flameDirTmp.set(-Math.sin(yaw.rotation.y) * flat, -Math.sin(fire.down), -Math.cos(yaw.rotation.y) * flat);
+          Object.assign(flameFrame, { origin: flameMuzzleTmp, dir: flameDirTmp, reach: Math.min(FLAME_RANGE, lands), surface: lands < FLAME_RANGE, throttle: fire.throttle, dt, time: cutscene.burnT });
+          flameJetFX?.emit(flameFrame);
+          if (flameFrame.surface) { filmSpot.copy(flameMuzzleTmp).addScaledVector(flameDirTmp, lands); flameJetFX?.emitSurface(filmSpot, flameUpNormal, flameDirTmp, fire.throttle, lands); }
+          const light = flameJetFX?.lightSample(flameFrame, flameState.light);
+          if (light) { gunFlashMuzzleTmp.set(light.x, light.y, light.z); if (flameFrame.surface) gunFlashMuzzleTmp.lerp(flameMuzzleTmp, .6); placeCutsceneGlow(0xff8a3c, light.intensity); gunFlash.distance = GUN_FLASH_DISTANCE; }
+        }
       }
     }
     if (cutscene.smokeFrom && t - cutscene.smokeFrom < 1.6 && particleFX && Math.random() < dt * 9) { powerBox?.target(filmSpot); particleFX.emit("smoke", filmSpot, flameUpNormal, { intensity: .4, scale: .35 }); }
@@ -19035,7 +19112,10 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!film) return;
     cutscene.film = null; cutscene.flash = 0; cutscene.armed = false; cutscene.smokeFrom = 0;
     if (powerBox) powerBox.root.visible = false;
-    skyBolt?.age(-1);
+    lightning?.off(); cutscene.boltHit = cutscene.burning = false;
+    if (arenaPass) arenaPass.dark.amount = 0;
+    if (film.fire) flameJetFX?.stop();
+    pitch.rotation.x = 0;
     scene.userData.siteFloodsOut?.([]);
     for (const { enemy, x, y, z, size, turn } of cutscene.cast) if (enemy.mesh) { enemy.mesh.position.set(x, y, z); enemy.mesh.scale.setScalar(size); enemy.mesh.rotation.y = turn; if (enemy.alive) ensureLiveEnemyVisible(enemy); }
     cutscene.cast = [];
@@ -19056,7 +19136,7 @@ async function spawnEnemies(wave, options: any = {}) {
       enemy.enters = false; enemy.smoothVelX = enemy.smoothVelZ = 0; enemy.smartPlanValid = false;
     });
   }
-  let powerBox: ReturnType<typeof createPowerBox> | null = null, skyBolt: ReturnType<typeof createSkyBolt> | null = null;
+  let powerBox: ReturnType<typeof createPowerBox> | null = null, lightning: ReturnType<typeof createLightning> | null = null;
 
   function startBlackoutCutscene(force = false) {
     if (cutscene.active) return false;
@@ -19132,8 +19212,8 @@ async function spawnEnemies(wave, options: any = {}) {
     fall.addColorStop(0, "rgba(0,0,0,0.85)"); fall.addColorStop(1, "rgba(0,0,0,0)");
     g.fillStyle = fall; g.fillRect(0, 0, 64, 64);
     powerBox = createPowerBox(THREE);
-    skyBolt = createSkyBolt(THREE, new THREE.Vector3(-13, 88, -30), new THREE.Vector3(0, 35, 2));
-    scene.add(powerBox.root, skyBolt.mesh);
+    lightning = createLightning(THREE, { x: 0, z: 2, tip: 35, half: .8 });
+    scene.add(powerBox.root, ...lightning.parts);
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(1.7, 0.6),
       new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }),

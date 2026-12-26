@@ -180,6 +180,59 @@ const JOIN = /* glsl */`
     }
     return c;
   }
+  // The dark the drones bring (wave 40's opening, modules/blackouts.ts): a wall of black smoke that rolls over the site,
+  // or closes in round one spot. Marched through, so it has a face, a height and light inside it.
+  uniform vec4 uDark;      // wall: the way it travels (x, z), how far it has come. ring: its centre (x, z), its radius. w: 1 = ring
+  uniform vec4 uDarkState; // how much of it there is, its height in metres, seconds, how far its shadow falls ahead of it
+  uniform vec4 uCores[6];  // lights inside it: x, y, z, strength
+  uniform float uCoreFall; // how quickly that light dies away
+  uniform vec3 uDarkDay;   // the daylight on its face
+  float h13(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+  float n3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+    return mix(mix(mix(h13(i), h13(i + vec3(1, 0, 0)), f.x), mix(h13(i + vec3(0, 1, 0)), h13(i + vec3(1, 1, 0)), f.x), f.y),
+      mix(mix(h13(i + vec3(0, 0, 1)), h13(i + vec3(1, 0, 1)), f.x), mix(h13(i + vec3(0, 1, 1)), h13(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
+  float within(vec3 p) { return uDark.w > .5 ? distance(p.xz, uDark.xy) - uDark.z : uDark.z - dot(p.xz, uDark.xy); }
+  float billow(vec3 p) { // big rolls that turn over at the face, small ones on them
+    float s = uDarkState.y > 15. ? .085 : .34; vec3 q = p * s; q.y -= uDarkState.z * .22 * (s > .2 ? 1.6 : 1.); q.xz += uDarkState.z * .07;
+    float a = n3(q), b = n3(q * 2.3 + 7.1 + a * .8), c = n3(q * 5.1 + 3.3 - uDarkState.z * .1);
+    return a * .55 + b * .3 + c * .15;
+  }
+  vec3 theDark(vec3 c) {
+    float d = textureLod(tDepth, vUv, 0.).r;
+    vec4 v = uInvProj * vec4(vec3(vUv, d) * 2. - 1., 1.);
+    vec3 w = (uCam * vec4(v.xyz / v.w, 1.)).xyz, eye = uCam[3].xyz, ray = w - eye;
+    float len = length(ray), H = uDarkState.y, big = H > 15. ? 1. : .3; ray /= len;
+    // What it is about to reach is already in its shadow; the sky over it is not, so its crest stands out.
+    if (d >= .999999) len = 520.;
+    else c *= mix(1., .22, smoothstep(-uDarkState.w, 0., within(w)) * uDarkState.x);
+    float t0 = 0., run = H > 15. ? 62. : 15.;
+    if (uDark.w < .5) { float s0 = within(eye), rate = -dot(ray.xz, uDark.xy); if (s0 < -9.) { if (rate < 1e-3) return c; t0 = (-9. - s0) / rate; } }
+    else {
+      if (eye.y > H + 2.) { if (ray.y > -1e-3) return c; t0 = (eye.y - H - 2.) / -ray.y; }
+      vec2 o = eye.xz - uDark.xy; float R = max(uDark.z - 3., 0.), a = dot(ray.xz, ray.xz), b = dot(o, ray.xz), k = dot(o, o) - R * R;
+      if (k < 0. && a > 1e-5) t0 = max(t0, (-b + sqrt(max(b * b - a * k, 0.))) / a);
+    }
+    if (t0 >= len) return c;
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+    float step_ = min(run, len - t0) / float(DARK_TAPS), through = 1.; vec3 lit = vec3(0.);
+    for (int i = 0; i < DARK_TAPS; i++) {
+      float t = t0 + (float(i) + ign) * step_; vec3 p = eye + ray * t;
+      float s = within(p), b = billow(p), top = H * (1. - exp(-max(s + 6. * big, 0.) / (9. * big))) + (b - .5) * H * .55;
+      float dens = smoothstep(0., 3.5 * big, s + (b - .5) * 22. * big) * smoothstep(0., 3. * big, top - p.y);
+      if (dens < .004) continue;
+      // Daylight reaches the bulges of the face and the crown, never the folds.
+      float face = exp(-max(s, 0.) / (7. * big)), bulge = smoothstep(.42, .72, b);
+      vec3 col = uDarkDay * (.004 + .085 * bulge * bulge * face * (.25 + .75 * clamp(p.y / H, 0., 1.)));
+      for (int k = 0; k < 6; k++) { vec3 o = p - uCores[k].xyz; col += vec3(.16, .46, 1.) * uCores[k].w * (.2 + b * b * 1.6) / (1. + dot(o, o) * uCoreFall); }
+      float gone = 1. - exp(-dens * step_ * (big > .5 ? .55 : 1.5));
+      lit += col * gone * through; through *= 1. - gone;
+      if (through < .01) break;
+    }
+    // Deep in it there is nothing left to see, however thinly it was sampled.
+    vec3 end = eye + ray * min(t0 + run, len);
+    through *= 1. - smoothstep(4. * big, 14. * big, within(end)) * step(end.y, H * .8);
+    return mix(c, c * through + lit, uDarkState.x);
+  }
   void main() {
     vec4 c = texture2D(tColor, vUv);
     if (any(isnan(c)) || any(isinf(c))) c = vec4(0., 0., 0., 1.); // bloom would spread one bad pixel over the frame
@@ -190,6 +243,7 @@ const JOIN = /* glsl */`
     c.rgb *= mix(mix(vec3(occ), vec3(pow(occ, .8), occ, pow(occ, .92)), .3), vec3(1.), smoothstep(1.2, 2.6, l));
     c.rgb = c.rgb * (1. - re.a * .75) + re.rgb;
     c.rgb += uGlow * texture2D(tShaft, vUv).r;
+    if (uDarkState.x > 0.) c.rgb = theDark(c.rgb);
     if (uHeld > 0.) c.rgb = slowTime(c.rgb);
     gl_FragColor = c;
   }`;
@@ -217,15 +271,18 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
     uniforms: { tColor: tex(), tDepth: tex(), uSun: { value: new THREE.Vector3() }, uAspect: { value: 1 } } });
   const blur = new THREE.ShaderMaterial({ ...twoOut, fragmentShader: SMOOTH,
     uniforms: { tRefl: { value: half.textures[0] }, tOcc: { value: half.textures[1] }, uHalf: { value: new THREE.Vector2(4, 4) } } });
-  const join = new THREE.ShaderMaterial({ ...base, fragmentShader: JOIN,
+  const join = new THREE.ShaderMaterial({ ...base, fragmentShader: JOIN, defines: { DARK_TAPS: high ? 26 : 16 },
     uniforms: { tColor: tex(), tRefl: { value: smooth.textures[0] }, tOcc: { value: smooth.textures[1] }, tShaft: tex(), uGlow: { value: new THREE.Color() },
-      tDepth: tex(), uInvProj: mat4(), uCam: mat4(), uFront: { value: new THREE.Vector4() }, uHeld: { value: 0 }, uLine: { value: new THREE.Color() } } });
+      tDepth: tex(), uInvProj: mat4(), uCam: mat4(), uFront: { value: new THREE.Vector4() }, uHeld: { value: 0 }, uLine: { value: new THREE.Color() },
+      uDark: { value: new THREE.Vector4() }, uDarkState: { value: new THREE.Vector4() }, uDarkDay: { value: new THREE.Color() }, uCoreFall: { value: 1 }, uCores: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) } } });
   const sun = new THREE.Vector3(), forward = new THREE.Vector3();
 
   class ArenaPost extends Pass {
     quad = new FullScreenQuad(gather);
     /** Slow time, written every frame by the game (see slow_time.ts). */
     slow = { strength: 0, reach: 0, centre: new THREE.Vector3() };
+    /** The dark a film brings on (blackouts.ts), written by the game while one plays. `amount` 0 is off. */
+    dark = { amount: 0, ring: false, x: 0, z: 0, reach: 0, height: 40, shadow: 20, coreFall: 1, time: 0, day: join.uniforms.uDarkDay.value as ThreeTypes.Color, cores: join.uniforms.uCores.value as ThreeTypes.Vector4[] };
     setSize(w: number, h: number) {
       size.set(w, h);
       const hw = Math.max(1, Math.round(w / 2)), hh = Math.max(1, Math.round(h / 2));
@@ -262,7 +319,9 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
       const slow = this.slow;
       j.uHeld.value = slow.strength;
       j.tDepth.value = readBuffer.depthTexture;
-      if (slow.strength > 0) {
+      const dark = this.dark;
+      j.uDark.value.set(dark.x, dark.z, dark.reach, dark.ring ? 1 : 0); j.uDarkState.value.set(dark.amount, dark.height, dark.time, dark.shadow); j.uCoreFall.value = dark.coreFall;
+      if (slow.strength > 0 || dark.amount > 0) {
         j.uInvProj.value.copy(cam.projectionMatrixInverse); j.uCam.value.copy(cam.matrixWorld);
         j.uFront.value.set(slow.centre.x, slow.centre.y, slow.centre.z, slow.reach);
         const line = atmo.lines.value;

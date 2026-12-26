@@ -194,6 +194,11 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     sounds. The game carries it out in `startFilm`, `playFilm`, `doFilmMark`, `endFilm`; `dressNight(wave)` puts on the sky, uniforms only.
   - A director set the shots: the dark travels a different way each time (away, all at once, towards you, up into the sky). No text, no
     voices, no hit on every cut. Shot times are also in `CUTS["blackout_20"]`... in `build-score.py` (`cue_blackout_20` to `_50`).
+  - 30 and 40 were restaged ("needs much better visual effects and shot choices"). Keep to that: the camera always moves, no shot
+    holds over about 3 s, the effect is in the frame and not only in the light, and both end on fire that really burns.
+    Lightning is `createLightning` (strike, current down the mast, arcs on the ground); the rolling dark is `arenaPass.dark` (a wall or a
+    closing ring of smoke, marched in the ArenaPost pass, so it needs Reflections and shading on); `fire`, `turn`, `key` (light on a face)
+    and `current` in the film drive the rest. The only light used is `gunFlash`.
   - Spots are [ahead, right, height] from the player, who is turned to the freest ground first. The wave's own drones act in it; everyone
     else waits below ground, because hiding them could change the light count. Props are in `modules/blackout_props.ts`, built at boot.
   - Film one by hand: `pauseForAnimationReview()`, `__rbTest.filmBlackout(40, true)`, `filmStep(seconds)`, `filmFrame()`. Report 8 cores
