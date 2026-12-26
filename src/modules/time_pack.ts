@@ -5,13 +5,16 @@
 // `createPackGauge` is only the behaviour (what is lit, and when), with no three.js in it.
 // `createTimePack` is the model. Everything is in the rig's bind space, on top of the receiver
 // from yard-kit.glb: +Z is the way the player faces, so the bars look towards -Z.
-// Three small draws, no lights: the bars are unlit colours above 1, which bloom picks up.
+// Three small draws (four while the cord is out), no lights: the bars are unlit colours above 1, which bloom picks up.
 
 export const PACK_BARS = 10;
 /** Dead, then waking, when it restarts. */
 const DEAD = .55, WAKE = .55;
 /** The first time it lights up it takes a moment longer. */
 const FIRST_WAKE = .9;
+/** The cord: seconds the hand pulls it for, seconds until the hand lets go, and how fast it runs back in.
+ *  The hand is animated to these: PULL and FREE in src/scripts/animate-slow-reach.py. */
+const CORD_PULL = .2, CORD_FREE = 14 / 60, CORD_BACK = 9;
 /** How fast the bars may climb, in full gauges a second, so a refill is seen happening. */
 const CLIMB = .9;
 
@@ -28,7 +31,7 @@ export type PackEvent = "light" | "dead" | "wake" | "full";
 export function createPackGauge() {
   let level = 0;                 // what the bars show, 0..1
   let mode: "off" | "wake" | "run" | "dead" | "charge" | "full" = "off";
-  let t = 0, clock = 0, flash = 0, lever = 0, wakeFor = WAKE;
+  let t = 0, clock = 0, flash = 0, pulled = 0, sinceFired = 99, wakeFor = WAKE;
   const bars = new Float32Array(PACK_BARS); // brightness of each, bottom first
   const go = (next: typeof mode) => { mode = next; t = 0; };
 
@@ -38,19 +41,19 @@ export function createPackGauge() {
     get level() { return level; },
     /** 0..1: a burst over the whole gauge, on firing and on being ready. */
     get flash() { return flash; },
-    /** 0 up, 1 pressed. */
-    get lever() { return lever; },
+    /** How far the cord on the strap is pulled out, 0..1. */
+    get cord() { return pulled; },
     /** Seconds in the current mode. */
     get time() { return t; },
     /** Real seconds, once a frame. Returns what just happened, for the sound. */
     update(dt: number, state: PackState): PackEvent | null {
       let event: PackEvent | null = null;
-      t += dt; clock += dt;
+      t += dt; clock += dt; sinceFired += dt;
       flash = Math.max(0, flash - dt * 2.2);
 
       if (!state.on) { if (mode !== "off") go("off"); level = 0; }
       else if (state.running > 0) {
-        if (mode !== "run") { go("run"); flash = 1; }
+        if (mode !== "run") { go("run"); flash = 1; sinceFired = 0; }
         level = Math.min(1, state.running);
       } else if (mode === "run") { go("dead"); level = 0; event = "dead"; }
       else if (mode === "off") { go("wake"); wakeFor = FIRST_WAKE; event = "light"; }
@@ -62,8 +65,9 @@ export function createPackGauge() {
         else if (mode === "full" && level < 1) go("charge");
       }
 
-      const down = mode === "run" || mode === "dead" ? 1 : 0;
-      lever += (down - lever) * Math.min(1, dt * (down ? 20 : 7));
+      const k = Math.min(1, sinceFired / CORD_PULL);
+      pulled = sinceFired < CORD_FREE ? k * k * (3 - 2 * k) : Math.exp(-CORD_BACK * (sinceFired - CORD_FREE));
+      if (pulled < .002) pulled = 0;
 
       const lit = level * PACK_BARS;
       for (let i = 0; i < PACK_BARS; i++) {
@@ -115,18 +119,20 @@ export function createTimePack(THREE: typeof import("three"), mergeGeometries: (
     parts.push(box(s * (WIDE / 2 + .013), BASE - .016, FACE - .018, .009, .012, .004, BRASS));
   }
   parts.push(box(0, top + .001, FACE - .002, WIDE + .014, .01, .028, HULL), box(0, BASE - .019, FACE - .002, WIDE + .014, .01, .028, HULL));
-  parts.push(box(.094, 1.255, -.178, .007, .2, .007, STEEL));
-  for (const y of [1.35, 1.165]) parts.push(box(.086, y, -.172, .026, .012, .02, HULL));
+  // The reel on the left shoulder strap that the cord runs into.
+  parts.push(box(.112, 1.526, -.108, .038, .02, .028, HULL, -.5), box(.112, 1.541, -.096, .02, .014, .014, STEEL, -.5));
   const painted = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .35 });
   painted.name = "Time pack housing";
   const housing = new THREE.Mesh(mergeGeometries(parts), painted);
 
-  // The handle on the left side, which slides down its rod. The hand is animated onto this spot:
-  // HX, HY, HZ and DROP in src/scripts/animate-slow-reach.py are the same numbers.
-  const lever = new THREE.Mesh(mergeGeometries([
-    box(0, 0, 0, .018, .085, .02, BRASS), box(0, .046, 0, .024, .008, .026, HULL), box(0, -.046, 0, .024, .008, .026, HULL),
+  // The grip on the shoulder strap, pulled forward over the shoulder on its cord. It sits where a hand
+  // reaching over the same shoulder really lands, and the hand is animated onto it: GRIP and PULLED in
+  // src/scripts/animate-slow-reach.py are the same numbers.
+  const GRIP = new THREE.Vector3(.118, 1.556, -.088), PULLED = new THREE.Vector3(.15, 1.54, .075), REEL = new THREE.Vector3(.112, 1.541, -.096);
+  const grip = new THREE.Mesh(mergeGeometries([
+    box(0, 0, 0, .085, .02, .02, BRASS), box(.046, 0, 0, .008, .026, .026, HULL), box(-.046, 0, 0, .008, .026, .026, HULL),
   ]), painted);
-  const LEVER = [.094, 1.268, -.186] as const, LEVER_DROP = .055;
+  const cord = new THREE.Mesh(box(0, 0, .5, .006, .006, 1, INK), painted);
 
   const BAR_VERTS = 24;
   const cells = new THREE.Mesh(
@@ -136,11 +142,12 @@ export function createTimePack(THREE: typeof import("three"), mergeGeometries: (
   const colour = cells.geometry.attributes.color;
   colour.setUsage(THREE.DynamicDrawUsage);
 
-  for (const mesh of [housing, lever, cells]) { mesh.frustumCulled = false; group.add(mesh); }
-  housing.receiveShadow = lever.receiveShadow = true;
+  for (const mesh of [housing, grip, cord, cells]) { mesh.frustumCulled = false; group.add(mesh); }
+  housing.receiveShadow = grip.receiveShadow = true;
 
   // Amber when it is ready, hot while it runs, a deeper orange while it is still charging.
   const READY = [2.5, 1.42, .3], HOT = [2.1, 1.6, .85], LOW = [1.7, .5, .07], OFF = [.012, .017, .019];
+  const AHEAD = new THREE.Vector3(0, 0, 1), along = new THREE.Vector3();
   const paint = () => {
     const from = gauge.mode === "run" ? HOT : gauge.mode === "charge" || gauge.mode === "wake" ? LOW : READY;
     for (let i = 0; i < PACK_BARS; i++) {
@@ -150,11 +157,17 @@ export function createTimePack(THREE: typeof import("three"), mergeGeometries: (
     }
     colour.needsUpdate = true;
   };
-  const place = () => { lever.position.set(LEVER[0], LEVER[1] - gauge.lever * LEVER_DROP, LEVER[2]); };
+  const place = () => {
+    grip.position.lerpVectors(GRIP, PULLED, gauge.cord);
+    cord.visible = gauge.cord > 0;
+    cord.position.copy(REEL);
+    cord.scale.z = Math.max(.001, grip.position.distanceTo(REEL));
+    cord.quaternion.setFromUnitVectors(AHEAD, along.subVectors(grip.position, REEL).normalize());
+  };
   paint(); place();
 
   return {
-    group, gauge, lever,
+    group, gauge, grip,
     update(dt: number, state: PackState) {
       const event = gauge.update(dt, state);
       if (state.on || event || gauge.time < .1) { paint(); place(); }

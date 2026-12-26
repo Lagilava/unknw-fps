@@ -356,13 +356,15 @@ Earned the hard way on the flamethrower:
   - The device on the player's back (`modules/time_pack.ts`, fitted by `fitReceiverPack` over the receiver from
     `yard-kit.glb`) is the gauge: dark until wave 5, ten bars when charged, draining over the 5 s, dead, restart, then
     climbing with the recharge. `createPackGauge` is the behaviour, tested without three.js. Three draws, no lights.
-  - The gesture is **animated in Blender** (two versions posed in code were called really bad; do not go back to that, or to an overhead
-    reach, which read as waving). The left hand goes back past the hip, takes the handle on the device's left side, yanks it down and
-    returns to the gun, and the torso and head turn and dip with it. `export-player-hold.cjs` exports the player from the running game,
-    `animate-slow-reach.py` holds the keys and bakes `modules/time_gesture_clip.ts` (`film` renders stills in seconds), and
-    `modules/time_gesture.ts` plays it, blending both ends with the live hold. The handle's spot is in the script and in `time_pack.ts`.
-    Time slows when the hand has the handle (`GESTURE_STRIKE`, `strikeSlowTime`), not on the key press. The arm runs after the gun is
-    posed, so the barrel stays on target. With the twin pistols only the body and handle move. Film it in game paused with
+  - The gesture is **a recording of a real person, fitted in Blender** (an archer reaching over the shoulder for an arrow: CMU motion capture
+    79_86, mirrored). Three invented versions were rejected, the last with "have you ever seen someone's arm do that in real life?" (an elbow
+    up behind the shoulder). Never invent an arm's path: start from a recording, and keep the elbow under 146 degrees and the wrist under
+    60 up or down and 30 to the sides (`limit` in the script). The left hand goes up over its own shoulder, takes the grip on the strap, pulls it forward on its cord, lets go
+    and returns to the gun. `export-player-hold.cjs` exports the player from the running game, `animate-slow-reach.py` holds the recording, the
+    keys around it and `film` (stills in seconds), and bakes `modules/time_gesture_clip.ts`, which `modules/time_gesture.ts` plays, blending
+    both ends with the live hold. The grip's place and pull are in the script and in `time_pack.ts`.
+    Time slows when the hand has the grip (`GESTURE_STRIKE`, `strikeSlowTime`), not on the key press. The arm runs after the gun is
+    posed, so the barrel stays on target. With the twin pistols only the body and the cord move. Film it in game paused with
     `__rbTest.pauseForAnimationReview()`, then `slowTime()`, `tickSlowTime()`, `tickHandlingForTest()` and `photographBody(degrees, metres, height)`.
 - **Radar**: a sea chart in hull green, run off the top-right corner and cut on the left to the bow's rake
   (`buildMinimapWorldTexture`, `renderMinimap`; `outward()` is its outline). Enemies are red, you are the white boat.
