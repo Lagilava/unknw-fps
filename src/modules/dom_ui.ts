@@ -44,6 +44,8 @@ export function getMenuElements(doc = document) {
     stateQuitBtn: doc.getElementById("stateQuitBtn"),
     startBtn: doc.getElementById("startBtn"),
     resumeBtn: doc.getElementById("resumeBtn"),
+    continueBtn: doc.getElementById("continueBtn"),
+    savesBtn: doc.getElementById("savesBtn"),
     restartBtn: doc.getElementById("restartBtn"),
     loadoutBtn: doc.getElementById("loadoutBtn"),
     briefingBtn: doc.getElementById("briefingBtn"),

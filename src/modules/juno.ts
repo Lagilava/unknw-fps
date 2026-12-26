@@ -58,29 +58,29 @@ const SCENES: Partial<Record<LineId, Scene>> = {
     [0, { pitch: 0, roll: 0, smile: .3 }], [1, { yaw: .4, brows: .2, smile: .1 }, 3], [2, { yaw: 0, near: .6, brows: .35, sad: .3, smile: 0, zoom: 1.35, panY: .08 }, 1.2], [3, { near: .45, sad: .5, smile: .1, brows: 0, zoom: 1, panY: 0 }, 1.6], [4, { yaw: .3, pitch: .1, smile: .6, sad: .1 }, 4],
     [5, SIDE, CUT], [5, { yaw: .1, pitch: .16, roll: .05, smile: .2, sad: .3 }, 1.4], [6, { pitch: .05, smile: 0, sad: .8 }, 3], [6, { ...CLOSE, yaw: 0, roll: 0 }, CUT, 1.8], [7, WIDE, CUT], [7, { pitch: 0, near: .6, smile: .3, sad: .5, hand: 1, handX: .19, handY: 1.46 }, 2]] },
   juno_4: { look: SCHOOL, from: { near: .1, yaw: .3, sad: .3 }, cues: [
-    [0, { yaw: 0, near: .3, smile: .2 }, 2], [1, { yaw: .3, brows: .4, smile: .35 }, 2.5], [2, { ...CLOSE }, CUT], [2, { yaw: 0, near: .5, sad: .5, smile: 0, brows: 0 }, 1.6], [3, { ...WIDE }, CUT], [3, { yaw: -.3, smile: .3, brows: .4 }, 3], [4, { yaw: 0, shake: .3, smile: .9 }, 3], [4, { shake: 0, smile: .4, sad: .4 }, 2, 2], [5, { hand: 1, handY: 1.48, near: .6 }, 1.8]] },
-  // The one happy visit. Holds the badge up to the glass, then says what it is for.
-  juno_7: { look: WORK, from: { near: .3, smile: .9, brows: .4, sad: 0 }, cues: [
-    [0, { near: .6, smile: 1 }, 5], [1, { yaw: .15, roll: .05, smile: .8, brows: .2 }, 2], [2, { hand: 1, handX: .15, handY: 1.34, smile: 1 }, 3], [2, HAND, CUT, .9], [3, { ...WIDE, hand: 0 }, CUT], [3, { near: .5, smile: .3, sad: .4, brows: 0 }, 1.5],
+    [0, { yaw: 0, near: .3, smile: .2 }, 2], [1, { yaw: .3, brows: .4, smile: .35 }, 2.5], [2, { ...CLOSE }, CUT], [2, { yaw: 0, near: .5, sad: .5, smile: 0, brows: 0 }, 1.6], [3, { ...WIDE }, CUT], [3, { yaw: -.3, smile: .3, brows: .4 }, 3], [4, { yaw: .1, smile: .25, sad: .4 }, 2], [4, { yaw: 0, pitch: .08, smile: 0, sad: .6 }, 1.4, 2], [5, { hand: 1, handY: 1.48, near: .6 }, 1.8]] },
+  // The one happy visit. Holds the badge up to the glass, then says what she really came to say.
+  juno_7: { look: WORK, from: { near: .3, smile: .6, brows: .3, sad: 0 }, cues: [
+    [0, { near: .6, smile: .8 }, 3], [1, { yaw: .15, roll: .05, smile: .8, brows: .2 }, 2], [2, { hand: 1, handX: .15, handY: 1.34, smile: 1 }, 3], [2, HAND, CUT, .9], [3, { ...WIDE, hand: 0 }, CUT], [3, { near: .5, smile: .3, sad: .4, brows: 0 }, 1.5],
     [4, { ...CLOSE }, CUT], [4, { sad: .7, smile: .15, near: .65 }, 1.2], [5, { zoom: 1.85, panY: .12, pitch: .04, sad: .95, cry: .15, smile: 0 }, .5]] },
   juno_11: { look: { ...WORK, stoop: .06 }, from: { near: 0, pitch: .2, tired: .35, sad: .5 }, cues: [
-    [0, { pitch: 0, near: .2 }, 1.6], [1, { yaw: .25, tired: .4 }, 1.6], [2, { yaw: 0, shake: .2, smile: .5 }, 2], [2, "bus", 0, 2], [3, { ...WIDE, shake: 0, smile: .35 }, CUT], [4, { ...CLOSE }, CUT], [4, { near: .5, smile: .3, sad: .6 }, 1.6], [5, { roll: .08, smile: .55, sad: .5, cry: .1 }, 1.6]] },
+    [0, { pitch: 0, near: .2 }, 1.6], [1, { yaw: .25, tired: .4 }, 1.6], [2, { yaw: 0, smile: .2 }, 2], [2, "bus", 0, 2], [3, { ...WIDE, smile: .3 }, CUT], [4, { ...CLOSE }, CUT], [4, { near: .5, smile: .3, sad: .6 }, 1.6], [5, { pitch: .12, smile: .15, sad: .75, cry: .1 }, 1.4]] },
   // Knows she has done something wrong. Turns it round.
   juno_16: { look: { ...WORK, stoop: .10 }, from: { near: -.2, yaw: .5, pitch: .15, tired: .55, sad: .4 }, cues: [
     [0, { yaw: .1, pitch: .06 }, 2], [1, { near: .1, yaw: -.2 }, 2], [2, { yaw: 0, smile: .25, brows: .2 }, 2], [3, { ...SIDE }, CUT], [3, { smile: .1, brows: 0, pitch: .05 }, 1.5], [4, { ...CLOSE, yaw: 0, pitch: 0 }, CUT], [4, { zoom: 1.9, panY: .12, sad: .9, smile: 0, cry: .2, near: .5 }, .45], [5, { ...WIDE, cry: 0 }, CUT], [5, { smile: .35, sad: .5, pitch: .08 }, 1.5]] },
   // Says what the whole story has been waiting for her to say.
   juno_21: { look: { ...WORK, stoop: .16 }, from: { near: -.1, yaw: .6, pitch: .2, tired: .8, sad: .5 }, cues: [
-    [0, { yaw: .25, smile: .15 }, 2], [1, { yaw: 0, pitch: .05, shake: .25, smile: .55 }, 2], [2, { shake: 0, smile: 0, sad: .5 }, 2], [2, "table", 0, 1.4], [3, { ...CLOSE, pitch: .1, smile: 0 }, CUT], [3, { sad: .9, cry: .35 }, 1], [4, { zoom: 1.95, panY: .13, pitch: 0, near: .6, cry: .25, smile: .15 }, .4], [5, { ...WIDE }, CUT], [5, { hand: 1, handX: .19, handY: 1.46, near: .7, smile: .4, sad: .6, cry: .1 }, 1.4]] },
+    [0, { yaw: .25, smile: .15 }, 2], [1, { yaw: 0, pitch: .05, smile: .2, brows: .3 }, 2], [2, { smile: 0, brows: 0, sad: .5 }, 2], [2, "table", 0, 1.4], [3, { ...CLOSE, pitch: .1, smile: 0 }, CUT], [3, { sad: .9, cry: .35 }, 1], [4, { zoom: 1.95, panY: .13, pitch: 0, near: .6, cry: .25, smile: 0 }, .4], [5, { ...WIDE }, CUT], [5, { hand: 1, handX: .19, handY: 1.46, near: .7, smile: .4, sad: .6, cry: .1 }, 1.4]] },
   juno_26: { look: { ...SCHOOL, stoop: .08 }, from: { near: .2, tired: .5, smile: .3, sad: .1 }, cues: [
-    [0, { roll: .06, smile: .8, brows: .4 }, 3], [1, { roll: 0, smile: .6, brows: .1 }, 2], [2, { near: .4, smile: .4 }, 2], [3, { ...SIDE }, CUT], [3, { smile: .55, pitch: .05, sad: .2 }, 1.4], [4, { ...CLOSE, pitch: 0 }, CUT], [4, { near: .75, hand: 1, handX: .19, handY: 1.50, smile: .5, sad: .7, cry: .2, zoom: 1.4 }, .8]] },
+    [0, { roll: .04, smile: .6, brows: .3 }, 3], [1, { roll: 0, smile: .5, brows: .1 }, 2], [1, { yaw: .2, pitch: .1, smile: .1, sad: .5 }, 1.6, 1.8], [2, { yaw: 0, pitch: 0, sad: .2 }, 2], [2, { near: .4, smile: .4 }, 2], [3, { ...SIDE }, CUT], [3, { smile: .55, pitch: .05, sad: .2 }, 1.4], [4, { ...CLOSE, pitch: 0 }, CUT], [4, { near: .75, hand: 1, handX: .19, handY: 1.50, smile: .5, sad: .7, cry: .2, zoom: 1.4 }, .8]] },
   // The last one. Nothing in it says so, except that she is so tired, and that she has finished.
   juno_31: { look: { ...SCHOOL, stoop: .24 }, from: { near: 0, pitch: .3, tired: 1.1, sad: .5 }, cues: [
     [0, { pitch: .08, smile: .2 }, 1.2], [1, { yaw: .2, pitch: .14 }, 1.2], [2, { yaw: 0, pitch: .04, near: .3, smile: .35 }, 1.4], [3, { ...SIDE }, CUT], [3, { smile: .4, pitch: .1 }, 1], [4, { ...CLOSE, pitch: 0 }, CUT], [4, { zoom: 1.85, panY: .12, near: .5, smile: .3, sad: .5, brows: .3 }, .4], [5, { pitch: .34, lids: .72, tired: 1.6, smile: 0, brows: 0 }, .9], [5, { pitch: 0, lids: 1, tired: .9 }, 5, 2.4],
     [6, { ...WIDE }, CUT], [6, { hand: 1, handX: .20, handY: 1.44, near: .7, smile: .45, sad: .6 }, 1.2]] },
   // Nobody. The window, the lamp, and the marks of her hands.
   nobody_36: { look: { ...SCHOOL }, mood: "gone", from: { here: 0 }, late: 6, cues: [[0, { light: .35 }, .8]] },
-  vey_40: { look: VEY, mood: "gone", from: { near: -.3, yaw: .2, smile: .7, sad: 0, brows: .3 }, cues: [
-    [0, { near: .3, yaw: 0, smile: 1, brows: .4 }, 2], [1, { roll: .06, smile: .5, brows: .3 }, 2], [2, { roll: 0, smile: .9, near: .6 }, 2], [3, { ...CLOSE }, CUT], [3, { smile: .8, brows: .5 }, 2], [4, { ...SIDE, yaw: .95 }, CUT], [4, { smile: 0, brows: 0, angry: .35, near: 0 }, 5]] },
+  vey_40: { look: VEY, mood: "gone", from: { near: -.3, yaw: .2, smile: .4, sad: 0, brows: .2 }, cues: [
+    [0, { near: .3, yaw: 0, smile: .6, brows: .3 }, 2], [1, { roll: .04, smile: .3, brows: .2 }, 2], [2, { roll: 0, smile: .5, near: .6 }, 2], [3, { ...CLOSE }, CUT], [3, { smile: .55, brows: .3 }, 2], [4, { ...SIDE, yaw: .95 }, CUT], [4, { smile: 0, brows: 0, angry: .35, near: 0 }, 5]] },
   adeyemi_44: { look: ADEYEMI, mood: "gone", from: { near: 0, pitch: .12, sad: .5 }, cues: [
     [0, { pitch: 0, smile: .2 }, 1.6], [1, { yaw: .5, brows: .3, smile: .3 }, 3], [1, { yaw: 0, smile: 0, brows: 0, near: .4 }, 2.5, 2.2], [2, { ...CLOSE }, CUT], [2, { zoom: 1.9, panY: .12, sad: 1, cry: .3 }, .35], [3, { ...WIDE }, CUT], [3, { near: .6, angry: .35, sad: .7, cry: .1 }, 2], [4, { near: .8, angry: 0, sad: .9, cry: .3 }, 2]] },
 };
@@ -276,7 +276,7 @@ export async function visit(audio: StoryAudio, id: LineId, timed = false) {
     if (stage && stage.pose.hand < .5) audio.play("visit_touch", { volume: .7, delay: .35, jitter: .05 });
     stage?.to({ ...WIDE, hand: 1, near: Math.max(.6, stage.pose.near), yaw: 0, pitch: .04, smile: .3, sad: .4, angry: 0, brows: .3 }, 2.2);
     await scene.wait(1.6);
-    if (scene.live && !left) scene.caption("You try to lift your hand. You can't. You are frozen until the next show.");
+    if (scene.live && !left) scene.caption("You can't lift your hand. You are frozen until the next show.");
     await scene.wait(4);
     if (scene.live && !left) stage?.to({ hand: 0, pitch: .2, smile: 0, sad: .9, brows: 0 }, 1);
     await scene.wait(1.6);
@@ -351,8 +351,8 @@ export async function playPrologue(audio: StoryAudio) {
   await scene.cut("bus"); scene.fade(1, .8); await beat(3.8);
   await scene.cut("");
   await scene.say("you_ferry", [
-    [0, { pitch: .04, smile: .35 }], [1, { yaw: -.1, smile: .5 }, 1.6], [2, { yaw: -.3, smile: .25 }, 1.6], [3, { yaw: -.1, roll: .06, shake: .25, smile: .8 }, 2], [4, { roll: 0, shake: 0, yaw: -.4, smile: .1, sad: .4 }, 2],
-    [5, { ...SEAT_SIDE, yaw: -.2 }, CUT], [5, { smile: .3 }, 2], [6, { pitch: .1, yaw: -.15, smile: 0, sad: .6 }, 1.4], [7, { ...SEAT_CLOSE }, CUT], [7, { near: .4, pitch: .20, sad: .9 }, 1], [8, "gone"], [9, { ...SEAT_CLOSE }, CUT], [9, { near: .5, pitch: .04, yaw: 0, cry: .2, zoom: 1.9, panY: .12 }, .5], [10, { cry: .35 }, 1]]);
+    [0, { pitch: .04, smile: .2 }], [1, { yaw: -.1, smile: .35 }, 1.6], [2, { yaw: -.3, smile: .1, sad: .3 }, 1.6], [3, { yaw: -.15, pitch: .1, smile: 0, sad: .5 }, 1.4], [4, { yaw: -.4, pitch: .02 }, 2],
+    [5, { ...SEAT_SIDE, yaw: -.2 }, CUT], [5, { smile: .25, sad: .2 }, 2], [6, { pitch: .1, yaw: -.15, smile: 0, sad: .5 }, 1.4], [7, { ...SEAT_CLOSE }, CUT], [7, { near: .4, pitch: .20, sad: .8 }, 1], [8, "gone"], [9, { ...SEAT_CLOSE }, CUT], [9, { near: .5, pitch: .04, yaw: 0, smile: .15, sad: .6, zoom: 1.9, panY: .12 }, .8]]);
   // The bus tells the truth for you, and you hang up.
   if (scene.live) audio.play("visit_chime", { volume: .8, jitter: 0, priority: 1 });
   await scene.say("bus_stop", [[0, { ...SEAT }, CUT], [0, { yaw: -.55, pitch: -.12, brows: .5, sad: .5, cry: 0 }, 6], [1, { yaw: -.2, pitch: .3, brows: 0, sad: .9 }, 1.6]]);
@@ -421,12 +421,12 @@ async function reunited(scene: Scenery, spelled: boolean) {
   stage?.to({ pitch: -.02, roll: 0, near: .35, brows: .7, sad: .3 }, 1.2); await beat(3.4);          // she looks for a long time
   await scene.say("alive_wake", [[0, { near: .5, sad: .7, cry: .3 }, 2], [1, { angry: .9, brows: 0, cry: 0 }, 5], [2, { near: .6, angry: .7 }, 3], [3, { zoom: 1.5, panY: .09 }, CUT], [3, { angry: .1, sad: 1, cry: .5 }, 1.2]]);
   if (spelled) await scene.say("alive_letters", [[0, { ...WIDE }, CUT], [0, { smile: .4, cry: .4, near: .8 }, 1.4]]);
-  await beat(1); await scene.say("alive_ferry"); await beat(.6);
-  // She laughs until it turns into the other thing.
-  stage?.to({ ...WIDE, shake: .8, pitch: -.12, smile: 1, cry: .1, sad: 0, angry: 0 }, 4); await beat(2.4);
-  stage?.to({ shake: .55, pitch: .45, roll: .12, near: 1, smile: 0, cry: 1, sad: .6 }, .9); await beat(3.6);
+  await beat(1); await scene.say("alive_heard"); await beat(.6);
+  // She has nothing ready for that.
+  stage?.to({ ...WIDE, near: .85, brows: .4, smile: .2, cry: .4, sad: .7, angry: 0 }, 2); await beat(2.2);
+  stage?.to({ shake: .35, brows: 0, pitch: .45, roll: .12, near: 1, smile: 0, cry: 1, sad: .6 }, .9); await beat(3.6);
   stage?.to({ shake: 0, pitch: 0, roll: 0, near: .7, cry: .3, smile: .5 }, 1.4); await beat(1.2);
-  await scene.say("alive_home", [[0, { smile: .8, brows: .2 }, 2]]);
+  await scene.say("alive_home", [[0, { smile: .4, brows: .1 }, 2]]);
   scene.fade(0, 1); await beat(1.2);
   await scene.cut("supper"); scene.fade(1, 1.6); await beat(2);
   await scene.say("alive_song"); await beat(2.6);
@@ -459,6 +459,6 @@ export async function playEnding(audio: StoryAudio, cleared: number, done: () =>
   await scene.wait(.8);
   await scene.title("You wake up under the studio", `You put the gun down, so the show has let you go. You were gone ${weeks}.`, 5);
   if (alive) await reunited(scene, cleared >= 4); else await told(scene, false);
-  if (scene.live) { await scene.title("The Ferry Job", alive ? `You were gone ${weeks}. You still owe the rent. Juno is home.` : `You were gone ${weeks}.`, 5.5); await scene.wait(.8); }
+  if (scene.live) { await scene.title("The Ferry Job", alive ? `You were gone ${weeks}. You still owe the rent.` : `You were gone ${weeks}.`, 5.5); await scene.wait(.8); }
   scene.end(); done();
 }

@@ -36,9 +36,10 @@ export function recordWaveCleared(wave: number) {
   return { before, after: career.bestWaveCleared };
 }
 
-export function recordRunEnd(run: { kills: number; seconds: number; died: boolean }) {
+/** `again`: the same run, picked up from a save after an earlier death. */
+export function recordRunEnd(run: { kills: number; seconds: number; died: boolean; again?: boolean }) {
   const career = loadCareer();
-  career.runs++;
+  if (!run.again) career.runs++;
   career.kills += Math.max(0, run.kills | 0);
   career.secondsSurvived += Math.max(0, Math.round(run.seconds) || 0);
   if (run.died) career.deaths++;
