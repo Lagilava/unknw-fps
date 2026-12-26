@@ -25737,6 +25737,10 @@ async function spawnEnemies(wave, options: any = {}) {
       },
       // Co-op introspection (Phase 2).
       getCoopProxyCount: () => coopProxies.size,
+      /** The enemies as this player has them (a host's own, a guest's copies), for comparing the two sides. */
+      combatView: () => [...(isCoopGuest() ? coopProxies.values() : enemies)].map((e: any) => ({
+        id: e.netId, type: e.typeName, alive: !!e.alive, hp: Math.round(e.hp), hits: e.hitSerial || 0, weapon: e.impact?.weapon ?? null, region: e.impact?.region ?? null,
+        staggered: (e.stability?.staggered || 0) > 0, mind: !!e.mind, x: e.mesh.position.x, z: e.mesh.position.z })),
       applyCoopSnapshotForTest: () => {
         gameMode = "coop";
         net = {
