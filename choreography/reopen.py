@@ -1,7 +1,7 @@
 from pathlib import Path
 import bpy, math
 root=Path.cwd()
-for path in ['choreography/Pete-Motion.blend','choreography/Parasite-Motion.blend','choreography/Celestial-Motion.blend','assets/models/weapons/pistol-reload.blend','assets/models/weapons/akimbo-reload.blend']:
+for path in ['choreography/Pete-Motion.blend','choreography/Parasite-Motion.blend','choreography/Drone-Motion.blend','assets/models/weapons/pistol-reload.blend','assets/models/weapons/akimbo-reload.blend']:
     bpy.ops.wm.open_mainfile(filepath=str(root/path))
     actions=list(bpy.data.actions)
     assert actions

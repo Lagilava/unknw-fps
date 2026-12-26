@@ -1,8 +1,9 @@
 // The drones exactly as createDroneMesh builds them in the game (plates, finish, colours, build), hanging in their idle pose.
 // Loaded in the browser by photograph-menu.cjs and export-warden.cjs, so the pictures cannot drift from the game.
-import { createStormWarden } from "/src/modules/storm_warden.ts";
+import { createStormWarden, loadDroneMotion } from "/src/modules/storm_warden.ts";
 import { celestialPlates } from "/src/modules/celestial_plates.ts";
 
+await loadDroneMotion("/assets/models/drones/motion.json.gz");
 const TYPES = {
   warden: { name: "Siege Drone", colour: 0x77cfff, glow: 0x0a5cff, build: [1.02, 1, 1.01] },
   seraph: { name: "Blink Seraph", colour: 0xb28cff, glow: 0x6e31ff, build: [.9, 1.12, .88] },

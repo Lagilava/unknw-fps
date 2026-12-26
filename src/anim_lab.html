@@ -14,7 +14,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { createZombieCharacter } from './modules/zombie_character.js';
 import { prepareZombieClips } from './modules/zombie_clips.js';
 import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS } from './modules/zombie_assets.js';
-import { createStormWarden } from './modules/storm_warden.js';
+import { createStormWarden, loadDroneMotion } from './modules/storm_warden.js';
 import { celestialPlates } from './modules/celestial_plates.js';
 import { fitModel } from './modules/model_fit.js';
 import { IMPACT_PROFILES, resolveImpact, newStability, stepStability } from './modules/combat_impact.js';
@@ -43,6 +43,7 @@ async function loadZombie() {
   await Promise.all(Object.entries(ZOMBIE_ANIMATION_GLTF_PATHS).map(async ([k, p]) => { raw[k] = (await loader.loadAsync(url(p))).animations[0]; }));
   return zombieKit = { model, ...prepareZombieClips(THREE, model, raw) };
 }
+await loadDroneMotion();
 const NAMES = { warden: 'Siege Drone', seraph: 'Blink Seraph', cherub: 'Null Cherub' };
 const TINT = { warden: [0x77cfff, 0x0a5cff], seraph: [0xb28cff, 0x6e31ff], cherub: [0x62ffd6, 0x00aa88] };
 
@@ -153,7 +154,10 @@ const MOVES = {
     emp: [2.2, (e, t) => { e.empWindUp = t > .4 && t < 1 ? 1 - t : 0; }],
   },
 };
-const movesOf = kind => kind === 'zombie' ? MOVES.zombie : { ...MOVES.drone, ...MOVES[kind] };
+const movesOf = kind => kind === 'zombie' ? MOVES.zombie : { ...MOVES.drone, ...MOVES[kind], ...BLENDER };
+// One Blender move by itself, whatever the game would do: film('seraph', 'play:habit1').
+const BLENDER = Object.fromEntries('notice habit1 habit2 quick1 quick2 windA releaseA windB releaseB reelL reelR enter barrageEnd arrive slipL slipR channelEnd burst'.split(' ')
+  .map(name => ['play:' + name, [name.startsWith('habit') ? 4.4 : 2, (e, t) => { once(e, 'p', t, .1, () => e.body.perform(name)); }]]));
 
 function start(a) {
   a.body.setDead(false);

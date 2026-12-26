@@ -63,6 +63,7 @@ Room breach fps11/
 │   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
 │   │   ├── drone_finish.ts                     ← The drones' lacquer, steel, gold and crystal
+│   │   ├── drone_motion.ts                     ← Plays the drones' Blender moves (choreography/)
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
 │   │   ├── time_gesture.ts                     ← Plays the reach to that device, animated in Blender
@@ -621,7 +622,7 @@ once per enemy per frame returns its `mind`; `update` once per frame runs one sq
 
 - **One record per hit**: `applyEnemyHitFeedback` builds a `CombatImpact` (`modules/combat_impact.ts`) and the body, armour, sparks,
   sound and camera all read it. A gun's feel is `IMPACT_PROFILES`, a body's is `BODY_SPECS`. It never changes damage.
-- A heavy round that does not break a drone still rocks it part of the way into the reel (`rocked` in `celestial_performance.ts`). Stability runs out under fire and `staggerEnemy` drops what they were casting. Guests send the weapon, region and direction with a hit.
+- A heavy round that does not break a drone still rocks it part of the way into the reel (`rocking` in `celestial_performance.ts`). Stability runs out under fire and `staggerEnemy` drops what they were casting. Guests send the weapon, region and direction with a hit.
 - **Armour damage** (`armor_damage.ts`, shader in `drone_finish.ts`): up to 8 wounds per drone, in uniforms, plus wear by health
   stage. `armor_debris.ts` is one instanced draw. A drone taken from the pool must be `reset`.
 - Drone deaths are `FALLS` in `storm_warden.ts`; `onDeath` reports 'core' and 'ground' for sound and effects.
@@ -819,8 +820,14 @@ model finishes loading (~3 s) — it's absent very early in a session.
 
 See any of it without booting the game in `src/anim_lab.html` (`src/tests/static-server.cjs`, :8000). A move
 cannot be judged from one still: film it as a strip.
-- **Drones** (`modules/celestial_performance.ts`, used by `storm_warden.ts`): idle, flight, casts, hits and
-  death are acted in code on the rig's own bones. Shared by the intro's Wardens. Rigs face +z; no legs.
+- **The drones are animated in Blender** (asked for: "the animation work needs to be done on blender"). `choreography/drone_moves.py` holds 65 moves
+  as poses, `drones.py` builds the rigs, writes `Drone-Motion.blend` and `assets/models/drones/motion.json.gz` (15 s; see `choreography/README.md`).
+  Never add a pose in the code: change the move and export again. `modules/drone_motion.ts` plays the file, `modules/celestial_performance.ts` picks
+  the move (flight blend, then one action on top) and adds only what depends on the fight, by springs: hits, braking, looking, damage.
+  `putPose` in `storm_warden.ts` lays both on the bones. Shoulder armour, waist rings, skirt plates and claw fingers are bones too.
+  - Whoever shows a drone must `await loadDroneMotion()`, imported from `storm_warden` (one copy of the bank). Without the file the arms hang at rest.
+  - In a move's keys a hand part left out keeps its last place; `X` lands on that frame, `K` lets each part arrive in its own time.
+  - Shared by the intro's Wardens. Rigs face +z; no legs. The Seraph never turns right round (reported as a bug).
 - **The drones' surfaces** (`modules/drone_finish.ts`): no unwrapped textures. `measurePlate` measures every part when a suit is
   built (distance to hard edges, rounded normals, metres along the plate, cover), and the shader draws rims, wear, engraving and
   dirt on that. Colours and character per drone are `FINISHES`; `applyAngelDroneVariant` must not recolour the plates. Judge it in the game:
@@ -844,9 +851,7 @@ cannot be judged from one still: film it as a strip.
 - **Joint maths is shared** in `modules/body_rig.ts` (turn, two-joint reach, springs, pose keeper). Use it for a new body.
 - **Entrances**: `enemy.enters` (set in `spawnEnemies`, never on wave one, which the intro cuts to) makes a zombie get up
   off the ground, a drone drop in, a clone rise from a knee. The body clears the flag.
-- **Drone scores** (`celestial_performance.ts`) are timed poses: `NOTICE`, `HABITS`, `REEL`, `ENTER`, `RELEASE_B`. They replace
-  the stance only, so breath and gaze keep running on a held pose. `wholeTurn` is for rolls and spins.
-  The intro's Wardens pass `staged: true`, which turns reactions and habits off.
+- **The intro's Wardens** pass `staged: true`, which turns reactions and habits off.
 - **Hit areas of zombies and clones run between joints** (`JOINT_AREAS`, `followBones`), so they kneel, leap and lie down
   with the body. The radii are still the measured ones.
 - Film a clone in the `?test=1` game: `reviewAnimation("Cloned Ghost:welder", "reload", { seconds: 1.7, count: 12, turn: -.8 })`;

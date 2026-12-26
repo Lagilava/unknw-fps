@@ -68,7 +68,7 @@ import { FINISHES } from "./modules/drone_finish.js";
 import { createVestMotion } from "./modules/vest_motion.js";
 import { createTurnInPlace } from "./modules/turn_in_place.js";
 import { createMoveBody, createMoves, MOVES } from "./modules/body_moves.js";
-import { createStormWarden, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
+import { createStormWarden, loadDroneMotion, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
 import { createTronSpawn } from "./modules/tron_spawn.js";
 import { createSiteCrew } from "./modules/site_crew.js";
 import { createZombieCharacter, ZOMBIE_FALL_SECONDS } from "./modules/zombie_character.js";
@@ -27120,6 +27120,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   async function bootGame() {
     try {
+      const droneMotion = loadDroneMotion();
       const kitAsset = createGLTFLoader().loadAsync("../assets/world/yard-kit.glb")
         .then(asset => window.RoomBreachEnvironment.dressProps(THREE, asset.scene))
         .catch(error => { console.warn("Using fallback yard props", error); return null; });
@@ -27248,6 +27249,7 @@ async function spawnEnemies(wave, options: any = {}) {
       createPackStation(await pressAsset);
       buildCutscenePropShadow();
       yardKit = await kitAsset;
+      await droneMotion;
       createMysteryBox();
       warmObjectTextures(scene);
       await waitFrame();
