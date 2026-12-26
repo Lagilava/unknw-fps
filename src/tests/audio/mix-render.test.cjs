@@ -26,7 +26,7 @@ test("render existing game recordings through the Web Audio mixer", async t => {
     window.fetch = async url => new Response(Uint8Array.from(atob(files[url]), c => c.charCodeAt(0)));
     const rate = 48000;
     const results = {};
-    for (const mode of ["burst", "left", "mono", "wall", "open", "mute", "hold", "clear", "cap"]) {
+    for (const mode of ["burst", "left", "mono", "wall", "open", "mute", "hold", "clear", "cap", "travel", "timed", "room", "pressure"]) {
       const ctx = new OfflineAudioContext(2, rate * (mode === "mute" ? 4 : 2), rate);
       // The game normally waits for a user gesture before scheduling one-shots.
       Object.defineProperty(ctx, "state", { get: () => "running" });
@@ -43,7 +43,19 @@ test("render existing game recordings through the Web Audio mixer", async t => {
         return v;
       };
       let mid;
-      if (mode === "burst") {
+      if (mode === "travel" || mode === "timed") {
+        play("gun_rifle", {at:{x:0,y:0,z:-39.3}, near:40, room:0, ...(mode === "timed" ? {delay:0} : {})});
+      } else if (mode === "room") {
+        engine.update({position, forward, indoors:0, health:1, roomShape:{left:1,right:0,enclosure:.5}});
+        play("warden_charge", {loop:true, at:{x:0,y:0,z:-3}});
+        mid = () => { results.reflections = [engine.stats().reflectionL, engine.stats().reflectionR]; };
+      } else if (mode === "pressure") {
+        play("amb_wind", {loop:true});
+        for (let i=0;i<4;i++) play("gun_rifle", {});
+        tick();
+        results.attack = engine.stats().combatPressure;
+        mid = () => { results.fireGain = engine.stats().localFireGain; tick(); results.recover = engine.stats().combatPressure; };
+      } else if (mode === "burst") {
         for (let i = 0; i < 16; i++) {
           play("gun_rifle", { volume: .9, delay: i / 12 });
           play("warden_charge", { delay: i / 12, at: {x: i % 2 ? 4 : -4, y: 0, z: -3} });
@@ -84,7 +96,7 @@ test("render existing game recordings through the Web Audio mixer", async t => {
         peak = Math.max(peak, Math.abs(a[i]), Math.abs(b[i]));
         diff = Math.max(diff, Math.abs(a[i] - b[i]));
       }
-      results[mode] = {peak,diff,left:rms(a,24000,62000),right:rms(b,24000,62000),tail:rms(a,a.length-12000,a.length)};
+      results[mode] = {peak,diff,onset:a.findIndex(x => Math.abs(x) > .0001),left:rms(a,24000,62000),right:rms(b,24000,62000),tail:rms(a,a.length-12000,a.length)};
     }
     return results;
   }, files);
@@ -95,5 +107,9 @@ test("render existing game recordings through the Web Audio mixer", async t => {
   assert.ok(result.wall.left < result.open.left * .8);
   assert.ok(result.mute.peak > 0 && result.mute.left < result.open.left * .1 && result.mute.tail < .0001);
   assert.ok(result.hold.left < result.clear.left * .25 && result.hold.left > 0);
+  assert.ok(result.timed.onset >= 0 && Math.abs(result.travel.onset - result.timed.onset - 4800) < 128);
+  assert.ok(result.reflections[0] > .12 && result.reflections[1] === 0);
+  assert.ok(result.fireGain > .76 && result.fireGain < .8);
+  assert.ok(result.attack > .9 && result.recover > 0 && result.recover < .6);
   assert.deepEqual(result.cap, [30, false]);
 });
