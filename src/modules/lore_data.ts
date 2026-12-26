@@ -257,97 +257,73 @@ export const TIMELINE: { wave: number; when: string; what: string }[] = [
   { wave: 52, when: "Week 52", what: "The show pays the rent. You find out how Juno died, and you go home." },
 ];
 
-/** Things lying about in Grid 07 that can be read where they are (story_beats.ts puts them there).
- *  `at` is world x, y, z; `ry` turns the face toward the reader. */
+/** Things in the arena that can be read where they are (story_beats.ts puts them there). A player may find one having
+ *  skipped every scene, so `about` says in plain words what it is, who made it and why it matters, and `words` is only
+ *  what is written on it, never mixed (with a label where a second hand has added something). `wave`: it turns up once that wave is cleared, so nothing is there before it
+ *  could be. `at` is world x, y, z; `ry` turns the face toward the reader. */
 export interface Beat {
-  id: string; place: string; title: string; look: "paper" | "chalk" | "screen" | "door" | "plate";
-  at: [number, number, number]; ry: number; face: string[]; text: string[];
+  id: string; wave: number; place: string; title: string; look: "paper" | "chalk" | "screen" | "door" | "plate";
+  at: [number, number, number]; ry: number; face: string[]; about: string; words: Array<string | [label: string, text: string]>;
 }
 
 const QUARTER = Math.PI / 2;
 export const BEATS: Beat[] = [
-  { id: "drawing", place: "The yard, facing where you wake", title: "A drawing for Juno", look: "paper",
+  { id: "drawing", wave: 0, place: "The yard, facing where you wake", title: "Juno's drawing", look: "paper",
     at: [-2.9, 1.35, 4], ry: 0, face: ["crane"],
-    text: [
-      "Two people under a crane, in crayon. The taller one is wearing a crown.",
-      "On the back: “This is us at your work. You are the one with the crown. Love from Juno, age 6.” You kept it in your wallet. The show has pinned it up here.",
-    ] },
-  { id: "tally", place: "South-west block", title: "Somebody was counting waves", look: "chalk",
-    at: [-13, 1.4, 60], ry: Math.PI, face: ["|||| |||| ||||", "|||| |||| ||||", "|||| ||"],
-    text: [
-      "A player before you kept count here, one scratch for every week.",
-      "There are thirty-seven. A whole year is fifty-two.",
-    ] },
-  { id: "method", place: "South-east block", title: "The show's rules for staff", look: "paper",
-    at: [16, 1.45, 60], ry: Math.PI, face: ["SHOW NOTES", "1. KEEP THEM IN", "2. KEEP IT CHEERFUL", "3. CUT THE SOUND"],
-    text: [
-      "For all staff. Families may visit on Wednesdays. Keep it cheerful. If a visitor says anything about how to leave the show, switch the sound off at once.",
-      "In the margin: “Block 9's sister picks her words very carefully.” Somebody else has written: “Good. Leave her sound on.”",
-    ] },
-  { id: "cores", place: "Lift core A", title: "Visiting hours", look: "plate",
+    about: "Your little sister Juno drew this for you when she was six. You always kept it in your wallet. The show found it and put it up here.",
+    words: ["This is me and you at your work. You are the one with the crown."] },
+  { id: "tally", wave: 0, place: "South-west block", title: "Scratches on the wall", look: "chalk",
+    at: [-13, 1.4, 60], ry: Math.PI, face: ["|||| |||| ||||", "|||| |||| ||||", "|||| |||| |||| |"],
+    about: "Another player was here before you. They made one scratch for every week they lasted. There are thirty-seven. You have to last fifty-two.",
+    words: [] },
+  { id: "method", wave: 2, place: "South-east block", title: "The rules for studio staff", look: "paper",
+    at: [16, 1.45, 60], ry: Math.PI, face: ["STAFF RULES", "1. WEDNESDAYS ONLY", "2. KEEP IT CHEERFUL", "3. CUT THE SOUND"],
+    about: "This is for the people who work on the show. You weren't meant to see it.",
+    words: ["1. Families may only visit on Wednesdays.", "2. Visits must be cheerful.", "3. If a visitor tells a player how to leave the show, switch the sound off.",
+      ["Added in pen", "Keep an eye on Juno, from number 12. She is very careful how she starts."]] },
+  { id: "cores", wave: 0, place: "Lift core A", title: "The visiting hours", look: "plate",
     at: [-31.4, 1.5, 0], ry: 0, face: ["VISITING HOURS", "WEDNESDAY, 2 to 4", "Please do not shout"],
-    text: [
-      "Wednesdays, 2 to 4. Please do not shout at the players.",
-      "Scratched into the plate underneath: “They're frozen, not deaf. Talk to them.”",
-    ] },
-  { id: "kettle", place: "Lift core B", title: "Juno's notes for visiting you", look: "paper",
-    at: [31.4, 1.45, 0], ry: 0, face: ["WEDNESDAYS", "tell them the gossip", "think about how I start", "don't cry"],
-    text: [
-      "Juno dropped this on her first visit. “Tell them the gossip. Think about how I start. Don't cry on the glass, it leaves marks.”",
-      "At the bottom: “Don't let them see I'm worried about the rent.”",
-    ] },
-  { id: "clocks", place: "North wall", title: "One show a week", look: "chalk",
+    about: "Between shows you are frozen. On Wednesdays your family can come and talk to you through a window.",
+    words: ["Visiting hours: Wednesday, 2 to 4. Please do not shout at the players.", ["Scratched underneath", "They can hear you. Talk to them."]] },
+  { id: "kettle", wave: 1, place: "Lift core B", title: "Juno's list", look: "paper",
+    at: [31.4, 1.45, 0], ry: 0, face: ["WEDNESDAY", "tell them about school", "careful how I start", "don't cry"],
+    about: "Juno wrote down what to say before she visited you. She left the list behind.",
+    words: ["Tell them about school.", "Be careful how I start.", "Don't say I'm worried about the rent.", "Don't cry."] },
+  { id: "clocks", wave: 0, place: "North wall", title: "The writing on the wall", look: "chalk",
     at: [-8, 1.7, -37.97], ry: 0, face: ["1 WAVE = 1 WEEK", "FROZEN IN BETWEEN"],
-    text: [
-      "In chalk: “One wave is one week. They freeze us in between, so it feels like one long day.”",
-      "Under it, somebody has written the names of the children they were missing.",
-    ] },
-  { id: "roster", place: "West wall", title: "What the show will pay for", look: "paper",
+    about: "Another player wrote this on the wall, to help whoever came next.",
+    words: ["One wave is one week. They freeze you in between, so you don't feel the time go by. Your family does."] },
+  { id: "roster", wave: 0, place: "West wall", title: "Your deal with the show", look: "paper",
     at: [-64, 1.5, 60], ry: QUARTER, face: ["NUMBER 12", "rent, 8 months", "PAID AT WEEK 52", "not before"],
-    text: [
-      "Number 12, Block 9. Rent, eight months. To be paid at the end of week fifty-two, and not before.",
-      "A note for staff: “We have never had to pay one of these. Do not worry about the budget.”",
-    ] },
-  { id: "gate", place: "By the exits", title: "The visitors' book", look: "paper",
-    at: [20, 1.45, 116], ry: Math.PI, face: ["VISITORS", "Juno, number 12", "Juno, number 12", "who is she here for?"],
-    text: [
-      "“Juno, number 12.” She has signed in as early as they'll let her, with a drawing of a boat next to her name.",
-      "Under “Reason for visit” she has written, “To shout at somebody.”",
-    ] },
-  { id: "screen", place: "West End Market", title: "The chip shop screen", look: "screen",
+    about: "You owe eight months' rent on the flat you share with Juno. This is what you signed so that the show would pay it.",
+    words: ["If the player lasts all fifty-two weeks, we pay the rent. If they don't, we pay nothing."] },
+  { id: "gate", wave: 1, place: "By the exits", title: "The visitors' book", look: "paper",
+    at: [20, 1.45, 116], ry: Math.PI, face: ["VISITORS", "Name: Juno", "From: number 12", "Reason: to shout"],
+    about: "Everybody who visits a player has to sign this book. Juno filled it in the first time she came to see you.",
+    words: ["Name: Juno.", "From: Number 12, Block 9.", "Reason for visit: To shout at somebody."] },
+  { id: "screen", wave: 1, place: "West End Market", title: "The TV in the chip shop", look: "screen",
     at: [-43.55, 2, 142], ry: QUARTER, face: ["LIVE TONIGHT", "BLOCK 9 HOLDS!", "WEEK 1 OF 52"],
-    text: [
-      "Juno was in a chip shop just like this one when she looked up and saw you on the screen, holding a gun.",
-      "They've built a copy of it for the show. The chips are plastic.",
-    ] },
-  { id: "pharmacy", place: "East Pharmacy", title: "Help wanted at the library", look: "paper",
-    at: [43.55, 1.5, 142], ry: -QUARTER, face: ["HELP WANTED", "City Library", "after school", "ask for hours"],
-    text: [
-      "“Help wanted at the City Library. After school and evenings. Ask at the desk about extra hours.”",
-      "One of the paper strips with the phone number on it has been torn off.",
-    ] },
-  { id: "poster", place: "Civic Records", title: "Your phone, handed in", look: "paper",
+    about: "You told nobody you were going on the show. Juno found out in a chip shop like this one. She looked up at the TV, and it was you, with a gun.",
+    words: [] },
+  { id: "pharmacy", wave: 7, place: "East Pharmacy", title: "The library's job advert", look: "paper",
+    at: [43.55, 1.5, 142], ry: -QUARTER, face: ["HELP WANTED", "City Library", "after school", "I GOT IT!"],
+    about: "Juno works at the library now, to pay the rent while you're away. She asked the studio to put this up where you would see it.",
+    words: ["Help wanted at the City Library. After school and evenings.", ["In Juno's writing", "I got it!"]] },
+  { id: "poster", wave: 1, place: "Civic Records", title: "The lost property slip", look: "paper",
     at: [-43.45, 1.5, 170], ry: QUARTER, face: ["FOUND", "ON NUMBER 40", "ONE PHONE"],
-    text: [
-      "Lost property, number 40 bus. One phone. Collected by Juno, number 12.",
-      "Your message was still on it. You never pressed send. She waited until she got home to play it.",
-    ] },
-  { id: "door", place: "Union Street", title: "Your front door", look: "door",
+    about: "On your way here you recorded a message for Juno, and then you left your phone on the bus. The bus company gave it to her, so she has heard it.",
+    words: ["Found on the number 40: one phone. Collected by Juno, number 12."] },
+  { id: "door", wave: 0, place: "Union Street", title: "Your front door", look: "door",
     at: [43.45, 0, 172], ry: -QUARTER, face: ["12"],
-    text: [
-      "The door to number 12 stands on its own. There's no house behind it. The show built it from a photograph.",
-      "They got the brown exactly right. If you stand close, you can sometimes hear somebody singing on the other side.",
-    ] },
-  { id: "statue", place: "The square", title: "A statue of Lucan Vey", look: "plate",
-    at: [0, 0.95, 172.4], ry: Math.PI, face: ["LUCAN VEY", "Bringing families", "together"],
-    text: [
-      "Lucan Vey paid for his own statue. The plate says “Bringing families together”.",
-      "Somebody has left a bill on it for eight months' rent.",
-    ] },
-  { id: "barrier", place: "District Closed", title: "A message from Juno", look: "chalk",
+    about: "This is a copy of the door to your flat. The show made it for the cameras, and there is nothing behind it. Stand still and listen, though.",
+    words: [] },
+  // Out of reach of the perk machine in the statue (5.2 m), which would take the E key.
+  { id: "statue", wave: 0, place: "The square", title: "The plate on Vey's statue", look: "plate",
+    at: [-4.4, 0.95, 169.6], ry: Math.PI, face: ["LUCAN VEY", "Bringing families", "together"],
+    about: "Lucan Vey is the host of the show. He paid for this statue of himself.",
+    words: ["Lucan Vey. Bringing families together."] },
+  { id: "barrier", wave: 4, place: "District Closed", title: "Juno's message", look: "chalk",
     at: [-12, 0.46, 228.84], ry: Math.PI, face: ["HAVE YOU", "EATEN?"],
-    text: [
-      "“Have you eaten?” You used to come in late and say yes. Juno always asked anyway.",
-      "She's chalked it here, where the cameras can see it.",
-    ] },
+    about: "When you came home late, Juno always asked you this. You always said yes, even when you hadn't. She asked the studio to write it here for you.",
+    words: ["Have you eaten?"] },
 ];

@@ -24866,7 +24866,7 @@ async function spawnEnemies(wave, options: any = {}) {
           updateDamageNumbers(dt);
           updatePackStation(dt);
           updatePerkMachine(dt);
-          storyBeats?.update(yaw.position.x, yaw.position.z, game.state === "playing");
+          storyBeats?.update(yaw.position.x, yaw.position.z, game.state === "playing", game.wave - 1);
           updateMysteryBox(dt);
           updateBoxWaypoint();
           updateKnifeVisual();

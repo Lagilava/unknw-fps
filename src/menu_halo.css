@@ -541,9 +541,13 @@ kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; 
 /* ═══════════════ IN A RUN: cards and notices ═════════════════════════════ */
 #story-note { position: fixed; left: 30px; bottom: 190px; width: min(400px, calc(100vw - 48px)); z-index: 6; color: #fff; text-shadow: 0 0 2px #05120f, 0 1px 3px #05120f, 0 0 14px rgba(5, 18, 15, .7); font: 500 18px/1.45 var(--slab); pointer-events: none; }
 #story-note[hidden], body:not(.gameplay-view) #story-note { display: none; }
-#story-note small { display: block; font: 600 15px/1.3 var(--grot); }
+#story-note small { display: block; margin-top: 10px; font: 600 15px/1.3 var(--grot); }
 #story-note strong { display: block; margin: 2px 0 8px; font: 800 22px/1.1 var(--slab); }
-#story-note p { margin: 0 0 6px; }
+#story-note p { margin: 0 0 8px; }
+#story-note q + p { margin: 8px 0 2px; }
+/* What is written on the thing itself, apart from what we say about it. */
+#story-note q, .ar-found q { display: block; margin: 0 0 4px; font-style: italic; }
+#story-note q { color: #ffe08a; }
 .beta-notice { font: 600 20px/1.4 var(--slab) !important; color: #fff !important; text-shadow: 0 0 2px #05120f, 0 1px 3px #05120f, 0 0 14px rgba(5, 18, 15, .6); }
 .coach { position: fixed; left: 30px; top: 190px; z-index: 65; width: 260px; pointer-events: none; color: #fff; text-shadow: 0 0 2px #05120f, 0 1px 3px #05120f, 0 0 14px rgba(5, 18, 15, .6); animation: rs-in .3s both; }
 .coach b { display: block; font: 800 22px/1.1 var(--slab); letter-spacing: -.015em; }
