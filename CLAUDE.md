@@ -591,7 +591,7 @@ once per enemy per frame returns its `mind`; `update` once per frame runs one sq
 
 - **One record per hit**: `applyEnemyHitFeedback` builds a `CombatImpact` (`modules/combat_impact.ts`) and the body, armour, sparks,
   sound and camera all read it. A gun's feel is `IMPACT_PROFILES`, a body's is `BODY_SPECS`. It never changes damage.
-- Stability runs out under fire and `staggerEnemy` drops what they were casting. Guests send the weapon, region and direction with a hit.
+- A heavy round that does not break a drone still rocks it part of the way into the reel (`rocked` in `celestial_performance.ts`). Stability runs out under fire and `staggerEnemy` drops what they were casting. Guests send the weapon, region and direction with a hit.
 - **Armour damage** (`armor_damage.ts`, shader in `drone_finish.ts`): up to 8 wounds per drone, in uniforms, plus wear by health
   stage. `armor_debris.ts` is one instanced draw. A drone taken from the pool must be `reset`.
 - Drone deaths are `FALLS` in `storm_warden.ts`; `onDeath` reports 'core' and 'ground' for sound and effects.

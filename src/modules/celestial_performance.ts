@@ -203,7 +203,7 @@ export function createDronePerformance(kind: DroneKind) {
   // Each drone runs a little fast or slow, so no two breathe together.
   let tempo = 1, offset = 0, score: Score | null = null, scoreTime = 0, beat = 0;
   let wasWinding = false, wasOut = false, wasEmp = false, wasBarrage = false, wasChannel = false, hammer = 0, stiff = 1;
-  let wasAggroed = false, habitIn = 3, pressure = 0, other = false, entering = 0, dodgeIn = 0, shock = 0;
+  let wasAggroed = false, habitIn = 3, pressure = 0, other = false, entering = 0, dodgeIn = 0, shock = 0, rocked = 0, rockedLeft = false;
   // Whole turns (a dodge roll, a knocked top) go round once and come back to nothing, outside the springs.
   let turnAxis: Channel | null = null, turnTime = 0, turnLength = 1, turnWay = 1;
   /** Moves worth hearing: the game empties this list and plays them (`playBodyCue`). */
@@ -216,7 +216,7 @@ export function createDronePerformance(kind: DroneKind) {
     tempo = .9 + Math.random() * .2; offset = Math.random() * 60;
     score = null; scoreTime = 0; hammer = 0; stiff = 1; glitch = 0; glitchIn = 1 + Math.random() * 3; spin = 0; spinSpeed = .12;
     wasWinding = wasOut = wasEmp = wasBarrage = wasChannel = false;
-    wasAggroed = other = false; habitIn = 2 + Math.random() * 4; pressure = entering = dodgeIn = shock = 0; turnAxis = null;
+    wasAggroed = other = false; habitIn = 2 + Math.random() * 4; rocked = pressure = entering = dodgeIn = shock = 0; turnAxis = null;
     x.set(arrays.idle); v.fill(0);
   }
   reset();
@@ -269,6 +269,9 @@ export function createDronePerformance(kind: DroneKind) {
       kick("lArm", -hz * 6.5); kick("lOut", 4); kick("lElbow", -4.6); kick("rArm", -hz * 5.4); kick("rOut", 3.2); kick("rElbow", -3.8); kick("wingOpen", -hz * 4.4); kick("wingLift", 3.4);
     }
     pressure = Math.min(4, pressure + power * .85);
+    // A heavy round that does not break it still rocks it: part of the way into the reel, then it rights itself.
+    const rock = clamp((power - .7) * .75, 0, .62);
+    if (rock > rocked) { rocked = rock; rockedLeft = region === "shoulderL" || region === "armL" || (region !== "shoulderR" && region !== "armR" && hx < 0); }
     if (broke) {
       // It loses its footing: thrown away from the side the round came in on, and whatever it was doing is over.
       const left = region === "shoulderL" || region === "armL" || (region !== "shoulderR" && region !== "armR" && hx < 0);
@@ -343,6 +346,7 @@ export function createDronePerformance(kind: DroneKind) {
     pressure = Math.max(0, pressure - dt * .85); dodgeIn = Math.max(0, dodgeIn - dt); shock = Math.max(0, shock - dt * 1.9);
     const acting = input.windUp >= 0 || input.barrage || input.channel > 0 || input.empCharge > 0 || input.phaseOut > .5;
     if (!acting && !score) mix("guard", ease((pressure - 1.1) / 1.4) * .9);
+    if (rocked > 0) { mix(rockedLeft ? "reelLeft" : "reel", ease(rocked / .4) * Math.min(1, rocked * 1.2) * (acting ? .4 : 1)); rocked = Math.max(0, rocked - dt * 1.15); }
     if (pressure > 1.7 && !guarding) { guarding = true; if (score !== REEL && score !== REEL_LEFT) cue("guard"); } else if (pressure < .5) guarding = false;
     if (input.aggroed && !wasAggroed && !acting && entering <= 0 && !input.staged) { play(NOTICE[kind]); cue("notice"); habitIn = 5 + Math.random() * 4; }
     wasAggroed = input.aggroed;

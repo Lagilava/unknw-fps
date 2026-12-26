@@ -80,6 +80,7 @@ import { buildSkyline } from "./modules/skyline.js";
 import { bodyKind, IMPACT_PROFILES, newStability, resolveImpact, stepStability, WEAPON_IDS } from "./modules/combat_impact";
 import type { BodyAction, CombatImpact, ImpactWeapon } from "./modules/combat_impact";
 import { createSlowTime, SLOW_AFTER_WAVE, SLOW_SECONDS } from "./modules/slow_time";
+import { createRelayGrove, RELAY_RADIUS } from "./modules/relay_grove.js";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
 import { createSquadDirector, type SquadDirector } from "./modules/ai/squad_director";
 import { watchProgress, wayOut } from "./modules/ai/navigation_recovery";
@@ -15478,7 +15479,7 @@ async function spawnEnemies(wave, options: any = {}) {
   const RELAY_PICK_SAMPLES = 24;
   const recentRelaySites: Array<{ x: number; z: number }> = [];
   let relayMarker: import("three").Group | null = null;
-  let relayShield: import("three").Mesh | null = null;
+  let relayGrove: ReturnType<typeof createRelayGrove> | null = null;
   let relayHudElapsed = 0;
 
   function beginRelay(wave) {
@@ -15531,125 +15532,13 @@ async function spawnEnemies(wave, options: any = {}) {
     if (recentRelaySites.length > 2) recentRelaySites.shift();
     relay = { wave, x: target.x, z: target.z, progress: 0, contested: false, playerInside: false };
     if (!relayMarker) {
-      relayMarker = new THREE.Group();
-      relayMarker.name = "Relay Portal";
-      const floorRing = new THREE.Mesh(new THREE.TorusGeometry(3.5, 0.035, 8, 96),
-        new THREE.MeshBasicMaterial({ color: 0x44eeff, transparent: true, opacity: 0.9 }));
-      floorRing.rotation.x = Math.PI / 2;
-      const outerGate = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.045, 8, 48),
-        new THREE.MeshBasicMaterial({ color: 0x62dfff, transparent: true, opacity: 0.86 }));
-      outerGate.position.y = 0.12;
-      outerGate.rotation.x = Math.PI / 2;
-      const innerGate = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.025, 8, 48),
-        new THREE.MeshBasicMaterial({ color: 0xb8f7ff, transparent: true, opacity: 0.75 }));
-      innerGate.position.y = 0.16;
-      innerGate.rotation.x = Math.PI / 2;
-      innerGate.rotation.z = Math.PI / 2;
-      const portalVoid = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.38, 2.4, 32, 4, true),
-        new THREE.ShaderMaterial({
-          uniforms: {
-            uTime: { value: 0 },
-            uPulse: { value: 0.5 },
-            uContested: { value: 0 },
-          },
-          transparent: true,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-          blending: THREE.NormalBlending,
-          toneMapped: false,
-          vertexShader: /* glsl */`
-            varying vec2 vUv;
-            varying float vHeight;
-            uniform float uTime;
-            void main() {
-              vUv = uv;
-              vHeight = position.y;
-              vec3 warped = position;
-              float taper = smoothstep(-2.6, 2.6, position.y);
-              warped.x += sin(position.y * 2.7 + uTime * 1.8) * (0.035 + taper * 0.04);
-              warped.z += cos(position.y * 3.1 - uTime * 1.35) * (0.035 + taper * 0.04);
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(warped, 1.0);
-            }
-          `,
-          fragmentShader: /* glsl */`
-            precision highp float;
-            varying vec2 vUv;
-            varying float vHeight;
-            uniform float uTime;
-            uniform float uPulse;
-            uniform float uContested;
-
-            void main() {
-              float heightFade = smoothstep(0.0, 0.12, vUv.y) * (1.0 - smoothstep(0.84, 1.0, vUv.y));
-              float bands = pow(0.5 + 0.5 * sin(vUv.x * 38.0 + vUv.y * 10.0 - uTime * 4.0), 8.0);
-              float scan = pow(0.5 + 0.5 * sin(vUv.y * 72.0 - uTime * 7.0), 7.0);
-              float sweep = exp(-pow((fract(uTime * 0.22) - vUv.y) * 12.0, 2.0));
-              float spiral = pow(0.5 + 0.5 * sin(vUv.x * 22.0 - vUv.y * 18.0 + uTime * 2.5), 6.0);
-              vec3 cyan = vec3(0.04, 0.62, 1.0);
-              vec3 amber = vec3(1.0, 0.30, 0.06);
-              vec3 color = mix(cyan, amber, uContested);
-              float energy = (0.12 + bands * 0.9 + scan * 0.35 + spiral * 0.55 + sweep * 0.8) * heightFade;
-              color *= 0.55 + energy * (1.2 + uPulse * 0.5);
-              gl_FragColor = vec4(color, heightFade * (0.06 + energy * 0.20));
-            }
-          `,
-        }));
-      portalVoid.position.set(0, 1.3, 0);
-      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.18, 1),
-        new THREE.MeshBasicMaterial({ color: 0xd8fbff, transparent: true, opacity: 0.95 }));
-      core.position.set(0, 0.65, 0);
-      const antenna = yardKit?.getObjectByName("Antenna");
-      if (antenna) relayMarker.add(antenna.clone());
-      relayMarker.add(floorRing, outerGate, innerGate, portalVoid, core);
-      relayMarker.userData = { floorRing, outerGate, innerGate, portalVoid, core };
+      relayGrove = createRelayGrove(THREE, lowEndMode);
+      relayMarker = relayGrove.root;
       scene.add(relayMarker);
-
-      relayShield = new THREE.Mesh(new THREE.IcosahedronGeometry(1.18, 3), new THREE.ShaderMaterial({
-        uniforms: {
-          uTime: { value: 0 },
-          uIntensity: { value: 0 },
-        },
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        toneMapped: false,
-        vertexShader: /* glsl */`
-          varying vec3 vNormal;
-          varying vec3 vWorldPosition;
-          uniform float uTime;
-          void main() {
-            vec3 displaced = position + normal * (sin(position.y * 9.0 + uTime * 4.0) * 0.012);
-            vNormal = normalize(mat3(modelMatrix) * normal);
-            vec4 worldPosition = modelMatrix * vec4(displaced, 1.0);
-            vWorldPosition = worldPosition.xyz;
-            gl_Position = projectionMatrix * viewMatrix * worldPosition;
-          }
-        `,
-        fragmentShader: /* glsl */`
-          precision highp float;
-          varying vec3 vNormal;
-          varying vec3 vWorldPosition;
-          uniform float uTime;
-          uniform float uIntensity;
-          void main() {
-            vec3 viewDirection = normalize(cameraPosition - vWorldPosition);
-            float fresnel = pow(1.0 - abs(dot(viewDirection, normalize(vNormal))), 3.0);
-            float latitude = pow(0.5 + 0.5 * sin(vWorldPosition.y * 18.0 - uTime * 7.0), 7.0);
-            float pulse = 0.88 + 0.12 * sin(uTime * 1.8);
-            vec3 shieldBlue = vec3(0.24, 0.72, 0.78);
-            float alpha = (fresnel * 0.38 + latitude * 0.035) * pulse * uIntensity;
-            gl_FragColor = vec4(shieldBlue * (0.8 + fresnel * 0.6), alpha);
-          }
-        `,
-      }));
-      relayShield.name = "Relay Upload Shield";
-      relayShield.visible = false;
-      scene.add(relayShield);
     }
-    relayMarker.position.set(target.x, 0.18, target.z);
+    relayMarker.position.set(target.x, .042, target.z);
     relayMarker.visible = true;
-    addKillFeed(`RELAY: HOLD THE CYAN ZONE FOR ${RELAY_UPLOAD_SECONDS} SECONDS. HOSTILES CONTEST IT.`);
+    addKillFeed(`RELAY: HOLD THE LIGHTNING RING FOR ${RELAY_UPLOAD_SECONDS} SECONDS. HOSTILES CONTEST IT.`);
   }
 
   function activeRelay() {
@@ -15784,48 +15673,12 @@ async function spawnEnemies(wave, options: any = {}) {
     const visible = !!activeRelay() && game.state === "playing";
     if (relayMarker) {
       relayMarker.visible = visible;
-      if (relayShield) relayShield.visible = false;
-      if (visible) {
-        const parts = relayMarker.userData;
-        const pulse = 0.5 + Math.sin(performance.now() * 0.004) * 0.5;
-        relayMarker.rotation.y += dt * 0.22;
-        parts.floorRing.material.opacity = 0.55 + pulse * 0.15;
-        const relayColor = relay?.contested ? 0xffb767 : 0x79d8d3;
-        parts.floorRing.material.color.setHex(relayColor);
-        parts.outerGate.material.color.setHex(relayColor);
-        parts.innerGate.material.color.setHex(relayColor);
-        parts.outerGate.rotation.z += dt * (0.7 + pulse * 0.35);
-        parts.innerGate.rotation.z -= dt * (1.3 + pulse * 0.5);
-        parts.outerGate.material.opacity = 0.52 + pulse * 0.35;
-        parts.innerGate.material.opacity = 0.42 + pulse * 0.28;
-        parts.portalVoid.material.uniforms.uTime.value = performance.now() * 0.001;
-        parts.portalVoid.material.uniforms.uPulse.value = pulse;
-        parts.portalVoid.material.uniforms.uContested.value = relay?.contested ? 1 : 0;
-        parts.core.rotation.x += dt * 1.4;
-        parts.core.rotation.y -= dt * 1.8;
-        parts.core.scale.setScalar(0.82 + pulse * 0.28);
-
-        const objective = relay;
-        const inside = !!objective && Math.hypot(yaw.position.x - objective.x, yaw.position.z - objective.z) <= 3.5;
-        const uploading = inside && !objective?.contested && !cutscene.active && player.hp > 0 && thirdPerson.enabled && !!thirdPerson.root?.visible;
-        if (relayShield && uploading) {
-          relayShield.visible = true;
-          relayShield.position.set(
-            thirdPerson.root?.position.x ?? yaw.position.x,
-            (thirdPerson.root?.position.y ?? (yaw.position.y - PLAYER_H)) + 1.05,
-            thirdPerson.root?.position.z ?? yaw.position.z,
-          );
-          relayShield.rotation.y += dt * 0.35;
-          const shieldMaterial = relayShield.material as any;
-          shieldMaterial.uniforms.uTime.value = performance.now() * 0.001;
-          shieldMaterial.uniforms.uIntensity.value = 0.7 + pulse * 0.3;
-        }
-      }
+      if (visible && relay) relayGrove?.update(dt, camera, relay.progress / RELAY_UPLOAD_SECONDS, relay.contested);
     }
     const objective = activeRelay();
     updateRelayWaypoint(visible && !cutscene.active && player.hp > 0 ? objective : null);
     if (!objective || game.state !== "playing" || cutscene.active || player.hp <= 0) return;
-    const inside = Math.hypot(yaw.position.x - objective.x, yaw.position.z - objective.z) <= 3.5;
+    const inside = Math.hypot(yaw.position.x - objective.x, yaw.position.z - objective.z) <= RELAY_RADIUS;
     if (inside && !objective.playerInside) {
       objective.playerInside = true;
       for (const enemy of enemies) {
@@ -23197,9 +23050,9 @@ async function spawnEnemies(wave, options: any = {}) {
       }
     } else if (msg.t === "frag") {
       if (!acceptPeerSequence(id, msg, "frag")) return;
-      // Killer must be the sender; victim must be a known participant.
-      const validKiller = msg.killer === id;
-      const validVictim = msg.victim === myNetId || remotePlayers.has(msg.victim);
+      // The one who went down reports it, so the victim must be the sender; the killer must be a known participant.
+      const validVictim = msg.victim === id;
+      const validKiller = msg.killer === myNetId || remotePlayers.has(msg.killer);
       if (!validKiller || !validVictim) return;
       registerFrag(msg.killer, msg.victim);
     } else if (msg.t === "config") {
@@ -25737,6 +25590,10 @@ async function spawnEnemies(wave, options: any = {}) {
       },
       // Co-op introspection (Phase 2).
       getCoopProxyCount: () => coopProxies.size,
+      /** The enemies as this player has them (a host's own, a guest's copies), for comparing the two sides. */
+      combatView: () => [...(isCoopGuest() ? coopProxies.values() : enemies)].map((e: any) => ({
+        id: e.netId, type: e.typeName, alive: !!e.alive, hp: Math.round(e.hp), hits: e.hitSerial || 0, weapon: e.impact?.weapon ?? null, region: e.impact?.region ?? null,
+        staggered: (e.stability?.staggered || 0) > 0, mind: !!e.mind, x: e.mesh.position.x, z: e.mesh.position.z })),
       applyCoopSnapshotForTest: () => {
         gameMode = "coop";
         net = {
