@@ -60,6 +60,7 @@ Room breach fps11/
 │   │   ├── chip_notice.ts                      ← Tells the player when the browser uses the weak chip
 │   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
+│   │   ├── drone_finish.ts                     ← The drones' lacquer, steel, gold and crystal
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
 │   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
@@ -749,6 +750,10 @@ See any of it without booting the game in `src/anim_lab.html` (`src/tests/static
 cannot be judged from one still: film it as a strip.
 - **Drones** (`modules/celestial_performance.ts`, used by `storm_warden.ts`): idle, flight, casts, hits and
   death are acted in code on the rig's own bones. Shared by the intro's Wardens. Rigs face +z; no legs.
+- **The drones' surfaces** (`modules/drone_finish.ts`): no unwrapped textures. `measurePlate` measures every part when a suit is
+  built (distance to hard edges, rounded normals, metres along the plate, cover), and the shader draws rims, wear, engraving and
+  dirt on that. Colours and character per drone are `FINISHES`; `applyAngelDroneVariant` must not recolour the plates. Judge it in the game:
+  the lab is much brighter, and near-black or fully metallic plates vanish in play (`PLATE_FILL`). Scratch sheet: `bake-drone-plate.py`.
 - **Zombie** (`modules/zombie_body.ts`): clips drive the legs, then hip weight, leg IK, look-at, springs and
   the blows are added on top. Blows are aimed at the target by IK, so there are no attack clips. Shots push the
   body from where they landed (`applyEnemyHitFeedback` writes `hitSerial`, `hitDirX/Z`, `hitPower`, `hitHigh`),

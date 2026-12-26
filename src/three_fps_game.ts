@@ -9934,7 +9934,6 @@ function createLightningEffect() {
     //
     // Preserve lit armor faces in every variant; reserve strong emission for
     // the core and veins instead of flattening the entire silhouette.
-    const voidColor = new THREE.Color(0x253e37);
     const seen = new Set();
     root.traverse(obj => {
       if (!obj.isMesh || !obj.material) return;
@@ -9944,23 +9943,10 @@ function createLightningEffect() {
         seen.add(next);
         const isArmor = typeof next.roughness === "number"; // MeshStandard plating
         if (isArmor) {
-          if (next.color) {
-            if (variant === "blink") next.color.lerp(tint, 0.5);
-            else if (variant === "null") next.color.lerp(voidColor, 0.38).lerp(tint, 0.12);
-            else next.color.lerp(tint, 0.14);
-          }
+          // Colour and shine belong to the suit's own finish (modules/drone_finish.ts).
           // Armor emissive kept SUBTLE so plates read as lit metal, not neon.
           if (next.emissive) next.emissive.setHex(type.emissive);
           next.emissiveIntensity = variant === "null" ? 0.045 : variant === "blink" ? 0.06 : 0.035;
-          if (variant === "blink") {
-            next.roughness = Math.max(0.28, next.roughness - 0.12);
-            next.metalness = Math.max(0.25, next.metalness - 0.15);
-            next.envMapIntensity = 1.35;
-          } else if (variant === "null") {
-            next.roughness = Math.min(0.76, next.roughness + 0.12);
-            next.metalness = Math.max(0.2, next.metalness - 0.15);
-            next.envMapIntensity = 0.9;
-          }
         } else {
           // Energy / VFX glow parts (MeshBasicMaterial) — shift the glow hue to the
           // variant identity and re-base the rage-lerp origin so it stays coherent.
@@ -10226,6 +10212,7 @@ function createLightningEffect() {
       // code: WebGPU-safe, low-poly, self-animating — no external assets.
       const warden = createStormWarden(THREE, mergeGeometries, {
         plates: celestialPlates[type.name] ?? celestialPlates["Storm Warden"],
+        kind: type.variant === "blink" ? "seraph" : type.variant === "null" ? "cherub" : "warden",
         palette: { accent: type.color || 0x4fc3ff, accent2: type.emissive || 0x66d4ff, accent3: 0xb266ff },
       });
       const siegeModel = warden.root;
