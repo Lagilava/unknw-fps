@@ -13,7 +13,7 @@ new Function("module", "exports", buildSync({ entryPoints: ["src/modules/time_pa
 
 const run = (slow, seconds, fps) => { let ended = 0; for (let i = 0; i < Math.round(seconds * fps); i++) if (slow.update(1 / fps)) ended++; return ended; };
 
-test("it lasts three real seconds, ends once and eases back, at any frame rate", () => {
+test("it lasts its real seconds, ends once and eases back, at any frame rate", () => {
   for (const fps of [30, 60, 144]) {
     const slow = createSlowTime();
     assert.equal(slow.scale, 1);
@@ -35,7 +35,7 @@ test("the arena's clock loses the time the player gains", () => {
   const slow = createSlowTime();
   slow.start();
   run(slow, SLOW_SECONDS, 60);
-  assert.ok(slow.clock > SLOW_SECONDS * SLOW_SCALE && slow.clock < .75, String(slow.clock));
+  assert.ok(slow.clock > SLOW_SECONDS * SLOW_SCALE && slow.clock < SLOW_SECONDS * (SLOW_SCALE + .06), String(slow.clock));
 });
 
 test("it recharges after use, sooner with kills, and a new wave fills it", () => {
@@ -74,9 +74,9 @@ test("the device on the back: dark, lit when earned, drains, dies, restarts and 
   on = true; go(3);
   assert.equal(lit(), PACK_BARS);
   assert.deepEqual(events.splice(0), ["light", "full"]);
-  slow.start(); go(1.5);
+  slow.start(); go(SLOW_SECONDS / 2);
   assert.ok(Math.abs(lit() - PACK_BARS / 2) <= 1, `half drained shows ${lit()}`);
-  go(1.6);
+  go(SLOW_SECONDS / 2 + .1);
   assert.equal(gauge.mode, "dead"); assert.equal(lit(), 0);
   go(SLOW_RECHARGE_SECONDS / 2);
   assert.ok(Math.abs(gauge.level - .5) < .03);

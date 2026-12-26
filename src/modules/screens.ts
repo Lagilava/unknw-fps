@@ -68,7 +68,7 @@ const STEPS = [
   ["Clear the wave", "Destroy every machine. Playing alone, you also have to stand on the relay marker until its upload finishes."],
   ["Spend your XP", "Every kill earns XP. Spend it on a new gun at the mystery box, on a stronger one at Pack-a-Punch, or on perks at the statue in the square."],
   ["Survive the blackout", "On every tenth wave the lights go out and you are given a flamethrower. Nothing can hurt you until the lights are back."],
-  ["Slow down time", "The show freezes you after every episode. Clear wave 7 and you can turn that on the machines: press G, and for three seconds everything slows down except you. Kills charge it faster."],
+  ["Slow down time", "The show freezes you after every episode. Clear wave 4 and you can turn that on the machines: press G, and for five seconds everything slows down except you. Kills charge it faster."],
   ["Use the street", "The exits lead outside. Set off a parked car's alarm and the machines walk to the noise instead of to you."],
 ];
 const THREATS = [
