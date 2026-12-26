@@ -413,12 +413,14 @@
     const cone = new THREE.CylinderGeometry(.35, 1, 1, 24, 1, true); cone.rotateX(-Math.PI / 2); cone.translate(0, 0, .5);
     const air = new THREE.ShaderMaterial({
       uniforms: { uGain: { value: 0 } }, transparent: true, depthWrite: false, side: THREE.FrontSide, blending: THREE.AdditiveBlending, fog: false,
-      vertexShader: `varying float vH; varying vec3 vN, vV; varying vec3 vC;
+      vertexShader: `varying float vH; varying vec3 vN, vV; varying vec3 vC; varying float vAside;
         void main() { vH = position.z; vC = instanceColor; vec4 p = modelMatrix * instanceMatrix * vec4(position, 1.);
-          vN = mat3(instanceMatrix) * vec3(position.xy / max(length(position.xy), 1e-3), 0.); vV = cameraPosition - p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }`,
-      fragmentShader: `varying float vH; varying vec3 vN, vV; varying vec3 vC; uniform float uGain;
+          vN = mat3(instanceMatrix) * vec3(position.xy / max(length(position.xy), 1e-3), 0.); vV = cameraPosition - p.xyz;
+          // Seen end on, a cone is only a blot: it shows from the side.
+          vec3 at = instanceMatrix[3].xyz; vAside = length(cross(normalize(instanceMatrix[2].xyz), normalize(cameraPosition - at))); gl_Position = projectionMatrix * viewMatrix * p; }`,
+      fragmentShader: `varying float vH; varying vec3 vN, vV; varying vec3 vC; varying float vAside; uniform float uGain;
         void main() { float f = abs(dot(normalize(vN), normalize(vV))), near = smoothstep(1., 7., length(vV));
-          gl_FragColor = vec4(vC * uGain * f * f * f * pow(1. - vH, 2.2) * near, 1.);
+          gl_FragColor = vec4(vC * uGain * f * f * f * pow(1. - vH, 3.) * smoothstep(0., .22, vH) * .8 * near * smoothstep(.55, 1., vAside), 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
@@ -547,7 +549,7 @@
             diffuseColor.rgb = diffuseColor.rgb * (1. - .4 * rwM) + .16 * max(rwR.x, 0.) * rwM; roughnessFactor = mix(roughnessFactor, .1, rwM);
           }
           ${kind === "coat" ? `
-          vec3 rwB = rwBeads((rwUp > .3 ? vRbRain.xz : rwWall) * 46.) * (1. - smoothstep(4., 8., rwFar));
+          vec3 rwB = rwBeads((rwUp > .3 ? vRbRain.xz : rwWall) * 46.) * (1. - smoothstep(2., 5., rwFar)); // further off they are finer than a pixel and only sparkle
           rwPush += (rwUp > .3 ? vec3(rwB.x, 0., rwB.y) : rwAcross * rwB.x + vec3(0., rwB.y, 0.)) * .55 * rwNear;
           ` : ""}
           if (rwUp > .01) {
@@ -555,7 +557,7 @@
             float rwPool = ${kind === "coat" ? ".25" : "smoothstep(.5, .66, rwNoise(vRbRain.xz * .27 + 3.) * .65 + .35 * rwNoise(vRbRain.xz * .9)) * step(vRbRain.y, .3)"};
             normal = normalize(mix(normal, nonPerturbedNormal, rwPool * rwNear * rwUp));
             roughnessFactor = mix(roughnessFactor, .07, rwPool * rwNear * rwUp);
-            vec2 rwRing = rwRings(vRbRain.xz) * rbFall.y * rwUp * rwNear * (.17 + .25 * rwPool);
+            vec2 rwRing = rwRings(vRbRain.xz) * rbFall.y * rwUp * rwNear * (1. - smoothstep(4., 11., rwFar)) * (.17 + .25 * rwPool);
             rwPush += vec3(rwRing.x, 0., rwRing.y);
           }
         }`}
