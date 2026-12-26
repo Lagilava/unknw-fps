@@ -113,6 +113,8 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     rain, night, light lines); `atmoGLSL` / `useAtmo` add them to a material.
   - **Rain** (`modules/rain.ts`): at boot the finished map is drawn once from above into a height map (`captureRoofs`), and
     everything asks it where the sky is open. Streaks, distant curtains, splashes and roof run-off are four instanced draws.
+    Rain was twice called fake: judge it on filmed frames 1/60 s apart, not one still. Drops are a pixel wide, long and faint, few are bright; far rain is
+    fine lines in gust-driven sheets (never fat dashes); splashes stay dim or they read as snow; drops brighten only in a lamp's cone (`lit`).
     Drops burst on the player and enemies through `listRainBodies` (balls, refreshed each frame).
     Surfaces react in `soak()` in `environment.js` (`soakWorld` for the map, `shadeActor` for bodies and guns): darker, shinier,
     beads, running water, rings. Kinds: `world`, `own`, `coat` (cars, glass), `body` (laid out on the unposed skin).
@@ -451,7 +453,7 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
   44 (and is cut off), and how it happened is only said in the last scene. **Nothing readable before wave 44 may say she dies, or before 52 how.**
 - **A new player must follow it from the scenes alone, without the Archive.** Testers could not follow the first script. Whole
   plain sentences; set a thing up in one visit, pay it off in a later one: Sunday and the unfinished song (opening → 2, 21, 26 → end),
-  "a weight round my neck" (opening → 21), eight months or nine (opening → end), the shoes by the brown door (2 → end), the number 40
+  "I can't do this with you here" (opening → 21), "How does it" end (opening → end), eight months or nine (opening → end), the shoes by the brown door (2 → end), the number 40
   (opening → 11 → end), the driver who wakes her (11 → end), "already eaten" (16, and "Have you eaten?" chalked on the street), being tired (11 → 31 → end), the drawer (31 → end),
   the ferry lie (opening → 1 → 2). Change one line and check its partners. You are never given a gender or a name.
 - **The hidden layer (asked for; a first-time player should not notice it).** The show cuts the sound if a visitor says how to leave,

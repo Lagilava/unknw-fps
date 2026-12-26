@@ -351,8 +351,8 @@ export async function playPrologue(audio: StoryAudio) {
   await scene.cut("bus"); scene.fade(1, .8); await beat(3.8);
   await scene.cut("");
   await scene.say("you_ferry", [
-    [0, { pitch: .04, smile: .35 }], [1, { yaw: -.1, smile: .5 }, 1.6], [2, { yaw: -.3, smile: .25 }, 1.6], [3, { yaw: -.1, roll: .06, shake: .25, smile: .8 }, 2], [4, { roll: 0, shake: 0, yaw: -.4, smile: .1, sad: .4 }, 2],
-    [5, { ...SEAT_SIDE, yaw: -.2 }, CUT], [5, { smile: .3 }, 2], [6, { pitch: .1, yaw: -.15, smile: 0, sad: .6 }, 1.4], [7, { ...SEAT_CLOSE }, CUT], [7, { near: .4, pitch: .20, sad: .9 }, 1], [8, "gone"], [9, { ...SEAT_CLOSE }, CUT], [9, { near: .5, pitch: .04, yaw: 0, cry: .2, zoom: 1.9, panY: .12 }, .5], [10, { cry: .35 }, 1]]);
+    [0, { pitch: .04, smile: .2 }], [1, { yaw: -.1, smile: .35 }, 1.6], [2, { yaw: -.3, smile: .1, sad: .3 }, 1.6], [3, { yaw: -.15, pitch: .1, smile: 0, sad: .5 }, 1.4], [4, { yaw: -.4, pitch: .02 }, 2],
+    [5, { ...SEAT_SIDE, yaw: -.2 }, CUT], [5, { smile: .25, sad: .2 }, 2], [6, { pitch: .1, yaw: -.15, smile: 0, sad: .5 }, 1.4], [7, { ...SEAT_CLOSE }, CUT], [7, { near: .4, pitch: .20, sad: .8 }, 1], [8, "gone"], [9, { ...SEAT_CLOSE }, CUT], [9, { near: .5, pitch: .04, yaw: 0, smile: .15, sad: .6, zoom: 1.9, panY: .12 }, .8]]);
   // The bus tells the truth for you, and you hang up.
   if (scene.live) audio.play("visit_chime", { volume: .8, jitter: 0, priority: 1 });
   await scene.say("bus_stop", [[0, { ...SEAT }, CUT], [0, { yaw: -.55, pitch: -.12, brows: .5, sad: .5, cry: 0 }, 6], [1, { yaw: -.2, pitch: .3, brows: 0, sad: .9 }, 1.6]]);
