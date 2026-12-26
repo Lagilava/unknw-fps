@@ -270,6 +270,8 @@
     // Baked light of the street (modules/street_light.ts fills these in): three volumes,
     // x = strength (0 until loaded) and y = lamp glow, and the colour of sunlight coming off the walls.
     street: { sky: { value: null }, lamp: { value: null }, sun: { value: null }, amount: { value: { x: 0, y: 0, z: 0, w: 0 } }, sunColor: { value: { x: 0, y: 0, z: 0 } } },
+    // What the distant city fades into (modules/skyline.ts): direction to the sun, and the sky above the horizon.
+    air: { sun: { value: { x: 0, y: 1, z: 0, w: 0 } }, mid: { value: { x: .4, y: .5, z: .6, w: 0 } }, zenith: { value: { x: .1, y: .2, z: .4, w: 0 } } },
   };
   function useAtmo(shader) {
     shader.uniforms.rbState = atmo.state; shader.uniforms.rbLines = atmo.lines; shader.uniforms.rbPulse = atmo.pulse;

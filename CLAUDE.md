@@ -53,6 +53,7 @@ Room breach fps11/
 │   │   ├── dev_presets.ts                      ← Built-in preset library for the dev console
 │   │   ├── landmarks.ts                        ← GLB landmark manifest (the statue)
 │   │   ├── skyline.ts                          ← Distant city: one mesh, facades drawn in the shader
+│   │   ├── city_shade.ts                       ← The distant towers' shadows on each other
 │   │   ├── weapon_sights.ts                    ← Real sights on the guns: eye points, opened lenses, arms-only body
 │   │   ├── weapon_ads.ts                       ← Reticles and the sniper scope
 │   │   ├── recoil_feel.ts                      ← How each gun climbs and comes back
@@ -142,6 +143,10 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     with the night. Never real lights.
   - `modules/skyline.ts` is everything past the playable street: one mesh, windows and night offices
     in the shader, near detail fading in by `fwidth`. WebGPU gets a small printed bay (`plain`).
+  - Its haze (`RB_CITY_AIR` in the fog chunk) fades to the sky right behind each tower (`atmo.air`) and thins with height. Never fade it to the
+    plain fog colour: that made the towers pale cut-outs, brighter than the sky.
+  - `modules/city_shade.ts` is its own small shadow map, swept again only when the sun moves: tower shadows, and dim streets between them.
+  - Values shared between modules belong in `atmo`: `map_photo.html` and the test server can load one `.ts` twice, so a plain export may be two copies.
 - **Fine surface detail** (asked for: "texture work in this game is done poorly"). The scanned images were repaired and extended by
   `src/scripts/bake-ground-textures.py`: tar instead of red in the asphalt cracks, a number per paving stone in the blue of `paving-orm`,
   and `grain.webp`, concrete seen from standing height (`useGrain` / `rbGrainAt` in `environment.js`, used by the slab, site walls,

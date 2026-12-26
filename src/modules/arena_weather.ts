@@ -145,6 +145,13 @@ export function installArenaFog(THREE: typeof ThreeTypes) {
       fogFactor = 1.0 - (1.0 - fogFactor) * exp(-min(max(rbI, 0.0), 1.6));
       float rbS = max(dot(rbDir, rbFogSun.xyz), 0.0);
       vec3 rbAir = fogColor + rbFogGlow.rgb * (rbFogSun.w * (0.75 * pow(rbS, 14.0) + 0.3 * rbS * rbS * rbS));
+      #ifdef RB_CITY_AIR
+        // The far city fades into the sky right behind it, and the haze thins out with height.
+        float rbUp = max(rbDir.y, 0.0), rbTall = max(rbDir.y * rbD, 1.0) / 85.0;
+        rbAir = mix(mix(fogColor, rbAirMid.rgb, smoothstep(-rbAirMid.w, 0.26 - rbAirMid.w, rbUp)), rbAirZenith.rgb, smoothstep(0.12, 0.85, rbUp));
+        rbAir = rbAir * mix(.86, .95, rbAirZenith.w) + rbFogGlow.rgb * (rbFogSun.w * (0.36 * pow(rbS, 7.0) + 0.3 * pow(rbS, 40.0)));
+        fogFactor = 1.0 - exp(-(fogDensity * fogDensity * rbD * rbD * mix(.75, 1.0, rbAirZenith.w) + min(max(rbI, 0.0), 1.6) * .8) * mix((1.0 - exp(-rbTall)) / rbTall, 1.0, rbAirZenith.w * .7));
+      #endif
       #ifdef RB_AIR_SHADE
         rbAir *= RB_AIR_SHADE;
       #endif
@@ -555,6 +562,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
       opts.onLight?.([cap(daylight.r), cap(daylight.g), cap(daylight.b)], Math.max(0, Math.min(1, daylight.g * 1.3)));
     }
   }
+  const airCloud = new THREE.Color();
   function applyAir() {
     const s = now, fog = scene.fog as any;
     scene.environmentIntensity = s.env;
@@ -563,6 +571,14 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     set4(fogSun, sunDir.x, sunDir.y, sunDir.z, s.glowPower * (.35 + .65 * s.shaft));
     fogGlow.x = s.glow.r; fogGlow.y = s.glow.g; fogGlow.z = s.glow.b;
     set4(fogMist, s.mist, .5, .45, 0);
+    // Haze in front of a tall tower can only be as bright as the sky beside it.
+    set4(atmo.air.sun.value, sunDir.x, sunDir.y, sunDir.z, 0);
+    // Broken cloud dims the sky up there; a closed lid of weather replaces it. In thick weather the pale
+    // horizon also reaches higher (mid's w) and the haze no longer thins out up there (zenith's w).
+    const lid = s.overcast * .7, dim = 1 - .3 * s.clouds * (1 - s.overcast);
+    const { r, g, b } = airCloud.copy(s.cloudShade).lerp(s.cloudLit, .35);
+    set4(atmo.air.mid.value, (s.mid.r * dim) + (r - s.mid.r * dim) * lid, (s.mid.g * dim) + (g - s.mid.g * dim) * lid, (s.mid.b * dim) + (b - s.mid.b * dim) * lid, .12 * (1 - s.overcast));
+    set4(atmo.air.zenith.value, s.zenith.r + (r - s.zenith.r) * lid, s.zenith.g + (g - s.zenith.g) * lid, s.zenith.b + (b - s.zenith.b) * lid, s.overcast);
   }
 
   function drawHolo(wave: number, name: string) {
