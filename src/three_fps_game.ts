@@ -1130,7 +1130,7 @@ declare module "three" {
   // `let` (not const) so a live dev re-apply can retune them without a reload.
   let THIRD_PERSON_DISTANCE = devVal("camera", "tpDistance", 1.34);
   let THIRD_PERSON_SHOULDER_X = devVal("camera", "tpShoulderX", 0.36);
-  let THIRD_PERSON_SHOULDER_Y = devVal("camera", "tpShoulderY", -0.52);
+  let THIRD_PERSON_SHOULDER_Y = devVal("camera", "tpShoulderY", -0.72);
   let THIRD_PERSON_CAMERA_HEIGHT = devVal("camera", "tpCameraHeight", -0.86);
   let THIRD_PERSON_CAMERA_CLEARANCE = devVal("camera", "tpCameraClearance", 0.34);
   const THIRD_PERSON_MODEL_HIDE_RADIUS = 0.72;
@@ -1391,7 +1391,7 @@ declare module "three" {
     MAX_JUMP_OFFSET = devVal("player", "maxJumpOffset", 1.12);
     THIRD_PERSON_DISTANCE = devVal("camera", "tpDistance", 1.34);
     THIRD_PERSON_SHOULDER_X = devVal("camera", "tpShoulderX", 0.36);
-    THIRD_PERSON_SHOULDER_Y = devVal("camera", "tpShoulderY", -0.52);
+    THIRD_PERSON_SHOULDER_Y = devVal("camera", "tpShoulderY", -0.72);
     THIRD_PERSON_CAMERA_HEIGHT = devVal("camera", "tpCameraHeight", -0.86);
     THIRD_PERSON_CAMERA_CLEARANCE = devVal("camera", "tpCameraClearance", 0.34);
     FP_CAM_OFF_X = devVal("camera", "fpOffsetX", 0);
