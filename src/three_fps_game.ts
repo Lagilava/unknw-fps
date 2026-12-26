@@ -62,6 +62,7 @@ import { createTronSpawn } from "./modules/tron_spawn.js";
 import { createSiteCrew } from "./modules/site_crew.js";
 import { createZombieCharacter, ZOMBIE_FALL_SECONDS } from "./modules/zombie_character.js";
 import { prepareZombieClips } from "./modules/zombie_clips";
+import { createCrewBody, RELOAD_SECONDS as CREW_RELOAD_SECONDS } from "./modules/crew_body";
 import { createBlendLayer, measureGait } from "./modules/anim_blend";
 import { groundClip, measureFootRest } from "./modules/anim_grounding";
 import { inPlaceClip, trackNode } from "./modules/anim_inplace";
@@ -1446,6 +1447,8 @@ declare module "three" {
   const PLAYER_CHARACTER_ANIMS: Record<string, any> = {};
   let siteCrew: any = null, playerRest: any = null; // the clones' bodies, and how the player's joints rest
   let ZOMBIE_CHARACTER_GLB = null;       // shared base scene; per-enemy clones via SkeletonUtils
+  const crewFalls: Record<string, any> = {};
+  let zombieRest: any = null;
   const ZOMBIE_CHARACTER_ANIMS: Record<string, any> = {};     // { idle, walk, run, attack, scream, crawl, runCrawl, dying, death }
   const SHOTGUN_PELLET_PATTERN = [
     [0.0,   0.0  ],
@@ -6396,18 +6399,21 @@ function createLightningEffect() {
       reload:       PLAYER_CHARACTER_ANIMS.reload,
       death:        PLAYER_CHARACTER_ANIMS.death,
     };
+    // The crew also falls the two ways the zombie does: thrown on its back, and down on the knees then forward.
+    if (crew) for (const [name, clip] of Object.entries(crewFalls)) { source[name] = clip; ONCE.add(name); }
     const actions = {};
     const jumpInfo = {};
     const groundRig = makeGroundRig(model);
     for (const [name, playerClip] of Object.entries(source)) {
       if (!playerClip) continue;
-      const rawClip = crew ? siteCrew.fitClip(playerClip, playerRest) : playerClip;
+      const fall = name === "deathBack" || name === "deathKnees";
+      const rawClip = crew ? siteCrew.fitClip(playerClip, fall ? (zombieRest ||= siteCrew.rest(ZOMBIE_CHARACTER_GLB)) : playerRest) : playerClip;
       // Grounded exactly like the player's (same rig and scale); cached per source
       // clip so pooled clones and remote avatars share one measured copy.
       let clip = humanoidClipCache.get(rawClip);
       if (!clip) {
-        clip = makeInPlaceClipForModel(rawClip, model, { preserveHipsHeight: name === 'death' });
-        if (clip.tracks.length && groundRig && !TP_UNGROUNDED.has(name)) {
+        clip = makeInPlaceClipForModel(rawClip, model, { preserveHipsHeight: name === 'death' || fall });
+        if (clip.tracks.length && groundRig && !fall && !TP_UNGROUNDED.has(name)) {
           const jump = TP_JUMP_ACTIONS.has(name) ? analyzeJumpClip(rawClip) : null;
           clip = groundClip(THREE, clip, rawClip, groundRig, jump ? "jump" : "loop", jump ? { from: jump.takeoff, to: jump.land } : undefined);
         }
@@ -6430,6 +6436,23 @@ function createLightningEffect() {
     return { mixer, actions, layer, jumpInfo, activeAction: null, activeActionName: "" };
   }
 
+  /** The last shot in the clone's own frame: x to its right, z the way it faces. */
+  function feltHit(enemy) {
+    if (!(enemy.hitSerial > 0)) return null;
+    const c = Math.cos(enemy.mesh.rotation.y), s = Math.sin(enemy.mesh.rotation.y);
+    const dx = enemy.hitDirX || 0, dz = enemy.hitDirZ || 0, ox = enemy.hitX || 0, oz = enemy.hitZ || 0;
+    return { x: dx * c - dz * s, z: -(dx * s + dz * c), power: clamp(enemy.hitPower || 1, .3, 2),
+      atX: clamp(ox * c - oz * s, -.4, .4), atY: enemy.hitHigh ? 1.6 : enemy.hitY ?? 1.2 };
+  }
+  /** Which way a clone goes down: a head shot or a heavy round throws it back, one from behind or in the leg drops it to its knees. */
+  function pickCrewFall(enemy, ghost) {
+    const hit = feltHit(enemy);
+    if (hit && ghost.body) ghost.body.hurt(hit.x, hit.z, hit.power * 1.3, hit.atX, hit.atY);
+    const thrown = hit && hit.z < 0 && (enemy.hitHigh || hit.power > 1.2), dropped = hit && (hit.z > .1 || hit.atY < .8);
+    const pick = thrown ? "deathBack" : dropped ? "deathKnees" : ["death", "deathBack", "deathKnees"][Math.floor(Math.random() * 3)];
+    return ghost.actions[pick] ? pick : "death";
+  }
+
   function setHumanoidEnemyAction(enemy, name, fade = 0.14) {
     const ghost = enemy.mesh.userData.clonedGhost;
     if (!ghost?.actions) return;
@@ -6450,6 +6473,7 @@ function createLightningEffect() {
         }
       }
     }
+    if (name === "death") name = ghost.fall ||= pickCrewFall(enemy, ghost);
     const resolved = ghost.actions[name] ? name : "idle";
     const action = ghost.actions[resolved];
     if (!action || action === ghost.activeAction) return;
@@ -8436,6 +8460,8 @@ function createLightningEffect() {
     };
     let rawZombieClips: Record<string, any> = await loadRawClips(true);
     if (Object.keys(rawZombieClips).length < entries.length) rawZombieClips = await loadRawClips(false);
+    if (rawZombieClips.death) crewFalls.deathBack = rawZombieClips.death;
+    if (rawZombieClips.dying) crewFalls.deathKnees = rawZombieClips.dying;
     const { clips, ground: zGround } = prepareZombieClips(THREE, ZOMBIE_CHARACTER_GLB, rawZombieClips);
     Object.assign(ZOMBIE_CHARACTER_ANIMS, clips);
     window.__rbZombieGround = zGround; // metres the pelvis was lowered (−) / raised (+) per clip
@@ -8885,6 +8911,25 @@ function createLightningEffect() {
     return s < Infinity ? s : (sx + sy + sz) / 3;
   }
 
+  /** Ties a body's fixed hit areas to its joints: [area, from joint, to joint, start and end along that line]. */
+  const JOINT_AREAS: Array<[string, string, string, number, number]> = [
+    ["head", "Neck", "HeadTop_End", .5, .86], ["torso", "Spine", "Neck", 0, .86], ["pelvis", "Hips", "Spine", -.3, .8],
+    ["leftArm", "LeftArm", "LeftForeArm", 0, 1], ["leftArm", "LeftForeArm", "LeftHand", 0, 1],
+    ["rightArm", "RightArm", "RightForeArm", 0, 1], ["rightArm", "RightForeArm", "RightHand", 0, 1],
+    ["leftLeg", "LeftUpLeg", "LeftLeg", .1, 1], ["leftLeg", "LeftLeg", "LeftFoot", 0, 1],
+    ["rightLeg", "RightUpLeg", "RightLeg", .1, 1], ["rightLeg", "RightLeg", "RightFoot", 0, 1],
+  ];
+  function followBones(root, model, arms) {
+    const areas = root.userData.hitVolumes, joint = name => model.getObjectByName(`mixamorig${name}`), made = [];
+    for (const [name, a, b, start, end] of JOINT_AREAS) {
+      const area = areas.find(v => v.name === name), from = joint(a), to = joint(b);
+      if (!area) { if (arms) return; continue; }
+      if (!from || !to) return;          // an unknown skeleton keeps the fixed areas
+      made.push({ ...area, from, to, start, end });
+    }
+    root.userData.hitVolumes = made;
+  }
+
   function getEnemyShotDistance(enemy, origin, dir, shotRange, gunType, outInfo = null) {
     if (outInfo) outInfo.part = null;
     const hitVolumes = enemy.mesh.userData.hitVolumes;
@@ -8895,8 +8940,16 @@ function createLightningEffect() {
         // Bone-anchored volumes (the angels) follow the animated rig; the rest
         // are fixed in the enemy root's space.
         const space = volume.bone || enemy.mesh;
-        space.localToWorld(hitVolumeATmp.copy(volume.a));
-        space.localToWorld(hitVolumeBTmp.copy(volume.b));
+        if (volume.from) {
+          // Between two joints of a skinned body, so the area kneels, leaps and gets up with it.
+          hitVolumeBTmp.setFromMatrixPosition(volume.to.matrixWorld).sub(hitVolumeATmp.setFromMatrixPosition(volume.from.matrixWorld));
+          hitVolumeDiffTmp.copy(hitVolumeBTmp);
+          hitVolumeBTmp.multiplyScalar(volume.end).add(hitVolumeATmp);
+          hitVolumeATmp.addScaledVector(hitVolumeDiffTmp, volume.start);
+        } else {
+          space.localToWorld(hitVolumeATmp.copy(volume.a));
+          space.localToWorld(hitVolumeBTmp.copy(volume.b));
+        }
         const radius = volume.bone ? volume.boneRadius * boneWorldScale(volume.bone, volume.perpW) : volume.radius;
         const d = rayCapsuleDistance(origin, dir, hitVolumeATmp, hitVolumeBTmp, radius + volumePad);
         if (d < best && d <= shotRange) {
@@ -9141,7 +9194,8 @@ function createLightningEffect() {
     if (canShoot && enemy.jukeTimer <= 0 && enemy.fireAnchor <= 0 && enemy.jukeCooldown <= 0) {
       const r = Math.random();
       if (inBand && r < 0.45) {                       // in the band: plant and shoot
-        enemy.fireAnchor = 0.5 + Math.random() * 0.55;
+        enemy.kneels = Math.random() < 0.6;           // down on one knee takes longer, so it stays longer
+        enemy.fireAnchor = (enemy.kneels ? 1.1 : 0.5) + Math.random() * 0.55;
         enemy.jukeCooldown = 1.1 + Math.random() * 1.3;
       } else if (r < 0.28) {                          // reposition strafe
         enemy.jukeTimer = 0.4 + Math.random() * 0.45;
@@ -9911,6 +9965,8 @@ function createLightningEffect() {
     ghostRuntime.gripRestore = [ghostRuntime.gripBones.leftUpperArm,
       ghostRuntime.gripBones.leftForeArm,ghostRuntime.leftHand].filter(Boolean)
       .map(bone => ({bone, pose: bone.quaternion.clone()}));
+    if (worker) ghostRuntime.body = createCrewBody(THREE, root, model, worker.name);
+    if (ghostRuntime.body && !ghostRuntime.body.whole) ghostRuntime.body = null;
     root.userData.clonedGhost = ghostRuntime;
 
     const h = worker ? worker.tall * 0.98 : PLAYER_H * 0.98;
@@ -9928,6 +9984,7 @@ function createLightningEffect() {
       capsule("leftLeg", -0.14, 0.31, -0.15, 0.06, 0.09 * wide),
       capsule("rightLeg", 0.14, 0.31, 0.15, 0.06, 0.09 * wide),
     ];
+    if (worker) followBones(root, model, true);
     root.userData.healthOffset = new THREE.Vector3(0, h + 0.3, 0);
     root.userData.collisionRadius = 0.36;
     root.userData.collisionMinY = PLAYER_FOOT_CLEARANCE;
@@ -9994,6 +10051,7 @@ function createLightningEffect() {
       root.userData.hitOffset = new THREE.Vector3(visualCenter.x, visualBox.min.y + visualSize.y * 0.52, visualCenter.z);
       root.userData.hitRadius = Math.max(0.42, Math.max(visualSize.x, visualSize.y, visualSize.z) * 0.28);
       root.userData.hitVolumes = hitVolumes;
+      followBones(root, zmodel, false);
       root.userData.healthOffset = new THREE.Vector3(visualCenter.x, visualBox.max.y + 0.34, visualCenter.z);
       root.userData.collisionRadius = Math.min(0.92, Math.max(0.5, Math.max(visualSize.x, visualSize.z) * 0.42));
       root.userData.collisionMinY = 0.04;
@@ -10899,6 +10957,7 @@ function createLightningEffect() {
     if (enemy.mesh.userData.clonedGhost) {
       enemy.mesh.userData.clonedGhost.muzzleTimer = 0;
       enemy.mesh.userData.clonedGhost.aimPitch = 0;
+      resetCrewBody(enemy);
       setHumanoidEnemyAction(enemy, "idle", 0);
     }
     if (enemy.mesh.userData.zombieAnim) {
@@ -10914,6 +10973,14 @@ function createLightningEffect() {
     ensureLiveEnemyVisible(enemy);
 
     return enemy;
+  }
+
+  /** A used body forgets its last fight: no knock left in it, and no fall chosen. */
+  function resetCrewBody(enemy) {
+    const ghost = enemy.mesh.userData.clonedGhost;
+    ghost.fall = null; ghost.shots = ghost.magazine = ghost.lastMuzzle = ghost.stillFor = 0; ghost.hitSerial = enemy.hitSerial || 0;
+    ghost.body?.restore();
+    ghost.body?.reset();
   }
 
   function resetEnemyAura(enemy) {
@@ -11001,6 +11068,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const type = pickEnemyTypeForWave(wave, i);
     const pool = enemyPools[type.name];
     const enemy = pool && pool.length ? prepareEnemyForSpawn(pool.pop(), type, pos, wave, hpScale) : createEnemy(type, pos, wave, hpScale);
+    enemy.enters = wave > 1;       // wave one is already standing there when the intro cuts to it
     scene.add(enemy.mesh);
     if (enemy.hpBar) scene.add(enemy.hpBar.mesh);
     ensureLiveEnemyVisible(enemy);
@@ -11533,6 +11601,11 @@ async function spawnEnemies(wave, options: any = {}) {
   function sfxClonedGhostShot(enemy) {
     const p = enemy.mesh.position;
     sfxGunAt(enemy.ranged?.gunType || GUNS.RIFLE, p.x, p.y + 1.4, p.z, .85);
+  }
+  /** A clone changing magazine: worth hearing, because he cannot shoot until it is in. */
+  function sfxCloneReload(enemy) {
+    const p = enemy.mesh.position, voice = GUN_VOICES[enemy.ranged?.gunType || GUNS.RIFLE];
+    for (const [sound, at, volume] of voice?.reload ?? []) audio.play(sound, { at: pointAt(p.x, p.y + 1.1, p.z), volume: volume * .8, delay: at * CREW_RELOAD_SECONDS, near: 5, carry: true });
   }
   /** A round that missed you, passing where it passed. */
   function sfxNearMiss(from, to) {
@@ -13051,10 +13124,12 @@ async function spawnEnemies(wave, options: any = {}) {
       for (const {bone,pose} of ghost.gripRestore) pose.copy(bone.quaternion);
       cloneFitter.update({rig: weaponRig, root, bones: ghost.gripBones,
         rightHand: ghost.rightHand, leftHand: ghost.leftHand, gunType: ghost.gripType,
-        yaw: root.rotation.y, pitch: 0, pitchOffset: ghost.aimPitch * .82,
-        bank: -.08 + (enemy.visualLean || 0) * .35, reload: 0, dead: false,
+        yaw: root.rotation.y, pitch: 0, pitchOffset: ghost.aimPitch * .82 + (ghost.body?.gunPitch || 0),
+        bank: -.08 + (enemy.visualLean || 0) * .35 + (ghost.body?.gunBank || 0), reload: 0, dead: false,
+        support: !ghost.body?.free,
         applyRotation: (bone, delta) => applyWorldQuatToBone(bone,delta,false)});
       ghost.gripApplied = true;
+      ghost.body?.hands(weaponRig.gun, weaponRig.gun.userData.blenderReload?.magazine);
     }
 
     ghost.muzzleTimer = Math.max(0, (ghost.muzzleTimer || 0) - dt);
@@ -13152,9 +13227,10 @@ async function spawnEnemies(wave, options: any = {}) {
       for (const {bone,pose} of ghost.gripRestore) bone.quaternion.copy(pose);
       ghost.gripApplied = false;
     }
+    ghost.body?.restore();
     if (ghost.mixer) ghost.mixer.update(dt);
 
-    if (ghost.model) {
+    if (ghost.model && !ghost.body) {
       ghost.model.rotation.x = -ghost.aimPitch * 0.18 + enemy.attackPulse * 0.025 - Math.min(0.12, (enemy.hitFlash || 0) * 0.12);
       ghost.model.rotation.z = enemy.visualLean;
     }
@@ -13197,7 +13273,41 @@ async function spawnEnemies(wave, options: any = {}) {
         if (aura.auraLight) aura.auraLight.intensity = 0.35 + pulse * 0.75 + enemy.attackPulse * 1.4;
       }
     }
+    if (ghost.body) updateCrewBody(enemy, ghost, dt, dist, los, lateralSpeed, forwardSpeed, jumping);
     updateClonedGhostWeaponPose(enemy, dt, dist, los);
+  }
+
+  /** Everything the worker's body answers to, read off the enemy, so a co-op guest sees the same acting. */
+  function updateCrewBody(enemy, ghost, dt, dist, los, right, forward, airborne) {
+    const body = ghost.body;
+    body.save();
+    if (enemy.enters) { enemy.enters = false; body.reset(true); }
+    if ((enemy.hitSerial || 0) !== ghost.hitSerial) {
+      const hit = ghost.hitSerial === undefined ? null : feltHit(enemy);
+      ghost.hitSerial = enemy.hitSerial || 0;
+      if (hit) body.hurt(hit.x, hit.z, hit.power, hit.atX, hit.atY);
+    }
+    if ((ghost.muzzleTimer || 0) > (ghost.lastMuzzle || 0) + .01) {
+      body.shot();
+      // A few bursts to a magazine. While he changes it he cannot fire (rangedCooldown, on the host).
+      ghost.shots = (ghost.shots || 0) + 1;
+    }
+    ghost.lastMuzzle = ghost.muzzleTimer || 0;
+    if (ghost.shots >= (ghost.magazine ||= 8 + Math.floor(Math.random() * 6)) && !(enemy.botBurstShots > 0)) {
+      ghost.shots = 0; ghost.magazine = 0;
+      body.startReload();
+      enemy.rangedCooldown = Math.max(enemy.rangedCooldown || 0, CREW_RELOAD_SECONDS);
+      sfxCloneReload(enemy);
+    }
+    const mesh = enemy.mesh, tx = enemy.goalX - mesh.position.x, tz = enemy.goalZ - mesh.position.z, c = Math.cos(mesh.rotation.y), s = Math.sin(mesh.rotation.y);
+    const moving = Math.hypot(right, forward), action = ghost.activeAction, cycle = action?.getClip().duration || 1;
+    ghost.stillFor = moving < .35 ? (ghost.stillFor || 0) + dt : 0;
+    body.update(dt, {
+      distance: dist, bearing: Number.isFinite(tx) ? Math.atan2(-(tx * c - tz * s), -(tx * s + tz * c)) : 0, targetHeight: PLAYER_H * .85,
+      aggroed: !!enemy.aggroed, sees: los, right, forward, turn: enemy.visualTurn || 0,
+      kneel: enemy.isProxy ? !!enemy.aggroed && ghost.stillFor > .3 && dist > 6 : enemy.aiPhase === "anchor" && enemy.kneels,
+      airborne, stride: clamp01(moving / 4.5), wounds: enemy.maxHp > 0 ? clamp01(1 - enemy.hp / enemy.maxHp / .4) : 0,
+    }, action && moving > .3 ? action.time / cycle * Math.PI * 2 : 0);
   }
 
   function fireClonedGhostShot(enemy, px, pz, targetInfo = null) {
@@ -17004,6 +17114,7 @@ async function spawnEnemies(wave, options: any = {}) {
       setHumanoidEnemyAction(enemy, 'death', 0.08);
       const action = enemy.mesh.userData.clonedGhost.activeAction;
       if (action) action.timeScale = Math.max(1.25, action.getClip().duration / 2.2);
+      enemy.mesh.userData.clonedGhost.fallTime = 0;
     }
     // Bound visual-only skeleton work during explosive multi-kills.
     if (enemyRemovalQueue.length >= 12) {
@@ -17012,6 +17123,15 @@ async function spawnEnemies(wave, options: any = {}) {
       oldest.mesh.visible = false;
     }
     enemyRemovalQueue.push(enemy);
+  }
+
+  function updateCrewFall(ghost, dt) {
+    ghost.body?.restore();
+    ghost.mixer?.update(dt);
+    if (!ghost.body) return;
+    ghost.body.save();
+    ghost.fallTime = (ghost.fallTime || 0) + dt;
+    ghost.body.dying(dt, 1 - ghost.fallTime / 1.1);
   }
 
   const SINK_SECONDS = 0.7;
@@ -17024,7 +17144,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (enemy.deathVisualRemaining > 0) {
         enemy.deathVisualRemaining -= dt;
         const ghost = enemy.mesh.userData.clonedGhost;
-        if (ghost) ghost.mixer?.update(dt);
+        if (ghost) updateCrewFall(ghost, dt);
         else enemy.mesh.userData.mixer?.update(dt);
         // The last moments: the floor takes it.
         if (enemy.deathVisualRemaining < SINK_SECONDS) enemy.mesh.position.y -= dt * 0.8;
@@ -22874,6 +22994,7 @@ async function spawnEnemies(wave, options: any = {}) {
         proxy = createEnemy(type, { x: sx, z: sz }, msg.wave || 1, 1);
         proxy.netId = enemyId;
         proxy.isProxy = true;
+        proxy.enters = (msg.wave || 1) > 1;
         proxy.targetPos = new THREE.Vector3(sx, sy, sz);
         proxy.targetYaw = clamp(finiteNumber(s.r, 0), -Math.PI * 2, Math.PI * 2);
         coopProxies.set(enemyId, proxy);
@@ -23004,11 +23125,12 @@ async function spawnEnemies(wave, options: any = {}) {
       if (ghost?.mixer) {
         const movedX = proxy.mesh.position.x - prevX;
         const movedZ = proxy.mesh.position.z - prevZ;
-        const moving = Math.hypot(movedX, movedZ) > 0.003;
-        const desired = (ghost.muzzleTimer || 0) > 0.02 ? "fire" : moving ? "walk" : "idle";
-        if (ghost.activeActionName !== desired) setHumanoidEnemyAction(proxy, desired, desired === "fire" ? 0.05 : 0.14);
-        ghost.mixer.update(worldDt);
-        updateClonedGhostWeaponPose(proxy, worldDt, 24, false);
+        if (proxy.alive !== false) {
+          // Same acting as on the host. Only the height is the host's: that is where its hops are.
+          const height = proxy.mesh.position.y, near = Math.hypot(proxy.goalX - proxy.mesh.position.x, proxy.goalZ - proxy.mesh.position.z);
+          updateClonedGhostVisual(proxy, Math.max(worldDt, .001), movedX, movedZ, near, proxy.aggroed);
+          proxy.mesh.position.y = height;
+        } else updateCrewFall(ghost, worldDt);
       }
     }
   }
@@ -24137,8 +24259,8 @@ async function spawnEnemies(wave, options: any = {}) {
       getDeathVisuals: () => enemyRemovalQueue.map(e => ({ type: e.typeName, alive: e.alive,
         visible: e.mesh.visible, remaining: e.deathVisualRemaining })),
       tickDeathVisualsForTest: (dt = 1 / 60) => processEnemyRemovals(12, dt),
-      reviewAnimation: async (subject: string, state: string) => {
-        const { captureAnimationReview } = await import('./modules/animation_review');
+      reviewAnimation: async (subject: string, state: string, options: any = {}) => {
+        const { captureAnimationReview, captureAnimationStrip } = await import('./modules/animation_review');
         if (subject === 'player') {
           thirdPerson.enabled = true;
           thirdPerson.cutsceneAction = null;
@@ -24204,13 +24326,27 @@ async function spawnEnemies(wave, options: any = {}) {
         const zombie = enemy.mesh.userData.zombieAnim;
         const warden = enemy.mesh.userData.wardenAnim;
         zombie?.setDead(false); warden?.setDead(false);
+        if (enemy.mesh.userData.clonedGhost) resetCrewBody(enemy);
         Object.assign(enemy, { visualSpeed: state === 'run' || state === 'runCrawl' ? 3.5 : state === 'walk' || state === 'crawl' ? 1.2 : 0,
-          visualTurn: state === 'turn' ? 2 : 0, aggroed: state === 'alert',
+          visualTurn: state === 'turn' ? 2 : 0, aggroed: state === 'alert', hp: enemy.maxHp,
           locoState: state === 'run' ? 'run' : state === 'walk' ? 'walk' : 'idle',
           crawling: /crawl/i.test(state), isAttacking: state.startsWith('attack'), meleeWindUp: state.startsWith('attack') ? .14 : -1,
           hitFlash: state === 'hit' ? 1 : 0, barrageActive: state === 'barrage',
           phaseOut: state === 'blink' ? 1 : 0, megaBlastTimer: state === 'channel' ? 3 : 0,
           empWindUp: state === 'emp' ? .1 : 0 });
+        // The crew's own acting: a habit's name, spot, reload, kneel, burst, hit, deathBack, deathKnees.
+        const crew = enemy.mesh.userData.clonedGhost?.body;
+        if (crew) {
+          if (/^death./.test(state)) { enemy.mesh.userData.clonedGhost.fall = state; state = 'death'; }
+          enemy.aggroed = !crew.habits.includes(state) && state !== 'patrol';
+          enemy.goalX = enemy.mesh.position.x - Math.sin(enemy.mesh.rotation.y) * 9; enemy.goalZ = enemy.mesh.position.z - Math.cos(enemy.mesh.rotation.y) * 9;
+          enemy.kneels = state === 'kneel' || state === 'burst'; enemy.aiPhase = enemy.kneels ? 'anchor' : 'skirmish';
+          for (let i = 0; i < 90; i++) updateClonedGhostVisual(enemy, 1 / 60, 0, state === 'patrol' ? -.02 : 0, 12, true);
+          if (crew.habits.includes(state)) crew.act(state);
+          if (state === 'reload') crew.startReload();
+          if (state === 'spot') { resetCrewBody(enemy); }
+          if (state === 'hit') Object.assign(enemy, { hitSerial: (enemy.hitSerial || 0) + 1, hitDirX: Math.sin(enemy.mesh.rotation.y), hitDirZ: Math.cos(enemy.mesh.rotation.y), hitPower: 1.3, hitX: .15, hitZ: 0, hitY: 1.25, hitHigh: false });
+        }
         if (state === 'death') {
           zombie?.setDead(); warden?.setDead();
           if (enemy.mesh.userData.clonedGhost) {
@@ -24218,19 +24354,24 @@ async function spawnEnemies(wave, options: any = {}) {
             const a = enemy.mesh.userData.clonedGhost.activeAction; if (a) a.timeScale = Math.max(1.25, a.getClip().duration / 2.2);
           }
         }
-        return captureAnimationReview(enemy.mesh, dt => {
+        let burstClock = 0;
+        const advance = dt => {
           if (enemy.mesh.userData.clonedGhost) {
             const ghost = enemy.mesh.userData.clonedGhost;
-            if (state === 'death') ghost.mixer.update(dt);
+            if (state === 'death') updateCrewFall(ghost, dt);
             else {
-              ghost.muzzleTimer = state === 'attack' ? .1 : 0;
+              ghost.muzzleTimer = state === 'attack' ? .1 : state === 'burst' ? ((burstClock += dt) % .22 < .03 ? .08 : ghost.muzzleTimer) : 0;
               updateClonedGhostVisual(enemy, dt, state === 'strafe' ? .06 : 0,
-                state === 'run' ? .15 : state === 'walk' ? .06 : state === 'retreat' ? -.04 : 0, 12, true);
+                state === 'run' ? .15 : state === 'walk' || state === 'patrol' ? .06 : state === 'retreat' ? -.04 : 0, 12, true);
             }
           }
           else enemy.mesh.userData.mixer?.update(dt);
           enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 5.2);
-        }, `${subject}-${state}`, zombie || enemy.mesh.userData.clonedGhost ? -1 : 1);
+        };
+        const forward = zombie || enemy.mesh.userData.clonedGhost ? -1 : 1;
+        // { seconds, count, turn } films one view over time instead of ten views at three moments.
+        if (options.seconds) return captureAnimationStrip(enemy.mesh, advance, { forward, ...options });
+        return captureAnimationReview(enemy.mesh, advance, `${subject}-${state}`, forward);
       },
       // Debug: live-tune the unified first-person rig (camera eye + arm pose + gun fit).
       // Pass any subset of keys; returns the resulting values. Prod never calls this.

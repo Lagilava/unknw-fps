@@ -15,6 +15,12 @@ const gaitCache = new WeakMap<object, Record<string, Record<string, number>>>();
 
 /** Both falls are captured a little slow for a game; this is as fast as they go before they look sped up. */
 const DEATH_SPEED = 1.3;
+const RISE_SECONDS = 1.55;
+/** Lies there, heaves itself half up, sags, and gets to its feet. 0 is on the ground, 1 is standing. */
+const riseCurve = (u: number) => {
+  const s = (a: number, b: number) => { const c = Math.max(0, Math.min(1, (u - a) / (b - a))); return c * c * (3 - 2 * c); };
+  return s(.06, .42) * .5 - s(.4, .55) * .07 + s(.52, 1) * .57;
+};
 /** Seconds from the shot until the body lies still. */
 export const ZOMBIE_FALL_SECONDS = 2.5;
 
@@ -80,7 +86,10 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   let prevHitFlash = 0;
   let hitSerial = 0, lastSpeed = 0, accel = 0;
   // The fall: how fast the body was travelling when it died, and how hard the last shot hit.
-  let deadFor = 0, slideX = 0, slideZ = 0;
+  let deadFor = 0, slideX = 0, slideZ = 0, spin = 0;
+  // Getting up: a fall played backwards, by hand, so it can struggle.
+  let rising = null, riseTime = 0, risen = false;
+  const facing = model.rotation.y;
 
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const damp = (from, to, rate, dt) => from + (to - from) * (1 - Math.exp(-rate * dt));
@@ -163,14 +172,15 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
       activeName = null;
       activeAction = null;
       prevHitFlash = 0;
-      hitSerial = lastSpeed = accel = deadFor = slideX = slideZ = 0;
+      hitSerial = lastSpeed = accel = deadFor = slideX = slideZ = spin = 0;
+      rising = null; risen = false; model.rotation.y = facing;
       model.position.copy(home);
       body.reset();
       if (actions.idle) fadeTo("idle", 0);
       return;
     }
     if (dead) return;
-    dead = true;
+    dead = true; rising = null;
     deadFor = 0;
     // A head shot or a heavy round in the front throws it on its back. Shot from behind, or simply worn down, it
     // goes to its knees and pitches forward.
@@ -187,6 +197,8 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     const run = Math.min(4.5, enemyRef?.visualSpeed || 0) * (name === "dying" ? .62 : .3), push = blow ? blow.power * .9 : 0;
     slideX = blow ? blow.x * push : 0;
     slideZ = -run - (blow ? blow.z * push : 0);
+    // A round off centre turns it as it goes down.
+    spin = blow ? clamp(blow.z * blow.atX * 9 + blow.x * 1.6, -2.4, 2.4) * blow.power : 0;
     if (blow) body.hurt(blow.x, blow.z, blow.power * 1.3, blow.atX, blow.atY);
   }
 
@@ -216,7 +228,8 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
       if (deadFor < 1.2) {
         const k = Math.exp(-4.6 * dt), travel = (1 - k) / 4.6;
         model.position.x += slideX * travel; model.position.z += slideZ * travel;
-        slideX *= k; slideZ *= k;
+        model.rotation.y += spin * travel;
+        slideX *= k; slideZ *= k; spin *= k;
         body.dying(dt, 1 - deadFor / 1.2);
       }
       return;
@@ -233,10 +246,28 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     hitSerial = serial;
     prevHitFlash = hitFlash;
 
+    // ── Up off the ground, once, when it joins a wave ──────────────────────
+    if (enemyRef?.enters) {
+      enemyRef.enters = false;
+      const name = actions.dying && (Math.random() < .6 || !actions.death) ? "dying" : "death";
+      if (actions[name]) {
+        fadeTo(name, 0); rising = actions[name]; riseTime = 0; risen = true;
+        rising.timeScale = 0; onceLockUntil = elapsed + RISE_SECONDS;
+      }
+    }
+    if (rising) {
+      riseTime += dt;
+      const u = Math.min(1, riseTime / RISE_SECONDS);
+      rising.time = rising.getClip().duration * (.9 - .82 * riseCurve(u));
+      if (u >= 1) rising = null;
+    }
+
     // ── Scream on first aggro (full-body one-shot; the AI brain reads the
     // exposed lock below and holds position, so the plant reads as intended) ──
-    if (aggroed && !prevAggroed && actions.scream) playOnce("scream", 0.18);
-    prevAggroed = aggroed;
+    if (!rising) {
+      if (aggroed && !prevAggroed && actions.scream && !(risen && Math.random() < .5)) playOnce("scream", 0.18);
+      prevAggroed = aggroed;
+    }
     // Expose the full-body lock so updateZombieCombatState can stop the mover
     // while the scream (or any full-body one-shot) plays — no more scream-slide.
     if (enemyRef) enemyRef.zombieAnimLocked = elapsed < onceLockUntil;
@@ -301,6 +332,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     body.update(dt, {
       distance, bearing, targetHeight: 1.5, hunting: aggroed, speed: visualSpeed, accel, turn: enemyRef?.visualTurn || 0,
       cooldown: enemyRef?.attackCooldown || 0, stride: clamp(visualSpeed / 4, 0, 1), crawling, busy: elapsed < onceLockUntil,
+      wounds: enemyRef?.maxHp > 0 ? clamp(1 - (enemyRef.hp / enemyRef.maxHp) / .45, 0, 1) : 0,
     }, gaitClock);
   }
 
@@ -318,6 +350,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   if (actions.idle) fadeTo("idle", 0);
 
   return {
+    perform: body.perform,
     root, model, mixer, actions, update, playOnce, setDead, dispose,
     visualSize, scale,
     // diagnostics hook

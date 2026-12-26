@@ -94,10 +94,22 @@ const MOVES = {
     death: [3.2, (e, t) => { if (t < .3) walk(3.6)(e); else { e.vz = 0; once(e, 'h', t, .3, () => { hit(e, .3, -.95, 'torso', 1.6); e.alive = false; }); } }],
     deathhead: [3.2, (e, t) => { if (t < .3) walk(3.6)(e); else { e.vz = 0; once(e, 'h', t, .3, () => { hit(e, 0, -1, 'head', 2); e.alive = false; }); } }],
     deathback: [3.4, (e, t) => { if (t < .3) walk(3.6)(e); else { e.vz = 0; once(e, 'h', t, .3, () => { hit(e, .1, .95, 'torso', 1); e.alive = false; }); } }],
+    rise: [2.2, (e, t) => { once(e, 'in', t, 0, () => { e.enters = true; }); }],
+    leap: [1.4, (e, t) => { walk(4.1)(e); e.targetDist = Math.max(1, 5 - 4 * t); once(e, 'l', t, .4, () => e.body.perform('leap')); }],
+    stumble: [1.8, (e, t) => { walk(t > .3 && t < 1 ? 1.4 : 3.6)(e); once(e, 'h', t, .3, () => hit(e, .1, -1, 'leftLeg', 1.4)); }],
+    ...Object.fromEntries(['sniff', 'shudder', 'claw', 'crack'].map(n => [n, [2.4, (e, t) => { once(e, 'g', t, .2, () => e.body.perform(n)); }]])),
+    wounded: [2, (e) => { walk(3.6)(e); e.hp = 12; }],
+    newblows: [3.6, (e, t) => { e.aggroed = true; e._seen ??= true; e.targetDist = Math.max(.8, 3.6 - 3.8 * t); e.vz = e.targetDist > .85 ? 3.8 : 0; e.locoState = e.vz ? 'run' : 'idle';
+      const c = t - .75; e.meleeWindUp = c >= 0 && c % .69 < .14 ? .14 - c % .69 : -1; e.attackCooldown = c >= 0 && c % .69 >= .14 ? .69 - c % .69 : 0; e.attackVariant = ['gut', 'backhandLeft', 'clap', 'gutLeft'][Math.max(0, Math.floor(c / .69)) % 4]; }],
     crawl: [2, (e) => { e.crawling = true; e.vz = .7; }],
   },
   drone: {
     idle: [5, () => { }],
+    enter: [2.4, (e, t) => { once(e, 'in', t, 0, () => { e.enters = true; }); }],
+    notice: [2, (e, t) => { e.aggroed = t > .3; }],
+    pressure: [2.6, (e, t) => { e.aggroed = e._was ??= true; for (let i = 0; i < 9; i++) once(e, 'h' + i, t, .3 + i * .13, () => hit(e, i % 2 ? .4 : -.4, -.9, 'torso', .7)); }],
+    heavy: [1.8, (e, t) => { once(e, 'h', t, .3, () => hit(e, .5, -.85, 'torso', 1.8)); }],
+    habits: [16, () => {}],
     fly: [2.6, (e, t) => { e.aiPhase = 'hunt'; e.vz = t > .4 && t < 1.8 ? 3.6 : 0; }],
     strafe: [3, (e, t) => { e.aiPhase = 'orbit'; e.vx = t % 3 < 1.5 ? 2.4 : -2.4; }],
     hit: [1.4, (e, t) => { once(e, 'h', t, .3, () => hit(e, .5, -.85, 'torso', 1)); }],
@@ -120,7 +132,7 @@ const movesOf = kind => kind === 'zombie' ? MOVES.zombie : { ...MOVES.drone, ...
 
 function start(a) {
   a.body.setDead(false);
-  Object.assign(a, { e: { alive: true, typeName: a.name, mesh: a.mesh, aggroed: false, hp: 100, maxHp: 100, meleeWindUp: -1, vx: 0, vz: 0, yaw: 0, visualSpeed: 0, visualTurn: 0,
+  Object.assign(a, { e: { alive: true, typeName: a.name, mesh: a.mesh, body: a.body, aggroed: false, hp: 100, maxHp: 100, meleeWindUp: -1, vx: 0, vz: 0, yaw: 0, visualSpeed: 0, visualTurn: 0,
     smoothVelX: 0, smoothVelZ: 0, attackPulse: 0, targetHeight: 1.45, targetDist: 9 }, t: 0 });
   a.mesh.position.set(0, a.kind === 'zombie' ? 0 : .05, 0); a.mesh.rotation.y = a.kind === 'zombie' ? Math.PI : 0;
 }

@@ -1045,6 +1045,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     if (performanceKind !== kind) {
       performance = createDronePerformance(kind); performanceKind = kind; pelvisY = rig.pelvis.position.y;
     }
+    if (enemyRef?.enters) { enemyRef.enters = false; performance.enter(); }
     const mesh = enemyRef?.mesh, yawNow = mesh ? mesh.rotation.y : 0, cos = Math.cos(yawNow), sin = Math.sin(yawNow);
     if (mesh && dt > 0) {
       const mx = mesh.position.x - lastX, mz = mesh.position.z - lastZ;

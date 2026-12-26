@@ -49,6 +49,17 @@ const POSES: Record<DroneKind, Record<string, Part>> = {
     recoil: { py: .12, pz: -.42, bow: -.26, spineX: -.2, spineY: -.06, chestY: .12, headX: .2, headY: -.1, lArm: .25, lOut: .8, lElbow: -.7, lHand: .5,
       rArm: -2.2, rOut: .2, rElbow: -.5, rHand: -.3, wingOpen: .4, wingLift: -.3, wingCurl: -.2, fan: -.5 },
     call: { py: .42, bow: -.1, spineX: -.2, chestX: -.14, headX: -.42, lArm: -2.75, lOut: .42, lElbow: -.35, lHand: -.5, rArm: -2.6, rOut: .42, rElbow: -.3, wingOpen: .2, wingLift: .5, wingCurl: .3, fan: 1.5 },
+    wide: { py: .3, pz: -.1, bow: -.16, spineX: -.24, chestX: -.2, headX: -.34, lArm: -.55, lOut: 1.45, lElbow: -1.55, lHand: -.5, rArm: -.55, rOut: 1.35, rElbow: -1.45, wingOpen: -.3, wingLift: .6, wingCurl: .3, fan: 1.3 },
+    clash: { py: -.06, pz: .18, bow: .2, spineX: .22, chestX: .12, headX: -.22, lArm: -1.25, lTwist: -.75, lOut: .02, lElbow: -1.3, lHand: .5, rArm: -1.2, rTwist: -.7, rOut: 0, rElbow: -1.25, wingOpen: .5, wingLift: -.2, fan: -.4 },
+    inspect: { spineX: .06, chestY: -.16, headX: .42, headY: -.5, headZ: -.12, lArm: -1.15, lTwist: -.95, lOut: -.05, lElbow: -1.45, lHand: .35, rArm: -1.05, rTwist: -.35, rOut: .1, rElbow: -1.35, rHand: .25, wingOpen: -.25, wingLift: -.1 },
+    rack: { py: .05, spineX: -.05, chestY: .2, headX: .3, headY: -.4, lArm: -.55, lTwist: -.5, lOut: .35, lElbow: -1.9, lHand: -.6, rArm: -1.35, rTwist: -.2, rOut: .16, rElbow: -.7, rHand: -.35, wingLift: .18, fan: .5 },
+    surveyL: { spineY: .28, chestY: .38, headY: .75, headX: .06, lArm: .05, lOut: .4, lElbow: -.8, lHand: -.5, rArm: -.5, rOut: .2, rElbow: -1.2, wingOpen: -.2, wingLift: .1 },
+    surveyR: { spineY: -.28, chestY: -.38, headY: -.75, headX: .06, lArm: -.45, lOut: .25, lElbow: -1.1, lHand: .2, rArm: -1.15, rOut: .28, rElbow: -.4, wingOpen: -.2, wingLift: .1 },
+    guard: { pz: -.14, bow: .16, spineX: .12, chestY: -.5, headX: .3, headY: .3, lArm: -1.6, lTwist: -.75, lOut: .12, lElbow: -1.55, lHand: .35, rArm: .45, rOut: .3, rElbow: -1.6, wingOpen: 1.05, wingLift: .06, wingCurl: .35, fan: -.6 },
+    reel: { py: .1, pz: -.5, bow: -.42, turn: .3, spineX: -.26, chestY: .5, headX: .42, headZ: -.3, lArm: .3, lOut: 1.25, lElbow: -.35, lHand: .7, rArm: -.7, rOut: 1.1, rElbow: -.55, rHand: -.4, wingOpen: -.6, wingLift: -.45, wingCurl: -.2, fan: -.9 },
+    lob: { py: .24, pz: -.16, bow: -.2, spineX: -.24, chestY: -.2, headX: -.05, headY: .2, lArm: -1.15, lOut: .85, lElbow: -.5, lHand: -.4, rArm: -2.75, rOut: .3, rElbow: -1.15, rHand: -.3, wingOpen: .2, wingLift: .55, wingCurl: .3, fan: 1.3 },
+    drop: { py: -.1, pz: .3, bow: .36, spineX: .32, chestY: .14, headX: -.25, lArm: .85, lOut: .75, lElbow: -.6, lHand: .4, rArm: -1.25, rOut: .02, rElbow: -.06, wingOpen: -.6, wingLift: -.3, fan: .4 },
+    land: { py: -.24, bow: .3, spineX: .3, chestX: .14, headX: -.2, lArm: -.95, lOut: .7, lElbow: -.6, lHand: .5, rArm: -.7, rOut: .75, rElbow: -.7, wingOpen: -.2, wingLift: .7, wingCurl: .4, fan: 1.2 },
     hammer: { py: .16, bow: .26, spineX: .26, chestX: .16, headX: .1, lArm: -1.1, lOut: .5, lElbow: -.75, lHand: .5, rArm: -1.05, rOut: .5, rElbow: -.7, rHand: .3, wingOpen: -.4, wingLift: -.45, fan: .3 },
   },
   seraph: {
@@ -60,6 +71,15 @@ const POSES: Record<DroneKind, Record<string, Part>> = {
     thrust: { py: .14, pz: .3, bow: .1, spineX: -.14, chestX: -.16, spineY: .3, chestY: .42, headX: .06, headY: -.62, lArm: .35, lOut: 1.5, lElbow: -.12, lHand: .4,
       rArm: -1.6, rOut: .06, rElbow: -.04, wingOpen: -.5, wingLift: .55, wingCurl: .3, fan: 1.1 },
     recoil: { py: .1, pz: -.2, bow: -.14, spineX: -.12, chestY: .12, headX: .1, lArm: -.2, lOut: 1.05, lElbow: -.5, lHand: -.2, rArm: -1.3, rOut: .4, rElbow: -.7, wingOpen: -.15, wingLift: -.2, fan: .2 },
+    salute: { py: .12, bow: -.05, spineX: -.12, chestX: -.12, chestY: -.25, headX: .02, headY: .2, lArm: .35, lOut: .4, lElbow: -.35, lHand: .3, rArm: -1.45, rTwist: -1.05, rOut: -.08, rElbow: -1.95, rHand: -.2, wingOpen: -.2, wingLift: .55, wingCurl: .2, fan: .6 },
+    flourish: { py: .3, bow: -.16, spineX: -.22, chestX: -.2, chestY: .3, headX: -.05, lArm: -.35, lOut: 1.35, lElbow: -.18, lHand: -.5, rArm: -.5, rOut: 1.6, rElbow: -.08, wingOpen: -.4, wingLift: .8, wingCurl: .5, fan: 1.5 },
+    preen: { spineX: .06, chestY: .42, headX: .3, headY: .8, headZ: .34, lArm: -.6, lTwist: -.3, lOut: 1.0, lElbow: -1.75, lHand: .7, rArm: -.2, rTwist: -.4, rOut: .1, rElbow: -1.5, wingOpen: .75, wingLift: .3, wingCurl: .1, fan: .3 },
+    gaze: { py: .2, spineX: -.2, chestX: -.16, headX: -.42, headZ: .12, lArm: -.2, lOut: .75, lElbow: -.6, lHand: -.7, rArm: -.15, rOut: .7, rElbow: -.55, wingOpen: -.55, wingLift: .5, wingCurl: .2, fan: .8 },
+    guard: { py: -.06, pz: -.12, bow: .14, spineX: .12, headX: .34, lArm: -1.35, lTwist: -.95, lOut: -.1, lElbow: -1.8, lHand: -.3, rArm: -1.3, rTwist: -.9, rOut: -.08, rElbow: -1.85, wingOpen: 1.3, wingLift: .1, wingCurl: .5, fan: -.8 },
+    reel: { py: .16, pz: -.45, bow: -.44, turn: -.35, spineX: -.3, chestY: -.42, headX: .4, headZ: .34, lArm: -.5, lOut: 1.5, lElbow: -.25, lHand: .6, rArm: .2, rOut: 1.3, rElbow: -.3, wingOpen: -.75, wingLift: -.5, wingCurl: -.3, fan: -.6 },
+    lob: { py: -.05, bow: .08, spineX: .06, spineY: .3, chestY: .5, headX: .04, headY: -.6, lArm: .4, lOut: .7, lElbow: -.5, lHand: .3, rArm: -1.2, rTwist: -1.2, rOut: -.35, rElbow: -1.6, wingOpen: .5, wingLift: .35, wingCurl: .3, fan: -.4 },
+    drop: { py: .16, pz: .24, bow: -.04, spineX: -.12, spineY: -.34, chestY: -.55, headX: .04, headY: .7, lArm: -.9, lTwist: -.6, lOut: 0, lElbow: -1.6, rArm: -1.4, rOut: .95, rElbow: -.05, rHand: .2, wingOpen: -.6, wingLift: .6, wingCurl: .35, fan: 1.2 },
+    land: { py: -.2, bow: .14, spineX: .14, headX: .2, lArm: -.5, lOut: 1.2, lElbow: -.4, lHand: .4, rArm: -.5, rOut: 1.1, rElbow: -.35, wingOpen: .2, wingLift: .9, wingCurl: .5, fan: 1.2 },
     coil: { py: -.36, bow: .42, turn: -.55, spineX: .36, chestX: .24, headX: .52, lArm: -1.2, lTwist: -1.05, lOut: -.2, lElbow: -2, lHand: -.4, rArm: -1.1, rTwist: -1, rOut: -.18, rElbow: -1.95, wingOpen: 1.05, wingLift: -.1, wingCurl: .4, fan: -1 },
     arrive: { py: .3, bow: -.2, turn: .25, spineX: -.3, chestX: -.22, headX: -.12, lArm: -.7, lOut: 1.6, lElbow: -.1, lHand: .5, rArm: -.9, rOut: 1.35, rElbow: -.08, wingOpen: -.42, wingLift: .5, wingCurl: .5, fan: 1.4 },
   },
@@ -71,6 +91,17 @@ const POSES: Record<DroneKind, Record<string, Part>> = {
     thrust: { pz: .2, spineX: .24, headX: .1, headZ: .2, lArm: -1.35, lOut: .15, lElbow: -.05, lHand: -.6, rArm: -1.5, rOut: .1, rElbow: 0, wingOpen: -.4, fan: 0 },
     recoil: { pz: -.2, spineX: -.12, headX: .1, lArm: -1, lOut: .8, lElbow: -.6, rArm: -.9, rOut: .7, rElbow: -.5 },
     channel: { py: .34, bow: -.16, spineX: -.24, chestX: -.2, headX: -.3, headZ: .06, lArm: -1.62, lOut: .72, lElbow: -.22, lHand: -.85, rArm: -1.55, rOut: .62, rElbow: -.16, wingOpen: -.25, wingLift: .1, fan: 1 },
+    limp: { py: -.3, bow: .24, spineX: .46, chestX: .3, headX: .8, headZ: .3, lArm: -.5, lOut: .06, lElbow: -.12, lHand: .5, rArm: -.45, rOut: .05, rElbow: -.1, rHand: .3, wingOpen: -.1, wingLift: -.4, fan: -.8 },
+    snap: { py: .34, bow: -.1, spineX: -.24, chestX: -.14, headX: -.34, headZ: -.5, lArm: -.3, lOut: 1.75, lElbow: -1.6, lHand: 1, rArm: -.3, rOut: 1.65, rElbow: -1.5, rHand: .5, wingOpen: -.35, wingLift: .35, fan: 1.2 },
+    hide: { spineX: .16, headX: .26, headZ: .12, lArm: -1.75, lTwist: -.95, lOut: 0, lElbow: -1.75, lHand: -.35, rArm: -1.7, rTwist: -.9, rOut: .02, rElbow: -1.75, wingOpen: .35, fan: -.5 },
+    peek: { pz: .22, bow: .12, spineX: .08, headX: -.1, headZ: -.55, lArm: -1.1, lOut: 1.35, lElbow: -1.35, lHand: -.9, rArm: -1.05, rOut: 1.25, rElbow: -1.3, rHand: -.4, wingOpen: -.3, wingLift: .3, fan: 1.1 },
+    waveA: { headZ: .5, headX: .05, chestZ: .12, lArm: -.35, lOut: 1.7, lElbow: -1.65, lHand: .9, rArm: 0, rOut: .3, rElbow: -.4 },
+    waveB: { headZ: .5, headX: .05, chestZ: .12, lArm: -.35, lOut: 2.0, lElbow: -1.05, lHand: -.9, rArm: 0, rOut: .3, rElbow: -.4 },
+    guard: { pz: -.2, bow: -.06, spineX: .26, headX: .5, headZ: .3, lArm: -1.5, lTwist: -.7, lOut: .2, lElbow: -1.5, lHand: -.9, rArm: -1.45, rTwist: -.65, rOut: .2, rElbow: -1.5, rHand: -.5, wingOpen: .75, wingCurl: .3, fan: -.6 },
+    reel: { py: .06, pz: -.4, bow: -.36, spineX: -.32, headX: .5, headZ: .6, lArm: -.4, lOut: 1.9, lElbow: -.5, lHand: 1, rArm: -.3, rOut: 1.8, rElbow: -.45, wingOpen: -.5, wingLift: -.3, fan: -.7 },
+    lob: { py: .2, bow: -.12, spineX: -.2, chestY: -.3, headX: -.2, headZ: .5, lArm: -2.75, lOut: .3, lElbow: -.5, lHand: .9, rArm: -.2, rOut: 1.0, rElbow: -1.3, wingOpen: .2, wingLift: .3, fan: 1 },
+    drop: { py: -.05, pz: .2, bow: .24, spineX: .3, chestY: .3, headX: 0, headZ: -.4, lArm: -1.1, lOut: .1, lElbow: 0, lHand: -.7, rArm: .5, rOut: .9, rElbow: -.4, wingOpen: -.45, fan: .3 },
+    land: { py: -.1, bow: .1, spineX: .3, headX: .6, headZ: .3, lArm: -.3, lOut: 1.3, lElbow: -.7, lHand: .9, rArm: -.3, rOut: 1.25, rElbow: -.6, wingOpen: -.2, wingLift: .3, fan: .8 },
     coil: { py: -.24, bow: .46, spineX: .5, chestX: .3, headX: .62, headZ: 0, lArm: -1.25, lTwist: -.95, lOut: -.25, lElbow: -2.15, lHand: .3, rArm: -1.15, rTwist: -.9, rOut: -.22, rElbow: -2.05, wingOpen: .7, wingCurl: .3, fan: -1 },
     arrive: { py: .42, bow: -.14, spineX: -.26, chestX: -.2, headX: -.34, headZ: 0, lArm: -.25, lOut: 1.95, lElbow: -.06, lHand: .5, rArm: -.25, rOut: 1.85, rElbow: -.05, wingOpen: -.6, wingLift: .4, fan: 1.6 },
   },
@@ -83,6 +114,42 @@ const RELEASE: Record<DroneKind, Score> = {
   seraph: [[0, "thrust", 4.6], [.2, "recoil", 1.5], [.5, "orbit", .9], [.85, "", 1]],
   cherub: [[0, "thrust", 4], [.18, "recoil", 1.6], [.55, "", 1]],
 };
+// The other way each of them attacks: the Warden lobs it over, the Seraph cuts across, the Cherub throws one-handed.
+const RELEASE_B: Record<DroneKind, Score> = {
+  warden: [[0, "drop", 4.4], [.16, "drop", 1.4], [.5, "recover", .8], [1.1, "", 1]],
+  seraph: [[0, "drop", 4.8], [.22, "drop", 1.3], [.55, "orbit", .9], [.9, "", 1]],
+  cherub: [[0, "drop", 4], [.24, "recoil", 1.4], [.6, "", 1]],
+};
+/** The moment it notices you. */
+const NOTICE: Record<DroneKind, Score> = {
+  warden: [[0, "wide", 2.2], [.42, "clash", 4.6], [.62, "wide", 2.6], [.9, "clash", 4.8], [1.12, "anchor", 1], [1.6, "", 1]],
+  seraph: [[0, "salute", 2.2], [.6, "flourish", 3], [1.05, "orbit", 1.1], [1.5, "", 1]],
+  cherub: [[0, "limp", 2.4], [.42, "snap", 5], [.95, "peek", 2.2], [1.5, "", 1]],
+};
+/** What each does when nothing is happening. The second list is short enough for the middle of a fight. */
+const HABITS: Record<DroneKind, [Score[], Score[]]> = {
+  warden: [[
+    [[0, "inspect", .8], [1.5, "rack", 2.6], [1.75, "inspect", 1.8], [2.1, "rack", 2.6], [2.5, "", .8], [3.4, "", 1]],
+    [[0, "surveyL", .55], [1.7, "surveyR", .5], [3.6, "", .7], [4.6, "", 1]],
+  ], [[[0, "rack", 2.2], [.4, "", 1], [.9, "", 1]], [[0, "wide", 1.7], [.5, "", 1], [1, "", 1]]]],
+  seraph: [[
+    [[0, "preen", .8], [2, "flourish", 1.6], [2.5, "", .8], [3.4, "", 1]],
+    [[0, "gaze", .55], [2.4, "", .7], [3.4, "", 1]],
+  ], [[[0, "salute", 2], [.45, "", 1], [.9, "", 1]], [[0, "flourish", 2], [.4, "", 1], [.9, "", 1]]]],
+  cherub: [[
+    [[0, "limp", 1.3], [1.5, "snap", 5], [1.9, "", .8], [2.8, "", 1]],
+    [[0, "hide", 1], [1.5, "peek", 4.4], [2.3, "", .8], [3.2, "", 1]],
+    [[0, "waveA", 1.2], [.6, "waveB", 1.8], [.9, "waveA", 1.8], [1.2, "waveB", 1.8], [1.5, "waveA", 1.8], [1.9, "", .8], [2.8, "", 1]],
+  ], [[[0, "limp", 3], [.35, "snap", 4.4], [.75, "", 1], [1.2, "", 1]], [[0, "peek", 2], [.5, "", 1], [1, "", 1]]]],
+};
+const REEL: Score = [[0, "reel", 3], [.3, "guard", .55], [.85, "", .8], [1.4, "", 1]];
+/** Comes down out of the air folded up, and opens as it stops. */
+const ENTER: Record<DroneKind, Score> = {
+  warden: [[0, "clash", 3], [.62, "land", 2.4], [1.05, "wide", 1.5], [1.6, "", .8], [2.4, "", 1]],
+  seraph: [[0, "coil", 3], [.62, "land", 2.4], [1.05, "arrive", 1.6], [1.6, "", .8], [2.4, "", 1]],
+  cherub: [[0, "coil", 3], [.62, "land", 2.4], [1.05, "arrive", 1.6], [1.6, "", .8], [2.4, "", 1]],
+};
+const ENTER_HEIGHT = 2.6, ENTER_SECONDS = .72;
 const ARRIVE: Score = [[0, "arrive", 4.2], [.26, "arrive", 1], [.42, "", .85], [1, "", 1]];
 
 export interface DroneInput {
@@ -111,28 +178,38 @@ export function createDronePerformance(kind: DroneKind) {
   const poses = POSES[kind];
   const size = CHANNELS.length;
   const at = Object.fromEntries(CHANNELS.map((c, i) => [c, i])) as Record<Channel, number>;
-  const x = new Float64Array(size), v = new Float64Array(size), goal = new Float64Array(size);
+  const x = new Float64Array(size), v = new Float64Array(size), goal = new Float64Array(size), stance = new Float64Array(size);
   const out = Object.fromEntries(CHANNELS.map(c => [c, 0])) as Pose;
   const arrays = Object.fromEntries(Object.entries(poses).map(([name, p]) =>
     [name, Float64Array.from(CHANNELS, c => p[c] ?? 0)])) as Record<string, Float64Array>;
   // Each drone runs a little fast or slow, so no two breathe together.
   let tempo = 1, offset = 0, score: Score | null = null, scoreTime = 0, beat = 0;
   let wasWinding = false, wasOut = false, wasEmp = false, wasBarrage = false, wasChannel = false, hammer = 0, stiff = 1;
+  let wasAggroed = false, habitIn = 3, pressure = 0, other = false, entering = 0, reeling = 0;
+  // Whole turns (a dodge roll, a knocked top) go round once and come back to nothing, outside the springs.
+  let turnAxis: Channel | null = null, turnTime = 0, turnLength = 1, turnWay = 1;
   let glitch = 0, glitchIn = 2, spin = 0, spinSpeed = .12;
 
   function reset() {
     tempo = .9 + Math.random() * .2; offset = Math.random() * 60;
     score = null; scoreTime = 0; hammer = 0; stiff = 1; glitch = 0; glitchIn = 1 + Math.random() * 3; spin = 0; spinSpeed = .12;
     wasWinding = wasOut = wasEmp = wasBarrage = wasChannel = false;
+    wasAggroed = other = false; habitIn = 2 + Math.random() * 4; pressure = entering = reeling = 0; turnAxis = null;
     x.set(arrays.idle); v.fill(0);
   }
   reset();
+
+  /** Its entrance, once, when it joins a wave. */
+  function enter() { entering = ENTER_SECONDS; x.set(arrays[ENTER[kind][0][1]]); v.fill(0); play(ENTER[kind]); habitIn = 4 + Math.random() * 3; }
+  function wholeTurn(axis: Channel, way: number, seconds: number) { if (turnAxis) return; turnAxis = axis; turnTime = 0; turnLength = seconds; turnWay = way < 0 ? -1 : 1; }
 
   const mix = (name: string, weight: number) => {
     const p = arrays[name];
     if (!p || weight <= 0) return;
     for (let i = 0; i < size; i++) goal[i] += (p[i] - goal[i]) * weight;
   };
+  /** Swaps the stance for a pose and leaves breath, flight and gaze running on top, so a held pose stays alive. */
+  const over = (name: string) => { const p = arrays[name]; for (let i = 0; i < size; i++) goal[i] += p[i] - stance[i]; };
   const add = (c: Channel, amount: number) => { goal[at[c]] += amount; };
   const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b, n));
   const ease = (n: number) => { const c = clamp(n, 0, 1); return c * c * (3 - 2 * c); };
@@ -147,6 +224,11 @@ export function createDronePerformance(kind: DroneKind) {
     kick("headX", hz * (high ? 9 : -3.5)); kick("headZ", -hx * (high ? 7 : -3)); kick("headY", hx * (high ? 5 : -2));
     kick("lArm", -hz * 5); kick("lOut", 3.5); kick("lElbow", -4); kick("rArm", -hz * 4); kick("rOut", 2.6); kick("rElbow", -3);
     kick("wingOpen", -hz * 3.4); kick("wingLift", 3); kick("fan", 5);
+    pressure = Math.min(4, pressure + power);
+    if (wasWinding || wasOut || wasEmp || wasBarrage || wasChannel || entering > 0) return;
+    // A heavy round sends it reeling. The Seraph rolls round some of the rest, and the Cherub is spun like a top.
+    if (power > 1.25 && reeling <= 0) { play(REEL); reeling = 2.2; if (kind === "cherub") wholeTurn("turn", hx, .8); }
+    else if (kind === "seraph" && pressure > 1.2 && Math.random() < .3) wholeTurn("bank", -hx || 1, .62);
   }
 
   function update(dt: number, input: DroneInput): Pose {
@@ -161,6 +243,8 @@ export function createDronePerformance(kind: DroneKind) {
     if (input.phase === "recover") mix("recover", .75);
     if (input.phase === "orbit" || input.phase === "slip") mix("orbit", .8);
     if (input.phase === "fallback") mix("fallback", .85);
+
+    stance.set(goal);
 
     // ── Flight: it tips into the way it is pushed and flares to stop ─────────
     add("bow", clamp(input.az * .05 + input.vz * .035, -.4, .34));
@@ -204,14 +288,31 @@ export function createDronePerformance(kind: DroneKind) {
       add("headY", r * .16 * calm); add("headZ", Math.sin(n * 53.1) * .16 * calm);
     }
 
+    // ── Under fire it covers up, and when left alone it has habits ──────────
+    pressure = Math.max(0, pressure - dt * .85); reeling = Math.max(0, reeling - dt);
+    const acting = input.windUp >= 0 || input.barrage || input.channel > 0 || input.empCharge > 0 || input.phaseOut > .5;
+    if (!acting && !score) mix("guard", ease((pressure - 1.1) / 1.4) * .9);
+    if (input.aggroed && !wasAggroed && !acting && entering <= 0) { play(NOTICE[kind]); habitIn = 5 + Math.random() * 4; }
+    wasAggroed = input.aggroed;
+    habitIn -= dt;
+    if (habitIn <= 0) {
+      const list = HABITS[kind][input.aggroed ? 1 : 0];
+      if (!score && !acting && pressure < .4) {
+        play(list[Math.floor(Math.random() * list.length)]);
+        if (kind === "seraph" && Math.random() < .35) wholeTurn("turn", Math.random() - .5, input.aggroed ? .8 : 1.5);
+      }
+      habitIn = input.aggroed ? 5 + Math.random() * 6 : 4.5 + Math.random() * 5;
+    }
+
     // ── Abilities ────────────────────────────────────────────────────────────
     const winding = input.windUp >= 0;
-    if (wasWinding && !winding && beat) play(RELEASE[kind]);         // `beat` = the telegraph ran its full time
+    if (wasWinding && !winding && beat) play((other ? RELEASE_B : RELEASE)[kind]);         // `beat` = the telegraph ran its full time
     if (winding) {
       // Sinks and turns away first, then draws all the way back and holds, shaking, on the last quarter.
       const u = input.windUp;
       score = null;
-      mix("draw", ease(u / .62));
+      if (!wasWinding) other = Math.random() < .45;
+      mix(other ? "lob" : "draw", ease(u / .62));
       if (kind === "warden") add("py", -.14 * Math.sin(Math.PI * clamp(u / .3, 0, 1)));
       const strain = ease((u - .6) / .4) * .035;
       add("chestZ", Math.sin(t * 71) * strain); add("rElbow", Math.sin(t * 83) * strain * 1.6);
@@ -256,7 +357,7 @@ export function createDronePerformance(kind: DroneKind) {
       let now = score[0], next: Score[number] | undefined;
       for (const row of score) if (scoreTime >= row[0]) now = row; else { next = row; break; }
       if (!next && !now[1]) score = null;
-      else { if (now[1]) mix(now[1], 1); speedUp = Math.max(speedUp === 1 ? 0 : speedUp, now[2]); }
+      else { if (now[1]) over(now[1]); speedUp = Math.max(speedUp === 1 ? 0 : speedUp, now[2]); }
     }
 
     // ── Damage: it sags to one side, and now and then something shorts out ───
@@ -286,10 +387,12 @@ export function createDronePerformance(kind: DroneKind) {
     spinSpeed += (spinGoal - spinSpeed) * (1 - Math.exp(-2.2 * dt));
     spin = (spin + spinSpeed * dt) % (Math.PI * 2);
     for (let i = 0; i < size; i++) out[CHANNELS[i]] = x[i];
+    if (entering > 0) { entering = Math.max(0, entering - dt); const u = entering / ENTER_SECONDS; out.py += ENTER_HEIGHT * u * u; out.turn += u * u * 2.4; }
+    if (turnAxis) { turnTime += dt; if (turnTime >= turnLength) turnAxis = null; else out[turnAxis] += turnWay * Math.PI * 2 * ease(turnTime / turnLength); }
     return out;
   }
 
   // Elbows only bend one way, whatever the springs say.
   const elbow = (angle: number) => Math.min(.04, Math.max(-2.35, angle));
-  return { update, strike, reset, elbow, get spin() { return spin; } };
+  return { update, strike, reset, enter, elbow, get spin() { return spin; } };
 }

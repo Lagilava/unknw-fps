@@ -87,3 +87,35 @@ export function captureAnimationReview(root: any, step: (dt: number) => void, la
     renderer.dispose(); renderer.forceContextLoss();
   }
 }
+
+/** One view over time: `count` pictures spread over `seconds`, six to a row. For judging a move rather than a pose. */
+export function captureAnimationStrip(root: any, step: (dt: number) => void, { seconds = 1.6, count = 12, turn = -.8, forward = 1, width = 260, height = 300 } = {}) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setSize(width, height); renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x59646e);
+  scene.add(new THREE.HemisphereLight(0xdfe8f0, 0x6d6a64, 2));
+  const sun = new THREE.DirectionalLight(0xffe6c4, 3); sun.position.set(3, 6, -4 * -forward); scene.add(sun);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: 0x7a7f82 }));
+  floor.rotation.x = -Math.PI / 2; scene.add(floor, new THREE.GridHelper(20, 40, 0x3a4248, 0x5a6268));
+  const camera = new THREE.PerspectiveCamera(32, width / height, .05, 100);
+  camera.position.set(Math.sin(turn) * 4.1, 1.55, Math.cos(turn) * 4.1 * forward); camera.lookAt(0, .88, 0);   // no shadows: the game patches that shader for its own renderer
+  const sheet = document.createElement('canvas'); sheet.width = 6 * width; sheet.height = Math.ceil(count / 6) * height;
+  const ctx = sheet.getContext('2d')!, parent = root.parent, position = root.position.clone(), rotation = root.quaternion.clone(), wasVisible = root.visible;
+  let elapsed = 0;
+  try {
+    for (let shot = 0; shot < count; shot++) {
+      const until = seconds * shot / (count - 1);
+      while (elapsed < until - 1e-6) { const dt = Math.min(1 / 60, until - elapsed); step(dt); elapsed += dt; }
+      const p = root.position.clone(), q = root.quaternion.clone();
+      scene.add(root); root.position.set(0, p.y, 0); root.quaternion.identity(); root.visible = true; root.updateMatrixWorld(true);
+      renderer.render(scene, camera);
+      const x = shot % 6 * width, y = Math.floor(shot / 6) * height;
+      ctx.drawImage(renderer.domElement, x, y); ctx.fillStyle = '#fff'; ctx.font = '13px monospace'; ctx.fillText(`${elapsed.toFixed(2)}s`, x + 6, y + 16);
+      parent?.add(root); root.position.copy(p); root.quaternion.copy(q); root.updateMatrixWorld(true);
+    }
+  } finally {
+    parent?.add(root); root.position.copy(position); root.quaternion.copy(rotation); root.visible = wasVisible; root.updateMatrixWorld(true);
+    renderer.dispose();
+  }
+  return { png: sheet.toDataURL('image/jpeg', .9) };
+}
