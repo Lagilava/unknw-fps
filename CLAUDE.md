@@ -448,7 +448,7 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
   44 (and is cut off), and how it happened is only said in the last scene. **Nothing readable before wave 44 may say she dies, or before 52 how.**
 - **A new player must follow it from the scenes alone, without the Archive.** Testers could not follow the first script. Whole
   plain sentences; set a thing up in one visit, pay it off in a later one: Sunday and the unfinished song (opening → 2, 21, 26 → end),
-  "a weight round my neck" (opening → 21), eight months or nine (opening → end), the shoes by the brown door (2 → end), the number 40
+  "I can't do this with you here" (opening → 21), "How does it" end (opening → end), eight months or nine (opening → end), the shoes by the brown door (2 → end), the number 40
   (opening → 11 → end), the driver who wakes her (11 → end), "already eaten" (16, and "Have you eaten?" chalked on the street), being tired (11 → 31 → end), the drawer (31 → end),
   the ferry lie (opening → 1 → 2). Change one line and check its partners. You are never given a gender or a name.
 - **The hidden layer (asked for; a first-time player should not notice it).** The show cuts the sound if a visitor says how to leave,

@@ -37,9 +37,9 @@ export const CHAPTERS: Chapter[] = [
     hook: "The message you never sent.",
     about: "You recorded this for Juno on the number 40 bus, on your way to the TV studio. It cuts off when the bus pulls in.",
     text: [
-      "Juno, it's me. You're probably asleep. I got a job. It's on the ferries. It's nights, and I have to live on the boat, so I won't be home for a while. It's a year. I know. I can't even sit on the number 40 without feeling sick. I'll get used to it.",
-      "They pay me at the end, all at once. It covers everything we owe Mrs. Adeyemi. It's eight months. She'll tell you it's nine. There's some money in the biscuit tin. Don't miss school.",
-      "About Sunday. You came in singing, and I said you were a weight round my neck. I shouldn't have said it. It isn't true. You haven't sung since. You never even finished the song, and I",
+      "Hey. It's me. So, I got a job. On the ferries. I start tonight. I'm going to be away for a while. A year.",
+      "They pay at the end. It'll cover the rent, all eight months. Mrs. Adeyemi's going to say it's nine. Don't argue with her. There's money in the biscuit tin. Go to school, okay?",
+      "And sorry about Sunday. I didn't mean it. You can sing in the house. I like it. You never got to the end of that song. How does it",
     ],
     quote: { who: "Your form for the show, under “Why do you want to take part?”", line: "To pay the rent." },
   },
@@ -117,8 +117,8 @@ export const CHAPTERS: Chapter[] = [
     about: "Four days before you left, Juno came in singing while you were adding up the bills, and you snapped at her. She has been thinking about it since.",
     text: [
       "I made that song up when I was little. You used to work late, and I'd sing it at the window until I saw you come round the corner. It's about somebody rowing a boat in the dark who can't stop.",
-      "I got as far as “wind and rain and foam”, and you said I was a weight round your neck.",
-      "I was so angry. I was still angry when I saw you on that screen. I think I took the job partly to show you I wasn't a weight.",
+      "I got as far as “wind and rain and foam”, and you said, “I can't do this with you here.”",
+      "I was so angry. I was still angry when I saw you on that screen. I think I took the job partly to show you I could help.",
       "Tonight I added up the bills three times and got three different answers. Somebody went past the window singing. And I opened my mouth to shout at them, and it was your voice that was going to come out.",
     ],
     quote: { who: "At the bottom of the page", line: "Tell them on Wednesday." },
@@ -224,7 +224,7 @@ export interface Person {
 export const PEOPLE: Person[] = [
   { id: "operator", wave: 0, name: "You", role: "The player from Block 9",
     bio: "You are twenty-one, and you have looked after Juno since she was small. You fell eight months behind with the rent, by your count. So you told your sister you had a job on the ferries, and you got on a bus to the studio.",
-    line: "I got a job. It's on the ferries." },
+    line: "So, I got a job. On the ferries." },
   { id: "juno", wave: 0, name: "Juno", role: "Your little sister",
     bio: "Juno is seventeen. She sings all the time, and you always knew which room she was in. She is on her own at number 12 now, and she comes to see you on Wednesdays when she can.",
     line: "I'm still angry with you. I'm not going to pretend I'm not." },
