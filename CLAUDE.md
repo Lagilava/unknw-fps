@@ -156,7 +156,8 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   - The site takes only the bounced sun and the lamps from it (its sky shade is `interior-sky.png`).
   - **Floodlights** (`SITE_FLOODS` in `environment.js`): fittings on the crane, walls and posts that come on with the dusk
     (`scene.userData.siteFloods`). Their light and shadows are in the bake; none is a real light. Off in a blackout.
-  - A flat, one-colour wave means sun, haze and sky share a hue: keep `horizon` (the haze) cooler than `sunColor`.
+  - A flat, one-colour wave means sun, haze and sky share a hue: keep `horizon` (the haze) cooler than `sunColor`. Dusk colour belongs to the sun, the clouds and
+    what the sun hits; `mid` and `horizon` stay near grey and `glowPower` under .8 (waves 2, 4 and 8 were calmed on request: "cartoony").
   - **Move a building, awning, lit window or floodlight, or change a wave's sun angle, and it must be baked again** (~5 min; 128 rays):
     `node src/scripts/export-street.cjs /tmp/street`, then `python3 src/scripts/bake-street-light.py /tmp/street`.
   - The grid numbers live in the bake script and in `RB_STREET_UNIFORMS` / `streetFragment`: change both.
