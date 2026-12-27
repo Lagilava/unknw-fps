@@ -308,6 +308,8 @@
     street: { sky: { value: null }, lamp: { value: null }, sun: { value: null }, amount: { value: { x: 0, y: 0, z: 0, w: 0 } }, sunColor: { value: { x: 0, y: 0, z: 0 } } },
     // How the eye has adapted to this weather's light: red, green, blue (modules/color_grade.ts).
     eye: { value: { x: 1, y: 1, z: 1 } },
+    // Cinematic Mode's grade for the weather now, a new object whenever it changes.
+    film: { value: null },
     // What the distant city fades into (modules/skyline.ts): direction to the sun, and the sky above the horizon.
     air: { sun: { value: { x: 0, y: 1, z: 0, w: 0 } }, mid: { value: { x: .4, y: .5, z: .6, w: 0 } }, zenith: { value: { x: .1, y: .2, z: .4, w: 0 } } },
   };

@@ -2,9 +2,9 @@
 //
 //  • STANDARD look  - the default. Natural colour: no tint in shadows or highlights, an even S-curve and a
 //    trace of film finish. It also takes uEye, the weather's white balance (`eye` in arena_weather.ts).
-//  • CINEMATIC look - Settings > Video > Cinematic Mode, off until the player picks it. A film-print grade:
-//    darker exposure, a deep S-curve, blue-green shadows against amber highlights, blues pulled to teal,
-//    halation, vignette and grain. It keeps the light's own colour, so uEye stays at 1.
+//  • CINEMATIC look - Settings > Video > Cinematic Mode, off until the player picks it. A film grade with deep
+//    contrast, halation, vignette and grain, and its own colours for every weather (`film` in arena_weather.ts),
+//    so skies stay blue and fog stays white. One teal and amber push for all of them was overdone.
 //
 // The final composer pass (createGradeShader) runs tone map + grade in one shader.
 // Without a composer (anti-aliasing and Cinematic Mode both off) three's own
@@ -37,6 +37,8 @@ export interface Look {
   grain: number;
   chroma: number;
   chromaOffset: number;
+  /** Share of the weather's white balance (`eye` in arena_weather.ts) this look takes, 0..1. */
+  adapt: number;
 }
 
 const LOOK_OFF = { halation: 0, vignette: 0, grain: 0, chroma: 0, chromaOffset: 0.0016 };
@@ -45,23 +47,48 @@ export const STANDARD_LOOK: Look = {
   ...LOOK_OFF, exposure: 0.92, warmth: 0, blackPoint: 0.012, whitePoint: 1, gamma: 1, curve: 0.5,
   saturation: 0.96, vibrance: 0, density: 0.12, teal: 0,
   shadowTint: [-0.006, 0, 0.006], highTint: [0.006, 0.002, -0.004],
-  halation: 0.12, vignette: 0.16, grain: 0.016,
+  halation: 0.12, vignette: 0.16, grain: 0.016, adapt: 1,
 };
 
+/** What every weather's film grade starts from. */
 export const CINEMATIC_LOOK: Look = {
+  exposure: 0.88, warmth: 0, blackPoint: 0.02, whitePoint: 0.96, gamma: 1, curve: 0.64,
+  saturation: 0.94, vibrance: 0.06, density: 0.2, teal: 0,
+  shadowTint: [-0.014, 0, 0.016], highTint: [0.022, 0.008, -0.016],
+  halation: 0.35, vignette: 0.34, grain: 0.022, chroma: 0, chromaOffset: 0.0016, adapt: 0.7,
+};
+/** One weather's own film grade: only what differs from the start above. */
+export type Film = Partial<Look>;
+export const filmLook = (film: Film): Look => ({ ...CINEMATIC_LOOK, ...film });
+
+/** The look the cutscene films in assets/films were recorded in. Only the recorder still uses it, so that a film
+ *  made again matches the others; recorded_films.ts turns it into the look on screen. */
+export const RECORDED_LOOK: Look = {
   exposure: 0.84, warmth: 0.08, blackPoint: 0.025, whitePoint: 0.93, gamma: 1, curve: 0.66,
   saturation: 0.84, vibrance: 0.12, density: 0.18, teal: 0.85,
   shadowTint: [-0.075, 0.011, 0.047], highTint: [0.052, 0.014, -0.058],
-  halation: 0.35, vignette: 0.36, grain: 0.022, chroma: 0, chromaOffset: 0.0016,
+  halation: 0.35, vignette: 0.36, grain: 0, chroma: 0, chromaOffset: 0.0016, adapt: 0,
 };
+
+/** The look between two, for a change of weather. */
+export function mixLook(a: Look, b: Look, t: number): Look {
+  const out: any = {};
+  for (const k of Object.keys(a) as (keyof Look)[]) {
+    const p: any = a[k], q: any = b[k];
+    out[k] = Array.isArray(p) ? p.map((v, i) => v + (q[i] - v) * t) : p + (q - p) * t;
+  }
+  return out;
+}
 
 /** Blackout waves sit almost entirely below 0.2, where a daylight curve is just black. */
 export function blackoutLook(look: Look): Look {
+  const film = look !== STANDARD_LOOK;
   return {
-    ...look, exposure: 1, warmth: 0, blackPoint: 0, whitePoint: 1, gamma: 1, curve: 0.12,
-    saturation: 1, vibrance: 0, density: 0, teal: look.teal * 0.5,
-    shadowTint: look.shadowTint.map(v => v * 0.2) as Look["shadowTint"],
-    highTint: [0, 0, 0], vignette: look.vignette * 0.6, halation: look.halation * 0.6,
+    ...look, exposure: 1, warmth: 0, blackPoint: 0, whitePoint: 1, gamma: 1, curve: film ? 0.35 : 0.12,
+    saturation: 1, vibrance: 0, density: 0, teal: 0, adapt: 0,
+    // On film the dark is cold and whatever burns is warm.
+    shadowTint: film ? [-0.055, 0.002, 0.045] : [0, 0, 0.001], highTint: film ? [0.05, 0.012, -0.04] : [0, 0, 0],
+    vignette: film ? 0.42 : look.vignette * 0.6, halation: film ? 0.45 : look.halation * 0.6,
   };
 }
 
@@ -148,7 +175,7 @@ export function createGradeShader(THREE: any) {
       time: { value: 0 },
       uExposure: { value: 1 },
       uBalance: { value: new THREE.Vector3(1, 1, 1) },
-      uEye: { value: new THREE.Vector3(1, 1, 1) }, // the game points this at RoomBreachEnvironment.atmo.eye
+      uEye: { value: new THREE.Vector3(1, 1, 1) },
       uBlackPoint: { value: 0 }, uWhitePoint: { value: 1 }, uGamma: { value: 1 }, uCurve: { value: 0 },
       uSaturation: { value: 1 }, uVibrance: { value: 0 }, uDensity: { value: 0 }, uTeal: { value: 0 },
       uShadowTint: { value: new THREE.Vector3() }, uHighTint: { value: new THREE.Vector3() },
@@ -223,8 +250,10 @@ export function createGradeShader(THREE: any) {
   };
 }
 
-/** Write a look into the pass. Exposure is not included: see uExposure. */
-export function applyLook(uniforms: any, look: Look) {
+/** Write a look into the pass. Exposure is not included: see uExposure. `eye` is the weather's white balance. */
+export function applyLook(uniforms: any, look: Look, eye = { x: 1, y: 1, z: 1 }) {
+  const take = (v: number) => 1 + (v - 1) * look.adapt;
+  uniforms.uEye.value.set(take(eye.x), take(eye.y), take(eye.z));
   uniforms.uBalance.value.set(...balance(look.warmth));
   uniforms.uBlackPoint.value = look.blackPoint;
   uniforms.uWhitePoint.value = look.whitePoint;

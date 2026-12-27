@@ -226,7 +226,8 @@ function openScene(audio: StoryAudio, room: Room) {
     },
     /** For whoever would rather read faster than the film runs. */
     next, get talking() { return !!playing; },
-    async cut(name: ShotName | "", pose?: Partial<Pose>) { if (live) { await stage?.cut(name); if (pose) stage?.to(pose, CUT); } },
+    async cut(name: ShotName | "", pose?: Partial<Pose>) { if (live) { await Promise.race([stage?.cut(name), wait(5), over]); // a cutaway still on its way is not waited for
+      if (pose) stage?.to(pose, CUT); } },
     buttons(list: Array<[code: string, key: string, label: string, act: () => void]>) {
       if (toList) list = [...list, ["Backspace", "Backspace", "All scenes", toList]];
       keys.replaceChildren(...list.map(([code, key, label, act]) => {

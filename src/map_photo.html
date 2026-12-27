@@ -48,13 +48,13 @@ const arena=createArenaPost(THREE,env.atmo,{camera:()=>camera,sunDir:()=>weather
 const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth/2,innerHeight/2),.16,.8,.9);
 const grade=new ShaderPass(createGradeShader(THREE)),fxaa=new ShaderPass(FXAAShader);
 // The default natural look; look(true) shows Cinematic Mode.
-function look(film){const L=film?CINEMATIC_LOOK:STANDARD_LOOK;applyLook(grade.uniforms,L);grade.uniforms.uEye.value=film?{x:1,y:1,z:1}:env.atmo.eye.value;grade.uniforms.uExposure.value=1.12*L.exposure;}
+let film=false;function look(on=film){film=on;const L=film?env.atmo.film.value??CINEMATIC_LOOK:STANDARD_LOOK;applyLook(grade.uniforms,L,env.atmo.eye.value);grade.uniforms.uExposure.value=1.12*L.exposure;}
 look(false);
 fxaa.material.uniforms.resolution.value.set(1/innerWidth,1/innerHeight);
 const scenePass=new RenderPass(scene,camera),small=keepFinishedPictureSmall(THREE,[grade,fxaa]),depthFirst=skipHiddenSurfaces(THREE,scenePass,shadows.still);
 for(const pass of [scenePass,arena,bloom,grade,fxaa])composer.addPass(pass);
 // ?wave=0..9 picks the weather (0 = menu).
-function wave(n,seconds=20){weather.setWave(n,true);for(let i=0;i<4;i++)weather.update(seconds/4,camera.position,camera);draw();}
+function wave(n,seconds=20){weather.setWave(n,true);for(let i=0;i<4;i++)weather.update(seconds/4,camera.position,camera);look();draw();}
 function draw(){weather.update(0,camera.position,camera);composer.render();}
 // Same map builders and materials, photographed without combat or post effects.
 const views={

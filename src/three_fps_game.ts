@@ -10,6 +10,7 @@ import { loadStreetLight } from "./modules/street_light";
 import { createGpuClock, createSmartResolution, createUpscalePass, installTextureDetail, setTextureDetail } from "./modules/upscale";
 import { createRecordedFilms } from "./modules/recorded_films";
 import { chooseGraphics, deviceProfileNow, installLiteShading, levelName, lowerAuto } from "./modules/graphics_level";
+import { installSteadyFetch, installSteadyPictures } from "./modules/steady_fetch";
 import { installPictureBudget, leaveWebGL, pictureShows, takeWholeScreen } from "./modules/phone";
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
@@ -19,7 +20,7 @@ import { BLACK, blackoutFor, flashAt, LATER_FILMS, WAKE } from "./modules/blacko
 import { createLightning, createPowerBox } from "./modules/blackout_props";
 import { createArenaWeather, installArenaFog, type ArenaWeather } from "./modules/arena_weather";
 import { createArenaPost, prepareDepth } from "./modules/arena_post";
-import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, STANDARD_LOOK } from "./modules/color_grade";
+import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, mixLook, RECORDED_LOOK, STANDARD_LOOK } from "./modules/color_grade";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
 import { blastDebris, createMuzzleFlashFX, defineBlastDebris, type MuzzleFlashFX } from "./modules/muzzle_flash";
 ﻿import { createBoltCore, createAbilityImpacts } from "./modules/ability_fx";
@@ -165,7 +166,9 @@ declare module "three" {
   // Bare specifiers: bundled + tree-shaken by Vite for production, and resolved
   // by the importmap (three + "three/" prefix) when the standalone HTML is opened
   // without a build step. Both entry points share this one file.
+  installSteadyFetch(); // before the first download
   const THREE = await import("three");
+  installSteadyPictures(THREE);
   const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
   const { RGBELoader } = await import("three/examples/jsm/loaders/RGBELoader.js");
   // FBXLoader is only a fallback (every asset has a GLB), so it is imported on first
@@ -466,6 +469,7 @@ declare module "three" {
   } = getMenuElements(document);
   const {
     status: loadingStatus,
+    setNote: setLoadingNote,
     setProgress: setLoadingProgress,
     hide: hideLoadingScreen,
   } = createLoadingController(document);
@@ -1860,9 +1864,9 @@ declare module "three" {
     enabled: savedSettings?.antialiasing ?? (deviceProfile.antialias && !performanceModeEnabled),
   };
   // Resolved Cinematic Mode tuning. applyDevCinematic() overlays the "cinematic"
-  // dev-console category on top; `look` is what the grade pass gets.
+  // dev-console category on top of the weather's own grade with `tune`.
   const cinematicCfg: any = {
-    look: CINEMATIC_LOOK,
+    tune: look => look,
     bloomStrength: 0.16, bloomThreshold: 0.9, bloomRadius: 0.8,
   };
   const cinematicControls = {
@@ -2285,15 +2289,10 @@ declare module "three" {
   }
   ensureCinematicComposer();
 
-  const PLAIN_EYE = { x: 1, y: 1, z: 1 };
   function applyCinematicSettings() {
     if (wantsFinish()) ensureCinematicComposer();
     // Uniform values only: no recompile when the mode is toggled or a blackout starts.
-    if (cinematicPass) {
-      applyLook(cinematicPass.uniforms, activeLook());
-      cinematicPass.uniforms.uEye.value = cinematicState.enabled || darkWaveActive ? PLAIN_EYE : window.RoomBreachEnvironment.atmo.eye.value;
-    }
-    applyGrain();
+    showLook();
     if (bloomPass) {
       bloomPass.enabled = wantsFinish();
       bloomPass.strength = wantsFinish() ? cinematicCfg.bloomStrength : 0.0;
@@ -2324,10 +2323,30 @@ declare module "three" {
     if (upscalePass) upscalePass.uniforms.uGrain.value = late ? grain : 0;
   }
 
-  // The look the grade pass should show right now.
-  function activeLook() {
-    const look = cinematicState.enabled ? cinematicCfg.look : STANDARD_LOOK;
-    return darkWaveActive ? blackoutLook(look) : look;
+  // The look the grade pass shows right now. Cinematic Mode has one for every weather, so it moves while the sky changes.
+  const RECORDING = new URLSearchParams(window.location.search).has("record");
+  let lookNow = STANDARD_LOOK, lookEye = "", lookFilm: any = null;
+  // Out of a blackout the grade opens up slowly, as eyes do. (Into one it is a cut: the power goes.)
+  const DAWN_SECONDS = 3;
+  let lookDark = false, dawnFrom: any = null, dawn = 1;
+  function activeLook() { return lookNow; }
+  function showLook() {
+    const { film, eye } = window.RoomBreachEnvironment.atmo;
+    lookFilm = film.value; lookEye = eye.value.x + " " + eye.value.z;
+    const look = RECORDING ? RECORDED_LOOK : cinematicState.enabled ? cinematicCfg.tune(film.value ?? CINEMATIC_LOOK) : STANDARD_LOOK;
+    const target = darkWaveActive ? blackoutLook(look) : look;
+    if (darkWaveActive) dawn = 1;
+    else if (lookDark && game.wave > 0 && (game.state === "playing" || game.state === "transition") && !cutscene.active) { dawnFrom = lookNow; dawn = 0; }
+    lookDark = darkWaveActive;
+    lookNow = dawn < 1 ? mixLook(dawnFrom, target, dawn * dawn * (3 - 2 * dawn)) : target;
+    if (cinematicPass) applyLook(cinematicPass.uniforms, lookNow, eye.value);
+    applyGrain();
+  }
+  function followWeatherLook(dt: number) {
+    const opening = dawn < 1;
+    if (opening) dawn = Math.min(1, dawn + dt / DAWN_SECONDS);
+    const { film, eye } = window.RoomBreachEnvironment.atmo;
+    if (opening || film.value !== lookFilm || eye.value.x + " " + eye.value.z !== lookEye) showLook();
   }
 
   // Read the "cinematic" dev-console category into cinematicCfg, then re-apply. Called
@@ -2335,8 +2354,8 @@ declare module "three" {
   // before the passes exist (guards nulls).
   function applyDevCinematic() {
     const cv = (k, d) => devVal("cinematic", k, d);
-    const L = CINEMATIC_LOOK;
-    cinematicCfg.look = {
+    cinematicCfg.tune = L => ({
+      ...L,
       exposure: cv("exposureMul", L.exposure), warmth: cv("warmth", L.warmth),
       blackPoint: cv("blackCrush", L.blackPoint), whitePoint: cv("whitePoint", L.whitePoint),
       gamma: cv("gamma", L.gamma), curve: cv("contrast", L.curve),
@@ -2346,7 +2365,7 @@ declare module "three" {
       highTint: [cv("highR", L.highTint[0]), cv("highG", L.highTint[1]), cv("highB", L.highTint[2])],
       halation: cv("gloss", L.halation), vignette: cv("vignette", L.vignette), grain: cv("grain", L.grain),
       chroma: cv("chromaIntensity", L.chroma), chromaOffset: cv("chromaOffset", L.chromaOffset),
-    };
+    });
     cinematicCfg.bloomStrength  = cv("bloomStrength", 0.16);
     cinematicCfg.bloomThreshold = cv("bloomThreshold", 0.9);
     cinematicCfg.bloomRadius    = cv("bloomRadius", 0.8);
@@ -4529,6 +4548,7 @@ function createLightningEffect() {
     }
     const view = menuBackdropActive() ? menuCam : camera;
     arenaWeather.update(game.state === "paused" ? 0 : dt, arenaEye.setFromMatrixPosition(view.matrixWorld), view);
+    followWeatherLook(game.state === "paused" ? 0 : dt);
     lightNight();
     if ((window as any).__rbWeather?.rain > .05) arenaWeather.setBodies(rainBodies, listRainBodies());
   }
@@ -18602,7 +18622,7 @@ async function spawnEnemies(wave, options: any = {}) {
     cutsceneSound.cue = cue;
     cutsceneSound.spots = spots.sort((a, b) => a[0] - b[0]);
     cutsceneSound.next = 0;
-    films.start(filmName(cue), cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB, !cinematicState.enabled);
+    films.start(filmName(cue), cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB, cinematicState.enabled ? "cinematic" : "natural");
   }
   function updateCutsceneSound(t: number) {
     films.at(t);
@@ -27753,9 +27773,6 @@ async function spawnEnemies(wave, options: any = {}) {
       // must not pay a link hitch. renderer.compile walks the whole graph, visible
       // or not, so the dome only needs to exist in the scene.
       buildFireSkyDome();
-      // In the background: nothing waits for sound, and anything not here yet is just silent.
-      void audio.load({ lite: lowEndMode });
-      void audio.music.preload();
       createPackStation(await pressAsset);
       buildCutscenePropShadow();
       yardKit = await kitAsset;
@@ -27767,6 +27784,9 @@ async function spawnEnemies(wave, options: any = {}) {
       setLoadingProgress("Loading exterior scene", 0.68);
       await loadExteriorCityScene();
       await loadWorldLandmarks();
+      // Sound comes after the world, so that a slow line is not shared. Nothing waits for it, and anything not here yet is just silent.
+      void audio.load({ lite: lowEndMode });
+      void audio.music.preload();
       // Phase 3: mirror the exterior AABB footprints (buildings, boundary walls,
       // cars, statue) into Rapier — after landmarks so the statue is included.
       try { buildExteriorColliders(window.__extMapFootprints); } catch (e) { console.warn("physics ext colliders:", e); }
@@ -27851,7 +27871,7 @@ async function spawnEnemies(wave, options: any = {}) {
           }
         } catch (_) {}
       }
-      if (loadingStatus) loadingStatus.textContent = "Startup failed - check console";
+      setLoadingNote("The game could not start.", true);
     }
   }
 

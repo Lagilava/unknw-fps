@@ -79,14 +79,30 @@ const LOADING_SHOTS = [
 ];
 const SHOT_MS = 2600; // long enough to look at the picture, however fast the loading goes
 
+/** Turns of the loading clock (70 ms) without progress before the player is told: about 40 seconds. */
+const SLOW_TURNS = 570;
+
 export function createLoadingController(doc = document) {
   const screen = doc.getElementById("loading-screen");
   const status = doc.getElementById("loading-status");
   const pct = doc.getElementById("loading-pct");
-  let progressValue = 0, shot = 0, cutAt = performance.now();
+  let progressValue = 0, shot = 0, cutAt = performance.now(), still = 0;
 
   if (screen) screen.dataset.shot = LOADING_SHOTS[0].shot;
+  /** Words in place of "Loading", and a button to start the page again. Empty words put "Loading" back. */
+  function setNote(words: string, again = false) {
+    setTextIfChanged(status, words || "Loading");
+    let button = doc.getElementById("loading-again");
+    if (!again) { button?.remove(); return; }
+    if (button || !status) return;
+    button = doc.createElement("button");
+    button.id = "loading-again"; (button as HTMLButtonElement).type = "button"; button.textContent = "Try again";
+    button.addEventListener("click", () => window.location.reload());
+    status.parentElement!.append(button);
+  }
   const clock = window.setInterval(() => {
+    // Counted in turns of this clock, so a freeze while the graphics chip works does not read as a slow connection.
+    if (!doc.hidden && ++still === SLOW_TURNS) setNote("Still loading. Your connection is slow.", true);
     const next = LOADING_SHOTS[shot + 1];
     if (!screen || !next || progressValue < next.from || performance.now() - cutAt < SHOT_MS) return;
     shot++; cutAt = performance.now();
@@ -94,6 +110,7 @@ export function createLoadingController(doc = document) {
   }, 70);
 
   function setProgress(label, progress) {
+    if (progress > progressValue && still) { if (still >= SLOW_TURNS) setNote(""); still = 0; }
     // Monotonic: never let the percentage jump backwards on out-of-order calls.
     progressValue = Math.max(progressValue, Math.max(0, Math.min(1, progress)));
     if (screen && typeof label === "string") screen.dataset.step = label; // for whoever is debugging a slow start
@@ -110,7 +127,7 @@ export function createLoadingController(doc = document) {
     window.setTimeout(() => { screen.style.display = "none"; }, 900);
   }
 
-  return { screen, status, setProgress, hide };
+  return { screen, status, setProgress, setNote, hide };
 }
 
 export function setTextIfChanged(el, value) {
