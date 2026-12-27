@@ -45,9 +45,9 @@ export const SHOTS = {
   crowd: { grade: "show", from: [0, .06, 1.24], to: [0, 0, 1.0], over: 10 },
   crowd_off: { grade: "ice", from: [0, 0, 1.0], to: [0, -.04, 1.14], over: 12 },
   calendar: { grade: "home", from: [-.10, .10, 1.2], to: [.30, -.17, 1.62], over: 6 },
-  answer: { grade: "morning", from: [0, -.08, 1.12], to: [.0, -.12, 1.30], over: 16 },
+  answer: { grade: "morning", from: [0, -.08, 1.12], to: [.0, -.05, 1.24], over: 16 },
   ringing: { grade: "night", from: [0, 0, 1.0], to: [.02, -.12, 1.4], over: 12 },
-  plates: { grade: "home", from: [0, -.10, 1.35], to: [0, .07, 1.2], over: 9 },
+  plates: { grade: "home", from: [0, 0, 1.12], to: [0, .13, 1.75], over: 6 },
   alone: { grade: "morning", from: [0, 0, 1.22], to: [0, 0, 1.0], over: 20 },
   supper: { grade: "home", from: [0, 0, 1.0], to: [.01, .02, 1.16], over: 14 },
 } satisfies Record<string, Move>;
