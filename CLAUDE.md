@@ -1118,12 +1118,14 @@ Rules:
 - **The announcer is Lucan Vey, live** (asked for: "bring back hearing his voice during gameplay", a cunning man who "just wants you to keep playing"
   and sweet-talks you and the audience "with fake emotional words"; and "ensure his lines are not exposition thrown for no reason"). There is no other announcer.
   - `modules/vey_lines.ts` is every line, subtitle and script in one. **A line answers what just happened and he wants something by it. Never let him explain
-    the show, the rules or the story.** Warm, flattering, moved to tears for the audience, then dry to his crew: the slip is the character. He never shouts or
+    the show, the rules or the story.** A slick, plain-spoken presenter with a politician's charm, moved for the audience, then dry to his crew: the slip is the
+    character. Never flirty, cooing or gushing (players called the first version "zesty"): no "darling", no remarks on looks, no sighing "oh". He never shouts or
     threatens outright. He may lie about Juno but nothing he says before week 44 may give her death away, and he never says you may stop.
   - `modules/vey.ts` decides: `vey.say(moment)` is asked at each moment and mostly answers nothing (`MANNERS`, `QUIET`). One remark at a time, no queue, a deck
     per moment so lines do not repeat. Settings → Audio → Lucan Vey. The death screen prints the line he just said.
-  - His files load when wanted (`onDemand`, `audio.fetch`). New line: `act-vey.py` records its whole group, `check-vey.py score` then `build` cuts, checks and
-    picks. Takes are kept in `/mnt/project-files/audio/vey-takes`. Test: `npm run test:sound`.
+  - His files load when wanted (`onDemand`, `audio.fetch`). **One man**: a voice described in words comes out as a slightly
+    different man on every recording (players heard it), so every line is spoken by a copy of one chosen recording, `vey.wav` + `vey.json`, kept with the takes in
+    `/mnt/project-files/audio/vey-takes/one-voice`. New line: copy those two to a folder, `act-vey.py act <dir> 2 1 <moment>`, then `check-vey.py score` and `build`. Test: `npm run test:sound`.
 - Keep spells (`playSpell`) restrained: they repeat and carry long tails.
 - **Enemy voices and bodies** are built by `build-enemies.py` from CC0 recordings (ids in CREDITS.md). Moves drive the
   sound: a body pushes what it just did onto `mesh.userData.cues` (leap, swing, reel, notice, enter, a habit's name) and
