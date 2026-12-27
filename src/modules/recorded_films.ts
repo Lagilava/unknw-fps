@@ -20,6 +20,22 @@ async function plays4k() {
   try { const can = await navigator.mediaCapabilities.decodingInfo(AV1_4K); return can.supported && can.smooth && can.powerEfficient; } catch (_) { return false; }
 }
 
+/** The films are recorded in Cinematic Mode. This turns the arrival's colours into the natural look: a curve per channel, then a
+ *  matrix, fitted on pictures of wave one in both looks. The blackout films need none: the looks are nearly the same in the dark. */
+const NATURAL_FILM = {
+  r: "0 .281 .438 .599 .771 .915", g: "0 .242 .42 .62 .755 .951", b: "0 .215 .413 .614 .757 .97",
+  mix: ".934 .26 -.233 0 0  .113 .83 .05 0 0  -.099 .16 1.003 0 0  0 0 0 1 0",
+};
+function naturalFilter() {
+  if (!document.getElementById("natural-film")) {
+    const { r, g, b, mix } = NATURAL_FILM;
+    document.body.insertAdjacentHTML("beforeend", `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="natural-film" color-interpolation-filters="sRGB">
+      <feComponentTransfer><feFuncR type="table" tableValues="${r}"/><feFuncG type="table" tableValues="${g}"/><feFuncB type="table" tableValues="${b}"/></feComponentTransfer>
+      <feColorMatrix values="${mix}"/></filter></svg>`);
+  }
+  return "url(#natural-film)";
+}
+
 /** How the video follows the game's clock: keep it, nudge its speed, or jump. */
 export function follow(film: number, game: number): { rate: number; seek: boolean } {
   const behind = game - film;
@@ -71,10 +87,11 @@ export function createRecordedFilms(canvas: HTMLCanvasElement, device: { level: 
   }
 
   /** The cutscene begins. `seconds` is how long its recorded part lasts as the game would draw it now. */
-  function start(name: string, seconds: number) {
+  function start(name: string, seconds: number, natural = false) {
     if (api.off || held !== name || !video || video.readyState < 2 || Math.abs(seconds - FILM_SECONDS[name]) > .05) return false;
     playing = true; clock = 0; seen = -1; lateSince = 0;
-    video.style.filter = canvas.style.filter; // the player's own contrast and colour
+    const own = canvas.style.filter; // the player's own contrast and colour
+    video.style.filter = natural && name === "cue_intro" ? `${naturalFilter()} ${own === "none" ? "" : own}` : own;
     video.currentTime = 0; video.playbackRate = 1; video.hidden = false;
     video.play().catch(() => stop());
     return true;

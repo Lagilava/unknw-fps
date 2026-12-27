@@ -1,9 +1,10 @@
 // The game's colour: one GLSL "look" shared by every way a frame reaches the screen.
 //
-//  • STANDARD look  - always on. Clean, neutral daylight: ACES, a touch of contrast.
-//  • CINEMATIC look - Settings > Video > Cinematic Mode. A film-print grade: darker
-//    exposure, a deep S-curve, blue-green shadows against amber highlights, blues
-//    pulled to teal, dense rich colours, halation, vignette and grain.
+//  • STANDARD look  - the default. Natural colour: no tint in shadows or highlights, an even S-curve and a
+//    trace of film finish. It also takes uEye, the weather's white balance (`eye` in arena_weather.ts).
+//  • CINEMATIC look - Settings > Video > Cinematic Mode, off until the player picks it. A film-print grade:
+//    darker exposure, a deep S-curve, blue-green shadows against amber highlights, blues pulled to teal,
+//    halation, vignette and grain. It keeps the light's own colour, so uEye stays at 1.
 //
 // The final composer pass (createGradeShader) runs tone map + grade in one shader.
 // Without a composer (anti-aliasing and Cinematic Mode both off) three's own
@@ -41,9 +42,10 @@ export interface Look {
 const LOOK_OFF = { halation: 0, vignette: 0, grain: 0, chroma: 0, chromaOffset: 0.0016 };
 
 export const STANDARD_LOOK: Look = {
-  ...LOOK_OFF, exposure: 1, warmth: 0, blackPoint: 0.02, whitePoint: 0.97, gamma: 1, curve: 0.22,
-  saturation: 1.06, vibrance: 0.1, density: 0, teal: 0,
-  shadowTint: [0, 0, 0.004], highTint: [0.004, 0.001, 0],
+  ...LOOK_OFF, exposure: 0.92, warmth: 0, blackPoint: 0.012, whitePoint: 1, gamma: 1, curve: 0.5,
+  saturation: 0.96, vibrance: 0, density: 0.12, teal: 0,
+  shadowTint: [-0.006, 0, 0.006], highTint: [0.006, 0.002, -0.004],
+  halation: 0.12, vignette: 0.16, grain: 0.016,
 };
 
 export const CINEMATIC_LOOK: Look = {
@@ -55,9 +57,8 @@ export const CINEMATIC_LOOK: Look = {
 
 /** Blackout waves sit almost entirely below 0.2, where a daylight curve is just black. */
 export function blackoutLook(look: Look): Look {
-  const cinematic = look !== STANDARD_LOOK;
   return {
-    ...look, exposure: 1, warmth: 0, blackPoint: 0, whitePoint: 1, gamma: 1, curve: cinematic ? 0.12 : 0,
+    ...look, exposure: 1, warmth: 0, blackPoint: 0, whitePoint: 1, gamma: 1, curve: 0.12,
     saturation: 1, vibrance: 0, density: 0, teal: look.teal * 0.5,
     shadowTint: look.shadowTint.map(v => v * 0.2) as Look["shadowTint"],
     highTint: [0, 0, 0], vignette: look.vignette * 0.6, halation: look.halation * 0.6,
@@ -147,6 +148,7 @@ export function createGradeShader(THREE: any) {
       time: { value: 0 },
       uExposure: { value: 1 },
       uBalance: { value: new THREE.Vector3(1, 1, 1) },
+      uEye: { value: new THREE.Vector3(1, 1, 1) }, // the game points this at RoomBreachEnvironment.atmo.eye
       uBlackPoint: { value: 0 }, uWhitePoint: { value: 1 }, uGamma: { value: 1 }, uCurve: { value: 0 },
       uSaturation: { value: 1 }, uVibrance: { value: 0 }, uDensity: { value: 0 }, uTeal: { value: 0 },
       uShadowTint: { value: new THREE.Vector3() }, uHighTint: { value: new THREE.Vector3() },
@@ -165,7 +167,7 @@ export function createGradeShader(THREE: any) {
       uniform sampler2D tDiffuse;
       uniform float time, uExposure, uBlackPoint, uWhitePoint, uGamma, uCurve, uSaturation, uVibrance, uDensity, uTeal;
       uniform float uHalation, uVignette, uGrain, uChroma, uChromaOffset, uDrain, uAim;
-      uniform vec3 uBalance, uShadowTint, uHighTint;
+      uniform vec3 uBalance, uEye, uShadowTint, uHighTint;
       varying vec2 vUv;
       ${lookGLSL("rbGrade", {
         balance: "uBalance", blackPoint: "uBlackPoint", whitePoint: "uWhitePoint", gamma: "uGamma", curve: "uCurve",
@@ -200,7 +202,7 @@ export function createGradeShader(THREE: any) {
           }
           c *= 1.0 - 0.34 * uAim * smoothstep(0.35, 1.0, length(p));
         }
-        c *= uExposure;
+        c *= uExposure * uEye;
         if (uHalation > 0.0) {
           // Light scattered back through the film base: red goes furthest.
           vec2 px = vec2(size.y / size.x, 1.0) * 0.006;

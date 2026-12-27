@@ -305,7 +305,7 @@ as a desktop at 144. Iteration is ~3 s instead of ~90 s.
   exposure). The game sums additive fire in linear HDR and tone-maps once;
   the canvas path (`"direct"`) tone-maps each sprite and shows saturated colour
   the game washes to peach. The fire was once tuned on the wrong one.
-- `__fxLab.look(false)` shows the standard look, `look(true)` Cinematic Mode (default).
+- `__fxLab.look(false)` shows the standard look (default), `look(true)` Cinematic Mode.
 - `__fxLab.step(n)` / `settle(n)` — advance fixed 60 fps frames
 - `__fxLab.shot(view, frames)` — render + read back a PNG **in the same task**
   (the next real frame would age the jet past most particles' lifetimes)
@@ -1085,10 +1085,8 @@ Rules:
 
 ## Performance notes (perf-critical)
 
-- **Cinematic post-processing is ON by default** (`cinematicState.enabled =
-  savedSettings?.cinematic !== false`). It runs 3–4 full-screen shader
-  passes/frame (RenderPass + grade + chroma + output) — a big fill cost on weak
-  GPUs. Opt out via the pause-menu toggle (persists `savedSettings.cinematic`).
+- **Post-processing is on by default at Medium and High** whichever look is chosen (`fullFinish`): render, shading, bloom, grade,
+  FXAA. A big fill cost on weak GPUs; the lower graphics levels leave it out.
 - The frame is bound by **both** CPU draw-issue (~760 draws) **and** GPU fill;
   lowering render scale alone doesn't help (that's the tell). Levers: fewer
   real-time lights (`window.__rbCountLights()`), fewer draws, post-FX off.
@@ -1304,11 +1302,15 @@ URLs relative (`./environment.js`, not `/environment.js`) or the sub-path breaks
 
 All colour lives in one module: a GLSL look (ACES → levels → S-curve → teal shift → saturation
 and density → split tone) with two settings, both working on display-referred sRGB.
-- **`STANDARD_LOOK`** is always on: neutral, clear daylight.
-- **`CINEMATIC_LOOK`** is Settings → Video → **Cinematic Mode** (`cinematicState.enabled`, default
-  on, locked off in PvP): darker, deep curve, teal shadows, amber highlights, halation, vignette,
-  grain, plus bloom. Dev-console category `cinematic` overrides it; its
+- **`STANDARD_LOOK`** is the default (asked for: "why does the game look unrealistic? i feel like colors are the reason why"): natural
+  colour, no tint in shadows or highlights. Never push it teal or amber.
+- **`CINEMATIC_LOOK`** is Settings → Video → **Cinematic Mode** (`cinematicState.enabled`, saved as `filmLook`, off until chosen, locked
+  off in PvP): the teal and amber film grade, kept as a choice on request. Dev-console category `cinematic` overrides it; its
   `DEFAULTS` in `dev_engine.ts` must match `CINEMATIC_LOOK`.
+- Bloom, the -4° framing and the composer belong to both looks (`wantsFinish`, `wantsComposer`): off only by graphics level.
+- The cutscene films were recorded in the cinematic look; `NATURAL_FILM` in `recorded_films.ts` turns the arrival's colours natural.
+- **`eye`** (per weather in `arena_weather.ts`, `uEye` in the grade) is white balance: it takes back part of the light's colour so white paint
+  stays white under orange, red or blue light. Any new weather needs one; check the zebra crossing in `map_photo.html`. 1 in a blackout and in Cinematic Mode.
 - **`COLOUR`** is the last step of both looks: about 10% less colour, most off the strongest (asked for: too much "looks cartoony").
   The player's saturation slider is separate and stays at 100% by default. Compare over all waves in `map_photo.html`.
 - The composer's last colour pass (`cinematicPass`, always enabled) takes every number as a
