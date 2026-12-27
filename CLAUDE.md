@@ -1322,8 +1322,8 @@ and density → split tone) with two settings, both working on display-referred 
 - Bloom, the -4° framing and the composer belong to both looks (`wantsFinish`, `wantsComposer`): off only by graphics level.
 - The cutscene films were recorded in `RECORDED_LOOK` (what `?record` draws); `FILM_COLOURS` in `recorded_films.ts` turns the arrival into the look on
   screen. Fit it again when wave one's grade changes.
-- **The softer light is on trial** (players: "artificial brightness"): `?light=soft` sets `atmo.soft`, which dims sky light in the shade, haze, glow, light lines,
-  bloom, floodlights and the vest. The default is unchanged until Lagilava chooses; then keep one and delete the switch (and fit `FILM_COLOURS` again).
+- **The light is kept soft** (players: "artificial brightness"; the softer version was chosen from pictures): low `env` on sunny waves so shade is shade, thin haze and
+  glow, light lines dim in daylight, bloom .09, quieter floodlights, a vest that is not fluorescent. Do not raise them again. Enemies must still read on every wave.
 - **`eye`** (per weather in `arena_weather.ts`, `uEye` in the grade) is white balance: it takes back part of the light's colour so white paint
   stays white under orange, red or blue light. Any new weather needs one; check the zebra crossing in `map_photo.html`. 1 in a blackout.
 - **`COLOUR`** is the last step of both looks: about 10% less colour, most off the strongest (asked for: too much "looks cartoony").

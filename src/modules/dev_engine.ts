@@ -338,7 +338,7 @@ export const DEFAULTS = {
     grain: 0.022,           // film grain amount
     shadowR: -0.014, shadowG: 0, shadowB: 0.016,   // shadow tint
     highR: 0.022,  highG: 0.008,  highB: -0.016,       // highlight tint
-    bloomStrength: 0.16,    // UnrealBloom strength
+    bloomStrength: 0.09,    // UnrealBloom strength
     bloomThreshold: 0.9,    // only pixels brighter than this bloom
     bloomRadius: 0.8,       // bloom spread
     chromaIntensity: 0,     // chromatic aberration amount (edge fringe)

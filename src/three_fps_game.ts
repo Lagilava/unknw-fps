@@ -1868,7 +1868,7 @@ declare module "three" {
   // dev-console category on top of the weather's own grade with `tune`.
   const cinematicCfg: any = {
     tune: look => look,
-    bloomStrength: 0.16, bloomThreshold: 0.9, bloomRadius: 0.8,
+    bloomStrength: 0.09, bloomThreshold: 0.9, bloomRadius: 0.8,
   };
   const cinematicControls = {
     toggles: Array.from(document.querySelectorAll("#cinematic-toggle")),
@@ -2367,7 +2367,7 @@ declare module "three" {
       halation: cv("gloss", L.halation), vignette: cv("vignette", L.vignette), grain: cv("grain", L.grain),
       chroma: cv("chromaIntensity", L.chroma), chromaOffset: cv("chromaOffset", L.chromaOffset),
     });
-    cinematicCfg.bloomStrength  = cv("bloomStrength", window.RoomBreachEnvironment.atmo.soft ? 0.09 : 0.16);
+    cinematicCfg.bloomStrength  = cv("bloomStrength", 0.09);
     cinematicCfg.bloomThreshold = cv("bloomThreshold", 0.9);
     cinematicCfg.bloomRadius    = cv("bloomRadius", 0.8);
     applyCinematicSettings();
