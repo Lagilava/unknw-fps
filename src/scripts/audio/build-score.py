@@ -9,8 +9,7 @@ French house in four.
 The fight is scored by ten chapters, one per wave (see CHAPTERS); each is a set of loops that start
 together, so the game can mix them by intensity. The two cutscene cues are written against the cut
 list in CUTS below: if a cutscene is retimed in three_fps_game.ts, change it here and render again.
-Nobody sings during play (asked for): only the menu has a voice, recorded by sing-takes.py into
-<sources>/sung; singer.py explains how. The blackout is synthesizers only.
+Nobody sings anywhere in the score (asked for). The menu is lofi; the blackout is synthesizers only.
 """
 import re
 import sys
@@ -23,10 +22,8 @@ import numpy as np
 import pedalboard as pb
 
 from audiolib import *
-from singer import LYRIC, sing
 
 SRC = Path(sys.argv[1])
-SUNG = str(SRC / "sung")
 VSCO = SRC / "vsco"
 BANK = Path(__file__).resolve().parents[3] / "assets/audio/bank"
 OUT = Path(__file__).resolve().parents[3] / "assets/audio/music"
@@ -325,8 +322,8 @@ def lead(notes, bpm_beat, seconds, glide=.06, bright=2600):
 #
 # Everything grows out of one song and one number.
 #
-# The song is Juno's: what the operator's sister was singing the evening they snapped at her. She sings it
-# herself only in the menu; during play it is always an instrument. It breaks off a bar and a half before the
+# The song is Juno's: what the operator's sister was singing the evening they snapped at her. In the score
+# it is always an instrument, never a voice. It breaks off a bar and a half before the
 # end, in every wave, in the menu and when the run is lost, until wave 9, where the tune is finished.
 #
 # The number is eleven, and it is only a rhythm (the story no longer uses it). Every bar has eleven
@@ -461,27 +458,6 @@ def whistle(midi, seconds):
     return fade(np.repeat((x * .16)[:, None], 2, 1).astype(np.float32), .035, min(.16, seconds * .4))
 
 
-def lyric(notes):
-    """The words of the song on its own melody. Where the words stop (the last line, or any other tune) she holds a vowel."""
-    out = []
-    for cell in range(4):
-        size = sum(round(at) // (2 * EIGHTHS) == cell for at, *_note in notes)
-        fits = cell < len(LYRIC) and len(LYRIC[cell]) == size
-        out += LYRIC[cell] if fits else (["oo"] + ["~"] * size)[:size]
-    return out
-
-
-def sung(notes, eighth, seconds):
-    """The song in Juno's voice, with its words. notes: [(eighth, note name, eighths)]. For the menu: nobody sings during play."""
-    words = lyric(notes)
-    part = []
-    for k, ((at, name, length), word) in enumerate(zip(notes, words, strict=True)):
-        ends = words[k + 1:k + 2] == ["oo"]  # a breath after the last word, or "foam, ooh" comes out as "foam moo"
-        part.append((at * eighth, n(name), length * eighth * (.6 if ends else .97 if length < 6 else .92), word))
-    x = sing(SUNG, part, seconds)
-    return level(fx(x, pb.HighpassFilter(170), pb.Compressor(-26, 3, 8, 120), pb.HighShelfFilter(5000, 3, .7)), -10)
-
-
 @lru_cache(maxsize=400)
 def synthbrass(midi, seconds, loud=.8, dirt=5):
     """The grid's own brass: a thick stack of saws whose filter opens like a mouthpiece does, a moment after the note."""
@@ -545,16 +521,6 @@ def voice(s, name, notes, eighth, start, gain, octave=0):
     """A line on one instrument, folded into the octaves that instrument really has."""
     seconds = 8 * EIGHTHS * eighth
     if not notes:
-        return
-    if name == "juno":  # she only sings in the menu
-        line = phrased(notes)
-        x = sung([(b, shifted(m, octave), d) for b, m, d, _loud in line], eighth, seconds)
-        swell = np.interp(np.arange(len(x)) / SR / eighth, [b + d / 2 for b, _m, d, _loud in line], [loud for *_note, loud in line])
-        x = x * db(-9 * (1 - swell))[:, None].astype(np.float32)
-        s.add(x, start, gain - 1, 0, -5)
-        far = fx(x, pb.HighpassFilter(400), pb.LowpassFilter(2600))  # off the far walls: later, duller, to either side
-        for k, g in ((3, -13), (6, -19)):
-            s.add(far, start + k * eighth, gain + g, .8 * (-1) ** k, -4)
         return
     if name == "glow":  # what carries the song now: a soft analogue lead, breathing with the phrase
         line = phrased(notes)
@@ -1431,27 +1397,228 @@ def dark_song():
     save_stem("w10_song", fx(s.loop(.5), pb.HighShelfFilter(3000, 2, .7)), -18.5, behind=False)
 
 
+# --- The menu ---------------------------------------------------------------------------------
+#
+# Lofi, and the place outside the window: this plays under the loading screen and the main menu, so it has to
+# be good company for ten minutes. Four in the bar at 75, lazily swung, on a worn tape. No voice. The tune goes
+# round five times and never the same way twice; it still breaks off before the end.
+
+LOFI_STEP = .2  # a sixteenth
+LOFI_BAR = 16 * LOFI_STEP
+LOFI_BARS = 40
+LOFI_SWING = .034  # seconds the second of each pair of sixteenths is late
+
+# bass note, then what the right hand holds
+LOFI_VERSE = [("D2", "F3 A3 C4 E4"), ("G1", "F3 A3 B3 E4"), ("F2", "E3 G3 A3 C4"), ("C2", "E3 G3 B3 D4"),
+              ("A1", "G3 B3 C4 E4"), ("F2", "E3 A3 B3 E4"), ("Bb1", "D3 F3 A3 C4"), ("A1", "G3 A3 D4 E4")]
+LOFI_BRIDGE = [("Bb1", "D3 F3 A3 C4"), ("A1", "E3 G3 B3 C4"), ("G1", "F3 A3 Bb3 D4"), ("F2", "E3 G3 A3 C4"),
+               ("Bb1", "D3 F3 A3 C4"), ("A1", "E3 G3 B3 C4"), ("E2", "G3 Bb3 D4 E4"), ("A1", "G3 Bb3 C#4 E4")]
+# Juno's tune in four: (sixteenth from the start of the section, note, sixteenths)
+LOFI_TUNE = [(10, "D4", 2), (12, "F4", 2), (14, "A4", 2), (16, "B4", 6), (22, "A4", 6), (28, "E4", 4), (32, "F4", 9),
+             (42, "D4", 2), (44, "F4", 2), (46, "A4", 2), (48, "B4", 6), (54, "D5", 6), (60, "C5", 4), (64, "A4", 9),
+             (74, "E4", 2), (76, "G4", 2), (78, "B4", 2), (80, "C5", 6), (86, "B4", 6), (92, "G4", 4),
+             (96, "A4", 6), (102, "F4", 4), (106, "E4", 2), (108, "D4", 4), (112, "E4", 6), (118, "A3", 8)]
+# The same three rising notes, asked again from other places and answered from above.
+LOFI_ASKING = [(10, "D5", 2), (12, "F5", 2), (14, "A5", 2), (16, "G5", 9), (26, "E5", 5), (42, "Bb4", 2), (44, "D5", 2), (46, "F5", 2),
+               (48, "E5", 9), (58, "C5", 5), (74, "D5", 2), (76, "F5", 2), (78, "A5", 2), (80, "C6", 8), (88, "B5", 3), (91, "G5", 4),
+               (96, "Bb5", 7), (103, "G5", 7), (112, "E5", 12)]
+# And as somebody plays it who knows it by heart: round the notes rather than on them.
+LOFI_BY_HEART = [(9, "D4", 1), (10, "F4", 1), (11, "A4", 2), (13, "C5", 1), (14, "D5", 2), (16, "B4", 5), (21, "C5", 1), (22, "B4", 1), (23, "A4", 5),
+                 (30, "E4", 2), (32, "F4", 6), (41, "D4", 1), (42, "F4", 1), (43, "A4", 3), (46, "C5", 2), (48, "D5", 3), (51, "B4", 4), (55, "D5", 2),
+                 (57, "E5", 3), (60, "C5", 4), (64, "A4", 8), (73, "E4", 1), (74, "G4", 1), (75, "B4", 3), (78, "D5", 2), (80, "C5", 5), (85, "B4", 2),
+                 (87, "A4", 1), (88, "G4", 6), (96, "A4", 3), (99, "C5", 3), (102, "F4", 4), (107, "E4", 1), (108, "D4", 4), (113, "E4", 9)]
+
+
+def lofi_at(section, step):
+    """When a sixteenth really falls, late on the off-beats."""
+    whole = int(step)
+    return section * 8 * LOFI_BAR + step * LOFI_STEP + LOFI_SWING * (whole % 2)
+
+
+@lru_cache(maxsize=600)
+def tine(midi, seconds, loud):
+    """An electric piano: a struck fork, more bell the harder it is hit, wandering slowly from ear to ear."""
+    t = np.arange(round((seconds + .5) * SR)) / SR
+    f = hz(midi)
+    decay = 1.5 * 2 ** ((60 - midi) / 24)
+    x = np.sin(2 * np.pi * f * t + (.35 + 1.5 * loud) * np.exp(-t / (.45 * decay)) * np.sin(2 * np.pi * f * t))
+    x += .16 * loud * np.sin(2 * np.pi * 14.02 * f * t) * np.exp(-t / .05) * (14 * f < 15000)
+    x += .25 * np.sin(np.pi * f * t) * np.exp(-t / .3)
+    x = x * np.exp(-t / decay) * (.35 + .65 * loud) * .16
+    sway = .22 * np.sin(2 * np.pi * 1.25 * t)
+    return fade(np.stack([x * (1 - sway), x * (1 + sway)], 1).astype(np.float32), .003, .45)
+
+
+@lru_cache(maxsize=60)
+def round_bass(midi, seconds):
+    """A bass guitar with the tone rolled off: nearly a sine, a finger at the front."""
+    t = np.arange(round((seconds + .12) * SR)) / SR
+    f = hz(midi)
+    x = np.sin(2 * np.pi * f * t) + (.42 * np.sin(4 * np.pi * f * t) + .16 * np.sin(6 * np.pi * f * t)) * (.35 + .65 * np.exp(-t / .22))
+    x = np.tanh(1.3 * x * (.45 + .55 * np.exp(-t / .7))) * .3
+    return fade(np.repeat(x[:, None], 2, 1).astype(np.float32), .006, .1)
+
+
+@lru_cache(maxsize=None)
+def soft_drum(kind):
+    """A drum kit under a blanket, sampled off a record."""
+    if kind == "kick":
+        return level(fx(mix((sweep(135, 52, .3, .09, .03), 0), (lp(noise(.02, 15), 1800) * env(.02, (0, 1), (.02, 0)), -14)), pb.Distortion(5), pb.LowpassFilter(2400)), -13)
+    if kind == "snare":
+        brush = bp(noise(.2, 16), 700, 4800) * env(.2, (0, .6), (.008, 1), (.06, .35), (.2, 0))
+        return level(fx(mix((lp(drum("Percussion/Snare2-HitSN_v7_rr1_Sum.wav", -3)[:int(.25 * SR)], 4200), -3), (brush, -4), (sweep(210, 165, .12, .05), -3)), pb.Distortion(4)), -16)
+    if kind == "rim":
+        return level(mix((sweep(900, 780, .05, .012), 0), (sweep(420, 380, .06, .02), -2), (bp(noise(.03, 17), 1500, 5000) * env(.03, (0, 1), (.03, 0)), -6)), -20)
+    size = .22 if kind == "open" else .05
+    return level(bp(noise(size, 18), 5200, 10500, 3) * env(size, (0, 1), (size * .3, .35), (size, 0)), -24)
+
+
+def outside(seconds):
+    """What comes in at the window: air, water against the piles, a train, a ferry a long way out, wind in the scaffold."""
+    s = Score(seconds)
+    rng = np.random.default_rng(52)
+
+    def around(x, at, gain, pan=0.0, wet=None):
+        s.add(x, at, gain, pan, wet)
+    over = 6
+    for name, gain in (("amb_night", -6), ("amb_exterior", -9)):
+        x = load(BANK / f"{name}.ogg")
+        x = level(lp(hp(x, 170, 6), 2600), -32)  # their rumble would sit on the bass
+        step = len(x) / SR - over
+        count = round(seconds / step)  # as many lengths as fit, their seams slid to close the circle
+        for k in range(count):
+            piece = x[:round((seconds / count + over) * SR)]
+            around(fade(piece, over, over), k * seconds / count, gain)
+    at = 0
+    while at < seconds - 1:  # small waves, never two alike
+        size = rng.uniform(1.6, 3.2)
+        lap = hp(bp(noise(size, int(at * 100) + 7, .5), rng.uniform(180, 300), rng.uniform(700, 1300)), 140, 4)
+        around(level(fade(lap, size * .4, size * .55), -34), at, rng.uniform(-6, 0), rng.uniform(-.6, .6), -8)
+        at += rng.uniform(1.4, 3.4)
+    around(lp(load(BANK / "city_train.ogg"), 1400), 38, -21, .5, -4)
+    for at, gain in ((21.5, -20), (24.2, -23), (92.0, -22)):  # the ferry
+        horn = mix((play("tuba", n("D2"), 2.0, .5, 0, .8), 0), (play("bones", n("A2"), 2.0, .4, 0, .8), -4))
+        around(lp(horn, 700), at, gain + 6, -.5, 4)
+    for at in (5.2, 6.4, 27.0, 53.4, 54.0, 79.8, 104.6, 121.0):
+        around(tube([n("A4"), n("D5"), n("E5"), n("C5")][int(at) % 4], .25, int(at) % 3), at, -22, rng.uniform(-.7, .7), -1)
+    return s.loop()
+
+
+def crackle(seconds):
+    """The record under it: dust, and now and then a scratch."""
+    rng = np.random.default_rng(33)
+    size = round(seconds * SR)
+    x = np.zeros((size, 2), np.float32)
+    for _k in range(int(seconds * 24)):
+        i, loud = rng.integers(0, size - 200), 10 ** rng.uniform(-2.2, -.7)
+        x[i:i + 60] += (rng.normal(size=(60, 1)) * np.exp(-np.arange(60) / rng.uniform(4, 16))[:, None] * loud * rng.uniform(.4, 1, 2)).astype(np.float32)
+    hiss = loop(bp(noise(seconds + 1.1, 34), 1500, 8000), seconds, 1)[:size]
+    return bp(np.concatenate([x[-SR:], x]), 700, 7500)[SR:] * db(-6) + level(hiss, -52)
+
+
+def worn_tape(x):
+    """Wow and flutter, in whole turns so the loop still closes; then a dull head and a warm amplifier."""
+    size = len(x)
+    turn = 2 * np.pi * np.arange(size) / size
+    seconds = size / SR
+    late = .0011 * np.sin(turn * round(.55 * seconds)) + .0004 * np.sin(turn * round(1.7 * seconds) + 1) + .00004 * np.sin(turn * round(7.3 * seconds))
+    where = (np.arange(size) + late * SR) % size
+    i = where.astype(np.int64)
+    part = (where - i)[:, None].astype(np.float32)
+    x = x[i] * (1 - part) + x[(i + 1) % size] * part
+    x = np.concatenate([x[-2 * SR:], x])
+    return fx(x, pb.HighpassFilter(38), pb.Distortion(4), pb.LowpassFilter(7200), pb.HighShelfFilter(4500, -4, .7), pb.PeakFilter(320, 1.5, .7))[2 * SR:]
+
+
 def menu():
-    """Before anyone goes in: the tubes in the wind, a pad, and somebody singing who does not know you can hear."""
-    c = dict(CHAPTERS[1], e=.29)
-    e = c["e"]
-    s = Score(BARS * EIGHTHS * e)
-    shape = pattern("0..2..1..3.")
-    for bar, at, root, chord in harmony(c):
-        tones = rungs(chord, n("D4"))
-        for k, step in enumerate(shape):
-            if step is not None:
-                s.add(tube(tones[step], .3, (k + bar) % 3), at + k * e, -10 - 2 * (k % 2), .6 * np.sin(k + bar), -1)
-        for k in range(2 * EIGHTHS):
-            swell = .5 + .5 * np.sin((bar + k / 22) / 8 * 2 * np.pi)
-            s.add(_pluck(tones[k % 4] + 12, .5, round((400 + 1700 * swell) / 50) * 50, k % 4), at + k * e / 2, -31 + 5 * swell, .7 * np.sin(k * .55), -2, True)
-    for i, at, length, root, chord in held_chords(c):
-        s.add(pad(voiced(chord, n("A2")), length, 260, 900 if i % 2 else 600, 1.6, 1.8), at, -12, 0, -4, True)
-        s.add(play("bass", near(root, n("E1")), length, .3, i, 1.2), at, -3)
-        s.add(bowed(near(root, n("D3")), round(length + 1.5, 3)), at, -7, .4, -2)
-    voice(s, "juno", tune(BROKEN), e, 0, 1, 0)
-    voice(s, "celli", tune(c["parts"][1][0]), e, 8 * EIGHTHS * e, 0, -1)
-    save_stem("menu", s.loop(), -22, 4)
+    """The night outside, a worn record, and the tune nobody finishes."""
+    s = Score(LOFI_BARS * LOFI_BAR)
+    rng = np.random.default_rng(40)
+    human = lambda: float(rng.normal(0, .006))
+
+    # The left hand and the chords. They come in late and low, and change their figure every section.
+    figures = [[(0, 15, 0)], [(0, 6, 0), (7, 8, 1)], [(0, 15, 0)], [(0, 5, 0), (6, 4, 1), (11, 4, 1)], [(0, 9, 0), (10, 5, 1)]]
+    for section in range(5):
+        chords = LOFI_BRIDGE if section == 2 else LOFI_VERSE
+        for bar, (low, held) in enumerate(chords):
+            tones = [n(x) for x in held.split()]
+            for step, long, again in figures[section]:
+                for k, m in enumerate(tones):
+                    strum = k * (.022 if not again else .008)
+                    s.add(tine(m, round(long * LOFI_STEP, 2), round(.5 - .18 * again + .05 * (k == 3), 2)), lofi_at(section, 16 * bar + step) + strum + abs(human()), -1, (-.15, -.05, .05, .15)[k], -10, True)
+            s.add(pad(tones[:3], LOFI_BAR, 380, 620 if bar % 2 else 480, 1.2, 1.4, 5), lofi_at(section, 16 * bar), -19, 0, -5, True)
+            m = n(low)
+            if section == 0:
+                if bar >= 4:
+                    s.add(round_bass(m, 2.4), lofi_at(0, 16 * bar), -6, 0, None, True)
+            elif not (section == 4 and bar >= 6):
+                s.add(round_bass(m, 1.1), lofi_at(section, 16 * bar), -3, 0, None, True)
+                s.add(round_bass(m, .5), lofi_at(section, 16 * bar + 7), -6, 0, None, True)
+                s.add(round_bass(m + (12 if m < n("C2") else 7), .55), lofi_at(section, 16 * bar + 10), -5, 0, None, True)
+                if bar % 2:
+                    after = n((chords[(bar + 1) % 8])[0])  # walks into the next chord from a step away
+                    s.add(round_bass(after + (2 if after < m else -2), .3), lofi_at(section, 16 * bar + 14), -7, 0, None, True)
+
+    # Drums: in after the first time round, thinner for the questions, gone for the last two bars.
+    for section in range(1, 5):
+        for bar in range(8):
+            if section == 4 and bar >= 6:
+                continue
+            thin = section == 2 and bar < 4
+            for step in ((0, 7, 10) if bar % 2 == 0 else (0, 3, 10)):
+                if thin and step != 0:
+                    continue
+                at = lofi_at(section, 16 * bar + step)
+                s.kick(at, sound=False)
+                s.add(soft_drum("kick"), at, -1 if step == 0 else -4, 0, None)
+            for step in (4, 12):
+                s.add(soft_drum("rim" if thin else "snare"), lofi_at(section, 16 * bar + step) + .014 + human() / 2, 0 if thin else -2, .06, -15)
+            if bar % 4 == 3 and not thin:
+                s.add(soft_drum("snare"), lofi_at(section, 16 * bar + 15), -13, .06, -14)
+            for step in range(0, 16, 2):
+                s.add(soft_drum("hat"), lofi_at(section, 16 * bar + step) + human(), -2 - 4 * (step % 4 == 0) + float(rng.normal(0, 1.2)), .28, -20)
+                if step in (6, 14) and not thin:
+                    s.add(soft_drum("hat"), lofi_at(section, 16 * bar + step + 1) + human(), -9, .28, -20)
+            if bar % 2 and not thin:
+                s.add(soft_drum("open"), lofi_at(section, 16 * bar + 14), -7, .28, -16)
+
+    def line(section, notes, play_one):
+        top = max(n(note) for _at, note, _long in notes)
+        for at, note, long in notes:
+            loud = .62 + .3 * (1 - (top - n(note)) / 14) - .1 * (long <= 2)
+            play_one(n(note), lofi_at(section, at) + abs(human()) + .012, long * LOFI_STEP, float(np.clip(loud, .25, .95)))
+
+    def felt(gain, dark, octave=0):
+        def one(m, at, long, loud):
+            s.add(bp(play("piano", m + 12 * octave, max(1.6, long + .9), .3 + .25 * loud, 0, 1.0), 130, dark, 3), at, gain + 6 * (loud - .8), -.1, -4)
+        return one
+
+    def bells(m, at, long, loud):
+        x = tine(m + 12, round(long + .3, 2), round(loud, 1))
+        s.add(x, at, 2, .12, -8, True)
+        s.add(lp(x, 1800), at + 3 * LOFI_STEP, -11, -.5, -4, True)
+
+    line(0, LOFI_TUNE, felt(1, 2600))
+    line(1, LOFI_TUNE, bells)
+    for at, note, long in LOFI_ASKING:
+        s.add(lp(bow("flute", n(note) - 12, long * LOFI_STEP, .45, 0, .4), 3800), lofi_at(2, at) + .015, -1, .15, -2)
+    line(2, [(at + 16, note, 2) for at, note, _long in LOFI_ASKING if at % 32 in (10, 12, 14) and at < 100],
+         lambda m, at, long, loud: s.add(tine(m, .9, .4), at, -7, -.45, -3, True))
+    line(3, LOFI_BY_HEART, felt(2, 3400))
+    # Last time: the grid's own soft lead, low, with the piano remembering a note here and there. It stops short.
+    long = 8 * LOFI_BAR
+    glow = lead([(at + (LOFI_SWING / LOFI_STEP) * (at % 2), note, size * .96) for at, note, size in LOFI_TUNE], LOFI_STEP, long, .05, 1500)
+    glow = level(fx(glow, pb.HighpassFilter(150), pb.Chorus(.6, .25, 9, 0, .4)), -13)
+    s.add(glow, 4 * long, -1, 0, -6)
+    s.add(lp(glow, 1800), 4 * long + 3 * LOFI_STEP, -13, .6, -5)
+    line(4, [x for k, x in enumerate(LOFI_TUNE) if x[2] >= 6], felt(-3, 2200, 1))
+
+    music = level(worn_tape(s.loop(.35)), -14)
+    # The window is open while the record is quiet, and pushed to when the drums come in.
+    bars = np.arange(len(music)) / SR / LOFI_BAR
+    window = 10 ** (np.interp(bars, [0, 6, 10, 36, 40], [13, 13, 9.5, 9.5, 13]) / 20)[:, None].astype(np.float32)
+    x = music + outside(s.seconds) * window + crackle(s.seconds)
+    save_stem("menu", x, -20.5, 3, 1.2, behind=False)  # small: it is the first file the game asks for
 
 
 # --- Stingers --------------------------------------------------------------------------------

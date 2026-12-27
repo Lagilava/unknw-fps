@@ -1842,11 +1842,16 @@ declare module "three" {
   // acquired in-run from the mystery box, so it can no longer be picked here.
   let selectedLoadout = STARTER_GUN;
   const cinematicState: any = {
-    // Cinematic Mode (Settings > Video). ON by default; a player's choice is saved as
-    // savedSettings.cinematic. It adds the film grade and bloom on top of
-    // the standard look, which is always on. See modules/color_grade.ts.
-    enabled: savedSettings?.cinematic ?? (deviceProfile.cinematic && !performanceModeEnabled),
+    // Cinematic Mode (Settings > Video): the teal and amber film grade in place of the natural standard
+    // look (modules/color_grade.ts). OFF by default. A player's choice is saved as savedSettings.filmLook;
+    // the older `cinematic` key is from when it was the default, so it says nothing about wanting it.
+    enabled: savedSettings?.filmLook ?? false,
   };
+  // Bloom, framing and the grade pass belong to the picture under either look, except where the graphics
+  // level leaves them out or the player once switched them off to go faster.
+  const fullFinish = deviceProfile.cinematic && !performanceModeEnabled && savedSettings?.cinematic !== false;
+  const wantsFinish = () => cinematicState.enabled || fullFinish;
+  const wantsComposer = () => wantsFinish() || antialiasState.enabled;
   // FXAA (cheap post-process AA, ~0.1ms) is independent of cinematic FX — it
   // needs the composer too, so ensureCinematicComposer() is shared by both and
   // builds itself whenever either is enabled. WebGPU has no composer here, so
@@ -2211,7 +2216,7 @@ declare module "three" {
     saveSettings({ antialiasing: antialiasState.enabled });
   }
   function ensureCinematicComposer() {
-    if (rendererBackend !== "webgl" || composer || (!cinematicState.enabled && !antialiasState.enabled)) return;
+    if (rendererBackend !== "webgl" || composer || !wantsComposer()) return;
     try {
       composer = new EffectComposer(renderer);
       const renderPass = new RenderPass(scene, camera);
@@ -2280,14 +2285,18 @@ declare module "three" {
   }
   ensureCinematicComposer();
 
+  const PLAIN_EYE = { x: 1, y: 1, z: 1 };
   function applyCinematicSettings() {
-    if (cinematicState.enabled) ensureCinematicComposer();
+    if (wantsFinish()) ensureCinematicComposer();
     // Uniform values only: no recompile when the mode is toggled or a blackout starts.
-    if (cinematicPass) applyLook(cinematicPass.uniforms, activeLook());
+    if (cinematicPass) {
+      applyLook(cinematicPass.uniforms, activeLook());
+      cinematicPass.uniforms.uEye.value = cinematicState.enabled || darkWaveActive ? PLAIN_EYE : window.RoomBreachEnvironment.atmo.eye.value;
+    }
     applyGrain();
     if (bloomPass) {
-      bloomPass.enabled = cinematicState.enabled;
-      bloomPass.strength = cinematicState.enabled ? cinematicCfg.bloomStrength : 0.0;
+      bloomPass.enabled = wantsFinish();
+      bloomPass.strength = wantsFinish() ? cinematicCfg.bloomStrength : 0.0;
       bloomPass.threshold = cinematicCfg.bloomThreshold;
       bloomPass.radius = cinematicCfg.bloomRadius;
     }
@@ -2395,7 +2404,7 @@ declare module "three" {
       sanitizeWebGPUMaterials(scene);
       webgpuMaterialSanitizeNextRender = false;
     }
-    if (cinematicState.enabled || antialiasState.enabled) ensureCinematicComposer();
+    if (wantsComposer()) ensureCinematicComposer();
     if (cinematicPass) {
       cinematicPass.uniforms.uExposure.value = renderer.toneMappingExposure;
       cinematicPass.uniforms.time.value = performance.now() * 0.001;
@@ -2422,7 +2431,7 @@ declare module "three" {
     // The menu backdrop swaps the CAMERA, never the pipeline: it still goes
     // through the composer when post is on, so every pass is compiled and warm
     // before the first gameplay frame (see cinematicRenderPass).
-    const useComposer = (cinematicState.enabled || antialiasState.enabled) && composer && rendererBackend !== "webgpu";
+    const useComposer = wantsComposer() && composer && rendererBackend !== "webgpu";
     if (menuBackdropActive()) {
       if (menuBackdrop.warmFrames < MENU_WARM_FRAMES) {
         menuBackdrop.warmFrames++;
@@ -2446,7 +2455,7 @@ declare module "three" {
 
   /** Is the 3D drawn smaller than the canvas and enlarged by the upscaler? Needs the composer. */
   function wantsUpscale() {
-    return !!upscalePass && quality.scale < 0.995 && (cinematicState.enabled || antialiasState.enabled);
+    return !!upscalePass && quality.scale < 0.995 && wantsComposer();
   }
 
   function applyRenderScale() {
@@ -2477,7 +2486,7 @@ declare module "three" {
   function setCinematicEnabled(enabled, options: any = {}) {
     cinematicState.enabled = !!enabled;
     applyCinematicSettings();
-    if (options.persist) saveSettings({ cinematic: cinematicState.enabled });
+    if (options.persist) saveSettings({ filmLook: cinematicState.enabled });
   }
 
   function forceCinematicOffForPvp() {
@@ -2537,7 +2546,7 @@ declare module "three" {
 
     // With the upscaler the 3D can be drawn smaller without the picture going soft, so it follows
     // the graphics chip (modules/upscale.ts). Settings > Video > Smart upscaling turns that off.
-    if (upscalePass && prefs.smartRes !== false && (cinematicState.enabled || antialiasState.enabled)) {
+    if (upscalePass && prefs.smartRes !== false && wantsComposer()) {
       if (game.state !== "playing" || !bootComplete || !overlay?.classList.contains("hidden")) return;
       const scale = smartRes.next(quality.scale, quality.maxScale, {
         seconds: sampleWindow, fps: quality.lastFps, targetFps: 60, gpuMs: gpuClock.ms, cpuMs: quality.jsFrameMs });
@@ -16179,8 +16188,8 @@ async function spawnEnemies(wave, options: any = {}) {
         hud.sensSlider.value = "1.0";
         hud.sensSlider.dispatchEvent(new Event("input"));
       }
-      if (cinematicCheckbox && cinematicState.enabled === lowEndMode) {
-        cinematicCheckbox.checked = !lowEndMode;
+      if (cinematicCheckbox && cinematicState.enabled) {
+        cinematicCheckbox.checked = false;
         cinematicCheckbox.dispatchEvent(new Event("change"));
       }
       // Renderer preference is deliberately NOT reset — it is a device
@@ -18593,7 +18602,7 @@ async function spawnEnemies(wave, options: any = {}) {
     cutsceneSound.cue = cue;
     cutsceneSound.spots = spots.sort((a, b) => a[0] - b[0]);
     cutsceneSound.next = 0;
-    films.start(filmName(cue), cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB);
+    films.start(filmName(cue), cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB, !cinematicState.enabled);
   }
   function updateCutsceneSound(t: number) {
     films.at(t);
@@ -22059,7 +22068,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const baseFov = inTP
       ? (sprinting ? devVal("camera", "tpSprintFov", 70) : devVal("camera", "tpWalkFov", 63))
       : (sprinting ? devVal("camera", "fpSprintFov", 100) : devVal("camera", "fpWalkFov", 90));
-    const cinFovOffset = cinematicState.enabled ? devVal("camera", "cinematicFovOffset", -4) : 0;
+    const cinFovOffset = wantsFinish() ? devVal("camera", "cinematicFovOffset", -4) : 0;
     // The player's FOV offset moves the hip/sprint framing but is cancelled out
     // as ADS blends in — scope magnification is a weapon stat, not a preference.
     const hipFov = baseFov + cinFovOffset + userFovOffset;
@@ -24834,7 +24843,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // How the fire is composited: through the post composer (HDR sum, then
       // one tone map) or straight to the canvas (tone-mapped per sprite).
       render: {
-        composer: !!((cinematicState.enabled || antialiasState.enabled) && composer && rendererBackend !== "webgpu"),
+        composer: !!(wantsComposer() && composer && rendererBackend !== "webgpu"),
         cinematic: !!cinematicState.enabled,
         exposure: +renderer.toneMappingExposure.toFixed(3),
         toneMapping: renderer.toneMapping,
@@ -25435,7 +25444,7 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       const _preRender = performance.now();
       // Keep nearby flame impacts readable through the cinematic bloom pass.
-      if (bloomPass) bloomPass.strength = cinematicState.enabled
+      if (bloomPass) bloomPass.strength = wantsFinish()
         ? (flameState.lightActive && flameFrame.surface && flameFrame.reach < 5 ? Math.min(.12, cinematicCfg.bloomStrength) : cinematicCfg.bloomStrength)
         : 0;
       if (!juno.coversGame() && !films.covers(now)) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }

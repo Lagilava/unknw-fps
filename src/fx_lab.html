@@ -387,24 +387,23 @@ function view(name) {
 // game washes to white. The fire was once tuned on that path and looked peach
 // in-game, so the lab defaults to the game's pipeline: HDR target, bloom at the
 // game's cinematic values, then the shared tone map + grade (color_grade.ts).
-// __fxLab.look(false) shows the standard look instead of Cinematic Mode.
+// __fxLab.look(true) shows Cinematic Mode instead of the standard look.
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.16, 0.8, 0.9);
 composer.addPass(bloom);
 const grade = new ShaderPass(createGradeShader(THREE));
 composer.addPass(grade);
-let cinematic = true, day = false;
+let cinematic = false, day = false;
 function setLook(isCinematic, isDay = day) {
   cinematic = isCinematic; day = isDay;
   const base = cinematic ? CINEMATIC_LOOK : STANDARD_LOOK;
   const look = day ? base : blackoutLook(base);
   renderer.toneMappingExposure = 1.12 * look.exposure * (day ? 1 : 1.12);
-  bloom.enabled = cinematic;
   applyLook(grade.uniforms, look);
   grade.uniforms.uExposure.value = renderer.toneMappingExposure;
 }
-setLook(true);
+setLook(false);
 let pipeline = "game";
 function render() {
   if (pipeline === "game") composer.render();

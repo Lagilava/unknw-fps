@@ -8,7 +8,7 @@
 </head><body><nav id="views"></nav><div id="status">Building map and loading photographic textures…</div>
 <script type="module">
 import * as THREE from 'three';
-import { installStandardToneMapping, createGradeShader, applyLook, CINEMATIC_LOOK } from './modules/color_grade.ts';
+import { installStandardToneMapping, createGradeShader, applyLook, CINEMATIC_LOOK, STANDARD_LOOK } from './modules/color_grade.ts';
 import { installArenaFog } from './modules/arena_weather.ts';
 import { installLiteShading } from './modules/graphics_level.ts';
 import { hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from './modules/render_savings.ts';
@@ -47,7 +47,9 @@ const composer=new EffectComposer(renderer);prepareDepth(THREE,composer);
 const arena=createArenaPost(THREE,env.atmo,{camera:()=>camera,sunDir:()=>weather.sunDir,shaft:()=>weather.shaft(),glow:()=>weather.glow()},true);
 const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth/2,innerHeight/2),.16,.8,.9);
 const grade=new ShaderPass(createGradeShader(THREE)),fxaa=new ShaderPass(FXAAShader);
-applyLook(grade.uniforms,CINEMATIC_LOOK);grade.uniforms.uExposure.value=1.12*CINEMATIC_LOOK.exposure;
+// The default natural look; look(true) shows Cinematic Mode.
+function look(film){const L=film?CINEMATIC_LOOK:STANDARD_LOOK;applyLook(grade.uniforms,L);grade.uniforms.uEye.value=film?{x:1,y:1,z:1}:env.atmo.eye.value;grade.uniforms.uExposure.value=1.12*L.exposure;}
+look(false);
 fxaa.material.uniforms.resolution.value.set(1/innerWidth,1/innerHeight);
 const scenePass=new RenderPass(scene,camera),small=keepFinishedPictureSmall(THREE,[grade,fxaa]),depthFirst=skipHiddenSurfaces(THREE,scenePass,shadows.still);
 for(const pass of [scenePass,arena,bloom,grade,fxaa])composer.addPass(pass);
@@ -79,7 +81,7 @@ function view(name){const v=views[name]||views.Street;camera.position.fromArray(
 for(const name of Object.keys(views)){const b=document.createElement('button');b.textContent=name;b.onclick=()=>view(name);document.getElementById('views').append(b);}
 document.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='h')document.body.classList.toggle('clean');});
 addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();});
-window.mapPhoto={shadows,depthFirst,street,scene,camera,renderer,view,views,wave,weather,composer,arena,draw};
+window.mapPhoto={shadows,depthFirst,street,scene,camera,renderer,view,views,wave,weather,composer,arena,look,draw};
 wave(Number(new URLSearchParams(location.search).get('wave')??1));
 view(new URLSearchParams(location.search).get('view')||'Street');
 if(!new URLSearchParams(location.search).has('still'))renderer.setAnimationLoop(()=>{weather.update(1/60,camera.position,camera);composer.render();});

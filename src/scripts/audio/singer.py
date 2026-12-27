@@ -1,4 +1,4 @@
-"""Juno singing, for the menu and the blue door. Nobody sings during play.
+"""Juno singing, at the brown door on Union Street. Nobody sings during play.
 
 `sing()` hands back a take that a singing model has already recorded. A line nobody has sung yet is
 written down as a request and comes back silent, so a new or changed melody takes three commands:

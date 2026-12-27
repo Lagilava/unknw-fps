@@ -71,7 +71,7 @@ export function readGraphics(): Saved | null {
 function write(s: Saved) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (_) { /* picked again next time */ } }
 
 /** Separate switches (shadows, cinematic look, sharpness...) belong to the level, so choosing one clears them. */
-export const LEVEL_SWITCHES = ["performanceMode", "shadows", "cinematic", "antialiasing", "renderScaleCap", "performanceHintSeen"];
+export const LEVEL_SWITCHES = ["performanceMode", "shadows", "cinematic", "filmLook", "antialiasing", "renderScaleCap", "performanceHintSeen"];
 
 export function chooseGraphics(choice: GraphicsChoice, settingsKey: string) {
   const now = readGraphics();

@@ -34,7 +34,7 @@ function rig({ wall = () => false, aimView = 'shoulder' } = {}) {
     currentGun: 'rifle', GUNS: { RIFLE: 'rifle', SNIPER: 'sniper', SHOTGUN: 'shotgun', SMG: 'smg' },
     GUN_SPECS: { rifle: { adsInSpeed: 12, adsOutSpeed: 12, adsFov: 60 } },
     AIM_PROFILES: { rifle: { view: [.56, .03, .74] } }, prefs: { camShoulder: 100, camDistance: 100, aimView },
-    flameEquipped: () => false, aimingGun: () => 'rifle', devVal: (_group, _key, value) => value, cinematicState: { enabled: false }, userFovOffset: 0,
+    flameEquipped: () => false, aimingGun: () => 'rifle', devVal: (_group, _key, value) => value, cinematicState: { enabled: false }, wantsFinish: () => false, userFovOffset: 0,
     getWeaponAdsFov: v => v, adsLookScale: 1, aimPose: { on: false, p: new THREE.Vector3(), q: new THREE.Quaternion() }, cameraMotionScale: 1, hud: {}, cinematicPass: null, crosshair: { recoilX: 0, recoilY: 0, kick: 0 },
     shouldUseFirstPersonAdsView: () => false, unifiedFirstPersonBodyActive: () => false,
     applyViewModeVisibility() {}, updateAimSight() {}, scopedRange: () => 0, tiltRig() {},
