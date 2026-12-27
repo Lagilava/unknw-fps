@@ -17,8 +17,8 @@ const scene = (name) => ({ wave: name === "cue_intro" ? 1 : Number(name.match(/\
 
 const COLOUR = ["-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"];
 const COPIES = { // 4K in AV1, which every chip that plays 4K well can play; the others in H.264, which everything plays
-  2160: ["-c:v", "libsvtav1", "-preset", "5", "-crf", "33", "-g", "150"],
-  1080: ["-c:v", "libx264", "-preset", "slow", "-crf", "21", "-maxrate", "9M", "-bufsize", "14M", "-g", "60"],
+  2160: ["-c:v", "libsvtav1", "-preset", "5", "-crf", "39", "-g", "150"],
+  1080: ["-c:v", "libx264", "-preset", "slow", "-crf", "23", "-maxrate", "6M", "-bufsize", "10M", "-g", "60"],
   720: ["-c:v", "libx264", "-preset", "slow", "-crf", "23", "-maxrate", "4M", "-bufsize", "7M", "-g", "60"],
 };
 const run = (list) => { const done = spawnSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", ...list], { stdio: "inherit" }); if (done.status) throw new Error("ffmpeg failed"); };
