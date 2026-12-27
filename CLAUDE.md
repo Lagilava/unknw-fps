@@ -75,6 +75,7 @@ Room breach fps11/
 │   │   ├── blackouts.ts / blackout_props.ts    ← The five blackouts: reason, sky, enemies and opening film of each
 │   │   ├── burn_marks.ts                      ← Burning fuel, soot and glow drawn on surfaces
 │   │   ├── body_moves.ts                       ← Dodge roll, slide and crouch: the rules, and laying the recordings on the body
+│   │   ├── side_slide_clip.ts                  ← The slides to the left and right, baked from Blender
 │   │   ├── body_rig.ts                        ← Joint maths and springs shared by the solved bodies
 │   │   ├── crew_body.ts                       ← The clones' acting on top of the player's clips
 │   │   ├── face.ts / face_clips.ts            ← Moving faces, played from recordings of real people
@@ -920,6 +921,10 @@ cannot be judged from one still: film it as a strip.
     a slide needs hips on the floor, the body lying back (`LIE`) and one leg out, and the arms brought down so the gun stays on the aim.
     In a slide the running clip stops (its shoulder swing showed), the chest squares up, `DEEP` stops the clip's dip, and `HOLD` (`RELOAD` while reloading)
     keeps the gun in front of it. The user checks moves at half speed: a gun in the vest shows.
+  - **Slides to the left and right are animated in Blender** (`src/scripts/animate-side-slides.py` into `side_slide_clip.ts`; "i have never seen body
+    anatomy bent like that", "use blender!"): down on the hip, feet first, the chest propped up over it. `slide()` blends them with the forward one by
+    heading. Never turn the hips to the way the body goes under a chest that stays on the aim: that was 114 degrees at the waist. Crouch-walking shares
+    the turn between back and legs (`TWIST`, `SWING`), and goes left in reverse. `plant()` keeps the feet out of the floor; the drop takes .28 s, as a fall does.
   - `legs()` goes on after the mixer and before the arms, `roll()` after the gun; `clearThirdPersonAimOffsets` takes them off in reverse order.
   - `npm run test:moves`; film it paused with `__rbTest.tickMovesForTest(["ShiftLeft","KeyD","Space"])` and `photographBody`.
 - **All camera motion is in `updateCameraFX`**, tuned by `CAMERA_FEEL` (`__rbCamera()`).

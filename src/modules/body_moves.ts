@@ -1,11 +1,12 @@
 // The dodge roll, the slide and the crouch. `createMoves` is the rules (when one starts, how fast the player goes, what
 // it costs), without three.js. `createMoveBody` is the picture: a recorded roll and an animator's slide and crouch, fitted by
-// src/scripts/fit-body-moves.py. The poses are only played here: do not pose them in code.
+// src/scripts/fit-body-moves.py, and the slides to the sides, animated in Blender by src/scripts/animate-side-slides.py. The poses are only played here: do not pose them in code.
 //
 // Slide and crouch go on after the mixer and BEFORE the gun is placed: they own the hips and legs, and the chest is put
 // back facing the aim, so the player can shoot from both. The roll goes on AFTER the gun is placed: the whole body turns
 // over, with the gun pulled in and carried by the chest. Both are taken off again before the next mixer step.
 import { clamp, createBodyRig, ease, follow } from "./body_rig.js";
+import { SIDE_SLIDES } from "./side_slide_clip.js";
 import { CROUCH_STRIDE, MOVE_BONES, MOVE_CLIPS, THIGH } from "./body_moves_clip.js";
 
 export const MOVES = {
@@ -64,12 +65,18 @@ export type Moves = ReturnType<typeof createMoves>;
 /** What the body needs to know, so a teammate's body can be driven from the network. */
 export type MoveView = { kind: string; t: number; dirX: number; dirZ: number; crouched: boolean };
 
-const KNEE = MOVE_CLIPS.crouch[0], RISEN = MOVE_CLIPS.slide[MOVE_CLIPS.slide.length - 1], HIPS = MOVE_BONES.length * 4;
+const KNEE = MOVE_CLIPS.crouch[0], HIPS = MOVE_BONES.length * 4;
 /** How much of the slide's lean the chest takes. SQUARE: how much of the side-on stance it gives up, or lying back would
  *  drop one shoulder. HOLD: how far the gun goes out from the shoulders and up, in metres, to stay clear of the
- *  chest. DEEP: past this lean, in radians, the chest hardly follows: the clip dips back for a moment as it lands.
+ *  chest; side on, a pistol goes out by `side` more, or the front elbow folds up behind the head. DEEP: past this lean, in radians, the chest hardly follows: the clip dips back for a moment as it lands.
  *  RELOAD: the same for a reload, whose hands work low; the head bows less, clear of the raised gun. */
-const LIE = .85, DEEP = .6, SQUARE = .75, HOLD = { out: .13, up: .03, pistols: .19 }, RELOAD = { out: .26, up: .24, head: .3 };
+const LIE = .85, DEEP = .6, SQUARE = .75, HOLD = { out: .13, up: .03, pistols: .19, side: .2 }, RELOAD = { out: .26, up: .24, head: .3 };
+/** How far a body turns, in radians: TWIST between hips and shoulders, SWING of the legs in the hip joints, and CHEST, how
+ *  far round to its left a right-handed shooter can stand and still aim ahead. Crouched and going sideways, the three share the turn.
+ *  A slide does not turn the waist: past SIDE it is the one animated for that side (side_slide_clip.ts). */
+const TWIST = .75, SWING = .45, CHEST = .15, SIDE = 1.53;
+/** How high a foot's joints stand off the floor, in metres. Lower than this the foot is in the ground. */
+const ANKLE = .1, TOE = .015;
 const ARMS = ["LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder", "RightArm", "RightForeArm", "RightHand"];
 
 export function createMoveBody(THREE: typeof import("three"), root: any, model: any) {
@@ -78,19 +85,29 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
   if (!hips || bones.some(b => !b)) return null;
   const all = [...bones, ...arms.filter(Boolean)], keepLegs = rig.keeper(all, hips), keepRoll = rig.keeper(all, hips);
   const left = rig.limb("LeftArm", "LeftForeArm", "LeftHand"), right = rig.limb("RightArm", "RightForeArm", "RightHand");
+  const legs = [rig.limb("LeftUpLeg", "LeftLeg", "LeftFoot"), rig.limb("RightUpLeg", "RightLeg", "RightFoot")], toes = [rig.bone("LeftToeBase"), rig.bone("RightToeBase")];
+  const thighs = [rig.bone("LeftUpLeg"), rig.bone("RightUpLeg")];
   const spine = ["Spine", "Spine1", "Spine2"].map(n => rig.bone(n)), chest = spine[2], neck = rig.bone("Neck"), head = rig.bone("Head");
   const unit = rig.bone("LeftLeg").position.length() / THIGH, rest = hips.position.y;
   const quat = () => new THREE.Quaternion(), vec = () => new THREE.Vector3();
-  const pose = MOVE_BONES.map(quat), q = quat(), q2 = quat(), spin = quat(), chestQ = quat(), neckQ = quat(), headQ = quat(), gunTurn = quat(), now = quat(), parent = quat(), part = quat(), lean = quat();
+  const pose = MOVE_BONES.map(quat), risen = MOVE_BONES.map(quat), q = quat(), q2 = quat(), spin = quat(), chestQ = quat(), neckQ = quat(), headQ = quat(), gunTurn = quat(), now = quat(), parent = quat(), part = quat(), lean = quat();
   const UP = new THREE.Vector3(0, 1, 0), RIGHT = new THREE.Vector3(1, 0, 0), v = vec(), hint = vec();
   const gun0 = new THREE.Matrix4(), gun1 = new THREE.Matrix4(), m = new THREE.Matrix4(), carry = new THREE.Matrix4(), handL = new THREE.Matrix4(), handR = new THREE.Matrix4();
   const gunAt = vec(), e = new THREE.Euler(.9, -.1, 0, "YXZ"), GRIP = new THREE.Vector3(-.09, -.13, .27), gp = vec(), gq = quat(), was = [vec(), vec()], wasQ = [quat(), quat()], mid = vec(), side = vec(), gs = vec(), tq = quat(), tp = vec();
-  let legsOn = false, rollOn = false, heldGun: any = null, low = 0, slid = 0, walk = 0, phase = 0, facing = 0, started = false, lift = 0, height = 0;
+  let legsOn = false, rollOn = false, heldGun: any = null, low = 0, slid = 0, walk = 0, phase = 0, facing = 0, started = false, lift = 0, height = 0, way = 0, across = 0, fell = 0, swapped = false;
 
   const read = (row: number[]) => { for (let i = 0; i < pose.length; i++) pose[i].fromArray(row, i * 4); height = row[HIPS]; };
   const mix = (row: number[], k: number) => { if (k <= 0) return; for (let i = 0; i < pose.length; i++) pose[i].slerp(q.fromArray(row, i * 4), k); height += (row[HIPS] - height) * k; };
   /** The clip `k` of the way through. */
   const sample = (clip: number[][], k: number) => { const f = clamp(k, 0, 1) * (clip.length - 1), i = Math.min(clip.length - 2, Math.floor(f)); read(clip[i]); mix(clip[i + 1], f - i); };
+  /** The slide `k` of the way through, going `way` round from the aim: between straight ahead and the one to that side. */
+  function slide(k: number, way: number) {
+    sample(swapped ? SIDE_SLIDES.ahead : MOVE_CLIPS.slide, k); if (!way) return;
+    const part = Math.min(1, Math.abs(way)), clip = way > 0 ? SIDE_SLIDES.left : SIDE_SLIDES.right;
+    const f = clamp(k, 0, 1) * (clip.length - 1), i = Math.min(clip.length - 2, Math.floor(f)), a = clip[i], b = clip[i + 1];
+    for (let j = 0; j < pose.length; j++) pose[j].slerp(q.fromArray(a, j * 4).slerp(q2.fromArray(b, j * 4), f - i), part);
+    height += (a[HIPS] + (b[HIPS] - a[HIPS]) * (f - i) - height) * part;
+  }
   /** Puts the pose on, `w` of it, with the hips turned by `turn` from the way the body faces. */
   function lay(w: number, turn: number) {
     pose[0].premultiply(spin.setFromAxisAngle(UP, turn));
@@ -104,6 +121,18 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
     part.identity().slerp(q2.copy(want).multiply(now.invert()), share);
     b.quaternion.premultiply(parent).premultiply(part).premultiply(parent.invert());
     b.updateWorldMatrix(false, true);
+  }
+  /** Bends a knee where the foot would go into the floor: on the way down the legs reach out faster than the hips drop. */
+  function plant() {
+    const floor = root.matrixWorld.elements[13];
+    legs.forEach((l, i) => {
+      if (!l || !toes[i]) return;
+      v.setFromMatrixPosition(l.c.matrixWorld); hint.setFromMatrixPosition(toes[i].matrixWorld);
+      const sunk = floor + Math.max(ANKLE - v.y, TOE - hint.y); if (sunk <= 0) return;
+      rig.worldQ(l.c, q2); mid.setFromMatrixPosition(l.a.matrixWorld).add(v).multiplyScalar(.5);
+      hint.setFromMatrixPosition(l.b.matrixWorld).sub(mid);   // the knee goes on bending the way it bends
+      v.y += sunk; rig.reach(l, v, hint, 1); rig.level(l, q2); l.c.updateWorldMatrix(false, true);
+    });
   }
   /** The point between the shoulders, and the line from the left one to the right one. */
   const shoulders = () => { side.setFromMatrixPosition(right!.a.matrixWorld); mid.setFromMatrixPosition(left!.a.matrixWorld); side.sub(mid); mid.addScaledVector(side, .5); };
@@ -125,9 +154,10 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
      *  `reloading` brings any gun up and out, because the hands work lower and closer then. */
     legs(dt: number, s: MoveView, yaw: number, vx: number, vz: number, pistols = false, reloading = false) {
       const down = s.crouched || s.kind === "slide", sliding = s.kind === "slide";
-      low = down ? Math.min(1, low + dt / .15) : Math.max(0, low - dt / .24);
+      // No faster than a body falls: in .15 s a slide looked dropped to the floor.
+      low = down ? Math.min(1, low + dt / (sliding ? .28 : .15)) : Math.max(0, low - dt / .24);
       if (!started) { facing = yaw; started = true; }
-      if (low <= 0) { slid = walk = 0; facing = yaw; return; }
+      if (low <= 0) { slid = walk = way = across = 0; facing = yaw; return; }
       rig.begin(); keepLegs.save(); legsOn = true;
       rig.worldQ(chest, chestQ); rig.worldQ(neck, neckQ); rig.worldQ(head, headQ);
       let stance = 0;
@@ -138,42 +168,62 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
       }
       const speed = Math.hypot(vx, vz), going = wrap(Math.atan2(-vx, -vz) - yaw);
       let turn = 0;
+      const fresh = sliding && slid <= 0;
       slid = sliding ? 1 : Math.max(0, slid - dt / .2);
-      if (sliding) { sample(MOVE_CLIPS.slide, s.t / MOVES.slide.seconds); turn = heading(s, yaw); facing = yaw + turn; walk = 0; }
+      if (sliding) {
+        turn = heading(s, yaw); facing = yaw + turn; walk = 0;
+        const to = clamp(turn / SIDE, -1, 1); if (fresh) swapped = to < -.1;   // to the right the other leg goes out
+        across = fresh ? to : follow(across, to, 12, dt);
+        slide(s.t / MOVES.slide.seconds, across);
+        pose.forEach((p, i) => risen[i].copy(p)); fell = height;
+      }
       else {
         // Walking crouched: the hips go the way the body goes, backwards in reverse. Standing: they stay put until the aim is too far round.
-        const moving = speed > .25, back = moving && Math.abs(going) > 1.9;
+        // To the left it is in reverse too, side on: a right-handed shooter's chest does not come round that way.
+        const moving = speed > .25, back = moving && (Math.abs(going) > 1.9 || going > 1.2 && wrap(facing - yaw) < 1);
         const off = wrap(yaw - facing), stepping = !moving && Math.abs(off) > .12 && (Math.abs(off) > .6 || walk > .3);
         const goal = moving ? yaw + (back ? wrap(going + Math.PI) : going) : stepping ? yaw : facing;
         facing += wrap(goal - facing) * (1 - Math.exp(-(moving ? 12 : 6) * dt));
         walk = follow(walk, moving || stepping ? 1 : 0, moving ? 14 : 9, dt);
         phase = (((phase + (moving ? speed * (back ? -1 : 1) : stepping ? 1.1 : 0) * dt / CROUCH_STRIDE) % 1) + 1) % 1;
-        sample(MOVE_CLIPS.walk, phase); mix(KNEE, 1 - ease(walk)); mix(RISEN, ease(slid));   // out of a slide it goes on from where that ended
+        sample(MOVE_CLIPS.walk, phase); mix(KNEE, 1 - ease(walk));
         turn = wrap(facing - yaw);
       }
       const w = ease(low);
-      lay(w, turn);
-      // The chest faces the aim again: bent forward a little in a crouch, lying back in a slide as far as the clip does.
-      // The turn back is shared along the spine.
+      // The legs go `way` round from the aim. The chest gives up as little of its stance as it can, the hips follow it as
+      // far as a back twists, and the legs turn out for the rest.
+      way += wrap(turn - way); if (Math.abs(way) > Math.PI + .5) way = wrap(way);
+      const from = stance * (1 - SQUARE * slid), room = TWIST + SWING, gone = ease(slid);
+      let to = clamp(clamp(from, way - room, way + room), Math.min(from, -1), Math.max(from, CHEST));
+      const pelvis = clamp(way, to - TWIST, to + TWIST), out = clamp(way - pelvis, -SWING, SWING) * (1 - gone);
+      if (gone < 1) pose[0].premultiply(spin.setFromAxisAngle(UP, pelvis));
+      if (gone > 0) { pose.forEach((p, i) => p.slerp(risen[i], gone)); height += (fell - height) * gone; }   // out of a slide it goes on from where that ended
+      lay(w, 0);
+      if (out) for (const b of thighs) { rig.worldQ(b, now); tq.setFromAxisAngle(UP, out * w).multiply(now); aim(b, tq, 1); }
+      plant();
+      // The chest comes round to the aim: bent forward a little in a crouch, lying back in a slide as far as the clip does.
+      // The slides to the sides bring their own back and chest (`own`). The turn is shared along the spine.
       const ahead = v.set(0, 0, -1).applyQuaternion(rig.rootQ), ax = ahead.x, az = ahead.z;
       const bent = (of: any) => { hint.copy(UP).applyQuaternion(of); return Math.atan2(hint.x * ax + hint.z * az, hint.y); };
       const lie = (bent(rig.worldQ(chest, now)) - bent(chestQ)) * LIE, back = Math.max(lie, -DEEP + (lie + DEEP) * .15) * slid * w, tip = back + .2 * (1 - slid) * w;
       lean.setFromAxisAngle(v.copy(RIGHT).applyQuaternion(rig.rootQ), -tip);
-      chestQ.premultiply(q.setFromAxisAngle(UP, -stance * SQUARE * slid * w)).premultiply(lean);
+      chestQ.premultiply(q.setFromAxisAngle(UP, (to - stance) * w)).premultiply(lean);
+      const own = Math.abs(across) * gone; if (own > 0) chestQ.slerp(rig.worldQ(chest, now), own * w);
       for (let i = 0; i < 3; i++) { rig.worldQ(chest, now); q.copy(chestQ).multiply(now.invert()); rig.worldQ(spine[i], now); tq.copy(q).multiply(now); aim(spine[i], tq, 1 / (3 - i)); }
       lift = follow(lift, reloading && sliding ? 1 : 0, 14, dt);
       if (lift > .01) { q.setFromAxisAngle(v.copy(RIGHT).applyQuaternion(rig.rootQ), RELOAD.head * lift); neckQ.premultiply(q); headQ.premultiply(q); }
       aim(neck, neckQ, 1); aim(head, headQ, 1);
       // The hands keep their place in front of the shoulders, a little further out: carried back with the chest, the gun
       // would go through it.
-      if (slid > 0 && left && right) {
-        shoulders();
+      const held = Math.max(slid, ease(Math.abs(to - stance) / .3)) * w;
+      if (held > 0 && left && right) {
+        shoulders(); v.copy(side).applyQuaternion(q.copy(rig.rootQ).invert()); to += (Math.atan2(-v.z, v.x) - to) * own;
         const up = pistols ? HOLD.pistols : HOLD.up + (RELOAD.up - HOLD.up) * lift;
-        v.set(0, up, -HOLD.out - (RELOAD.out - HOLD.out) * lift).applyQuaternion(rig.rootQ); const px = v.x, py = v.y, pz = v.z, k = slid * w;
+        v.set(0, up, -HOLD.out - (RELOAD.out - HOLD.out) * lift - (pistols ? HOLD.side * clamp(-to, 0, 1) : 0)).multiplyScalar(slid).applyQuaternion(rig.rootQ); const px = v.x, py = v.y, pz = v.z, k = held;
         [left, right].forEach((l, i) => {
           v.copy(mid).add(was[i]); v.x += px; v.y += py; v.z += pz;
           rig.worldQ(l.c, now); now.slerp(wasQ[i], k); q2.copy(now);
-          hint.set(i ? .7 : -.7, -1, .2).applyQuaternion(rig.rootQ);
+          hint.set(i ? .7 : -.7, -1, .2).applyAxisAngle(UP, to).applyQuaternion(rig.rootQ);
           rig.reach(l, v, hint, k); rig.level(l, q2); l.c.updateWorldMatrix(false, true);
         });
       }
