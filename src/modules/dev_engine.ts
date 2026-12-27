@@ -280,9 +280,8 @@ export const DEFAULTS = {
     cell: 4,
   },
   quality: {
-    // Renderer backend. "auto" = desktop uses the mature/fast WebGL path, mobile
-    // prefers WebGPU-first (WebGL can exceed mobile shader limits and render
-    // black). "webgl"/"webgpu" force a specific backend. WebGPU in three r166 is
+    // Renderer backend. "auto" = WebGL; a phone that cannot draw
+    // with it starts again with WebGPU (modules/phone.ts). "webgl"/"webgpu" force a specific backend. WebGPU in three r166 is
     // experimental and often much slower on desktop — auto avoids that trap.
     renderer: "auto",        // auto | webgl | webgpu
     autoFallback: true,      // auto-switch a slow WebGPU session to WebGL + reload

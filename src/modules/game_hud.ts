@@ -164,7 +164,10 @@ export function createGameHud(doc = document) {
       #hud.combat-hud #minimap-canvas { width:146px; height:130px; }
       #tracker-caption { top:132px; } #hud.combat-hud #kill-feed { top:156px; }
       #hud.combat-hud #hp-val { font-size:52px; }
-      body.touch-device #hud.combat-hud #bottom-hud { bottom:0; left:100px; right:100px; }
+      /* A phone held sideways: health left, ammo just left of the buttons, the chart small enough to clear them. */
+      body.touch-device #hud.combat-hud #bottom-hud { bottom:0; left:0; right:292px; }
+      body.touch-device #hud.combat-hud #minimap-canvas { width:119px; height:106px; }
+      body.touch-device #hud.combat-hud #kill-feed { display:none; }
     }
   ` + HUD_ICON_CSS + RELAY_GLITCH_CSS;
   doc.head.append(style);
