@@ -126,8 +126,6 @@ let open: { end(): void } | null = null;
 let covering = false;
 /** True while a scene hides the game completely: nothing behind it needs drawing. */
 export const coversGame = () => covering;
-export const speaking = () => performance.now() < busyUntil;
-let busyUntil = 0;
 /** Set by the scene picker (scene_picker.ts) while it runs a scene: Backspace then goes back to its list. */
 let toList: (() => void) | null = null;
 export const fromList = (back: (() => void) | null) => { toList = back; };
@@ -257,7 +255,6 @@ function openScene(audio: StoryAudio, room: Room) {
 
 export function hush() {
   open?.end();
-  busyUntil = 0;
   document.querySelector("body > .rb-cap")?.classList.remove("on");
 }
 
@@ -316,18 +313,17 @@ export async function visit(audio: StoryAudio, id: LineId, timed = false) {
   scene.end();
 }
 
-/** A line over the action, for when the game must not stop. */
-export function speak(audio: StoryAudio, id: LineId) {
-  if (open) return;
-  style(); hush();
+/** Words over the action, with who says them; the game goes on. No text takes them away. */
+export function caption(who: string, text: string, seconds: number) {
+  style();
   let cap = document.querySelector<HTMLElement>("body > .rb-cap");
   if (!cap) { cap = el("rb-cap"); document.body.append(cap); }
-  const each = 3, long = phrases(id).length * each;
-  audio.duck(["music", "world", "voices"], .5, long, .8);
-  const mine = busyUntil = performance.now() + long * 1000;
-  phrases(id).forEach((text, i) => setTimeout(() => { if (busyUntil === mine) { cap!.dataset.who = LINE[id].who; cap!.textContent = text; cap!.classList.add("on"); } }, i * each * 1000));
-  setTimeout(() => { if (busyUntil === mine) cap!.classList.remove("on"); }, long * 1000 + 300);
+  clearTimeout(capTimer);
+  if (text) { cap.dataset.who = who; cap.textContent = text; }
+  cap.classList.toggle("on", !!text);
+  if (text) capTimer = setTimeout(() => cap!.classList.remove("on"), seconds * 1000);
 }
+let capTimer: ReturnType<typeof setTimeout> | undefined;
 
 // ── Before wave one ────────────────────────────────────────────────────────
 const YOU: Look = { who: "you_21", grey: 0, coat: [.07, .09, .12], skin: [.36, .185, .105] };

@@ -109,7 +109,8 @@ import { createWeaponHandFitter, WEAPON_HAND_FITS, supportContact, RELOAD_PITCH_
 import { gunSlot, perkFlag } from "./modules/hud_icons";
 import { audio, type Voice, type VolumeCategory } from "./modules/audio_engine";
 import { createAmbience } from "./modules/ambience";
-import { GUN_VOICES, VOICE_LINES, type StepSurface, type VoiceLine } from "./modules/sound_bank";
+import { GUN_VOICES, type StepSurface } from "./modules/sound_bank";
+import { createVey } from "./modules/vey";
 import { KEY_LAYOUT, SETTINGS_STORAGE_KEY, loadSettings, savedKeybindings, saveSettings } from "./modules/settings.js";
 import { createGLTFLoader as createConfiguredGLTFLoader } from "./modules/three_loaders.js";
 import {
@@ -1802,7 +1803,7 @@ declare module "three" {
   let counted = { kills: 0, seconds: 0, again: false }; // what an earlier death of this run already put in the lifetime record
   let yearOver = false; // the last wave of the year has been cleared
   let storyPrologue: (() => boolean) | null = null;
-  const surrender = { idle: 0, still: 0, pleaded: 0, shots: 0 };
+  const surrender = { idle: 0, still: 0, pleaded: 0, shots: 0, hidden: 0, x: 0, z: 0 };
   // The player's ability on G. Declared early for the same reason. See "Slow time" further down.
   const slowTime = createSlowTime();
   let hostCoopPaused = false;
@@ -12004,21 +12005,28 @@ async function spawnEnemies(wave, options: any = {}) {
   const listenerForward = new THREE.Vector3();
   let indoors = 1;               // smoothed: 1 in the concrete shell, 0 on the street
 
-  // ── Announcer ──────────────────────────────────────────────────────────────
-  let lastAnnounceAt = -999;
-  function announce(name: VoiceLine, { minGap = 0.7, volume = 1 } = {}) {
-    const now = performance.now() / 1000;
-    if (now - lastAnnounceAt < minGap) return false;
-    const voice = audio.play(name, { volume, jitter: 0, priority: 1 });
-    // The blackout opener carries no text; the voice still plays.
-    const textless = cutscene.active && !cutscene.introMode;
-    if (subtitlesEnabled && !textless) betaNotice("announcer-subtitle", VOICE_LINES[name][voice ? audio.lastTakeOf(name) : 0], 3500);
-    if (!voice) return false;
-    lastAnnounceAt = now;
-    audio.play("radio", { volume: .25 });
-    audio.duck(["music", "world", "voices"], .4, 1.6, .5);
-    return true;
-  }
+  // ── The host ───────────────────────────────────────────────────────────────
+  // Lucan Vey, over the studio loudspeakers (modules/vey.ts). `vey.say` is asked at every moment he might answer.
+  const vey = createVey({
+    load: name => audio.fetch(name),
+    play(name, seconds) {
+      const voice = audio.play(name, { jitter: 0, priority: 1 });
+      if (!voice) return null;
+      audio.duck(["music", "world", "voices"], .5, seconds, .7);
+      crewQuietUntil = performance.now() / 1000 + seconds + .4;
+      return voice;
+    },
+    caption(text, seconds) { if (subtitlesEnabled || !text) juno.caption("Lucan Vey", text, seconds); },
+    allowed(moment) {
+      if (watchingCutscene || cutscene.active || juno.coversGame()) return false;
+      if (gameMode === "pvp") return moment === "start" || moment === "streak" || moment === "low";
+      return moment === "death" ? game.state === "dead" : game.state === "playing" || game.state === "transition";
+    },
+    amount: () => String(prefs.veyTalk),
+    now: () => performance.now() / 1000,
+  });
+  /** The studio audience, when he asks for them. */
+  const applaud = (seconds: number, volume = .3) => { const crowd = audio.play("visit_audience", { volume, jitter: 0, priority: .9 }); if (crowd) setTimeout(() => crowd.stop(1.6), seconds * 1000); };
 
   // ── Guns ───────────────────────────────────────────────────────────────────
   // A shot is the recorded body, an echo that belongs to the space, the brass landing, and the
@@ -12172,7 +12180,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function sfxPackUpgrade(level = 1) {
     audio.play("pack_upgrade", { volume: .9, rate: 1 + (level - 1) * .04, jitter: 0, priority: 1 });
     audio.duck(["music"], .5, 1.2, .8);
-    setTimeout(() => announce("vo_pack_ready", { minGap: 0 }), 900);
+    vey.say("pack", { first: level > 1 ? undefined : 2, after: .9 });
   }
 
   // ── Enemies ────────────────────────────────────────────────────────────────
@@ -15858,7 +15866,11 @@ async function spawnEnemies(wave, options: any = {}) {
     if (objective.contested !== wasContested && inside) {
       addKillFeed(objective.contested ? "UPLOAD BLOCKED: CLEAR THE AMBER ZONE" : "ZONE CLEAR: UPLOAD RESUMING");
     }
-    if (inside && !objective.contested) objective.progress = Math.min(RELAY_UPLOAD_SECONDS, objective.progress + dt);
+    if (inside && !objective.contested) {
+      const before = objective.progress;
+      objective.progress = Math.min(RELAY_UPLOAD_SECONDS, before + dt);
+      if (before < 2.5 && objective.progress >= 2.5) vey.say("relay");
+    }
     // Simulation remains full rate; text/distance presentation only needs 10 Hz.
     relayHudElapsed += dt;
     if (relayHudElapsed >= 0.1 || objective.contested !== wasContested) {
@@ -16327,9 +16339,12 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  let pausedSince = 0;
   function pauseGame() {
     if (game.state !== "playing") return;
     game.state = "paused";
+    pausedSince = performance.now();
+    vey.hush();
     syncGameplayBodyClass();
     keys.clear();
     mouse.down = false;
@@ -16353,6 +16368,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function resumeGame() {
     if (game.state !== "paused") return;
     game.state = "playing";
+    if (performance.now() - pausedSince > 60_000) vey.say("back", { after: .6 });
     syncGameplayBodyClass();
     overlay?.classList.add("hidden");
     if (isCoopHost()) sendHostSessionState();
@@ -16426,7 +16442,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (game.wave === 1 && !isCoopGuest()) {
         introStarted = startIntroCutscene(); // lore opener (skipped in ?test=1 runs)
         // With the opener, the announcer waits for its last shot (endIntroCutscene).
-        if (!introStarted) { announce('vo_game_start', { minGap: 0 }); audio.music.stinger("sting_wave"); }
+        if (!introStarted) { vey.say("start", { after: .6 }); audio.music.stinger("sting_wave"); }
       }
       if (!introStarted) { hideTransitionCover(); showFirstMissionHelp(); }
       syncGameplayBodyClass();
@@ -16493,7 +16509,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function quitToMenu() {
-    juno.hush();
+    juno.hush(); vey.hush();
     
     game.state = "menu";
     syncGameplayBodyClass();
@@ -17642,6 +17658,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     enemy.killHeadshot = false;
     if (localKiller) updateStreak();
+    if (localKiller && player.killStreak === 4) vey.say("streak", { after: .3 });
     updateObjective();
     if (game.totalEnemies > 0 && game.killed >= game.totalEnemies) setTimeout(() => nextWave(), 520);
   }
@@ -17839,7 +17856,7 @@ async function spawnEnemies(wave, options: any = {}) {
     flashGridRestart();
     audio.play("power_up", { volume: 0.8 });
     cameraFX.shake = 1;
-    announce("vo_grid_restored", { minGap: 0 });
+    vey.say("grid", { after: .5 });
     player.xp += GRID_REWARD_XP;
     game.score += 1000;
     player.hp = player.maxHp;
@@ -17901,14 +17918,17 @@ async function spawnEnemies(wave, options: any = {}) {
     const walking = keys.has("KeyW") || keys.has("KeyA") || keys.has("KeyS") || keys.has("KeyD") || keys.has("Space")
       || touchInput.move.active;
     surrender.still = walking ? 0 : surrender.still + dt;
-    if (game.wave < 2 || surrender.pleaded === game.wave || surrender.idle < 4 || surrender.still < 3 || juno.speaking()) return;
+    // Keeping to one corner, with nothing fired: he would like you back in the picture.
+    if (surrender.idle < 1 || Math.hypot(yaw.position.x - surrender.x, yaw.position.z - surrender.z) > 7) { surrender.x = yaw.position.x; surrender.z = yaw.position.z; surrender.hidden = 0; }
+    else if ((surrender.hidden += dt) > 24 && !activeRelay()?.playerInside) { surrender.hidden = 0; vey.say("hiding"); }
+    if (game.wave < 2 || surrender.pleaded === game.wave || surrender.idle < 4 || surrender.still < 3) return;
     if (!enemies.some(e => e.alive && e.mesh && Math.hypot(e.mesh.position.x - yaw.position.x, e.mesh.position.z - yaw.position.z) < 18)) return;
     surrender.pleaded = game.wave;
-    juno.speak(audio, "vey_stop");
+    vey.say(game.wave > 44 ? "plea_late" : "plea");
   }
 
   function resetStory() {
-    juno.hush();
+    juno.hush(); vey.hush();
     junoHeard = 0;
     yearOver = false;
     surrender.idle = surrender.still = surrender.pleaded = 0;
@@ -18016,6 +18036,7 @@ async function spawnEnemies(wave, options: any = {}) {
       resetPlayer();
       restoreRun(save);
       setAside = older;
+      backFromSave = true;
       const next = save.cleared + 1;
       const weather = next % 10 === 0 ? save.cleared : next; // a blackout begins in the light of the wave before
       arenaWeather?.setWave(weather, true);
@@ -18071,7 +18092,8 @@ async function spawnEnemies(wave, options: any = {}) {
       const gridRestored = darkWaveActive && game.wave % 10 === 0 && gameMode !== "pvp";
       if (gridRestored && !(await runBlackoutPayoff())) return;
       if (!gridRestored) {
-        if (!juno.messageFor(game.wave) || !prefs.storyToasts) announce('vo_wave_clear');
+        // Not if somebody is at the window now, or he has something to say about the next week.
+        if ((!juno.messageFor(game.wave) || !prefs.storyToasts) && !vey.has("weeks", game.wave + 1) && (game.wave + 1) % 10 && vey.say("clear", { after: .5 })) applaud(5);
         audio.music.stinger("sting_clear");
       }
       recordWaveCleared(game.wave);
@@ -18092,6 +18114,16 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  /** What he opens a wave with: glad you came back to a saved run, something for that week, or one of his usual ones. */
+  let backFromSave = false, lastWords = "";
+  function veyOpens(wave: number) {
+    if (backFromSave && wave % 10) vey.say("again", { after: .5 });
+    else if (vey.has("weeks", wave)) vey.say("weeks", { key: wave, after: .5 });
+    else if (wave % 10 === 0) vey.say("dark", { key: wave, after: .8 });
+    else vey.say("wave", { after: .5 });
+    backFromSave = false;
+  }
+
   /** From a cleared wave to the next one being fought. Callers hold `game.transitioning`. */
   async function startWaveAfter() {
     game.wave++;
@@ -18105,7 +18137,6 @@ async function spawnEnemies(wave, options: any = {}) {
     if (game.wave % 10 === 0) {
       addKillFeed("INCINERATOR ONLINE — UNLIMITED FUEL");
       addKillFeed(blackoutFor(game.wave).feed);
-      if (game.wave === 10) announce("vo_wave_start_final"); // the ominous announcer read; the later ones are no surprise to him
     }
     if (!deferDark) applyWaveLighting(game.wave, true);
     const waveAmmoBonus = 24 + Math.min(26, game.wave * 2);
@@ -18124,7 +18155,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (!startBlackoutCutscene() && deferDark) applyWaveLighting(game.wave, true);
     }
     // A blackout has already been announced, and its cutscene carries its own score.
-    if (!cutscene.active) { if (!juno.speaking()) announce('vo_wave_start'); audio.music.stinger("sting_wave"); }
+    if (!cutscene.active) { veyOpens(game.wave); audio.music.stinger("sting_wave"); }
     game.waveStartTime = performance.now();
     game.state = "playing";
     if (!net?.active || gameMode === "coop") player.waveInvulnerabilityTimer = game.wave <= 2 ? 6 : 5;
@@ -18287,14 +18318,14 @@ async function spawnEnemies(wave, options: any = {}) {
       return;
     }
     const stopped = kind === "dead" && !net?.active && game.wave >= 2 && loweredGun();
-    juno.hush();
+    juno.hush(); vey.hush();
     if (kind === "dead") {
       enterLocalDeathView();
       // Fade the 3D view to black (~2.5 s) under the HUD/stats overlay while the
       // death animation plays. Cleared by resetPlayer on restart/new mission.
       startDeathFade();
       if (!stopped) {
-        announce('vo_mission_fail', { minGap: 0 });
+        lastWords = vey.say("death", { after: 1.1 }) || "";
         audio.music.stinger("sting_fail");
       }
       audio.play("player_death", { volume: 0.9, priority: 1 });
@@ -18334,6 +18365,7 @@ async function spawnEnemies(wave, options: any = {}) {
       accuracy,
       shots: player.shotsFired,
       time: timeStr,
+      lastWords: kind === "dead" ? lastWords : "",
       retryWave: kind === "dead" && !net?.active && checkpoint ? checkpoint.cleared + 1 : undefined,
     });
   }
@@ -19144,6 +19176,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // Developer control: a dev-console "cutscenes" preset can disable it outright
     // (still counts as "played" so blackout gameplay rules aren't blocked on it).
     if (!devVal("cutscenes", "blackoutEnabled", true)) return false;
+    vey.hush();
     cutscene.active = true;
     cutscene.phase = 0;
     cutscene.t = 0;
@@ -19196,6 +19229,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (cutscene.relight && game.wave % 10 === 0 && game.wave >= 10 && !darkWaveActive) {
       applyWaveLighting(game.wave, false);
     }
+    if (game.state === "playing" && !watchingCutscene) veyOpens(game.wave);
     cutscene.relight = false;
     if (cutscene.prop) { scene.remove(cutscene.prop); cutscene.prop = null; }
     cutscene.propReady = false;
@@ -20015,7 +20049,7 @@ async function spawnEnemies(wave, options: any = {}) {
     betaNotice("cutscene-skip-hint", "");
     ensureAllLiveEnemiesVisible(); // the wave comes online with the world
     if (watchingCutscene) return;
-    announce("vo_game_start", { minGap: 0 });
+    vey.say("start", { after: .6 });
     player.waveInvulnerabilityTimer = Math.max(player.waveInvulnerabilityTimer || 0, 6);
     hideTransitionCover();
     showFirstMissionHelp();
@@ -20699,7 +20733,7 @@ async function spawnEnemies(wave, options: any = {}) {
     updateZoneLighting();
     if (game.state === "playing" && player.hp > 0 && player.hp < 25) {
       const _now = performance.now() / 1000;
-      if (_now - (player.lowHpVoAt || -999) > 12) { player.lowHpVoAt = _now; announce('vo_low_health'); }
+      if (_now - (player.lowHpVoAt || -999) > 12) { player.lowHpVoAt = _now; vey.say("low"); }
     }
 
     // Head bob lives on the camera alone (updateCameraFX): the player root also carries
@@ -25245,6 +25279,7 @@ async function spawnEnemies(wave, options: any = {}) {
     slowCoached = true;
     slowGesture = 0;
     slowPending = GESTURE_STRIKE;
+    vey.say("slow", { after: 1.6 });
   }
 
   /** The hand has the grip: now it happens. */

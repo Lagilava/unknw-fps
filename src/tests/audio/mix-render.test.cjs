@@ -10,7 +10,7 @@ test("render existing game recordings through the Web Audio mixer", async t => {
   t.after(() => browser.close());
   const page = await browser.newPage();
   const files = {};
-  for (const file of ["bank/ir_street", "bank/ir_hall", "bank/gun_rifle_1", "bank/warden_charge", "bank/amb_wind", "vo/vo_wave_start_1"]) {
+  for (const file of ["bank/ir_street", "bank/ir_hall", "bank/gun_rifle_1", "bank/warden_charge", "bank/amb_wind", "vo/vey_wave_1"]) {
     files["../assets/audio/" + file + ".ogg"] = fs.readFileSync("assets/audio/" + file + ".ogg", "base64");
   }
   const bundle = buildSync({ stdin: { resolveDir: process.cwd(), contents:
@@ -32,7 +32,7 @@ test("render existing game recordings through the Web Audio mixer", async t => {
       Object.defineProperty(ctx, "state", { get: () => "running" });
       window.AudioContext = function () { return ctx; };
       const engine = mix.createAudioEngine();
-      await engine.load({ lite: mode === "cap" });
+      await engine.load({ lite: mode === "cap" }); await engine.fetch("vey_wave_1");
       if (engine.stats().missing.length) throw Error("Could not decode test recordings");
       const position = { x: 0, y: 0, z: 0 }, forward = { x: 0, y: 0, z: -1 };
       const tick = () => engine.update({position, forward, indoors: 1, health: 1});
@@ -60,7 +60,7 @@ test("render existing game recordings through the Web Audio mixer", async t => {
           play("gun_rifle", { volume: .9, delay: i / 12 });
           play("warden_charge", { delay: i / 12, at: {x: i % 2 ? 4 : -4, y: 0, z: -3} });
         }
-        play("vo_wave_start", {delay: .15});
+        play("vey_wave_1", {delay: .15});
       } else if (mode === "cap") {
         for (let i = 0; i < 30; i++) play("warden_charge", {loop: true, at: {x: i ? 4 : 75, y: 0, z: 0}});
         play("gun_rifle", {at: {x: 3, y: 0, z: 0}});

@@ -54,6 +54,8 @@ export const PREF_DEFS: PrefDef[] = [
   pct("camDistance", "Video", "Camera distance", 100, 85, 140, "How far the camera sits behind you."),
   pct("camShoulder", "Video", "Camera to the side", 100, 60, 150, "How far over your shoulder it looks."),
 
+  { key: "veyTalk", tab: "Audio", label: "Lucan Vey", def: "often", hint: "How much the host talks to you while you play.",
+    options: [["often", "Often"], ["sometimes", "Now and then"], ["off", "Never"]] },
   pct("uiVolume", "Audio", "Menu sounds", 100, 0, 100),
   { key: "mono", tab: "Audio", label: "Mono sound", def: false, hint: "The same sound in both ears." },
 

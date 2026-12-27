@@ -31,7 +31,6 @@ const LINES = {
     "If they last the year, we pay everything they owe.",
     "If they don't, the family gets nothing.",
     "Let's wish them luck."] },
-  vey_stop: { who: "Lucan Vey", say: ["No, pick the gun up. You're doing well.", "If you stop now, you get nothing. That's what you signed.", "Your sister needs that money."] },
 
   // ── The visits ──
   juno_1: { who: "Juno", wave: 1, quote: [2, 3], say: [

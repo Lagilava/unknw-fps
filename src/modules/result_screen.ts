@@ -3,6 +3,7 @@
 import { CHAPTERS, MEMORIES } from "./lore_data";
 import { loadCareer } from "./career";
 import { LAST_WEEK } from "./juno";
+import VEY from "./vey_lines";
 import { punchCard, escapeHtml as escape } from "./ferry_ui";
 
 export interface RunResult {
@@ -14,16 +15,12 @@ export interface RunResult {
   accuracy: number;
   shots: number;
   time: string;
+  /** What Vey said as you went down, if he spoke. */
+  lastWords?: string;
   /** The wave the last save goes back to, if there is one. */
   retryWave?: number;
 }
 
-const VEY = [
-  "Isn't that a shame. Same time next week.",
-  "Rules are rules, love. No year, no money.",
-  "Lovely effort from Block 9. So close to the rent. Well, not that close.",
-  "Give them a big hand, everybody. Now, who's next?",
-];
 
 export function renderResult(root: HTMLElement | null, run: RunResult) {
   const panel = root?.querySelector<HTMLElement>("#stats-panel");
@@ -56,7 +53,7 @@ export function renderResult(root: HTMLElement | null, run: RunResult) {
   if (again) again.textContent = run.retryWave ? "From wave one" : "Space, from wave one";
 
   const sub = root.querySelector<HTMLElement>("#state-sub");
-  if (sub) sub.textContent = run.won ? "Fifty-two weeks. Nobody has ever done that before." : `Lucan Vey: “${VEY[career.runs % VEY.length]}”`;
+  if (sub) sub.textContent = run.won ? "Fifty-two weeks. Nobody has ever done that before." : `Lucan Vey: “${run.lastWords || VEY.death[career.runs % VEY.death.length]}”`;
 }
 
 /** Relabels the two buttons and adds the one that goes back to the last save, so both HTML entry points get the same screen. */
