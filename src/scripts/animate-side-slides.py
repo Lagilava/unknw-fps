@@ -161,7 +161,7 @@ def main():
     elif what == "bake": bake(s)
     else:
         for k, side in enumerate(SIDES):
-            for i in range(n + 1):
+            for i in range(n):
                 s.frame(side, i); at = k * (n + 11) + i; s.gun.keyframe_insert("location", frame=at)
                 for b in s.pb:
                     b.rotation_mode = "QUATERNION"; b.keyframe_insert("rotation_quaternion", frame=at)
