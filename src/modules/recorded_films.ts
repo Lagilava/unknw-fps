@@ -9,7 +9,7 @@ export const FILM_SECONDS: Record<string, number> = {
 };
 export type FilmSize = 2160 | 1080 | 720;
 /** 4K is AV1, half the size of H.264 at that quality; every chip that can really play 4K can play it. */
-const AV1_4K = { type: "file", video: { contentType: 'video/mp4; codecs="av01.0.12M.08"', width: 3840, height: 2160, bitrate: 12e6, framerate: 30 } } as const;
+const AV1_4K = { type: "file", video: { contentType: 'video/mp4; codecs="av01.0.12M.10"', width: 3840, height: 2160, bitrate: 12e6, framerate: 30 } } as const;
 
 /** 4K for the High level on a screen that shows it, 1080p in the middle, 720p for phones, Very low and saving data. */
 export function filmSize(m: { level: GraphicsLevel; mobile: boolean; screen: number; plays4k: boolean; saveData: boolean }): FilmSize {
