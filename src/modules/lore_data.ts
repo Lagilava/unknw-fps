@@ -181,15 +181,16 @@ export const CHAPTERS: Chapter[] = [
   },
   {
     id: "home", wave: 52, part: "4. The last weeks", title: "The Last Line", art: "door",
-    hook: "The note in Juno's coat.",
-    about: "Juno was hit by a bus after a late shift. She was so tired that she stepped off the kerb without looking. This was in her pocket. Mrs. Adeyemi gave it to you when you came home.",
+    hook: "The last message on your phone.",
+    about: "Juno used to ring your phone in the weeks when she couldn't visit, and leave you a message. She left this one in week 33, from the bus stop. She was so tired that she stepped off the kerb without looking, and the bus hit her. You heard it when you got home.",
     text: [
-      "FOR WHEN THEY GET BACK. DO NOT LOSE THIS, JUNO.",
-      "Oh, who's that rowing in the dark? It's cold black water, wind and rain and foam.",
-      "And then you go quiet for a second, so they think you've forgotten it.",
-      "Let go the oars, you're home.",
+      "It's me. I've just locked up, and I'm at the bus stop.",
+      "I gave Mrs. Adeyemi the last envelope this morning. It's paid. All of it. I've been walking round all day wanting to tell you.",
+      "I know I said I'd wait until you got home to sing you the end of it. But when you hear this, you'll be at home. So it counts.",
+      "Oh, who's that rowing in the dark? It's cold black water, wind and rain and foam. Let go the oars, you're home.",
+      "That's my bus. I'll see you",
     ],
-    quote: { who: "On the back", line: "P.S. It was nine months. I checked." },
+    quote: { who: "In the same message", line: "It was nine months, by the way. You said eight." },
   },
 ];
 
@@ -197,7 +198,7 @@ export const CHAPTERS: Chapter[] = [
 const VISITS: Partial<Record<LineId, string>> = {
   juno_1: "Juno has heard the message you never sent.",
   juno_2: "She has put your shoes by the door.",
-  juno_4: "She missed a week. The rent is due.",
+  juno_4: "She missed a week, so she rang your phone instead. The rent is due.",
   juno_7: "She has some news.",
   juno_11: "She missed three weeks. She has been working late.",
   juno_16: "She has stopped going to school on Fridays.",
@@ -254,7 +255,7 @@ export const TIMELINE: { wave: number; when: string; what: string }[] = [
   { wave: 26, when: "Week 26", what: "Juno turns eighteen. You are halfway." },
   { wave: 31, when: "Week 31", what: "Juno visits you. She is very tired." },
   { wave: 44, when: "Week 44", what: "Mrs. Adeyemi tells you that Juno died in week 33, on her way home from work. The studio had kept it from you." },
-  { wave: 52, when: "Week 52", what: "The show pays the rent. You find out how Juno died, and you go home." },
+  { wave: 52, when: "Week 52", what: "The show pays the rent, but Juno had paid it already, in week 33. You go home, and listen to the messages she left on your phone." },
 ];
 
 /** Things in the arena that can be read where they are (story_beats.ts puts them there). A player may find one having

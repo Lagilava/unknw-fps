@@ -224,6 +224,104 @@ def empty():
     camera((0, -4.1, 1.42), (0, 1.3, 1.30), 37, 5.35, 2.2)
 
 
+def handset(at, turn, lines, lift=1.0):
+    """Your phone, lying on something. `lines` are [text, y, size, bright]."""
+    before = set(bpy.data.objects)
+    case, dark = paint("case", (.012, .012, .014), .25), paint("screen", (.006, .010, .014), .08, glow=1.0)
+    box((-.040, -.082, .001), (.040, .082, .010), case); box((-.037, -.078, .010), (.037, .078, .0106), dark)
+    for text, y, size, bright in lines: write(text, (0, y, .0112), size, paint("words", (.80, .88, .92), glow=bright), (0, 0, 0), thick=.0001)
+    root = bpy.data.objects.new("phone", None); bpy.context.collection.objects.link(root)
+    for o in set(bpy.data.objects) - before - {root}: o.parent = root
+    root.location, root.rotation_euler, root.scale = at, (0, 0, turn), (lift,) * 3
+
+
+def ringing():
+    """The same kitchen on a night Juno was at work: your phone lit up on the table, and nobody to pick it up."""
+    fresh(sky=(.004, .006, .010))
+    kitchen_room((-.45, .50)); city()
+    handset((.14, -.98, .782), .12, [], 1.25)
+    glow = paint("lit", (.62, .84, 1), glow=9); face = box((-.045, -.095, 0), (.045, .095, .001), glow); face.location, face.rotation_euler = (.14, -.98, .797), (0, 0, .12)
+    lamp("AREA", (.14, -.98, .83), (.14, -.98, 3), (.50, .78, 1), 7, .14)
+    lamp("AREA", (.6, 4.2, 2.6), (0, 0, 1.2), NIGHT, 150, 1.6); lamp("AREA", (-3.4, -3.2, 2.3), (0, -1, .8), (1, .60, .30), 7, .6)
+    haze((-3.9, -4.9, 0.01), (3.9, 1.9, 2.99), .040, .3)
+    camera((0, -4.1, 1.42), (0, 1.3, 1.30), 37, 3.2, 2.2)
+
+
+def plates():
+    """She put two plates out without thinking. One supper has been eaten."""
+    fresh(sky=(.006, .008, .012))
+    box((-1.6, -.9, -.04), (1.6, 1.0, 0), paint("table", (.24, .12, .05), .38, grime=.4)); box((-3, 1.0, -1), (3, 1.1, 0), paint("dark", (.02, .015, .01), .9))
+    china, well, steel = paint("china", (.66, .64, .58), .22), paint("well", (.56, .54, .48), .26), paint("steel", (.5, .5, .5), .25, 1)
+    for x, y in ((-.02, -.14), (.06, .52)):
+        disc((x, y, .008), .135, .016, china); disc((x, y, .017), .098, .003, well)
+        for side, tines in ((-1, True), (1, False)):
+            eaten = y < 0 and tines
+            fork = [bar((0, -.10, 0), (0, .02, 0), .005, steel), box((-.010, .02, -.002), (.010, .085, .002), steel)]
+            root = bpy.data.objects.new("fork", None); bpy.context.collection.objects.link(root)
+            for part in (o for o in fork if o): part.parent = root
+            root.location, root.rotation_euler = ((x + .03, y + .01, .028) if eaten else (x + side * .19, y, .006)), (0, 0, .9 if eaten else 0)
+    sauce = paint("sauce", (.16, .035, .012), .3)                    # what is left of hers
+    random.seed(28)
+    for i in range(16): a = random.uniform(0, 6.3); d = random.uniform(.01, .08); ball((-.02 + d * math.cos(a), -.14 + d * math.sin(a), .019), random.uniform(.003, .011), sauce, (1, 1, .22))
+    glass = paint("glass", (.30, .34, .36), .08); disc((.24, .06, .055), .032, .11, glass)
+    lamp("SPOT", (-.15, .10, 1.5), (0, .12, 0), (1, .70, .38), 46, .10, 62, .7); lamp("AREA", (1.4, 1.2, .8), (0, .2, 0), (.5, .7, 1), 3, .7)
+    haze((-1.5, -.85, .0), (1.5, .95, 1.4), .05, .2)
+    camera((-.10, -1.02, .62), (.03, .16, .0), 40, 1.30, 2.8)
+
+
+def alone():
+    """The morning of `empty`, from the same place. You are in your chair, and hers is as she left it."""
+    fresh(sky=(.10, .12, .15))
+    kitchen_room((-.45, .50))
+    _, _, rig = you((-.45, -1.62, -.44), math.pi + .06)
+    nod(rig, "spine_03", (1, 0, 0), -8); nod(rig, "neck_01", (1, 0, 0), -14); nod(rig, "head", (1, 0, 0), -16)
+    handset((-.14, -1.12, .778), .2, [], 1.1)
+    lamp("SUN", (0, 0, 0), (-.35, -1, -.42), (1, .70, .38), 14, 1.2)
+    lamp("AREA", (0, 3.6, 2.2), (0, 0, 1.0), (.72, .84, 1), 130, 2.2)
+    haze((-3.9, -4.9, 0.01), (3.9, 1.9, 2.99), .055, .45)
+    camera((0, -4.1, 1.42), (0, 1.3, 1.30), 37, 3.4, 2.2)
+
+
+def answer():
+    """Your phone on the kitchen table, where Juno kept it charged."""
+    fresh(sky=(.02, .024, .03))
+    wood = paint("table", (.20, .10, .04), .38, grime=.4); box((-1.2, -.8, -.04), (1.2, .9, 0), wood)
+    handset((0, 0, 0), -.14, [("Juno", .050, .0150, .9), ("19 new messages", .026, .0082, .8), ("Week 3", -.004, .0062, .5), ("Week 5", -.018, .0062, .5), ("Week 6", -.032, .0062, .5), ("Week 8", -.046, .0062, .5), ("Week 9", -.060, .0062, .5)])
+    wire = paint("wire", (.55, .53, .48), .5); last = Vector((.012, -.083, .005))
+    for k in range(1, 15):  # still plugged in
+        now = Vector((.012 + .010 * k + .035 * math.sin(k * .55), -.083 - .016 * k, .004)); bar(last, now, .0022, wire); last = now
+    china = paint("china", (.62, .60, .54), .25); disc((-.26, .17, .009), .13, .018, china); disc((-.26, .17, .019), .095, .002, paint("well", (.55, .53, .47), .3))
+    paper = paint("paper", (.70, .66, .56), .9); sheet((.22, .16, .001), .4, paper); sheet((.27, .10, .003), -.2, paper)
+    lamp("SPOT", (-.9, 1.2, .8), (0, 0, 0), (1, .70, .40), 34, .12, 50, .7); lamp("AREA", (.9, .5, .9), (0, 0, 0), (.62, .80, 1), 9, .7)
+    haze((-1.1, -.7, .0), (1.1, .85, 1.3), .06, .2)
+    camera((.02, -.26, .27), (.0, .012, .0), 44, .37, 3.2)
+
+
+def calendar():
+    """The year on the kitchen wall. She crossed off every week she had, and wrote something in the last square."""
+    fresh(sky=(.02, .024, .03))
+    box((-2, 0, -2), (2, .1, 2), paint("wall", (.26, .21, .14), .9, bump=.15, grime=.35))
+    page, line, pen = paint("page", (.66, .62, .51), .9, grime=.1), paint("line", (.20, .19, .17), .9), paint("pen", (.035, .07, .24), .8)
+    box((-.46, -.006, -.23), (.46, 0, .25), page); bar((0, -.012, .238), (0, .0, .238), .007, paint("pin", (.55, .36, .12), .3, .9))
+    write("52 weeks", (0, -.007, .205), .038, line, thick=.0004)
+    random.seed(33); w, h = .066, .092; x0, z0 = -.429, .170
+    for r in range(5): box((x0, -.0072, z0 - r * h - .0006), (x0 + 13 * w, -.006, z0 - r * h + .0006), line)
+    for c in range(14): box((x0 + c * w - .0006, -.0072, z0 - 4 * h), (x0 + c * w + .0006, -.006, z0), line)
+    stroke = lambda a, b, thick=.0016: bar((a[0], -.0078, a[1]), (b[0], -.0078, b[1]), thick, pen)
+    for i in range(52):
+        cx, cz = x0 + (i % 13 + .5) * w, z0 - (i // 13 + .5) * h
+        write(str(i + 1), (cx - .019, -.0072, cz + .033), .0155, line, thick=.0003)
+        if i < 32:
+            j = lambda: random.uniform(-.005, .005)
+            stroke((cx - .023 + j(), cz + .020 + j()), (cx + .023 + j(), cz - .034 + j())); stroke((cx + .023 + j(), cz + .020 + j()), (cx - .023 + j(), cz - .034 + j()))
+    cx, cz = x0 + 12.5 * w, z0 - 3.5 * h
+    write("home", (cx, -.0078, cz - .006), .0225, pen, thick=.0006)
+    ring = [(cx + .036 * math.cos(a) * (1 + .05 * math.sin(3 * a)), cz - .006 + .030 * math.sin(a)) for a in [k * math.tau / 26 for k in range(29)]]
+    for a, b in zip(ring, ring[1:]): stroke(a, b, .0013)
+    lamp("SPOT", (-1.5, -1.3, .9), (0, 0, -.02), (1, .70, .40), 110, .10, 40, .7); lamp("AREA", (1.2, -1.2, .4), (0, 0, 0), (.62, .80, 1), 9, .7)
+    camera((.10, -1.22, .02), (.01, 0, .005), 44, 1.22, 2.8)
+
+
 def supper():
     """The same kitchen, the night you both got home."""
     fresh(sky=(.004, .006, .010))
@@ -421,6 +519,75 @@ def studio():
     camera((0, -7.2, 1.25), (0, 4, 2.2), 32, 10.4, 2.8)
 
 
+def cheering():
+    """What plays on the big screen: a full house on its feet. Rendered small first, then used as a picture."""
+    fresh(sky=(.02, .012, .006))
+    random.seed(40)
+    cloths = [paint(f"cloth{i}", c, .9) for i, c in enumerate(((.10, .11, .15), (.22, .17, .10), (.07, .12, .11), (.26, .24, .20), (.13, .09, .07), (.18, .20, .24)))]
+    skins = [paint(f"skin{i}", c, .7) for i, c in enumerate(((.42, .24, .15), (.20, .105, .06), (.50, .32, .22), (.11, .06, .04)))]
+    hairs = [paint(f"hair{i}", c, .8) for i, c in enumerate(((.02, .014, .01), (.09, .05, .02), (.22, .20, .18)))]
+    for row in range(7):
+        for i in range(17):
+            x, y, z = (i - 8) * .62 + .3 * (row % 2) + random.uniform(-.09, .09), row * .85, row * .42 + random.uniform(-.06, .10)
+            cloth, skin = random.choice(cloths), random.choice(skins)
+            ball((x, y, z + .30), .26, cloth, (1, .62, 1.35)); ball((x, y - .02, z + .82), .125, skin, (.88, .95, 1.15)); ball((x, y + .035, z + .87), .130, random.choice(hairs), (.95, .95, 1.05))
+            for side in (-1, 1):
+                if random.random() < .72:
+                    elbow = Vector((x + side * random.uniform(.30, .40), y - .06, z + random.uniform(.66, .90))); hand = elbow + Vector((side * random.uniform(-.16, .06), -.05, random.uniform(.26, .36)))
+                    bar((x + side * .20, y, z + .55), elbow, .055, cloth); bar(elbow, hand, .040, skin); ball(hand, .062, skin)
+    lamp("SPOT", (-5, -7, 7), (0, 2, 1), (1, .76, .50), 5200, .4, 70, .8); lamp("SPOT", (6, -6, 5), (0, 2, 1), (1, .62, .34), 2600, .4, 70, .8); lamp("AREA", (0, 8, 7), (0, 2, 1), (.6, .8, 1), 500, 3)
+    camera((0, -6.2, 2.4), (0, 2.4, 1.75), 40)
+    scene = bpy.context.scene
+    scene.cycles.samples, (scene.render.resolution_x, scene.render.resolution_y) = 24, (640, 270)
+    scene.render.filepath = str(WORK / "cheering.exr"); bpy.ops.render.render(write_still=True)
+
+
+def house(on):
+    """You have won, and this is what was behind the lamps: empty seats, and the crowd on a screen."""
+    if not (WORK / "cheering.exr").exists(): cheering()
+    fresh()
+    box((-14, -8, -.2), (14, 4.2, 0), paint("stage", (.05, .05, .052), .16, bump=.03)); box((-14, 4.2, -.8), (14, 24, -.7), paint("floor", (.03, .03, .03), .8))
+    box((-14, 20, -1), (14, 20.2, 12), paint("back", (.03, .03, .034), .9))
+    player((0, 1.2, 0), math.pi, look_up=0 if on else 8)
+    cloth, back = paint("seat", (.09, .13, .15), .85, grime=.3), paint("back", (.06, .085, .10), .8, grime=.2)
+    lid = box((-.27, -.05, 0), (.27, .05, .44), cloth); lid.location, lid.rotation_euler = (0, .10, .56), (-.12, 0, 0)
+    seat = [box((-.28, .22, .32), (.28, .32, 1.02), back), lid, box((-.33, -.10, 0), (-.29, .28, .66), back)]
+    again = lambda thing: bpy.context.collection.objects.link(copy := thing.copy()) or copy  # hundreds made one by one take minutes
+    for row in range(7):
+        y, z = 6.2 + row * 1.35, -.70 + row * .34
+        box((-12, y - .55, -.8), (12, y + .80, z), paint("step", (.05, .05, .052), .9))
+        for i in range(27):
+            if abs(i - 13) < 1: continue                             # the aisle
+            for part in seat: again(part).location += Vector(((i - 13) * .72, y, z))
+    for part in seat: part.location.z -= 50
+    # The screen.
+    picture = bpy.data.materials.new("picture"); picture.use_nodes = True
+    nodes, links = picture.node_tree.nodes, picture.node_tree.links
+    surface = next(n for n in nodes if n.type == "BSDF_PRINCIPLED"); surface.inputs["Base Color"].default_value = (.01, .01, .012, 1); surface.inputs["Roughness"].default_value = 1; surface.inputs["Specular IOR Level"].default_value = 0
+    if on:
+        image = nodes.new("ShaderNodeTexImage"); image.image = bpy.data.images.load(str(WORK / "cheering.exr")); image.interpolation = "Closest"
+        image.image.scale(232, 98)                                   # a wall of lamps, not a window
+        links.new(image.outputs["Color"], surface.inputs["Emission Color"]); surface.inputs["Emission Strength"].default_value = .62
+    bpy.ops.mesh.primitive_plane_add(size=1, location=(0, 19.8, 6.0), rotation=(math.pi / 2, 0, 0)); wall = bpy.context.object; wall.scale = (14.2, 6.0, 1); wall.data.materials.append(picture)
+    for a, b in (((-7.3, 2.85), (7.3, 3.0)), ((-7.3, 9.0), (7.3, 9.15)), ((-7.3, 2.85), (-7.1, 9.15)), ((7.1, 2.85), (7.3, 9.15))): box((a[0], 19.6, a[1]), (b[0], 19.85, b[1]), paint("edge", (.02, .02, .02), .5))
+    # Paper from the roof: in the air while it is a party, then only on the floor.
+    random.seed(52); bits = [box((-.035, -.018, 0), (.035, .018, .002), paint(f"bit{i}", c, .6)) for i, c in enumerate(((.62, .52, .28), (.60, .60, .56), (.16, .34, .38)))]
+    for i in range(520 if on else 620):
+        fallen = i > 260 or not on
+        at = (random.gauss(0, 3.2), random.uniform(-3.5, 4.0), .006) if fallen else (random.uniform(-5, 5), random.uniform(-2.5, 7), random.uniform(.3, 5))
+        bit = again(random.choice(bits)); bit.location, bit.rotation_euler = at, (0, 0, random.uniform(0, 6)) if fallen else tuple(random.uniform(0, 6) for _ in range(3))
+    if on:
+        lamp("AREA", (0, 19.0, 6.0), (0, 0, .5), (1, .74, .48), 1500, 6); lamp("AREA", (0, 3, 9.5), (0, 11, 0), (1, .72, .46), 3000, 5)
+        for x in (-5, 5): lamp("SPOT", (x, -5, 8), (0, 1.4, .6), (1, .80, .54), 1500, .3, 26, .6)
+    else:
+        lamp("SPOT", (.8, 2.6, 9), (0, 1.2, 0), (.78, .90, 1), 2600, .12, 30, .5); lamp("AREA", (0, 5, 10), (0, 11, 0), (.62, .84, 1), 3000, 5)
+    camera((0, -5.4, 1.15), (0, 8, 2.75), 30, 6.6, 2.8)
+
+
+def crowd(): house(True)
+def crowd_off(): house(False)
+
+
 def frozen():
     """Between shows: the cold store under the studio, a cell to each player."""
     fresh(sky=(.001, .002, .003))
@@ -448,4 +615,5 @@ def frozen():
 
 
 shoot(dict(table=table, sunday=sunday, gone=gone, bus=bus, phone=phone, studio=studio, frozen=frozen, library=library,
-           kerb=kerb, lights=lights, drawer=drawer, shoes=shoes, empty=empty, supper=supper), (1024, 576), 48)
+           kerb=kerb, lights=lights, drawer=drawer, shoes=shoes, empty=empty, supper=supper,
+           crowd=crowd, crowd_off=crowd_off, calendar=calendar, answer=answer, ringing=ringing, plates=plates, alone=alone), (1024, 576), 48)

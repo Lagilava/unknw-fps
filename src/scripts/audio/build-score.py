@@ -1961,6 +1961,25 @@ def story():
     piano(s, whole, 0, 0, .32); strings(s, "Dm G Am Dm", 0, -8)
     piano(s, whole, long, 0, .38); strings(s, "Bb G F Dm", long, -4, loud=.48); voice(s, "celli", whole, e, long, -7, -1)
     out("story_home", s, -26)
+    message()
+
+
+def message():
+    """The last message on the phone (modules/juno.ts, call_song): three phrases of the song, one to a subtitle, 7.4 seconds
+    each. One piano and nothing else, until the bar that has been missing all year."""
+    phrase = 7.4; e = phrase / (2 * EIGHTHS)
+    s = Score(3 * phrase + 5)
+    for k, cell in enumerate((0, 2, 3)):
+        for at, note, length, much in phrased(tune(WHOLE)):
+            if cell * 22 - 1 < at < (cell + 1) * 22 - 1:
+                t = (at - cell * 22) * e + k * phrase + .5
+                s.add(lp(play("piano", n(note), max(2.6, length * e + 1.6), .30 * (.6 + .4 * much), 0, 1.8), 2400), t, 0, -.06, -2)
+    for at, note in ((phrase, "A2"), (phrase + 11 * e, "D3"), (2 * phrase, "A2")): s.add(lp(play("piano", n(note), 4.5, .2, 0, 2), 1500), at + .5, -7, .1, -2)
+    home = 2 * phrase + 11 * e + .5                                # "home"
+    for note in ("D2", "A2", "F3"): s.add(lp(play("piano", n(note), 7, .24, 0, 3), 1700), home, -5, 0, -1)
+    for i, note in enumerate(("D3", "A3", "F4")): s.add(fade(bow(("celli", "violas", "violas")[i], n(note), 7.5, .3, i, 1.6), 2.2, 3), home, -9, -.2 + .2 * i, -1)
+    x = fade(s.render(.6)[:round((3 * phrase + 5) * SR)], .01, 3)
+    save(ROOMS / "story_message.ogg", master(x, -25, 1.2), 2, 4)
 
 
 def finish(name, s, seconds, tail, target=-17, drive=3):
@@ -1969,7 +1988,7 @@ def finish(name, s, seconds, tail, target=-17, drive=3):
     print(f"  {name}: {len(x) / SR:.2f}s", flush=True)
 
 
-PIECES = {f.__name__: f for f in (menu, stingers, story, cue_intro, cue_blackout)}
+PIECES = {f.__name__: f for f in (menu, stingers, story, message, cue_intro, cue_blackout)}
 for wave, write in ((20, staged), (30, storm), (40, brought), (50, yours)):
     PIECES[f"cue_blackout_{wave}"] = partial(later_cue, f"blackout_{wave}", write)
 for number, chapter in CHAPTERS.items():

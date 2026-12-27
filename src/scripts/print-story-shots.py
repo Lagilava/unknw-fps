@@ -9,7 +9,8 @@ from PIL import Image
 
 WORK, OUT = Path(sys.argv[1]), Path(__file__).resolve().parents[2] / "assets/textures/story"
 # How bright each one is printed: the stage exposes them all alike, and its grade crushes what is too dark.
-EXPOSURE = dict(table=1, sunday=1, gone=1, bus=1, phone=1, studio=.4, frozen=1, library=2.2, kerb=1, lights=.8, drawer=1, shoes=3, empty=1, supper=1)
+EXPOSURE = dict(table=1, sunday=1, gone=1, bus=1, phone=1, studio=.4, frozen=1, library=2.2, kerb=1, lights=.8, drawer=1, shoes=3, empty=1, supper=1,
+                crowd=1, crowd_off=1, calendar=1, answer=1, ringing=1, plates=1, alone=1)
 
 OUT.mkdir(parents=True, exist_ok=True)
 for name, exposure in EXPOSURE.items():

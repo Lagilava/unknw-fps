@@ -52,9 +52,10 @@ const LINES = {
     ["♪ Oh, who's that rowing in the dark? It's cold black water, wind and rain and foam.", .8],
     "There's one more line, but I don't want to sing it. Not since that Sunday.",
     "I'll come next Wednesday."] },
-  juno_4: { who: "Juno", wave: 4, quote: [2], say: [
+  juno_4: { who: "Juno", wave: 4, quote: [3], say: [
     "You were probably waiting for me last week. I had a test, and then Mrs. Adeyemi came up about the rent.",
-    "I told her the show pays at the end of the year. She said she's got bills now.",
+    "So I rang your phone and told it instead. It's on the kitchen table. I keep it charged.",
+    "I told Mrs. Adeyemi the show pays at the end of the year. She said she's got bills now.",
     "So I'm going to pay her a bit every week. I'll find the money. Don't worry about it.",
     "Everyone at school watches the show. There's a girl in my class with your face on her bag.",
     ["She asked me what you're like, and I didn't know what to say.", .8],
@@ -123,26 +124,60 @@ const LINES = {
     "That's it! That's fifty-two weeks!",
     "Nobody has ever done that before. We will pay everything they owe.",
     ["You can go home now.", .8]] },
+  studio_off: { who: "Loudspeaker", say: ["And that's us off the air. Thank you, everybody.", ["You can turn the crowd off now.", .1]] },
   end_told: { who: "Mrs. Adeyemi", say: [
     "Don't sit up yet. Take your time.",
     "I said I would be the one to tell you about Juno.",
-    "It was a Thursday. Juno had school, and then she was on the late shift at the library.",
-    ["She'd worked every night that week. I told her to have a night off, and she said she'd nearly finished paying.", .8],
+    "It was a Thursday, in week thirty-three. She had school, and then the late shift at the library.",
+    ["She'd worked every night that week. I told her to have a night off, and she said she would next week.", .8],
     "She locked up at ten, and she went out to get the bus home.",
-    ["She was so tired that she didn't look. She just stepped off the kerb.", .6],
+    ["She was so tired that she didn't look. She just stepped off the kerb.", .8],
     ["It was the number 40.", 1.6],
-    ["It was the same driver, the one who used to wake her up. He stayed with her.", 1.2],
-    ["They told me it was quick.", 1.6]] },
+    ["It was the driver who used to wake her up. He stayed with her.", 1.2],
+    ["They told me it was quick.", 1.8]] },
+  end_money: { who: "Mrs. Adeyemi", say: ["The show has paid me your rent. It's in the drawer, with Juno's envelopes."] },
+  end_free: { who: "Mrs. Adeyemi", say: ["The show won't give you anything. But you don't owe me any rent."] },
   end_rent: { who: "Mrs. Adeyemi", say: [
-    "The show has paid me your rent. It's in the drawer, with Juno's envelopes.",
-    ["She'd already paid it. She brought me one every week, and she'd only just finished.", 1],
-    ["I told her I didn't want it. I took it, though. Every week.", 1.6],
-    ["It was nine months. She went through the book with me and counted.", .6]] },
-  end_shoes: { who: "Mrs. Adeyemi", say: [["Your shoes are by the front door, where she put them. I haven't moved them.", 1.2]] },
-  end_song: { who: "Mrs. Adeyemi", say: [
-    "This was in her coat pocket. It's the end of that song.",
-    ["She wrote it down for you, for when you got home.", 1]] },
-  last_song: { who: "Juno's note", say: [["♪ It's cold black water, wind and rain and foam.", 1.6], ["♪ Let go the oars, you're home.", 3]] },
+    ["Juno had already paid it. She brought me an envelope every week, and she brought the last one that morning.", 1],
+    ["I told her I didn't want it. I took it, though. Every week.", 1.8]] },
+  end_home: { who: "Mrs. Adeyemi", say: [
+    "I haven't touched anything upstairs. Your shoes are by the front door, where she put them.",
+    "Your phone's on the kitchen table. She kept it charged, and she used to ring it from work.",
+    "I could hear it through my ceiling, ringing, when there was nobody in.",
+    ["I still listen for it.", 1.8]] },
+  bus_home: { who: "The bus", say: [["Next stop, Block 9.", 1.4]] },
+  // Your phone. She rang it in the weeks when she couldn't come, and it has kept everything.
+  phone_new: { who: "Your phone", say: [["You have nineteen new messages.", .6]] },
+  phone_3: { who: "Your phone", say: ["Week 3, Wednesday."] },
+  call_3: { who: "Juno", say: [
+    "It's me. I know you can't pick up. I'm ringing because I missed today.",
+    "I came third in the history test. I ran all the way home to tell somebody.",
+    ["And then there was nobody in.", 1.2]] },
+  phone_19: { who: "Your phone", say: ["Week 19, Sunday."] },
+  call_19: { who: "Juno", say: [
+    "I'm on my break. I haven't really got anything to say.",
+    "I only rang to hear your message. The bit where you say you're not in.",
+    ["I've rung it four times today.", 1.4]] },
+  phone_28: { who: "Your phone", say: ["Week 28, Saturday."] },
+  call_28: { who: "Juno", say: [
+    ["I put two plates out just now. I wasn't even thinking.", .8],
+    ["I haven't put yours back yet.", 1.8]] },
+  phone_33: { who: "Your phone", say: [["Week 33, Thursday. Four minutes past ten at night.", 1]] },
+  call_33: { who: "Juno", say: [
+    "It's me. I've just locked up, and I'm at the bus stop.",
+    ["I gave Mrs. Adeyemi the last envelope this morning. It's paid. All of it.", .6],
+    "It was nine months, by the way. You said eight.",
+    "I've been walking round all day wanting to tell you.",
+    "I'm not working on Saturday. I'm going to sleep until about four.",
+    ["I know I said I'd wait until you got home to sing you the end of it.", .4],
+    ["But when you hear this, you'll be at home. So it counts.", 1.6]] },
+  // The music under these three is story_message, one phrase of the tune for each: keep the lengths together.
+  call_song: { who: "Juno", say: [
+    ["♪ Oh, who's that rowing in the dark?", 4.2],
+    ["♪ It's cold black water, wind and rain and foam.", 3.6],
+    ["♪ Let go the oars, you're home.", 6]] },
+  call_end: { who: "Juno", say: [["That's my bus.", .5], ["I'll see you", 0]] },
+  phone_end: { who: "Your phone", say: [["You have no more messages.", 1]] },
 
   // ── If you put the gun down while she is alive ──
   alive_wake: { who: "Juno", say: [

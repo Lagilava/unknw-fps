@@ -11,10 +11,10 @@ const PLAYERS: Record<string, [speaks: string, cast: string]> = { juno_17: ["Jun
 export const speaks = (look: string, speaker: string) => PLAYERS[look]?.[0] === speaker;
 /** One letter for each subtitle: n plain, s sad, a angry, h glad, f worried. Say what the words hide, not what they say. */
 export const MOODS: Partial<Record<LineId, string>> = {
-  juno_1: "anaaafna", juno_2: "nnfnhssn", juno_4: "nnnhsn", juno_7: "hhhnss", juno_11: "snnhss", juno_16: "fnnnsn", juno_21: "nnsass", juno_26: "hsnhs", juno_31: "nsnnnsn",
+  juno_1: "anaaafna", juno_2: "nnfnhssn", juno_4: "nnnnhsn", juno_7: "hhhnss", juno_11: "snnhss", juno_16: "fnnnsn", juno_21: "nnsass", juno_26: "hsnhs", juno_31: "nsnnnsn",
   vey_40: "hnnha", adeyemi_44: "nssas",
   you_ferry: "nnnsnnnssn",
-  end_told: "nssnsssss", end_song: "ss",
+  end_told: "nsnsnssss", end_money: "n", end_free: "n", end_rent: "ss", end_home: "nnss",
   alive_wake: "sfas", alive_letters: "s", alive_home: "hh",
 };
 
