@@ -30,6 +30,7 @@
     "test:crowd-sound": "node --test src/tests/audio/crowd.test.cjs",
     "test:smart-resolution": "node --test src/tests/smart-resolution.test.cjs",
     "test:graphics": "node --test src/tests/graphics-level.test.cjs src/tests/perf/performance-governor.test.cjs",
+    "test:downloads": "node --test src/tests/steady-fetch.test.cjs",
     "test:films": "node --test src/tests/recorded-films.test.cjs",
     "test:moves": "node --test src/tests/body-moves.test.cjs",
     "test:faces": "node --test src/tests/faces.test.cjs",

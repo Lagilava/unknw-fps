@@ -3192,16 +3192,14 @@
   // the world is still building: the Start button would go live mid-boot and the first
   // wave would run against a half-built scene with every shader still linking — the
   // game appears to freeze the moment you click New Mission. bootGame sets
-  // body[data-rb-ready] when it has finished, so poll for that and keep a hard cap so a
-  // genuinely broken boot still surfaces the menu.
+  // body[data-rb-ready] when it has finished, so poll for that. There is no time limit: a
+  // menu over an unfinished world has dead buttons. The loading screen says when it is slow.
   const FALLBACK_FIRST_CHECK_MS = 5200;
   const FALLBACK_POLL_MS = 250;
-  const FALLBACK_HARD_CAP_MS = 120000;
-  const fallbackStartedAt = Date.now();
   const tryFallbackReveal = () => {
     if (menuIntroPlayed || loading.classList.contains('hidden')) return;
     const ready = document.body.dataset.rbReady === '1';
-    if (!ready && Date.now() - fallbackStartedAt < FALLBACK_HARD_CAP_MS) {
+    if (!ready) {
       window.setTimeout(tryFallbackReveal, FALLBACK_POLL_MS);
       return;
     }

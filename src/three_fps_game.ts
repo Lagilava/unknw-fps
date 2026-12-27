@@ -10,6 +10,7 @@ import { loadStreetLight } from "./modules/street_light";
 import { createGpuClock, createSmartResolution, createUpscalePass, installTextureDetail, setTextureDetail } from "./modules/upscale";
 import { createRecordedFilms } from "./modules/recorded_films";
 import { chooseGraphics, deviceProfileNow, installLiteShading, levelName, lowerAuto } from "./modules/graphics_level";
+import { installSteadyFetch, installSteadyPictures } from "./modules/steady_fetch";
 import { installPictureBudget, leaveWebGL, pictureShows, takeWholeScreen } from "./modules/phone";
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
@@ -165,7 +166,9 @@ declare module "three" {
   // Bare specifiers: bundled + tree-shaken by Vite for production, and resolved
   // by the importmap (three + "three/" prefix) when the standalone HTML is opened
   // without a build step. Both entry points share this one file.
+  installSteadyFetch(); // before the first download
   const THREE = await import("three");
+  installSteadyPictures(THREE);
   const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
   const { RGBELoader } = await import("three/examples/jsm/loaders/RGBELoader.js");
   // FBXLoader is only a fallback (every asset has a GLB), so it is imported on first
@@ -466,6 +469,7 @@ declare module "three" {
   } = getMenuElements(document);
   const {
     status: loadingStatus,
+    setNote: setLoadingNote,
     setProgress: setLoadingProgress,
     hide: hideLoadingScreen,
   } = createLoadingController(document);
@@ -27769,9 +27773,6 @@ async function spawnEnemies(wave, options: any = {}) {
       // must not pay a link hitch. renderer.compile walks the whole graph, visible
       // or not, so the dome only needs to exist in the scene.
       buildFireSkyDome();
-      // In the background: nothing waits for sound, and anything not here yet is just silent.
-      void audio.load({ lite: lowEndMode });
-      void audio.music.preload();
       createPackStation(await pressAsset);
       buildCutscenePropShadow();
       yardKit = await kitAsset;
@@ -27783,6 +27784,9 @@ async function spawnEnemies(wave, options: any = {}) {
       setLoadingProgress("Loading exterior scene", 0.68);
       await loadExteriorCityScene();
       await loadWorldLandmarks();
+      // Sound comes after the world, so that a slow line is not shared. Nothing waits for it, and anything not here yet is just silent.
+      void audio.load({ lite: lowEndMode });
+      void audio.music.preload();
       // Phase 3: mirror the exterior AABB footprints (buildings, boundary walls,
       // cars, statue) into Rapier — after landmarks so the statue is included.
       try { buildExteriorColliders(window.__extMapFootprints); } catch (e) { console.warn("physics ext colliders:", e); }
@@ -27867,7 +27871,7 @@ async function spawnEnemies(wave, options: any = {}) {
           }
         } catch (_) {}
       }
-      if (loadingStatus) loadingStatus.textContent = "Startup failed - check console";
+      setLoadingNote("The game could not start.", true);
     }
   }
 

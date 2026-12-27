@@ -2743,12 +2743,11 @@
   }, 1200);
 
   // Keep the menu gated until boot completes so a mission cannot start against
-  // a partially built world. Surface a broken boot only after a generous cap.
-  const fallbackStartedAt = Date.now();
+  // a partially built world, however long that takes: the loading screen says when it is slow.
   const tryFallbackReveal = () => {
     if (introDone) return;
     const ready = document.body.dataset.rbReady === '1';
-    if (!ready && Date.now() - fallbackStartedAt < 120000) {
+    if (!ready) {
       window.setTimeout(tryFallbackReveal, 250);
       return;
     }

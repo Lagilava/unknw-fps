@@ -1180,9 +1180,11 @@ actually was.
 
 - `bootGame()` sets `bootComplete` and `document.body.dataset.rbReady = "1"` when done.
 - `beginMission()` returns early unless `bootComplete`.
-- The HTML watchdog polls for `body[data-rb-ready]` before revealing the menu (with a
-  120 s hard cap so a broken boot still surfaces the UI). Patched in **both**
-  `index.html` and `first_person_shooter_room_game (1).html`.
+- The HTML watchdog polls for `body[data-rb-ready]` before revealing the menu, with no time limit, in **both**
+  `index.html` and `first_person_shooter_room_game (1).html`. It used to give up after 120 s: on a slow connection that showed a menu
+  whose buttons did nothing ("i can't start game"). After 40 s without progress the loading screen says so and offers "Try again".
+- **No download may hang the start** (`modules/steady_fetch.ts`): `window.fetch` and three's `ImageLoader` ask again for a game file that
+  goes quiet or breaks off, up to 5 times, then fail so the stand-ins take over. Sound is fetched after the world. `npm run test:downloads`.
 - **Tests must wait on `document.body.dataset.rbReady === "1"`**, not on
   `#loading-screen.hidden` and not on a fixed delay.
 
