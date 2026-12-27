@@ -1483,7 +1483,7 @@ def outside(seconds):
     over = 6
     for name, gain in (("amb_night", -6), ("amb_exterior", -9)):
         x = load(BANK / f"{name}.ogg")
-        x = level(bp(x, 110, 2600), -32)  # their rumble would sit on the bass
+        x = level(lp(hp(x, 170, 6), 2600), -32)  # their rumble would sit on the bass
         step = len(x) / SR - over
         count = round(seconds / step)  # as many lengths as fit, their seams slid to close the circle
         for k in range(count):
