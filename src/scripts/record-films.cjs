@@ -16,11 +16,13 @@ const SECONDS = mod.exports.FILM_SECONDS, names = args[0] && args[0] !== "all" ?
 const scene = (name) => ({ wave: name === "cue_intro" ? 1 : Number(name.match(/\d+/)?.[0] ?? 10), kept: name.endsWith("_kept") });
 
 const COLOUR = ["-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"];
-const COPIES = { // 4K in AV1, which every chip that plays 4K well can play; the others in H.264, which everything plays
-  2160: ["-c:v", "libsvtav1", "-preset", "5", "-crf", "44", "-g", "150"],
+// 4K in AV1, which every chip that plays 4K well can play; the others in H.264, which everything plays. The 4K copy has 10 bits
+// a colour and the dark films more data, or their skies break into squares.
+const copies = (name) => ({
+  2160: ["-c:v", "libsvtav1", "-preset", "5", "-crf", name === "cue_intro" ? "44" : "34", "-g", "150", "-pix_fmt", "yuv420p10le"],
   1080: ["-c:v", "libx264", "-preset", "slow", "-crf", "23", "-maxrate", "6M", "-bufsize", "10M", "-g", "60"],
   720: ["-c:v", "libx264", "-preset", "slow", "-crf", "23", "-maxrate", "4M", "-bufsize", "7M", "-g", "60"],
-};
+});
 const run = (list) => { const done = spawnSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", ...list], { stdio: "inherit" }); if (done.status) throw new Error("ffmpeg failed"); };
 
 async function record(browser, name) {
@@ -58,10 +60,10 @@ async function record(browser, name) {
     if (i % 60 === 59) console.log(name, `${i + 1} of ${frames}, ${((Date.now() - started) / (i + 1) / 1000).toFixed(2)} s a frame`);
   }
   encoder.stdin.end(); await encoded; await page.close();
-  for (const [size, codec] of Object.entries(COPIES)) {
+  for (const [size, codec] of Object.entries(copies(name))) {
     if (Number(size) > height) continue;
     const file = path.join(out, `${name}-${size}.mp4`);
-    run(["-i", master, "-an", "-vf", `scale=-2:${size}:flags=lanczos`, ...codec, ...COLOUR, "-movflags", "+faststart", file]);
+    run(["-i", master, "-an", "-vf", `scale=-2:${size}:flags=lanczos`, ...COLOUR, ...codec, "-movflags", "+faststart", file]);
     console.log(file, `${(fs.statSync(file).size / 1048576).toFixed(1)} MB`);
   }
   if (height < 720) console.log(`too small for a copy, look at ${master}`); else fs.unlinkSync(master);
