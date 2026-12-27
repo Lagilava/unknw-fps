@@ -28,6 +28,7 @@ export function createSlowTime() {
   let from = 1;       // the scale it ended at, so an early end eases from where it was
   let mine = false;   // this player pressed the button, not a teammate
   let recharge = 0, clock = 0;
+  let lasts = SLOW_SECONDS, length = SLOW_SECONDS, again = SLOW_RECHARGE_SECONDS, waits = SLOW_RECHARGE_SECONDS; // the Overtime perk changes `lasts` and `again`
 
   const scaleNow = () => left > 0
     ? 1 + (SLOW_SCALE - 1) * smooth(since / EASE_IN)
@@ -42,10 +43,15 @@ export function createSlowTime() {
     get active() { return left > 0; },
     get left() { return left; },
     get recharge() { return recharge; },
+    /** How long the use that is running lasts in all, and how long the player's next one will. */
+    get length() { return length; },
+    get lasts() { return lasts; },
+    /** How long this player's own use lasts and how long it takes to come back, from the next use on. */
+    tune(seconds = SLOW_SECONDS, recover = SLOW_RECHARGE_SECONDS) { lasts = seconds; again = recover; },
     /** 0..1, how much of this player's own use is left; 0 when a teammate started it. */
-    get running() { return mine ? left / SLOW_SECONDS : 0; },
+    get running() { return mine ? left / length : 0; },
     /** 0..1, how far it has recharged. */
-    get charge() { return 1 - recharge / SLOW_RECHARGE_SECONDS; },
+    get charge() { return 1 - recharge / waits; },
     get ready() { return left <= 0 && recharge <= 0; },
     /** How fast the world runs, 1 = normal. */
     get scale() { return scaleNow(); },
@@ -59,11 +65,11 @@ export function createSlowTime() {
       const k = 1 - Math.min(1, after / EASE_OUT); return SLOW_REACH * k * k;
     },
 
-    /** Starts it if it is charged. `free`: a teammate did it, so it costs this player nothing. */
-    start(free = false) {
+    /** Starts it if it is charged. `free`: a teammate did it, so it costs this player nothing and lasts `seconds`, as theirs does. */
+    start(free = false, seconds = lasts) {
       if (free ? left > 0 : !(left <= 0 && recharge <= 0)) return false;
-      left = SLOW_SECONDS; since = 0; mine = !free;
-      if (!free) recharge = SLOW_RECHARGE_SECONDS;
+      left = length = seconds; since = 0; mine = !free;
+      if (!free) recharge = waits = again;
       return true;
     },
     /** Real seconds, every frame. True on the frame it runs out. */

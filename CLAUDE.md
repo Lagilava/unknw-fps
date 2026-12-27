@@ -68,6 +68,7 @@ Room breach fps11/
 │   │   ├── drone_finish.ts                     ← The drones' lacquer, steel, gold and crystal
 │   │   ├── drone_motion.ts                     ← Plays the drones' Blender moves (choreography/)
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
+│   │   ├── perks.ts / perk_screen.ts          ← The perks the statue sells, and the screen that sells them
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
 │   │   ├── time_gesture.ts                     ← Plays the reach to that device, animated in Blender
 │   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
@@ -389,13 +390,19 @@ Earned the hard way on the flamethrower:
 - **Mystery box** sits inside at (0, 4.95), on the core pillar north of the spawn, with a
   screen waypoint while the player can afford it (`updateBoxWaypoint`).
 - **Exterior interactables** (Pack-a-Punch prompt pattern; unified through
-  `tryInteract()` on KeyE): the landmark STATUE (0,175) is the 3-tier perk machine
-  (Overcharge/Vitality/Aegis via `player.perkDamageMul/maxHp/perkDamageResist`;
-  anchored in `loadWorldLandmarks`, emissive-only pulse when purchasable), and
-  parked-car ALARMS (`window.__extCarAlarms`, 10 s two-tone WebAudio alarm +
+  `tryInteract()` on KeyE): the landmark STATUE (0,175) sells perks (below; anchored in `loadWorldLandmarks`, emissive-only pulse
+  when you can afford one), and parked-car ALARMS (`window.__extCarAlarms`, 10 s two-tone WebAudio alarm +
   emissive flash, 30 s per-car cooldown, host-only in coop; enemies steer to the
   global `soundLure` while ringing). Wall-buy crates + horde beacon were removed.
-  Currency = `player.xp`. Owned perks show on a JS-created `#perk-row` HUD strip.
+  Currency = `player.xp`.
+- **Perks** (asked for: E pauses the game and shows them all to choose from, and XP that keeps players interested). `modules/perks.ts` is every
+  perk, level and price, `modules/perk_screen.ts` the screen, `player.perks` what is owned (`{ livewire: 2 }`). Ten perks, three levels each, any order.
+  - `usePerks()` works out what they change; `perkKill`, `updatePerkEffects` and `takeSecondWind` are the three that act in a fight. Perk damage
+    waits for the next step, never inside a loop over enemies. Co-op guests send it as a `hit`.
+  - A new perk needs an entry in `PERKS` (at the end: old saves count the first five), a flag in `PERK_FLAGS`, and its effect. The HUD shows two
+    halyards of five; more than ten needs a new layout. Bars under a flag are its level.
+  - Prices follow what a run earns: `npm run test:perks` plays 52 waves and fails if there is nothing to buy for five waves or before wave 40.
+    `wavePay` is the XP for clearing a wave. In game: `__rbTest.perks({ secondwind: 1 })`.
 - **Slow time (G)** replaced grenades (there are none; do not bring them back). `modules/slow_time.ts` holds the numbers
   and the clock: 5 s at 0.16 speed, 30 s recharge, each kill takes 2 s off, refilled each wave, off in PvP. Earned by
   clearing wave 4, so it works from wave 5 (`slowUnlocked`). In co-op one use slows the arena for everyone.
@@ -559,6 +566,8 @@ slots) writes that same checkpoint, so nobody is paid twice for half a wave.
   `nextWave` → `keepRun` (once at the clear, again after a visit); `loadRun` → `resetPlayer`, `restoreRun`, `startWaveAfter`.
 - **Anything new that a run earns must go into `captureRun`, `restoreRun` and `readable`**, or it is lost on loading.
 - Another run's autosave moves to "Previous run" when a new one first saves. Dying offers the wave again; clearing week 52 clears the autosave.
+- **New game is always a whole new run** (asked for): clean arena, every visit, and the opening each time. Only Settings → "Skip the intro"
+  leaves it out. "Go again" and "Restart" are the quick way back to wave one. Per-run state must be reset in `resetPlayer` / `resetStory`.
 - `npm run test:saves` runs the real capture and restore without a browser.
 
 ### Story beats in the world

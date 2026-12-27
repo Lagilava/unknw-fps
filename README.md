@@ -68,7 +68,7 @@ The map is drawn from the game's own collision data.
 | Mystery box | Pack-a-Punch | Perk statue |
 |---|---|---|
 | ![Mystery box](docs/media/mystery_box.jpg) | ![Pack-a-Punch](docs/media/pack_a_punch.jpg) | ![Perk statue](docs/media/perk_statue.jpg) |
-| Buy a random gun | Upgrade your gun (7 tiers) | Buy perks: damage, health, shields, speed |
+| Buy a random gun | Upgrade your gun (7 tiers) | Pick from ten perks, three levels each |
 
 Parked cars have alarms. Shoot one and enemies go after the noise for 10 seconds.
 
