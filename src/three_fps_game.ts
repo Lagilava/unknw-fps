@@ -1772,6 +1772,7 @@ declare module "three" {
     lastTime: performance.now(),
     frame: 0,
     startTime: 0,
+    idleMs: 0, // time on the run clock spent paused or watching a scene, which the run's time leaves out
     elapsedTime: 0,
     waveSpawning: false,
     transitioning: false,
@@ -15599,7 +15600,7 @@ async function spawnEnemies(wave, options: any = {}) {
     game.waveStartTime = performance.now();
     updateScoreHud();
     applyWaveLighting(game.wave);
-    if (setStartTime) game.startTime = performance.now();
+    if (setStartTime) { game.startTime = performance.now(); game.idleMs = 0; }
     game.elapsedTime = 0;
     camera.fov = 68;
     camera.updateProjectionMatrix();
@@ -16358,6 +16359,11 @@ async function spawnEnemies(wave, options: any = {}) {
     requestCanvasPointerLock();
   }
 
+  /** Seconds of play in this run, leaving out pauses and scenes. */
+  function runSeconds() {
+    return game.startTime ? Math.max(0, performance.now() - game.startTime - game.idleMs) / 1000 : 0;
+  }
+
   function missionHasRunState() {
     return game.startTime > 0
       || game.wave !== 1
@@ -16413,6 +16419,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // standing over you. Covers both the primed and freshly-spawned paths.
       if (game.wave === 1 && !net?.active) placeWaveOneWardensNearPlayer();
       game.startTime = performance.now();
+      game.idleMs = 0;
       game.state = "playing";
       if (!net?.active || gameMode === "coop") player.waveInvulnerabilityTimer = game.wave <= 2 ? 6 : 5;
       let introStarted = false;
@@ -17923,7 +17930,7 @@ async function spawnEnemies(wave, options: any = {}) {
     return {
       run: runId, at: Date.now(), cleared, heard: junoHeard, counted: { ...counted },
       score: game.score, xp: player.xp, perks: player.perkTier || 0,
-      kills: player.totalKills, shots: player.shotsFired, hits: player.shotsHit, seconds: (performance.now() - game.startTime) / 1000,
+      kills: player.totalKills, shots: player.shotsFired, hits: player.shotsHit, seconds: runSeconds(),
       gun: currentGun, guns,
       flame: { owned: keptFlame.owned, out: keptFlame.out, level: flameLevel },
       x: yaw.position.x, z: yaw.position.z, yaw: yaw.rotation.y,
@@ -17948,6 +17955,7 @@ async function spawnEnemies(wave, options: any = {}) {
     game.wave = save.cleared;
     game.score = save.score;
     game.startTime = performance.now() - save.seconds * 1000;
+    game.idleMs = 0;
     player.xp = save.xp;
     player.totalKills = save.kills;
     player.shotsFired = surrender.shots = save.shots;
@@ -18293,7 +18301,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     game.state = kind;
     syncGameplayBodyClass();
-    game.elapsedTime = (performance.now() - game.startTime) / 1000;
+    game.elapsedTime = runSeconds();
     recordRunEnd({ kills: player.totalKills - counted.kills, seconds: game.elapsedTime - counted.seconds, died: kind === "dead", again: counted.again });
     if (kind === "won") finishRun(runId);
     else markCounted(runId);
@@ -25303,6 +25311,8 @@ async function spawnEnemies(wave, options: any = {}) {
       const { dt, steps } = simulationFrame(rawDt);
       lastSimSteps = steps;
       game.lastTime = now;
+      // The run's time is time spent playing: a pause in a solo game, the opening and the scenes between waves do not count.
+      if (game.startTime && ((game.state === "paused" && !net?.active) || cutscene.active || juno.coversGame())) game.idleMs += Math.max(0, rawDt * 1000);
       updateSlowTime(Math.min(rawDt, 0.1));
       const worldScale = slowTime.scale, worldDt = dt * worldScale; // `dt` is the player's own time
       updateArenaWeather(Math.min(rawDt, 0.1) * worldScale);
@@ -27053,7 +27063,7 @@ async function spawnEnemies(wave, options: any = {}) {
       score: game.score,
       kills: player.totalKills,
       accuracy: player.shotsFired > 0 ? Math.round(player.shotsHit / player.shotsFired * 100) : 0,
-      seconds: game.startTime ? (performance.now() - game.startTime) / 1000 : 0,
+      seconds: runSeconds(),
       health: player.hp,
       maxHealth: player.maxHp,
       weapon: flameEquipped() ? "Flamethrower" : GUN_SPECS[currentGun]?.name || "Weapon",

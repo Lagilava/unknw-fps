@@ -106,9 +106,11 @@ body:not(.gameplay-view) :is(#hud, #crosshair, #damage-vignette, #touch-controls
 #overlay .ov-nav-item.active-nav::after { opacity: 1; }
 #overlay :is(.ov-nav-num, .ov-nav-arrow) { display: none !important; }
 #overlay .ov-nav-text { flex: none; margin: 0 !important; font: 800 clamp(17px, 2.7vh, 27px)/1 var(--slab) !important; letter-spacing: -.01em !important; text-transform: none !important; color: var(--ink) !important; text-shadow: none !important; white-space: nowrap; }
-#overlay .ov-nav-sub { font: 600 clamp(13px, 1.9vh, 17px)/1 var(--grot); font-stretch: 75%; color: var(--ink); opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; }
+#overlay .ov-nav-sub { font: 600 clamp(13px, 1.9vh, 17px)/1 var(--grot); font-stretch: 75%; color: var(--ink); opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; min-width: 0; flex: 0 1 auto; }
 #overlay :is(#continueBtn, #startBtn, #resumeBtn) { height: clamp(46px, 9vh, 88px); }
-#overlay :is(#continueBtn, #startBtn, #resumeBtn) .ov-nav-text { font-size: clamp(24px, 4.3vh, 42px) !important; }
+#overlay :is(#continueBtn, #startBtn, #resumeBtn) .ov-nav-text { font-size: clamp(24px, min(4.3vh, 2.7vw), 42px) !important; }
+/* On a narrow window the big ticket's own name fills it: its small word goes, rather than spill off the card. */
+@media (max-width: 1100px) { #overlay :is(#continueBtn, #startBtn, #resumeBtn) .ov-nav-sub { display: none; } }
 /* With a save, Continue is the big one and there are two more tickets to fit. */
 #overlay .has-save .ov-nav-item:not(#continueBtn, #quitBtn) { height: clamp(32px, 5.3vh, 52px); }
 #overlay .has-save .ov-nav-item:not(#continueBtn, #quitBtn) .ov-nav-text { font-size: clamp(17px, 2.6vh, 25px) !important; }
