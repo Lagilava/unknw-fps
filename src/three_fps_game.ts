@@ -19643,7 +19643,18 @@ async function spawnEnemies(wave, options: any = {}) {
           pushBox(w.x, w.z, env.CELL / 2, env.CELL / 2, env.WALL_H || 8);
         }
       }
-      const wireGeo = new THREE.BufferGeometry();
+      // A line is one pixel wide whatever the screen, so above 1440p it is drawn twice, a pixel apart, or 4K hardly shows it.
+      const wireGeo = new THREE.InstancedBufferGeometry(), wireStep = { value: new THREE.Vector2() };
+      wireGeo.instanceCount = 1;
+      if (rendererBackend === "webgl") intro.wireMat.onBeforeCompile = (shader) => {
+        shader.uniforms.wireStep = wireStep;
+        shader.vertexShader = "uniform vec2 wireStep;\n" + shader.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\n  gl_Position.xy += wireStep * float(gl_InstanceID) * gl_Position.w;");
+      };
+      intro.sizeWires = () => {
+        const { width, height } = renderer.domElement;
+        wireGeo.instanceCount = rendererBackend === "webgl" && height > 1500 ? 2 : 1;
+        wireStep.value.set(2 / width, -2 / height);
+      };
       wireGeo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
       const group = new THREE.Group();
       group.visible = false;
@@ -19901,7 +19912,7 @@ async function spawnEnemies(wave, options: any = {}) {
     intro.revealFlash = -1;
     if (intro.blackQuad) { intro.blackQuad.visible = true; intro.blackQuad.material.opacity = 1; intro.blackQuad.material.color.setHex(0x000000); }
     for (const e of liveEnemies) { if (e.mesh) e.mesh.visible = false; if (e.hpBar?.mesh) e.hpBar.mesh.visible = false; }
-    if (intro.wireGroup) intro.wireGroup.visible = true;
+    if (intro.wireGroup) { intro.sizeWires(); intro.wireGroup.visible = true; }
     if (intro.frontierSoft) { intro.frontierSoft.visible = true; intro.frontierCore.visible = true; }
     setCutsceneDomActive(true);
     betaNotice("cutscene-skip-hint", "Hold any key or tap to skip");

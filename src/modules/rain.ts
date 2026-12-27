@@ -317,7 +317,7 @@ export function createRain(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, re
       // Added up step by step: speed times the clock would throw every drop sideways whenever the wind changed.
       shared.uVel.value.set(1 + wind * 3.4, -FALL, .5 + wind * 2);
       shared.uDrift.value.addScaledVector(shared.uVel.value, dt);
-      if (camera) shared.uPixel.value = 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(400, renderer.domElement.height);
+      if (camera) shared.uPixel.value = 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(400, Math.min(1440, renderer.domElement.height)); // at 4K a drop one pixel wide would be gone
       const bright = 1 + flash * 5;
       shared.uTint.value.copy(tint).multiplyScalar(bright);
       const lamp = Math.max(0, night - .3) * 9; shared.uLamp.value.set(lamp, lamp * .72, lamp * .42);

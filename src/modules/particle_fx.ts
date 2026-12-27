@@ -368,8 +368,9 @@ void main() {
   float depth = max(0.0001, -mv.z);
   // The hand-drawn masks were authored against a 190 px point-size cap: past that
   // the viewer reads the drawing instead of the effect. Simulated frames hold up.
+  // Above 1440p the cap grows with the screen, or effects would shrink there.
   float pxPerMetre = projectionMatrix[1][1] * 0.5 * uViewportHeight / depth;
-  size = min(size, (flipbook ? uViewportHeight * 1.2 : 190.0) / pxPerMetre);
+  size = min(size, (flipbook ? uViewportHeight * 1.2 : 190.0 * max(1.0, uViewportHeight / 1440.0)) / pxPerMetre);
 
   // up = the sprite's long axis on screen.
   vec2 up = vec2(-sin(aStyle.y), cos(aStyle.y));
