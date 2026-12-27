@@ -12613,7 +12613,7 @@ async function spawnEnemies(wave, options: any = {}) {
     fightLevel = fighting ? fightIntensity(danger) : 0;
     audio.music.update(cutscene.active ? .3 : fightLevel);
     const nextDark = Math.ceil(Math.max(1, game.wave) / 10) * 10;
-    if (game.wave % 10 === 9) void films.prepare(filmName(blackoutFor(nextDark).film?.cue ?? "cue_blackout"));
+    if (!inMenu && game.wave % 10 === 9) void films.prepare(filmName(blackoutFor(nextDark).film?.cue ?? "cue_blackout"));
     void audio.music.preloadBlackout(game.wave % 10 >= 7 || (game.wave > 0 && game.wave % 10 === 0), blackoutFor(nextDark).film?.cue ?? "cue_blackout");
   }
   /** How hard the fight is right now, 0..1: who is close, how late the wave, how much is left of you. */
@@ -16467,6 +16467,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const primed = game.startTime === 0; // the wave-one enemies made at boot, not what an earlier run left behind
       const needsFreshSinglePlayerStart = !needsFreshMission && !net?.active && game.wave === 1 && enemies.length === 0;
       if (needsFreshMission || needsFreshSinglePlayerStart) {
+        clearArenaEffects();
         resetPlayer({ setStartTime: false });
       }
       if (selectedLoadout !== currentGun) switchGun(selectedLoadout);
@@ -16568,9 +16569,15 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  /** Has the opening ready for whoever presses New game. */
+  function prepareOpening() {
+    if (!prefs.skipIntro && !window.location.search.includes("test=1")) void films.prepare("cue_intro");
+    if (prefs.storyToasts) { juno.expectPrologue(); juno.expect(1); }
+  }
+
   function quitToMenu() {
     juno.hush(); vey.hush();
-    
+    prepareOpening();
     game.state = "menu";
     syncGameplayBodyClass();
     player.pvpDead = false;
@@ -17990,7 +17997,8 @@ async function spawnEnemies(wave, options: any = {}) {
   function resetStory() {
     juno.hush(); vey.hush();
     junoHeard = 0;
-    yearOver = false;
+    yearOver = backFromSave = false;
+    if (!net?.active) gameMode = "coop"; // a versus match, or only choosing one, must not leave a solo run without its story
     surrender.idle = surrender.still = surrender.pleaded = 0;
   }
 
@@ -20040,7 +20048,8 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function startIntroCutscene(force = false) {
     if (cutscene.active) return false;
-    if (!force && (introPlayedThisSession || prefs.skipIntro)) return false;
+    // Every new game opens from the beginning. Only online matches, one after another, show it once.
+    if (!force && (prefs.skipIntro || (net?.active && introPlayedThisSession))) return false;
     if (!force && window.location.search.includes("test=1")) return false; // specs act immediately after start
     // Developer control: a dev-console "cutscenes" preset can disable the intro.
     if (!devVal("cutscenes", "introEnabled", true)) return false;
@@ -27957,8 +27966,7 @@ async function spawnEnemies(wave, options: any = {}) {
       getEnemyNav().survey(); // look at the whole map now, not in the middle of the first chase
       bootComplete = true;
       document.body.dataset.rbReady = "1";
-      if (!prefs.skipIntro && !window.location.search.includes("test=1")) void films.prepare("cue_intro");
-      if (prefs.storyToasts) { juno.expectPrologue(); juno.expect(1); }
+      prepareOpening();
       setTimeout(hideLoadingScreen, 180);
       if (chip.weak && !mobileMode && !window.location.search.includes("test=1")) showGraphicsChipNotice(chip.weak, chip.name);
       requestAnimationFrame(animate);

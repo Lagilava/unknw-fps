@@ -551,6 +551,8 @@ slots) writes that same checkpoint, so nobody is paid twice for half a wave.
   `nextWave` → `keepRun` (once at the clear, again after a visit); `loadRun` → `resetPlayer`, `restoreRun`, `startWaveAfter`.
 - **Anything new that a run earns must go into `captureRun`, `restoreRun` and `readable`**, or it is lost on loading.
 - Another run's autosave moves to "Previous run" when a new one first saves. Dying offers the wave again; clearing week 52 clears the autosave.
+- **New game is always a whole new run** (asked for): clean arena, every visit, and the opening each time. Only Settings → "Skip the intro"
+  leaves it out. "Go again" and "Restart" are the quick way back to wave one. Per-run state must be reset in `resetPlayer` / `resetStory`.
 - `npm run test:saves` runs the real capture and restore without a browser.
 
 ### Story beats in the world

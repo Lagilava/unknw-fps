@@ -21,6 +21,7 @@ const bundle = file => {
 };
 const saves = bundle("src/modules/save_game.ts");
 const { GUNS, GUN_SPECS } = bundle("src/modules/gun_config.ts");
+const { blackoutFor } = bundle("src/modules/blackouts.ts");
 
 const save = (over = {}) => saves.readable({ run: "a", at: 1000, cleared: 5, kills: 40, seconds: 300, gun: "rifle", ...over });
 
@@ -78,8 +79,8 @@ test("winning clears the autosave but not a slot", () => {
 // ── The game's own functions, lifted out of three_fps_game.ts ────────────────
 const source = fs.readFileSync(path.join(__dirname, "../three_fps_game.ts"), "utf8");
 const file = ts.createSourceFile("game.ts", source, ts.ScriptTarget.Latest, true);
-const WANTED = ["newRun", "captureRun", "keepRun", "restoreRun", "grantPerk", "applyGunUpgradeStats", "ownsWeapon", "grantWeapon", "PERK_DEFS", "MAX_PACK_LEVEL", "MAX_FLAME_LEVEL"];
-const FLOW = ["nextWave", "startWaveAfter", "loadRun", "seeJuno"];
+const WANTED = ["newRun", "runSeconds", "captureRun", "keepRun", "restoreRun", "grantPerk", "applyGunUpgradeStats", "ownsWeapon", "grantWeapon", "PERK_DEFS", "MAX_PACK_LEVEL", "MAX_FLAME_LEVEL"];
+const FLOW = ["nextWave", "startWaveAfter", "loadRun", "seeJuno", "beginMission", "startIntroCutscene", "resetStory"];
 const lifted = [], flow = [];
 (function visit(node) {
   if (ts.isFunctionDeclaration(node) && WANTED.includes(node.name?.text)) lifted.push([node.name.text, node.getText(file)]);
@@ -95,7 +96,7 @@ function newGame({ blocked = false, online = false } = {}) {
     const { autosave } = saves, PLAYER_H = 1.65, feed = [];
     let runId = "", checkpoint = null, setAside = false, counted, junoHeard = 0, flameLevel = 0, currentGun = "pistol";
     const net = { active: online }, surrender = {}, ai = {}, keptFlame = { owned: false, out: false, fuel: 0 };
-    const game = { wave: 1, score: 0, startTime: performance.now() };
+    const game = { wave: 1, score: 0, startTime: performance.now(), idleMs: 0 };
     const player = { xp: 0, hp: 100, maxHp: 100, perkTier: 0, perkDamageMul: 1, perkDamageResist: 0, perkSpeedMul: 1, perkRegen: 0, totalKills: 0, shotsFired: 0, shotsHit: 0, ownedWeapons: new Set(["pistol"]) };
     const allGuns = {}, gunUpgradeLevels = {}, firstPersonWeaponCache = new Map(), thirdPersonWeaponCache = new Map();
     for (const type of Object.values(GUNS)) { allGuns[type] = { mag: GUN_SPECS[type].magazine, ammo: GUN_SPECS[type].ammo, magSize: GUN_SPECS[type].magazine }; gunUpgradeLevels[type] = 0; }
@@ -175,7 +176,7 @@ function director(over = {}) {
     enemies: [], player: {}, allGuns: {}, prefs: { storyToasts: true }, net: null, gameMode: "coop", bootComplete: true, darkWaveActive: false,
     junoHeard: 0, checkpoint: null, setAside: false, cutscene: { active: false }, mouse: {}, keys: new Set(),
     juno: { LAST_WEEK: 52, messageFor: wave => wave === 4 ? "juno_4" : null, visit: async (_, id) => { log.push(id); }, expect() {}, speaking: () => false },
-    activeRelay: () => null, isCoopGuest: () => false, isCoopHost: () => false, devVal: (_a, _b, value) => value, latestSave: saves.latestSave,
+    activeRelay: () => null, isCoopGuest: () => false, isCoopHost: () => false, devVal: (_a, _b, value) => value, latestSave: saves.latestSave, blackoutFor, intro: {}, liveEnemies: [],
     finishYear: async () => { log.push("the end"); }, startBlackoutCutscene: () => { scope.cutscene.active = true; return true; },
     keepRun: cleared => log.push(`save ${cleared}, heard ${scope.junoHeard}`),
     resetPlayer: () => { scope.checkpoint = null; scope.setAside = false; log.push("reset"); },
@@ -188,7 +189,7 @@ function director(over = {}) {
   const names = new Proxy(scope, { has: () => true, get: (o, key) => key === Symbol.unscopables ? undefined : key in o ? o[key] : inert, set: (o, key, value) => { o[key] = value; return true; } });
   assert.equal(flow.length, FLOW.length);
   const code = ts.transpileModule(flow.join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return { scope, log, ...new Function("names", `with (names) { ${code}; return { nextWave, loadRun }; }`)(names) };
+  return { scope, log, ...new Function("names", `with (names) { ${code}; return { nextWave, loadRun, beginMission, startIntroCutscene, resetStory }; }`)(names) };
 }
 
 test("clearing a wave saves before the visit and again after it", async () => {
@@ -230,4 +231,34 @@ test("nothing loads into a multiplayer match or over a fight", async () => {
   online.scope.game.state = "menu";
   await online.loadRun(save()); await busy.loadRun(save());
   assert.deepEqual([online.log, busy.log], [[], []]);
+});
+
+// ── New game ─────────────────────────────────────────────────────────────────
+/** At the main menu, after an earlier run that was played, loaded or watched. */
+function atMenu(over = {}) {
+  const d = director({ missionHasRunState: () => true, startIntroCutscene: undefined, introPlayedThisSession: true, clearArenaEffects: () => { d.log.push("clear"); }, ...over });
+  Object.assign(d.scope, { startIntroCutscene: d.startIntroCutscene, hush() {} });
+  Object.assign(d.scope.juno, { prologue: () => { d.log.push("prologue"); return () => false; }, hush() {} });
+  Object.assign(d.scope.game, { state: "menu", wave: 30 });
+  d.scope.resetPlayer = () => { d.resetStory(); d.scope.game.wave = 1; d.log.push("reset"); };
+  return d;
+}
+
+test("every new game starts from the opening, also after another run", async () => {
+  const d = atMenu();
+  for (let i = 0; i < 2; i++) {
+    d.log.length = 0;
+    Object.assign(d.scope, { junoHeard: 26, backFromSave: true, yearOver: true, gameMode: "pvp" });
+    Object.assign(d.scope.game, { state: "menu", wave: 30 });
+    d.scope.cutscene.active = false;
+    await d.beginMission();
+    assert.deepEqual(d.log, ["clear", "reset", "fight 1", "prologue"]);
+    assert.deepEqual([d.scope.game.state, d.scope.game.wave, d.scope.junoHeard, d.scope.backFromSave, d.scope.yearOver, d.scope.gameMode], ["playing", 1, 0, false, false, "coop"]);
+  }
+});
+
+test("only the player's own setting skips the opening of a new game", async () => {
+  const d = atMenu({ prefs: { storyToasts: true, skipIntro: true } });
+  await d.beginMission();
+  assert.ok(!d.log.includes("prologue"));
 });
