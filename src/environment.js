@@ -243,14 +243,50 @@
   // materials ignore onBeforeCompile and simply keep the plain tiled look.
   // customProgramCacheKey is required: every patched material shares this code
   // text, and three would otherwise hand one kind's program to another.
+  // The noise under all of it was four sums per read, a dozen reads per pixel. The numbers at its grid points never
+  // change, so they are worked out once here and the chip's own filtering blends them: one read, the same pattern.
+  const LATTICE = 1024;
+  let latticeValues = null;
+  const lattice = { value: null };
+  function latticeAt(x, y) { return latticeValues[(y & (LATTICE - 1)) * LATTICE + (x & (LATTICE - 1))]; }
+  function buildLattice() {
+    if (latticeValues) return;
+    latticeValues = new Float32Array(LATTICE * LATTICE);
+    const f = Math.fround, fract = (v) => f(v - Math.floor(v)), k = f(.1031), add = f(33.33);
+    for (let j = 0; j < LATTICE; j++) for (let i = 0; i < LATTICE; i++) {
+      // rbHash12, at whole numbers from -512 to 511.
+      const x = i < LATTICE / 2 ? i : i - LATTICE, y = j < LATTICE / 2 ? j : j - LATTICE;
+      const a = fract(f(x * k)), b = fract(f(y * k)), d = f(f(f(a * f(b + add)) + f(b * f(a + add))) + f(a * f(a + add)));
+      latticeValues[j * LATTICE + i] = fract(f(f(f(a + d) + f(b + d)) * f(a + d)));
+    }
+  }
+  function useLattice(THREE, shader) {
+    if (!lattice.value) {
+      buildLattice();
+      const half = new Uint16Array(latticeValues.length);
+      for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(latticeValues[i]);
+      const t = new THREE.DataTexture(half, LATTICE, LATTICE, THREE.RedFormat, THREE.HalfFloatType);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter;
+      t.name = "Noise lattice"; t.needsUpdate = true;
+      lattice.value = t;
+    }
+    shader.uniforms.rbLattice = lattice;
+  }
+  const RB_LATTICE_GLSL = `
+    #ifndef RB_LATTICE
+    #define RB_LATTICE
+    uniform highp sampler2D rbLattice;
+    float rbNoise(vec2 p) {
+      vec2 i = floor(p), f = p - i;
+      return textureLod(rbLattice, (i + f * f * (3. - 2. * f) + .5) / ${LATTICE}., 0.).r;
+    }
+    #endif
+  `;
   const RB_NOISE_GLSL = `
+    ${RB_LATTICE_GLSL}
     varying vec3 vRbWorld;
     varying vec3 vRbNormal;
     float rbHash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-    float rbNoise(vec2 p) {
-      vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
-      return mix(mix(rbHash12(i), rbHash12(i + vec2(1, 0)), u.x), mix(rbHash12(i + vec2(0, 1)), rbHash12(i + vec2(1, 1)), u.x), u.y);
-    }
     float rbFbm(vec2 p) {
       float s = 0., a = .5;
       for (int i = 0; i < 3; i++) { s += a * rbNoise(p); p = p * 2.03 + vec2(17.1, 9.7); a *= .5; }
@@ -332,9 +368,10 @@
     }
     shader.uniforms.rbGrain = grainMap;
   }
-  const RB_GRAIN_GLSL = `
+  const grainGLSL = () => `
     uniform sampler2D rbGrain;
     vec3 rbGrainAt(vec3 p, vec3 n, float size) {
+      ${window.__rbLite ? "return vec3(0.);" : ""}
       vec3 a = abs(n);
       return texture2D(rbGrain, (a.y > .6 ? p.xz * mat2(.8, -.6, .6, .8) : vec2(a.x > a.z ? p.z : p.x, p.y)) / size).rgb - vec3(.5);
     }
@@ -502,8 +539,6 @@
     varying vec3 vRbRain, vRbSkin;
     uniform highp sampler2D rbRainTop; uniform vec4 rbRainBox, rbFall;
     float rwHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-    float rwNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
-      return mix(mix(rwHash(i), rwHash(i + vec2(1., 0.)), f.x), mix(rwHash(i + vec2(0., 1.)), rwHash(i + vec2(1.)), f.x), f.y); }
     // All three return a push on the surface in xy and how much of it is water in z.
     vec3 rwBeads(vec2 p) {
       vec2 c = floor(p), f = fract(p) - .5; float h = rwHash(c), k = fract(h * 7.3 + rbFall.z * (.04 + .12 * h));
@@ -528,6 +563,12 @@
       }
       return g;
     }
+  `;
+  // Bodies already fill nearly every texture slot there is (16), so they add their noise up the long way.
+  const wetNoise = (kind) => kind !== "body" ? `${RB_LATTICE_GLSL}\n#define rwNoise rbNoise\n` : `
+    float rwHash(vec2 p);
+    float rwNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+      return mix(mix(rwHash(i), rwHash(i + vec2(1., 0.)), f.x), mix(rwHash(i + vec2(0., 1.)), rwHash(i + vec2(1.)), f.x), f.y); }
   `;
   const wetFragment = (kind) => `
     if (rbFall.x > .004) {
@@ -581,16 +622,34 @@
       normal = normalize(normal + mat3(viewMatrix) * rwPush);
     }
   `;
+  /** Occlusion, roughness and metal usually sit in one picture, which three reads once for each. Read it once. */
+  function shareSurfaceMap(THREE, m) {
+    const map = m.roughnessMap, C = THREE.ShaderChunk;
+    if (!map || (m.aoMap !== map && m.metalnessMap !== map)) return;
+    if (!C.aomap_fragment.includes("RB_AO_SHARED")) {
+      C.aomap_fragment = C.aomap_fragment.replace("texture2D( aoMap, vAoMapUv ).r", "RB_AO_READ");
+      C.aomap_fragment = "#ifdef RB_AO_SHARED\n#define RB_AO_READ texelRoughness.r\n#else\n#define RB_AO_READ texture2D( aoMap, vAoMapUv ).r\n#endif\n" + C.aomap_fragment;
+      C.metalnessmap_fragment = C.metalnessmap_fragment.replace("texture2D( metalnessMap, vMetalnessMapUv )", "RB_METAL_READ");
+      C.metalnessmap_fragment = "#ifdef RB_METAL_SHARED\n#define RB_METAL_READ texelRoughness\n#else\n#define RB_METAL_READ texture2D( metalnessMap, vMetalnessMapUv )\n#endif\n" + C.metalnessmap_fragment;
+    }
+    m.defines = { ...m.defines };
+    if (m.aoMap === map) m.defines.RB_AO_SHARED = "";
+    if (m.metalnessMap === map) m.defines.RB_METAL_SHARED = "";
+    m.needsUpdate = true;
+  }
   const soaked = new WeakSet();
   function soak(THREE, material, kind) {
     if (soaked.has(material)) return;
     soaked.add(material);
+    shareSurfaceMap(THREE, material);
+    if (window.__rbLite) return; // the lowest graphics level: rain falls, but nothing gets wet close up
     if (!atmo.rain.top.value) { atmo.rain.top.value = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); atmo.rain.top.value.needsUpdate = true; }
     const prev = material.onBeforeCompile, key = `${material.customProgramCacheKey()}|rb-wet-${kind}`;
     material.customProgramCacheKey = () => key;
     material.onBeforeCompile = function (shader, renderer) {
       prev.call(this, shader, renderer);
       const w = atmo.rain;
+      if (kind !== "body") useLattice(THREE, shader);
       shader.uniforms.rbRainTop = w.top; shader.uniforms.rbRainBox = w.box; shader.uniforms.rbFall = w.state;
       shader.vertexShader = "varying vec3 vRbRain, vRbSkin;\n" + shader.vertexShader.replace("#include <worldpos_vertex>", `#include <worldpos_vertex>
         { mat4 rwM = modelMatrix;
@@ -602,7 +661,7 @@
           rwM = modelMatrix * skinMatrix;
         #endif
         vRbSkin = position * length(rwM[0].xyz); }`); // metres on the unposed body
-      shader.fragmentShader = RB_WET_UNIFORMS + shader.fragmentShader.replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + wetFragment(kind));
+      shader.fragmentShader = wetNoise(kind) + RB_WET_UNIFORMS + shader.fragmentShader.replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + wetFragment(kind));
     };
     material.needsUpdate = true;
   }
@@ -613,7 +672,7 @@
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
         if (!m?.isMeshStandardMaterial) continue;
         const key = m.customProgramCacheKey();
-        if (key.startsWith("rb-site-floor")) continue; // the slab has its own puddles
+        if (key.startsWith("rb-site-floor")) { shareSurfaceMap(THREE, m); continue; } // the slab has its own puddles
         soak(THREE, m, /saloon|district-rooms/.test(key) ? "coat" : /rb-construction/.test(key) ? "own" : "world");
       }
     });
@@ -827,12 +886,13 @@
   const RB_KIND_ID = { formwork: 0, block: 1, plywood: 2 };
   function patchConstructionSurface(THREE, material, kind) {
     const kindId = RB_KIND_ID[kind] ?? 0;
-    material.customProgramCacheKey = () => `rb-construction-3-${kindId}`;
+    material.customProgramCacheKey = () => `rb-construction-4-${kindId}`;
     material.onBeforeCompile = (shader) => {
       patchWorldVertex(shader);
+      useLattice(THREE, shader);
       useGrain(THREE, shader);
       useAtmo(shader);
-      shader.fragmentShader = `#define RB_KIND ${kindId}\n#define RB_WALL_H ${WALL_H.toFixed(2)}\n${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${RB_GRAIN_GLSL}\n` +
+      shader.fragmentShader = `#define RB_KIND ${kindId}\n#define RB_WALL_H ${WALL_H.toFixed(2)}\n${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${grainGLSL()}\n` +
         shader.fragmentShader.replace("#include <map_fragment>", `
           #include <map_fragment>
           vec3 rbN = normalize(vRbNormal);
@@ -960,17 +1020,40 @@
   // Floor: texture bombing + a baked whole-slab site map (RGB = albedo multiplier
   // encoded x0.5, A = wetness). Wet areas go glossy and flat so puddles mirror
   // the sky; the site map carries contact shadows, dust, damp, oil and tracks.
+  /** The slab's slow patterns, four in one map (a texel every 25 cm, where the finest is metres wide). */
+  function buildFloorBroad(THREE, origin, size) {
+    buildLattice();
+    const w = Math.round(size.x * 4), h = Math.round(size.y * 4), data = new Uint16Array(w * h * 4), half = THREE.DataUtils.toHalfFloat;
+    const noise = (x, y) => {
+      const i = Math.floor(x), j = Math.floor(y); let u = x - i, v = y - j;
+      u *= u * (3 - 2 * u); v *= v * (3 - 2 * v);
+      const a = latticeAt(i, j), b = latticeAt(i + 1, j), c = latticeAt(i, j + 1), d = latticeAt(i + 1, j + 1);
+      return a + (b - a) * u + (c + (d - c) * u - a - (b - a) * u) * v;
+    };
+    const fbm = (x, y) => (noise(x, y) * .5 + noise(x * 2.03 + 17.1, y * 2.03 + 9.7) * .25 + noise((x * 2.03 + 17.1) * 2.03 + 17.1, (y * 2.03 + 9.7) * 2.03 + 9.7) * .125) / .875;
+    for (let j = 0, o = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const x = origin.x + (i + .5) / w * size.x, z = origin.y + (j + .5) / h * size.y;
+      data[o++] = half(fbm(x * .045, z * .045)); data[o++] = half(fbm(x * .13 + 3, z * .13 + 3));
+      data[o++] = half(fbm(x * .11 + 5, z * .11 + 5)); data[o++] = half(noise(x * .31 + 11, z * .31 + 11));
+    }
+    const map = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.HalfFloatType);
+    map.minFilter = map.magFilter = THREE.LinearFilter; map.name = "Slab patterns"; map.needsUpdate = true;
+    return map;
+  }
   function patchSiteFloor(THREE, material, siteMap, origin, size) {
-    material.customProgramCacheKey = () => "rb-site-floor-2";
+    material.customProgramCacheKey = () => "rb-site-floor-3";
     material.onBeforeCompile = (shader) => {
       shader.uniforms.rbSiteMap = { value: siteMap };
       shader.uniforms.rbSiteOrigin = { value: origin };
       shader.uniforms.rbSiteSize = { value: size };
+      shader.uniforms.rbBroadMap = { value: buildFloorBroad(THREE, origin, size) };
       patchWorldVertex(shader);
+      useLattice(THREE, shader);
       useAtmo(shader);
       useGrain(THREE, shader);
-      shader.fragmentShader = `${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${RB_RAIN_GLSL}\n${RB_GRAIN_GLSL}\nuniform sampler2D rbSiteMap;\nuniform vec2 rbSiteOrigin;\nuniform vec2 rbSiteSize;\n` +
+      shader.fragmentShader = `${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${RB_RAIN_GLSL}\n${grainGLSL()}\nuniform sampler2D rbSiteMap;\nuniform highp sampler2D rbBroadMap;\nuniform vec2 rbSiteOrigin;\nuniform vec2 rbSiteSize;\n` +
         shader.fragmentShader.replace("#include <map_fragment>", `
+          vec4 rbBroad = textureLod(rbBroadMap, (vRbWorld.xz - rbSiteOrigin) / rbSiteSize, 0.);
           #ifdef USE_MAP
             // Second read of the same slab texture, rotated ~38 deg and rescaled,
             // blended in by a world-space mask: the 6 m repeat stops lining up.
@@ -979,7 +1062,7 @@
             #endif
             vec4 sampledDiffuseColor = texture2D(map, vMapUv, rbMip.x);
             vec4 rbAlt = texture2D(map, mat2(.788, -.616, .616, .788) * vMapUv * .73 + vec2(.31, .57), rbMip.x);
-            sampledDiffuseColor = mix(sampledDiffuseColor, rbAlt, smoothstep(.36, .64, rbFbm(vRbWorld.xz * .045)));
+            sampledDiffuseColor = mix(sampledDiffuseColor, rbAlt, smoothstep(.36, .64, rbBroad.r));
             diffuseColor *= sampledDiffuseColor;
           #endif
           vec4 rbSite = texture2D(rbSiteMap, (vRbWorld.xz - rbSiteOrigin) / rbSiteSize);
@@ -988,14 +1071,14 @@
           // Weather: damp everywhere the sky reaches, standing water in the hollows. The same
           // sums are in arena_post.ts, which draws the reflections.
           float rbOpen = smoothstep(.12, .45, texture2D(rbSky, (vRbWorld.xz - rbSkyOrigin) / rbSkySize).r);
-          float rbPool = smoothstep(.5, .66, rbFbm(vRbWorld.xz * .13 + 3.)) * smoothstep(.1, .6, rbState.x);
+          float rbPool = smoothstep(.5, .66, rbBroad.g) * smoothstep(.1, .6, rbState.x);
           float rbDamp = rbState.x * rbOpen;
           diffuseColor.rgb *= 1. - .42 * rbDamp;
           rbWet = max(rbWet, rbPool * rbDamp);
-          diffuseColor.rgb *= (.84 + .32 * rbFbm(vRbWorld.xz * .11 + 5.)) * (.95 + .1 * rbNoise(vRbWorld.xz * 2.7));
+          diffuseColor.rgb *= (.84 + .32 * rbBroad.b) * (.95 + .1 * rbNoise(vRbWorld.xz * 2.7));
           // Two sizes of grain, traded by a broad mask: float marks, pits, stones and hairlines.
           vec3 rbGr = rbGrainAt(vRbWorld, vec3(0., 1., 0.), 1.7), rbGr2 = rbGrainAt(vRbWorld.zyx + 3.7, vec3(0., 1., 0.), 4.3);
-          float rbBare = smoothstep(.3, .7, rbNoise(vRbWorld.xz * .31 + 11.) * .7 + rbNoise(vRbWorld.xz * 1.1) * .3); // swept clean, or under cement dust
+          float rbBare = smoothstep(.3, .7, rbBroad.a * .7 + rbNoise(vRbWorld.xz * 1.1) * .3); // swept clean, or under cement dust
           diffuseColor.rgb *= 1. + rbGr.r * (1. + 1.3 * rbBare) + rbGr2.r * 1.4;
           diffuseColor.rgb *= mix(vec3(1.08, 1.05, 1.), vec3(.86, .88, .9), rbBare);
         `).replace("#include <roughnessmap_fragment>", `
@@ -1019,8 +1102,9 @@
             float rbIx = rbHash12(vec2(rbN8.x, 1.3)), rbIz = rbHash12(vec2(rbN8.y, 8.1));
             vec2 rbA = rbLine(rbOff.x, .008) * step(.62, rbHash12(vec2(rbN8.x, floor(rbQ.y / 16.))));
             vec2 rbB = rbLine(rbOff.y, .008) * step(.66, rbHash12(vec2(floor(rbQ.x / 16.), rbN8.y + 40.)));
-            float rbR = rbRing(vRbWorld.xz), rbDust = .55 + .45 * rbNoise(vRbWorld.xz * 3.1);
+            float rbR = rbRing(vRbWorld.xz), rbDust = 1.;
             float rbE = rbA.x * (.8 + 6. * rbRun(rbQ.y, rbIx) + 9. * rbR) + rbB.x * (.8 + 6. * rbRun(rbQ.x, rbIz) + 9. * rbR);
+            if (rbE > 0.) rbDust = .55 + .45 * rbNoise(vRbWorld.xz * 3.1);
             float rbS = rbA.y * (.12 + rbRun(rbQ.y, rbIx) + rbR) + rbB.y * (.12 + rbRun(rbQ.x, rbIz) + rbR);
             totalEmissiveRadiance += rbLines.rgb * rbLines.w * (rbE * rbDust + rbS * diffuseColor.rgb * .75);
           }
@@ -2327,8 +2411,8 @@
       color: 0x8b8981, // cured concrete, not white: leaves headroom for sunlit patches
       ...floorMaps,
       roughnessMap: null, // Dusty unfinished slab: uniformly dry, never polished
-      lightMap: createSurfaceLightMapTexture(THREE, renderer, lightingProfile, "floor"),
-      lightMapIntensity: OUTDOOR_MODE ? 0 : lightingProfile.lightMapIntensity,
+      // Under the open sky it would only add zero, at the price of a texture read per pixel.
+      ...(OUTDOOR_MODE ? {} : { lightMap: createSurfaceLightMapTexture(THREE, renderer, lightingProfile, "floor"), lightMapIntensity: lightingProfile.lightMapIntensity }),
       normalScale: new THREE.Vector2(0.38, 0.38),
       roughness: 0.96,
       metalness: 0,
@@ -2343,6 +2427,7 @@
     copyUvToUv2(floorGeo);
 
     const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.userData.hides = true; // drawn into the depth first (skipHiddenSurfaces in render_savings.ts)
     floor.position.z = MAP_WORLD_CENTER_Z;
     floor.receiveShadow = true;
     scene.add(floor);
@@ -2650,6 +2735,7 @@
       material.customProgramCacheKey = () => `rb-set-${id}`;
       material.onBeforeCompile = (shader) => {
         patchWorldVertex(shader);
+        useLattice(THREE, shader);
         shader.fragmentShader = `${RB_NOISE_GLSL}\n` + shader.fragmentShader.replace("#include <color_fragment>", `
           #include <color_fragment>
           vec3 rbN = normalize(vRbNormal);
@@ -3040,7 +3126,7 @@
     soakWorld,
     wetnessAt,
     atmo,
-    atmoGLSL: { lines: RB_ATMO_GLSL, use: useAtmo, grain: RB_GRAIN_GLSL, useGrain },
+    atmoGLSL: { lines: RB_ATMO_GLSL, use: useAtmo, get grain() { return grainGLSL(); }, useGrain, noise: RB_LATTICE_GLSL, useNoise: useLattice },
     setInteriorLamps,
     applyDevOverrides,
     applyPhotographicMaterial,

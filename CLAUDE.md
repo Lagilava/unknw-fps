@@ -1011,6 +1011,12 @@ Plain Web Audio, no library. Five files, each with one job:
   listener, ambience, heartbeat, score) and `updateEnemySounds` (10 Hz: hover loops, footfalls,
   voices, read off enemy state so co-op guests hear them too).
 
+**The game's cutscenes play as recorded films** (`modules/recorded_films.ts`, `assets/films/`; asked for: "recorded in 4k so it doesn't chew
+performance"). Only the picture is recorded: sound, bars and fades run live on top, the cutscene code still runs underneath undrawn, and the last
+shot into the wave is live. 4K, 1080p or 720p by graphics level and screen; a missing or late film is simply drawn live.
+- Changed a cutscene, or the map, weather or characters in one? Record it again: `node src/scripts/record-films.cjs cue_blackout_40` (needs a real
+  graphics chip and ffmpeg). Its length also stands in `FILM_SECONDS`. Test: `npm run test:films`. The story scenes are not recorded.
+
 Rules:
 - **The intro (27.1 s) and blackout (17.5 s) cutscenes are paced slowly on request**: `INTRO_DUR_*` (also in
   `dev_engine.ts`) and `BLACKOUT_CUT`. Their look is liked; do not change it.
@@ -1083,6 +1089,13 @@ Rules:
   The third-person camera's four collision probes cost ~9 ms/frame this way.
   `resolveThirdPersonCameraPosition` now marches the MAP grid instead
   (`firstWallHitDistance` → `wallAtWorldRadius`). Per-shot raycasts are fine.
+- **Graphics levels** (`modules/graphics_level.ts`; Settings → Video → Graphics level: Auto, Very low, Low, Medium, High). First-time players
+  get `suitableLevel` from their chip; players from before the levels keep what they had (`formerLevel`). The level is the whole device
+  profile, read once at the start, so a change reloads (from pause: next start). It clears the separate switches (`LEVEL_SWITCHES`).
+  On Auto a game that stays under 40 fps starts one level lower next time (`lowerAuto`); a chosen level is never moved.
+  - Very low sets `window.__rbLite` before any surface is written (`environment.js` must read it lazily): no bumps, grain, wet surfaces
+    or highlights on rough walls. See it with `map_photo.html?level=lowest`. Medium and High must keep the full picture.
+  - Test: `npm run test:graphics`.
 - Adaptive render scale recovers above **57** fps, not 61: `requestAnimationFrame`
   is vsync-capped at ~60, so the old `> 61` test never fired and the scale only
   ever ratcheted **down** — one hitch left the game permanently at min resolution.
@@ -1103,6 +1116,12 @@ Rules:
   MOVES vertices must stay out of `solid()` there, or it gets holes. Compare with `__rbDepthFirst.stats.enabled = false`.
   `hardwareShadows` patches three's shadow chunk to four `sampler2DShadow` reads that give the exact result of its 16
   (`light.shadow.map` is then a stand-in whose `.texture` is the depth; the real target is `.real`).
+  Big still things that cast no shadow join the depth pass with `userData.hides = true` (slab, house fronts, skyline). The sky dome is drawn
+  last, at the far plane, so only where nothing covers it.
+- **Shader costs**: `rbNoise` (`RB_LATTICE_GLSL` in `environment.js`, `atmoGLSL.noise` outside it) is one read of a baked lattice, not four hashes.
+  Use it for tone; use `photoFine` where a hair-thin edge hangs on it. Bodies keep the hashes: they are near the 16-texture limit.
+  `shareSurfaceMap` reads a shared occlusion/roughness/metal picture once. After the grade, passes hand on 8-bit buffers (`keepFinishedPictureSmall`).
+  Compare on `map_photo.html?still=1` (it runs the game's own savings) with the SAME order of views before and after, or the clouds differ.
 - **Smart upscaling** (`modules/upscale.ts`, desktop WebGL): `quality.scale` below 1 shrinks only the composer; FSR 1 (EASU +
   RCAS) rebuilds canvas size as the last pass, grain goes on after it, and `rbMip` keeps full-size texture detail.
   `createSmartResolution` moves between `SMART_STEPS` once a second, only when frames are late AND the chip (timer query)

@@ -238,21 +238,25 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
 export function skipHiddenSurfaces(THREE: typeof ThreeTypes, renderPass: any, still: readonly any[]) {
   const depthScene = new THREE.Scene(), ink = new THREE.Color();
   depthScene.matrixWorldAutoUpdate = false;
-  const depthMaterial = (side: ThreeTypes.Side) => new THREE.MeshBasicMaterial({
-    colorWrite: false, side, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 });
-  const materials = new Map<ThreeTypes.Side, ThreeTypes.Material>();
+  const depthMaterial = (side: ThreeTypes.Side, back: number) => new THREE.MeshBasicMaterial({
+    colorWrite: false, side, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: 1 + back, polygonOffsetUnits: 4 + back });
+  const materials = new Map<number, ThreeTypes.Material>();
   const doubles = new Map<any, any>(), stats = { occluders: 0, enabled: true };
+  /** Big still things that cast no shadow (the slab, house fronts, the far city) say so with `userData.hides`. */
+  let big: any[] = [], lookAgain = 0;
 
   /** Only solid surfaces that sit exactly where their geometry says, or a hair nearer (layerSurface): a shader that moves vertices must not qualify
    *  (the swaying leaves are cut out with alphaTest, so they do not). */
   const solid = (m: any) => m.visible && !m.transparent && m.opacity >= 1 && !m.alphaTest && !m.alphaMap && !m.alphaHash && !m.wireframe
-    && !m.displacementMap && !(m.polygonOffset && m.polygonOffsetUnits > 0) && m.colorWrite && m.depthWrite && m.depthTest;
+    && !m.displacementMap && m.colorWrite && m.depthWrite && m.depthTest;
   const shown = (o: any, scene: any) => { for (; o; o = o.parent) { if (!o.visible) return false; if (o === scene) return true; } return false; };
 
   function gather(scene: any) {
     for (const d of doubles.values()) d.visible = false;
     stats.occluders = 0;
-    for (const o of still) {
+    if (lookAgain-- <= 0) { big = []; lookAgain = 120; scene.traverse((o: any) => { if (o.isMesh && o.userData.hides) big.push(o); }); }
+    for (const list of [still, big]) for (const o of list) {
+      if (list === big && o.castShadow && doubles.get(o)?.visible) continue; // already among the casters
       if (o.isBatchedMesh || !solid(o.material) || !shown(o, scene)) continue;
       let d = doubles.get(o);
       if (!d || d.geometry !== o.geometry) {
@@ -262,9 +266,10 @@ export function skipHiddenSurfaces(THREE: typeof ThreeTypes, renderPass: any, st
         doubles.set(o, d); depthScene.add(d);
       }
       if (o.isInstancedMesh) { d.instanceMatrix = o.instanceMatrix; d.count = o.count; d.boundingSphere = o.boundingSphere; }
-      const side = o.material.side;
-      if (!materials.has(side)) materials.set(side, depthMaterial(side));
-      d.material = materials.get(side);
+      // The ground is pushed back a little by its own material: keep its depth behind that too.
+      const m = o.material, back = m.polygonOffset && m.polygonOffsetUnits > 0 ? 2 : 0, kind = m.side * 4 + back;
+      if (!materials.has(kind)) materials.set(kind, depthMaterial(m.side, back));
+      d.material = materials.get(kind);
       d.matrixWorld.copy(o.matrixWorld); d.layers.mask = o.layers.mask; d.frustumCulled = o.frustumCulled; d.visible = true;
       stats.occluders++;
     }
@@ -290,6 +295,27 @@ export function skipHiddenSurfaces(THREE: typeof ThreeTypes, renderPass: any, st
     finally { scene.background = background; this.clear = true; renderer.setClearColor(ink, alpha); renderer.autoClear = autoClear; }
   };
   return { stats };
+}
+
+/**
+ * From the grade on, the picture is finished colour: 8 bits a channel, like the canvas. The composer's own buffers are
+ * twice that size, for light brighter than white. Handing the finished picture on in buffers of its own size halves
+ * what the passes after the grade have to fetch, which is what holds a built-in chip back.
+ * `passes` are the grade and everything after it, in order.
+ */
+export function keepFinishedPictureSmall(THREE: typeof ThreeTypes, passes: any[]) {
+  const targets = [0, 1].map(() => new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false }));
+  let latest: any = null;
+  passes.forEach((pass, i) => {
+    const draw = pass.render;
+    pass.render = function (renderer: any, _write: any, read: any, ...rest: any[]) {
+      const from = i && latest ? latest : read, to = targets[i % 2];
+      if (!this.renderToScreen) to.setSize(read.width, read.height);
+      draw.call(this, renderer, to, from, ...rest);
+      latest = to;
+    };
+  });
+  return targets;
 }
 
 /** The graphics chip the browser is really using, and whether it is the weak one. */

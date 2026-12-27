@@ -41,9 +41,8 @@ test('beta review regressions: downloads, opening, pause, retries, progression a
   await expect(page.locator('#resumeBtn')).toBeVisible();
   await page.click('#settingsBtn');
   await expect(page.locator('#opt-vol-music')).toBeVisible();
-  await page.locator('#opt-perfmode button[data-value="on"]').click();
-  expect(await page.evaluate(() => window.__rbTest.getFrameStats().shadows)).toBe(false);
-  expect(await page.evaluate(() => window.__rbTest.getBetaState().performanceMode)).toBe(true);
+  await page.locator('#opt-graphics button[data-value="low"]').click();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('rb-graphics-v1')).choice)).toBe('low'); // built at the next start
   await page.locator('#keybinding-list button[data-key="KeyW"]').click();
   await page.keyboard.press('ArrowUp');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('room-breach-settings-v2')).keybindings.KeyW)).toBe('ArrowUp');

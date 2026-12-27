@@ -1,12 +1,13 @@
 // Turns the settings panel into tabs and adds the preference rows. The original
 // rows are moved, not rebuilt, so their ids and bindings stay as they were.
+import { GRAPHICS_LEVELS, levelName, readGraphics, type GraphicsChoice } from "./graphics_level";
 import { PREF_DEFS, DIFFICULTY, prefs, setPref, resetPrefs, onPrefs, crosshairCss, type PrefDef, type PrefTab } from "./player_prefs";
 
 const TABS: PrefTab[] = ["Gameplay", "HUD & Crosshair", "Video", "Audio", "Controls", "Accessibility"];
 
 /** Where each original control lives now. */
 const EXISTING: Record<string, PrefTab> = {
-  "opt-perfmode": "Video", "opt-renderer": "Video", "opt-resscale": "Video", "opt-brightness": "Video",
+  "opt-renderer": "Video", "opt-resscale": "Video", "opt-brightness": "Video",
   "opt-contrast": "Video", "opt-saturation": "Video", "opt-fov": "Video", "opt-aa": "Video", "opt-cinematic": "Video",
   "opt-perf": "Video", "opt-shadows": "Video",
   "opt-vol-music": "Audio", "opt-vol-master": "Audio", "opt-vol-weapons": "Audio", "opt-vol-voices": "Audio",
@@ -67,6 +68,32 @@ function buildRow(def: PrefDef) {
   return row;
 }
 
+/** How much picture: Auto or a level. The game saves it and starts again (it listens for `rb-graphics`). */
+function graphicsRow(panel: HTMLElement) {
+  const row = document.createElement("div"), label = document.createElement("span"), hint = document.createElement("span");
+  const choice = document.createElement("span"), out = document.createElement("span");
+  row.className = "set-row"; label.className = "set-label"; hint.className = "set-hint"; out.className = "set-val";
+  choice.className = "set-choice set-choice-wrap"; choice.id = "opt-graphics";
+  label.textContent = "Graphics level"; label.append(hint);
+  const sync = () => {
+    const now = readGraphics() ?? { choice: "auto", auto: "medium" } as const;
+    hint.textContent = now.choice === "auto" ? `Auto picked ${levelName(now.auto)} for this computer. Lower runs smoother, higher looks better.`
+      : "Lower runs smoother, higher looks better. Auto picks one for this computer.";
+    for (const button of choice.querySelectorAll("button")) button.classList.toggle("on", button.dataset.value === now.choice);
+  };
+  for (const [value, text] of [["auto", "Auto"], ...GRAPHICS_LEVELS] as [GraphicsChoice, string][]) {
+    const button = document.createElement("button");
+    button.type = "button"; button.dataset.value = value; button.textContent = text;
+    button.addEventListener("click", () => {
+      if (readGraphics()?.choice === value) return;
+      panel.dispatchEvent(new CustomEvent("rb-graphics", { detail: value })); sync();
+    });
+    choice.append(button);
+  }
+  row.append(label, choice, out); sync();
+  return row;
+}
+
 export function installSettingsTabs(panel: HTMLElement | null) {
   if (!panel || panel.querySelector(".set-tabs")) return;
   const groups = panel.querySelector<HTMLElement>(".set-groups");
@@ -98,6 +125,7 @@ export function installSettingsTabs(panel: HTMLElement | null) {
     host.append(page);
   }
 
+  pages.Video.append(graphicsRow(panel));
   for (const def of PREF_DEFS) pages[def.tab].append(buildRow(def));
   for (const [id, tab] of Object.entries(EXISTING)) {
     const row = panel.querySelector(`#${id}`)?.closest(".set-row");

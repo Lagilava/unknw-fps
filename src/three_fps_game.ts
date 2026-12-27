@@ -8,7 +8,9 @@ import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
 import { loadStreetLight } from "./modules/street_light";
 import { createGpuClock, createSmartResolution, createUpscalePass, installTextureDetail, setTextureDetail } from "./modules/upscale";
-import { graphicsChip, hardwareShadows, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
+import { createRecordedFilms } from "./modules/recorded_films";
+import { chooseGraphics, deviceProfileNow, installLiteShading, levelName, lowerAuto } from "./modules/graphics_level";
+import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
@@ -104,7 +106,7 @@ import { gunSlot, perkFlag } from "./modules/hud_icons";
 import { audio, type Voice, type VolumeCategory } from "./modules/audio_engine";
 import { createAmbience } from "./modules/ambience";
 import { GUN_VOICES, VOICE_LINES, type StepSurface, type VoiceLine } from "./modules/sound_bank";
-import { KEY_LAYOUT, loadSettings, savedKeybindings, saveSettings } from "./modules/settings.js";
+import { KEY_LAYOUT, SETTINGS_STORAGE_KEY, loadSettings, savedKeybindings, saveSettings } from "./modules/settings.js";
 import { createGLTFLoader as createConfiguredGLTFLoader } from "./modules/three_loaders.js";
 import {
   fitModel,
@@ -192,32 +194,9 @@ declare module "three" {
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timeoutId));
   }
 
-  function getDevicePerformanceProfile() {
-    const cores = navigator.hardwareConcurrency || 4;
-    // deviceMemory is only exposed on secure contexts (localhost / HTTPS).
-    // When undefined (LAN http:// origin) treat it as "not a constraint" rather
-    // than defaulting to 4 GB which would silently downgrade LAN players to medium.
-    const memoryRaw = navigator.deviceMemory;
-    const memoryKnown = typeof memoryRaw === "number";
-    const memory = memoryKnown ? memoryRaw : 8; // assume capable when API unavailable
-    const mobile = /Mobi|Android|iPhone|iPad/.test(navigator.userAgent);
-
-    if (mobile) {
-      // Phones (incl. 4 GB RAM): the most aggressive profile. No post-FX, no
-      // shadows, low DPR + render scale. Gameplay is identical to desktop; only
-      // the rendering budget is trimmed so it holds a smooth frame rate.
-      return { tier: "low", mobile: true, antialias: false, maxDpr: 0.92, startScale: 0.82, minScale: 0.6, maxScale: 1.0, cinematic: false };
-    }
-    if (cores <= 4 || (memoryKnown && memory <= 4)) {
-      return { tier: "low", mobile: false, antialias: false, maxDpr: 0.95, startScale: 0.66, minScale: 0.36, maxScale: 0.82, cinematic: true };
-    }
-    if (cores >= 8 && memory >= 8) {
-      return { tier: "high", mobile: false, antialias: true, maxDpr: 1.55, startScale: 1, minScale: 0.62, maxScale: 1.1, cinematic: true };
-    }
-    return { tier: "medium", mobile: false, antialias: true, maxDpr: 1.25, startScale: 0.92, minScale: 0.54, maxScale: 1, cinematic: true };
-  }
-
-  const deviceProfile = getDevicePerformanceProfile();
+  // What the machine gets, or what the player asked for (modules/graphics_level.ts).
+  const deviceProfile = deviceProfileNow(!!loadSettings());
+  (window as any).__rbLite = deviceProfile.lite; // environment.js writes its surfaces by it
   const lowEndMode = deviceProfile.tier === "low";
   let performanceModeEnabled = lowEndMode;
   const mobileMode = !!deviceProfile.mobile;
@@ -584,7 +563,7 @@ declare module "three" {
     if ('toneMapping' in renderer) {
       // WebGL: the game's own look (modules/color_grade.ts). WebGPU can't take a custom tone map.
       const ownLook = rendererBackend === "webgl" && installStandardToneMapping(THREE);
-      if (rendererBackend === "webgl") { installArenaFog(THREE); skipIdleLights(THREE); hardwareShadows(THREE); installTextureDetail(THREE); } // before any material compiles
+      if (rendererBackend === "webgl") { installArenaFog(THREE); skipIdleLights(THREE); hardwareShadows(THREE); installTextureDetail(THREE); if (deviceProfile.lite) installLiteShading(THREE); } // before any material compiles
       renderer.toneMapping = ownLook ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
     }
     if ('toneMappingExposure' in renderer) renderer.toneMappingExposure = baseToneMappingExposure;
@@ -1859,14 +1838,14 @@ declare module "three" {
     // Cinematic Mode (Settings > Video). ON by default; a player's choice is saved as
     // savedSettings.cinematic. It adds the film grade and bloom on top of
     // the standard look, which is always on. See modules/color_grade.ts.
-    enabled: savedSettings?.cinematic ?? !performanceModeEnabled,
+    enabled: savedSettings?.cinematic ?? (deviceProfile.cinematic && !performanceModeEnabled),
   };
   // FXAA (cheap post-process AA, ~0.1ms) is independent of cinematic FX — it
   // needs the composer too, so ensureCinematicComposer() is shared by both and
   // builds itself whenever either is enabled. WebGPU has no composer here, so
   // this only ever applies on the WebGL path (native MSAA covers WebGPU).
   const antialiasState: any = {
-    enabled: savedSettings?.antialiasing ?? !performanceModeEnabled,
+    enabled: savedSettings?.antialiasing ?? (deviceProfile.antialias && !performanceModeEnabled),
   };
   // Resolved Cinematic Mode tuning. applyDevCinematic() overlays the "cinematic"
   // dev-console category on top; `look` is what the grade pass gets.
@@ -2265,8 +2244,9 @@ declare module "three" {
       composer.addPass(bloomPass);
       composer.addPass(cinematicPass);
       composer.addPass(fxaaPass);
-      if (!mobileMode) {
-        upscalePass = createUpscalePass(THREE);
+      upscalePass = mobileMode ? null : createUpscalePass(THREE);
+      keepFinishedPictureSmall(THREE, [cinematicPass, fxaaPass, upscalePass].filter(Boolean));
+      if (upscalePass) {
         upscalePass.enabled = false;
         upscalePass.warm(renderer);
         composer.addPass(upscalePass);
@@ -2530,7 +2510,7 @@ declare module "three" {
     if (!Number.isFinite(dt) || dt <= 0 || dt > 0.25 || document.hidden) {
       quality.sampleTimer = 0;
       quality.smoothDt = 1 / 60;
-      _governorStrikes = 0;
+      governorStrikes = 0;
       _autoFallbackStrikes = 0;
       return;
     }
@@ -2632,23 +2612,22 @@ declare module "three" {
     });
   }
 
-  // Resolution is player-controlled, so sustained low FPS must be handled at
-  // the selected scale rather than waiting for a floor we no longer approach.
-  // Offer a non-blocking Settings hint after several slow samples, once per player.
-  // Respects the dev override:
-  // quality.shadows "on"/"off" pins shadows and disables the governor for them.
-  let _governorStrikes = 0;
-  let _shadowPerformanceAsked = false;
+  // Still slow after the upscaler has done what it can? On Auto the next start gets a lower graphics level, and the
+  // shadows go now. A level the player chose is never changed, only pointed out, once.
+  let governorStrikes = 0, governorDone = false;
   function maybePerfGovernor() {
-    if (!devVal("quality", "autoPerfGovernor", true)) return;
-    if (devVal("quality", "shadows", "auto") !== "auto") return; // explicit on/off wins
-    if (game.state !== "playing") { _governorStrikes = 0; return; }
-    if (savedSettings?.performanceHintSeen || _shadowPerformanceAsked || !renderer.shadowMap?.enabled || cutscene.active) return;
-    if (quality.lastFps < 48) _governorStrikes++;
-    else _governorStrikes = Math.max(0, _governorStrikes - 1);
-    if (_governorStrikes >= 4) {
-      _shadowPerformanceAsked = true;
-      flashPerfNotice("Low frame rate — enable Performance Mode in Settings to reduce shadows and animation cost");
+    if (governorDone || !devVal("quality", "autoPerfGovernor", true)) return;
+    if (game.state !== "playing" || cutscene.active || !overlay?.classList.contains("hidden")) { governorStrikes = 0; return; }
+    const shrunk = !upscalePass?.enabled || quality.scale <= 0.68;
+    governorStrikes = quality.lastFps < 40 && shrunk ? governorStrikes + 1 : Math.max(0, governorStrikes - 1);
+    if (governorStrikes < 10) return;
+    governorDone = true;
+    const next = lowerAuto();
+    if (next) {
+      if (devVal("quality", "shadows", "auto") === "auto" && savedSettings?.shadows === undefined) setShadowsEnabled(false);
+      flashPerfNotice(`The game is running slowly here. Graphics will be ${levelName(next)} next time you open it. You can change this in Settings.`);
+    } else if (deviceProfile.level !== "lowest" && !savedSettings?.performanceHintSeen) {
+      flashPerfNotice("The game is running slowly here. A lower graphics level in Settings, Video will help.");
       saveSettings({ performanceHintSeen: true });
     }
   }
@@ -2661,15 +2640,14 @@ declare module "three" {
       t.id = "perf-notice-toast";
       t.style.cssText =
         "position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:99999;" +
-        "font:600 11px ui-monospace,monospace;letter-spacing:.06em;color:#ffd45a;" +
-        "background:rgba(20,14,4,.9);border:1px solid rgba(255,212,90,.4);padding:6px 14px;" +
-        "border-radius:999px;pointer-events:none;transition:opacity .3s;";
+        "font:600 16px/1.4 var(--grot);color:var(--ink);background:var(--white);padding:10px 16px;max-width:92vw;" +
+        "pointer-events:none;transition:opacity .3s;";
       document.body?.appendChild(t);
     }
     t.textContent = text;
     t.style.opacity = "1";
     clearTimeout(t._timer);
-    t._timer = setTimeout(() => { if (t) t.style.opacity = "0"; }, 3500);
+    t._timer = setTimeout(() => { if (t) t.style.opacity = "0"; }, 7000);
   }
 
   function recoverFromFrameHitch(rawDt) {
@@ -12513,6 +12491,7 @@ async function spawnEnemies(wave, options: any = {}) {
     fightLevel = fighting ? fightIntensity(danger) : 0;
     audio.music.update(cutscene.active ? .3 : fightLevel);
     const nextDark = Math.ceil(Math.max(1, game.wave) / 10) * 10;
+    if (game.wave % 10 === 9) void films.prepare(filmName(blackoutFor(nextDark).film?.cue ?? "cue_blackout"));
     void audio.music.preloadBlackout(game.wave % 10 >= 7 || (game.wave > 0 && game.wave % 10 === 0), blackoutFor(nextDark).film?.cue ?? "cue_blackout");
   }
   /** How hard the fight is right now, 0..1: who is close, how late the wave, how much is left of you. */
@@ -16072,35 +16051,14 @@ async function spawnEnemies(wave, options: any = {}) {
     const syncs: Array<() => void> = [];
 
     // ── Video ──────────────────────────────────────────────────────────────
-    // Bundles the existing individual levers rather than adding a parallel
-    // "low quality" code path elsewhere — toggling it just drives the same
-    // setters the other rows use, so it can never drift out of sync with them.
-    let performanceModeOn = performanceModeEnabled;
-    syncs.push(bindSettingChoice("opt-perfmode",
-      () => (performanceModeOn ? "on" : "off"),
-      value => {
-        performanceModeOn = value === "on";
-        performanceModeEnabled = performanceModeOn;
-        setShadowsEnabled(!performanceModeOn);
-        saveSettings({ shadows: !performanceModeOn });
-        saveSettings({ performanceMode: performanceModeOn });
-        if (performanceModeOn) {
-          setUserRenderScaleCap(0.65);
-          setUserAntialiasing(false);
-          if (cinematicState.enabled && cinematicCheckbox) {
-            cinematicCheckbox.checked = false;
-            cinematicCheckbox.dispatchEvent(new Event("change"));
-          }
-        } else {
-          setUserRenderScaleCap(1);
-          setUserAntialiasing(true);
-          if (!cinematicState.enabled && cinematicCheckbox) {
-            cinematicCheckbox.checked = true;
-            cinematicCheckbox.dispatchEvent(new Event("change"));
-          }
-        }
-        syncSettingsControls();
-      }));
+    // The level is chosen in settings_screen.ts. It decides what gets built, so it takes a fresh start: at once from
+    // the main menu, next time from a paused run.
+    document.getElementById("settingsPanel")!.addEventListener("rb-graphics", (event: any) => {
+      chooseGraphics(event.detail, SETTINGS_STORAGE_KEY);
+      const paused = overlay?.dataset.mode === "pause", note = document.getElementById("settings-note");
+      if (note) note.textContent = paused ? "The new graphics level starts the next time you open the game." : "Reloading with the new graphics level…";
+      if (!paused) setTimeout(() => window.location.reload(), 260);
+    });
 
     if (!mobileMode) document.querySelector<HTMLElement>('#opt-renderer [data-value="webgpu"]')?.remove();
     syncs.push(bindSettingChoice("opt-renderer", currentRendererPref, value => {
@@ -16176,14 +16134,13 @@ async function spawnEnemies(wave, options: any = {}) {
 
     // ── Reset ──────────────────────────────────────────────────────────────
     document.getElementById("settingsResetBtn")?.addEventListener("click", () => {
-      performanceModeOn = false;
-      performanceModeEnabled = false;
-      setShadowsEnabled(true);
-      saveSettings({ shadows: true, subtitles: true, cameraMotionScale: 1, invertY: false, toggleAds: false, keybindings: {}, keyLayout: KEY_LAYOUT });
+      performanceModeEnabled = lowEndMode;
+      setShadowsEnabled(!lowEndMode);
+      saveSettings({ shadows: !lowEndMode, subtitles: true, cameraMotionScale: 1, invertY: false, toggleAds: false, keybindings: {}, keyLayout: KEY_LAYOUT });
       subtitlesEnabled = true; cameraMotionScale = 1; invertY = false; toggleAds = false;
       for (const key of Object.keys(inputBindings)) delete inputBindings[key];
       syncBindingLabels();
-      saveSettings({ performanceMode: false });
+      saveSettings({ performanceMode: lowEndMode });
       setUserRenderScaleCap(1);
       setUserBrightness(1);
       setUserContrast(1);
@@ -16192,14 +16149,14 @@ async function spawnEnemies(wave, options: any = {}) {
       setMasterVolume(1);
       for (const cat of AUDIO_CATEGORIES) setCategoryVolume(cat, 1);
       setMuteWhenUnfocused(false);
-      setUserAntialiasing(true);
+      setUserAntialiasing(!lowEndMode);
       if (perfOverlay.visible) perfOverlay.toggle();
       if (hud.sensSlider) {
         hud.sensSlider.value = "1.0";
         hud.sensSlider.dispatchEvent(new Event("input"));
       }
-      if (cinematicCheckbox && !cinematicState.enabled) {
-        cinematicCheckbox.checked = true;
+      if (cinematicCheckbox && cinematicState.enabled === lowEndMode) {
+        cinematicCheckbox.checked = !lowEndMode;
         cinematicCheckbox.dispatchEvent(new Event("change"));
       }
       // Renderer preference is deliberately NOT reset — it is a device
@@ -16434,7 +16391,7 @@ async function spawnEnemies(wave, options: any = {}) {
     pendingEnemyDeaths.length = 0;
     clearDeathVisuals();
   };
-  async function watchCutscene(wave) {
+  async function watchCutscene(wave, onStart = () => {}, kept = false) {
     if (game.state !== "menu" || game.transitioning || cutscene.active) return;
     const introWasPlayed = introPlayedThisSession;
     watchingCutscene = true;
@@ -16445,17 +16402,21 @@ async function spawnEnemies(wave, options: any = {}) {
       await waitFrame();
       resetPlayer({ setStartTime: false });
       emptyArena();
+      keptFlame.owned = kept;
       game.wave = wave;
       if (wave > 1) void audio.music.preloadBlackout(true, blackoutFor(wave).film?.cue ?? "cue_blackout");
       applyWaveLighting(Math.max(1, wave - 1), false);
       arenaWeather?.setWave(Math.max(1, wave - 1), true);
+      const film = films.prepare(filmName(wave === 1 ? "cue_intro" : blackoutFor(wave).film?.cue ?? "cue_blackout"));
       await spawnEnemies(wave, { smooth: true, minDistance: 18, preferVisible: wave === 1 });
       ensureAllLiveEnemiesVisible();
       if (wave === 1) placeWaveOneWardensNearPlayer();
+      await Promise.race([film, sleep(6000)]);
       game.state = "playing";
       syncGameplayBodyClass();
       const started = wave === 1 ? startIntroCutscene(true) : startBlackoutCutscene(true);
       if (!started) hideTransitionCover();
+      onStart();
       while (started && cutscene.active) await waitFrame();
     } finally {
       cancelCutscene();
@@ -18591,7 +18552,7 @@ async function spawnEnemies(wave, options: any = {}) {
   const cutsceneSwayEuler = new THREE.Euler();
   const cutsceneSwayQuat = new THREE.Quaternion();
   // Disabled in verification runs (test=1), which assert exact cutscene poses.
-  const CUTSCENE_NO_SWAY = typeof window !== "undefined" && window.location.search.includes("test=1");
+  const CUTSCENE_NO_SWAY = typeof window !== "undefined" && window.location.search.includes("test=1") && !window.location.search.includes("record");
   function cutsceneEase(x) { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); }
   // Softer, slower cinematic curve for the big camera moves (ease-in-out cubic).
   function cutsceneEaseCine(x) { const c = Math.max(0, Math.min(1, x)); return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2; }
@@ -18599,13 +18560,18 @@ async function spawnEnemies(wave, options: any = {}) {
   // Cutscene sound: one scored cue (timed to the cut list, see scripts/audio/build-score.py)
   // plus spot effects. Both follow the picture's clock, so a slow machine stays in sync.
   type CutsceneSpot = [at: number, sound: string, volume: number, pan?: number, rate?: number];
+  // The same cutscenes as recorded videos (modules/recorded_films.ts). Whoever kept the flamethrower is not handed another.
+  const films = createRecordedFilms(canvas as HTMLCanvasElement, deviceProfile);
+  const filmName = (cue: string) => cue === "cue_blackout_20" && keptFlame.owned ? `${cue}_kept` : cue;
   const cutsceneSound = { cue: "", spots: [] as CutsceneSpot[], next: 0 };
   function startCutsceneSound(cue: string, spots: CutsceneSpot[]) {
     cutsceneSound.cue = cue;
     cutsceneSound.spots = spots.sort((a, b) => a[0] - b[0]);
     cutsceneSound.next = 0;
+    films.start(filmName(cue), cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB);
   }
   function updateCutsceneSound(t: number) {
+    films.at(t);
     audio.music.syncCue(cutsceneSound.cue, t);
     for (; cutsceneSound.next < cutsceneSound.spots.length; cutsceneSound.next++) {
       const [at, sound, volume, pan = 0, rate = 1] = cutsceneSound.spots[cutsceneSound.next];
@@ -18615,6 +18581,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   // Skipped: everything the cutscene was playing fades. Finished: the cue rings out.
   function endCutsceneSound(skipped: boolean) {
+    films.stop();
     if (!cutsceneSound.cue) return;
     cutsceneSound.cue = "";
     cutsceneSound.next = cutsceneSound.spots.length;
@@ -25418,7 +25385,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (bloomPass) bloomPass.strength = cinematicState.enabled
         ? (flameState.lightActive && flameFrame.surface && flameFrame.reach < 5 ? Math.min(.12, cinematicCfg.bloomStrength) : cinematicCfg.bloomStrength)
         : 0;
-      if (!juno.coversGame()) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
+      if (!juno.coversGame() && !films.covers(now)) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
       // CPU-side timing: total JS work (update + render-command issue) this frame.
       // If jsMs is small but the frame is long, the frame is GPU-bound; if jsMs is
       // large, it's CPU/draw-issue bound. Read via __rbTest.getFrameStats().
@@ -25929,7 +25896,7 @@ async function spawnEnemies(wave, options: any = {}) {
       advanceCutscene: (seconds: number) => { for (let k = 0, n = Math.round(seconds * 30); k < n && cutscene.active && !cutscene.introMode; k++) updateCutsceneCamera(1 / 30); return { t: cutscene.t, phase: cutscene.phase, phaseT: cutscene.phaseT, active: cutscene.active }; },
       /** Films a later blackout: jumps to its wave, starts it, and steps the picture by hand (with the loop paused). */
       filmBlackout: (wave: number, kept = false) => { game.state = "playing"; game.wave = wave; keptFlame.owned = kept; cancelCutscene(); return startBlackoutCutscene(true); },
-      watchCutscene, cutsceneSounds: () => ({ cue: cutsceneSound.cue, spots: cutsceneSound.spots }),
+      watchCutscene, recordedFilm: () => films.state(), cutsceneSounds: () => ({ cue: cutsceneSound.cue, spots: cutsceneSound.spots }),
       filmStep: (seconds: number, fps = 30) => {
         for (let k = 0, n = Math.round(seconds * fps), dt = 1 / fps; k < n && cutscene.active; k++) {
           updateArenaWeather(dt); updateThirdPersonCharacter(dt, { f: 0, s: 0, sprinting: false, jumping: false }); updateWeapon(dt); updateCameraFX(dt); updateFlamethrower(dt);
@@ -25938,6 +25905,13 @@ async function spawnEnemies(wave, options: any = {}) {
         }
         return { t: cutscene.phaseT, phase: cutscene.phase, dark: darkWaveActive, ahead: cutscene.ahead, behind: cutscene.behind };
       },
+      /** For record-films.cjs: sets a cutscene up as the F9 list does and holds it at its first moment, for filmStep to run. */
+      filmFromStart: (wave: number, kept = false) => new Promise<void>(ready => {
+        films.off = true;
+        void watchCutscene(wave, () => { animationReviewPaused = true; if (cinematicPass) cinematicPass.uniforms.uGrain.value = 0; ready(); }, kept);
+      }),
+      /** One frame of a recording: on by `seconds`, drawn, and the canvas to read in the same task. Nothing once it is over. */
+      filmDraw: (seconds: number) => { window.__rbTest.filmStep(seconds, 60); if (!cutscene.active) return { canvas: null }; renderScene(); return { canvas: renderer.domElement }; },
       filmFrame: () => { renderScene(); return { picture: renderer.domElement.toDataURL("image/jpeg", .85), black: +(cutscene.blackEl?.style.opacity || 0) }; },
       skipCutscene: () => { requestCutsceneSkip(); return cutscene.phase; },
       // Distance between the camera's world position and the expected TP camera
@@ -27793,6 +27767,7 @@ async function spawnEnemies(wave, options: any = {}) {
       getEnemyNav().survey(); // look at the whole map now, not in the middle of the first chase
       bootComplete = true;
       document.body.dataset.rbReady = "1";
+      if (!prefs.skipIntro && !window.location.search.includes("test=1")) void films.prepare("cue_intro");
       if (prefs.storyToasts) { juno.expectPrologue(); juno.expect(1); }
       setTimeout(hideLoadingScreen, 180);
       if (chip.weak && !mobileMode && !window.location.search.includes("test=1")) showGraphicsChipNotice(chip.weak, chip.name);
