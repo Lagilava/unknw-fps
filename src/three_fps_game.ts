@@ -4576,6 +4576,7 @@ function createLightningEffect() {
         slide: moves.sliding ? Math.hypot(player.velX, player.velZ) : 0, gun: long ? [gunFrom, gunTip] : undefined });
     }
     const near = (root: any, floor: number, grounded: boolean) => {
+      if (root.position.y < -.5) return; // waiting below ground, as in a cutscene
       const p = root.position, was = wetSpeed.get(root), far = Math.hypot(p.x - at.x, p.z - at.z);
       const now = was || { x: p.x, z: p.z, vx: 0, vz: 0 };
       if (was && dt > 0) { const k = Math.min(1, dt * 12), vx = (p.x - was.x) / dt, vz = (p.z - was.z) / dt; if (Math.hypot(vx, vz) < 14) { was.vx += (vx - was.vx) * k; was.vz += (vz - was.vz) * k; } was.x = p.x; was.z = p.z; } else wetSpeed.set(root, now);
@@ -18887,7 +18888,7 @@ async function spawnEnemies(wave, options: any = {}) {
     cutsceneSound.cue = cue;
     cutsceneSound.spots = spots.sort((a, b) => a[0] - b[0]);
     cutsceneSound.next = 0;
-    films.start(filmName(cue), cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB, cinematicState.enabled ? "cinematic" : "natural");
+    films.start(filmName(cue), cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB, cinematicState.enabled);
   }
   function updateCutsceneSound(t: number) {
     films.at(t);
@@ -25738,7 +25739,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (bloomPass) bloomPass.strength = wantsFinish()
         ? (flameState.lightActive && flameFrame.surface && flameFrame.reach < 5 ? Math.min(.12, cinematicCfg.bloomStrength) : cinematicCfg.bloomStrength)
         : 0;
-      if ((game.state === "playing" || game.state === "transition") && !cutscene.active && !menuBackdropActive() && !(isCoopGuest() && hostCoopPaused)) updateWater(dt * steps * worldScale);
+      if ((game.state === "playing" || game.state === "transition") && !menuBackdropActive() && !films.covers(now) && !(isCoopGuest() && hostCoopPaused)) updateWater(dt * steps * worldScale);
       if (!juno.coversGame() && !films.covers(now)) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
       // CPU-side timing: total JS work (update + render-command issue) this frame.
       // If jsMs is small but the frame is long, the frame is GPU-bound; if jsMs is
@@ -26256,7 +26257,7 @@ async function spawnEnemies(wave, options: any = {}) {
         for (let k = 0, n = Math.round(seconds * fps), dt = 1 / fps; k < n && cutscene.active; k++) {
           updateArenaWeather(dt); updateThirdPersonCharacter(dt, { f: 0, s: 0, sprinting: false, jumping: false }); updateWeapon(dt); updateCameraFX(dt); updateFlamethrower(dt);
           if (!cutscene.introMode) for (const e of liveEnemies) ensureLiveEnemyVisible(e);
-          updateParticles(dt); updateCutsceneCamera(dt); updateIntroCutscene(dt);
+          updateParticles(dt); updateCutsceneCamera(dt); updateIntroCutscene(dt); updateWater(dt);
         }
         return { t: cutscene.phaseT, phase: cutscene.phase, dark: darkWaveActive, ahead: cutscene.ahead, behind: cutscene.behind };
       },

@@ -20,24 +20,17 @@ async function plays4k() {
   try { const can = await navigator.mediaCapabilities.decodingInfo(AV1_4K); return can.supported && can.smooth && can.powerEfficient; } catch (_) { return false; }
 }
 
-/** The films are recorded in RECORDED_LOOK (color_grade.ts). This turns the arrival's colours into the look on screen: a curve per
- *  channel, then a matrix, fitted on pictures of wave one in each look: fit again when wave one's grade changes. The blackout
- *  films need none: the looks are nearly the same in the dark. */
-export type FilmColours = "natural" | "cinematic";
-const FILM_COLOURS: Record<FilmColours, { r: string; g: string; b: string; mix: string }> = {
-  natural: {
-    r: "0 .181 .327 .517 .687 .871", g: "0 .158 .314 .565 .744 .952", b: "0 .151 .322 .622 .843 1",
-    mix: ".993 .022 .022 0 0  -.028 .995 .01 0 0  -.033 -.008 1 0 0  0 0 0 1 0",
-  },
-  cinematic: {
-    r: "0 .111 .264 .474 .661 .907", g: "0 .113 .272 .528 .773 1", b: "0 .127 .295 .584 .874 .996",
-    mix: ".995 .044 .057 0 0  -.029 .999 .019 0 0  -.027 -.011 .996 0 0  0 0 0 1 0",
-  },
+/** The films are recorded in the standard look (RECORDED_LOOK in color_grade.ts). For players in Cinematic Mode this turns the arrival's
+ *  colours into wave one's film grade: a curve per channel, then a matrix, fitted on pictures of wave one in both looks. Fit again when
+ *  either grade changes. The blackout films need none: the looks are nearly the same in the dark. */
+const CINEMATIC_COLOURS = {
+  r: "0 .162 .399 .645 .888 1", g: "0 .178 .402 .635 .857 1", b: "0 .198 .41 .618 .824 1",
+  mix: ".878 .143 -.028 0 0  .002 .998 .001 0 0  -.008 -.023 1.032 0 0  0 0 0 1 0",
 };
-function colourFilter(look: FilmColours) {
-  const id = `film-${look}`;
+function cinematicFilter() {
+  const id = "film-cinematic";
   if (!document.getElementById(id)) {
-    const { r, g, b, mix } = FILM_COLOURS[look];
+    const { r, g, b, mix } = CINEMATIC_COLOURS;
     document.body.insertAdjacentHTML("beforeend", `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="${id}" color-interpolation-filters="sRGB">
       <feComponentTransfer><feFuncR type="table" tableValues="${r}"/><feFuncG type="table" tableValues="${g}"/><feFuncB type="table" tableValues="${b}"/></feComponentTransfer>
       <feColorMatrix values="${mix}"/></filter></svg>`);
@@ -96,11 +89,11 @@ export function createRecordedFilms(canvas: HTMLCanvasElement, device: { level: 
   }
 
   /** The cutscene begins. `seconds` is how long its recorded part lasts as the game would draw it now. */
-  function start(name: string, seconds: number, look?: FilmColours) {
+  function start(name: string, seconds: number, cinematic = false) {
     if (api.off || held !== name || !video || video.readyState < 2 || Math.abs(seconds - FILM_SECONDS[name]) > .05) return false;
     playing = true; clock = 0; seen = -1; lateSince = 0;
     const own = canvas.style.filter; // the player's own contrast and colour
-    video.style.filter = look && name === "cue_intro" ? `${colourFilter(look)} ${own === "none" ? "" : own}` : own;
+    video.style.filter = cinematic && name === "cue_intro" ? `${cinematicFilter()} ${own === "none" ? "" : own}` : own;
     video.currentTime = 0; video.playbackRate = 1; video.hidden = false;
     video.play().catch(() => stop());
     return true;

@@ -61,14 +61,9 @@ export const CINEMATIC_LOOK: Look = {
 export type Film = Partial<Look>;
 export const filmLook = (film: Film): Look => ({ ...CINEMATIC_LOOK, ...film });
 
-/** The look the cutscene films in assets/films were recorded in. Only the recorder still uses it, so that a film
- *  made again matches the others; recorded_films.ts turns it into the look on screen. */
-export const RECORDED_LOOK: Look = {
-  exposure: 0.84, warmth: 0.08, blackPoint: 0.025, whitePoint: 0.93, gamma: 1, curve: 0.66,
-  saturation: 0.84, vibrance: 0.12, density: 0.18, teal: 0.85,
-  shadowTint: [-0.075, 0.011, 0.047], highTint: [0.052, 0.014, -0.058],
-  halation: 0.35, vignette: 0.36, grain: 0, chroma: 0, chromaOffset: 0.0016, adapt: 0,
-};
+/** The look the cutscene films in assets/films are recorded in: the standard one, because that is what most players see. Its
+ *  grain would only cost data in a film. recorded_films.ts turns the arrival into Cinematic Mode for those who chose that. */
+export const RECORDED_LOOK: Look = { ...STANDARD_LOOK, grain: 0 };
 
 /** The look between two, for a change of weather. */
 export function mixLook(a: Look, b: Look, t: number): Look {
@@ -82,7 +77,7 @@ export function mixLook(a: Look, b: Look, t: number): Look {
 
 /** Blackout waves sit almost entirely below 0.2, where a daylight curve is just black. */
 export function blackoutLook(look: Look): Look {
-  const film = look !== STANDARD_LOOK;
+  const film = look !== STANDARD_LOOK && look !== RECORDED_LOOK;
   return {
     ...look, exposure: 1, warmth: 0, blackPoint: 0, whitePoint: 1, gamma: 1, curve: film ? 0.35 : 0.12,
     saturation: 1, vibrance: 0, density: 0, teal: 0, adapt: 0,
