@@ -145,8 +145,13 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     keeps a block centred on x = -12 for the same reason.
   - Emissive signs and screens register in `scene.userData.nightGlow`; `arena_weather.ts` fades them
     with the night. Never real lights.
-  - `modules/skyline.ts` is everything past the playable street: one mesh, windows and night offices
-    in the shader, near detail fading in by `fwidth`. WebGPU gets a small printed bay (`plain`).
+  - `modules/skyline.ts` is everything past the playable street: 91 towers, one mesh, one draw. Asked for: "most of the far towers ... don't look
+    like buildings". Never draw a front as a grid of equal windows again. Eight kinds of real front (`FRONT_SIZES`) are baked as relief by
+    `src/scripts/bake-city-fronts.py` (numpy, 50 s) into `assets/textures/city/`: a repeating shaft, plus ground floors and a top storey. The shader
+    looks into the reveals, throws the sun's shadow of every ledge, draws blinds, and lights homes, offices and shops differently at night.
+    Whole bays always fit a wall (`quad`). Cornices, water tanks and plant are geometry. Varyings such as `vTower.z` are not exact: compare with .5
+    margins. WebGPU gets a small printed bay (`plain`). `mesh.userData.ready` resolves when the pictures are in.
+  - Street windows (`roomSurface`): curtains and blinds catch the daylight; panes under 3.3 m are shops, open day and night, with shelves or a counter.
   - Its haze (`RB_CITY_AIR` in the fog chunk) fades to the sky right behind each tower (`atmo.air`) and thins with height. Never fade it to the
     plain fog colour: that made the towers pale cut-outs, brighter than the sky.
   - `modules/city_shade.ts` is its own small shadow map, swept again only when the sun moves: tower shadows, and dim streets between them.

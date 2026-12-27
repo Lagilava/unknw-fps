@@ -28,7 +28,7 @@ const { loadInteriorSet } = await import('./modules/interior_set.ts');
 await loadInteriorSet(THREE,scene,renderer,[],GLTFLoader);
 await window.buildExteriorPlayArea(THREE,scene,renderer);
 const { buildSkyline } = await import('./modules/skyline.ts');
-buildSkyline(THREE,scene);
+await buildSkyline(THREE,scene).userData.ready;
 const hdr=await new RGBELoader().loadAsync('../assets/hdri/kloppenheim_06_puresky_2k.hdr');
 hdr.mapping=THREE.UVMapping;hdr.generateMipmaps=false;hdr.minFilter=hdr.magFilter=THREE.LinearFilter;hdr.wrapS=THREE.RepeatWrapping;
 const { createArenaWeather } = await import('./modules/arena_weather.ts');

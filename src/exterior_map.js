@@ -744,7 +744,7 @@
     const windowRng = seededRandom('district-windows');
     function roomSurface(material) {
       material.userData.rooms = true;
-      material.customProgramCacheKey = () => 'district-rooms';
+      material.customProgramCacheKey = () => 'district-rooms-2';
       material.onBeforeCompile = shader => {
         ARENA.use(shader);
         shader.vertexShader = 'varying vec3 vRoomWorld, vRoomNormal;\nvarying vec2 vRoomUv;\n' + shader.vertexShader.replace('#include <worldpos_vertex>', `
@@ -774,8 +774,22 @@
             vec3 lampC = mix(vec3(1., .66, .34), vec3(.55, .85, 1.), step(.78, h2));
             float lit = step(1. - (.18 + .34 * rbState.w), h) * step(.02, rbState.w);
             float blind = step(1. - .45 * step(.5, h3), f.y) * (.75 + .25 * step(.5, fract(f.y * 26.)));
-            vec3 inside = c * (lit * lampC * (.1 + 2.25 * rbState.w) + vec3(.035, .04, .05) * (1. - rbState.w * .8));
-            inside = mix(inside, vec3(.5, .47, .42) * (lit * lampC * (.05 + .97 * rbState.w) + .03), blind);
+            // At street level it is a shop: open, lit even by day, with goods on the shelves at the back.
+            float shop = step(vRoomWorld.y, 3.3) * step(.12, h), day = 1. - rbState.w;
+            if (shop > .5 && t == 1. / d.z && q.y < .74) {
+              // Half have shelves of small goods, a kind to each stretch; the others a counter with somebody's things on it.
+              vec2 shelf = vec2(q.x * 26., q.y * 8.), item = floor(shelf); float gh = roomHash(item + id * 3.), sort = roomHash(vec2(floor(item.x / 5.), item.y) + id);
+              vec3 goods = mix(mix(vec3(.46, .30, .20), vec3(.52, .47, .36), step(.4, sort)), vec3(.25, .31, .31), step(.75, sort)) * (.65 + .6 * gh);
+              float stands = step(fract(shelf.y), .4 + .4 * gh) * step(.14, fract(shelf.x));
+              c = h2 > .45 ? mix(vec3(.17, .13, .1), goods, stands) : q.y < .42 ? vec3(.2, .14, .09) * (1. - .5 * step(.39, q.y)) : q.y < .5 && gh > .6 ? vec3(.12) : c;
+            }
+            blind *= 1. - shop;
+            // Curtains drawn to the sides, in the cloth of whoever lives there.
+            float drape = (1. - shop) * step(h2, .5) * step(.5 - abs(f.x - .5), .09 + .16 * h3);
+            vec3 cloth = mix(mix(vec3(.62, .57, .48), vec3(.42, .27, .2), step(.7, h3)), vec3(.32, .4, .42), step(.72, h)) * (drape > 0. ? .8 + .2 * sin(f.x * 95.) : 1.);
+            float fabric = max(blind, drape);
+            vec3 inside = c * (lit * lampC * (.1 + 2.25 * rbState.w) + vec3(.035, .04, .05) * (1. - rbState.w * .8) + shop * (vec3(.17, .14, .1) * day + vec3(1., .74, .45) * .75 * rbState.w * (1. - lit)));
+            inside = mix(inside, cloth * lit * lampC * (.05 + .85 * rbState.w), fabric);
             float bar = max(step(abs(f.x - .5), .018), step(abs(f.y - .62), .014));
             // A long reflection of the opposite roof line, broken by
             // the sash. Keep occupied rooms visible through the glazing.
@@ -785,9 +799,9 @@
             float reflectedSky=smoothstep(skyline-.035,skyline+.035,sight.y);
             float grazing=pow(1.-abs(dot(V,rN)),3.);
             vec3 outside=mix(vec3(.032,.04,.044),vec3(.34,.46,.57),reflectedSky);
-            float film=(.21+.49*grazing)*(.72+.45*h3)*(1.-.93*rbState.w);
+            float film=(1.-.55*fabric)*(.21+.49*grazing)*(.72+.45*h3)*(1.-.93*rbState.w);
             totalEmissiveRadiance=(inside+outside*film)*(1.-bar);
-            diffuseColor.rgb *= .25;
+            diffuseColor.rgb = mix(diffuseColor.rgb * .25, cloth * .5, fabric * (1. - bar)); // daylight falls on the cloth
           }
         `).replace('#include <roughnessmap_fragment>', `
           #include <roughnessmap_fragment>
@@ -1250,13 +1264,15 @@
     const signOn = (f, id, u, y, o, width, mat) => { const [x, z] = at(f, u, o); sign(id, x, y, z, width, facing(f), mat); };
 
     const FRONTS = {
-      walkup:  { pitch: 2.9, ww: 1.2, wh: 2.0, sill: .75, trim: 'stone', heads: true, cornice: 'brackets' },
-      deco:    { pitch: 3.1, ww: 1.6, wh: 2.6, sill: .5, trim: 'stone', fins: .34, dark: true, cornice: 'steps' },
+      walkup:  { pitch: 2.9, ww: 1.2, wh: 2.0, sill: .75, trim: 'stone', heads: true, cornice: 'brackets', quoins: true },
+      deco:    { pitch: 3.1, ww: 1.6, wh: 2.3, sill: .95, trim: 'stone', fins: .34, dark: true, panels: true, cornice: 'steps' },
       loft:    { pitch: 4.4, ww: 3.4, wh: 2.5, sill: .65, trim: 'concrete', mullions: 3, cornice: 'plain', piers: .16 },
       oriel:   { pitch: 3.0, ww: 1.3, wh: 2.1, sill: .65, trim: 'stone', heads: true, cornice: 'brackets', oriels: true },
       flats:   { pitch: 3.8, ww: 2.3, wh: 2.35, sill: .12, trim: 'concrete', cornice: 'plain', balconies: true, bands: true },
       modern:  { pitch: 5.0, ww: 4.5, wh: 2.1, sill: .8, trim: 'concrete', mullions: 4, cornice: 'plain', bands: true, dark: true },
     };
+    const bronze = std({ color: 0x5a4630, roughness: .62, metalness: .25 });
+    bronze.name = 'Exterior / bronze panels'; layer(bronze, 1); bronze.userData.impactSurface = 'metal';
     const pane = rng => rng() < .3 ? M.winOff : rng() < .5 ? M.winBlue : M.winDim;
 
     function windowGrid(f, spec, style, rng, near, y0, rows, fh, openings) {
@@ -1270,7 +1286,10 @@
         let y = y0;
         for (let r = 0; r < rows; r++) {
           const wy = y0 + r * fh + style.sill, wt = Math.min(wy + style.wh, yTop - .2);
-          on(f, style.dark ? M.metalDark : body, a, b, y, wy, -REVEAL, style.dark ? -.12 : 0);
+          on(f, style.panels ? bronze : style.dark ? M.metalDark : body, a, b, y, wy, -REVEAL, style.dark ? -.12 : 0);
+          if (style.panels && near && r) for (let k = 0; k < 3; k++) { // a stepped fan on every panel, as on the towers behind
+            on(f, bronze, a + .2 + k * .2, b - .2 - k * .2, y + .28 + k * .3, y + .44 + k * .3, -.12, -.05); on(f, bronze, mid - .05, mid + .05, y + .1, wy - .16, -.12, -.03);
+          }
           y = wt;
           on(f, pane(rng), a, b, wy, wt, -REVEAL, -.29);
           on(f, trim, a - .1, b + .1, wy - .12, wy, -.29, .11);
@@ -1289,6 +1308,10 @@
       }
       on(f, body, last, f.len, y0, yTop, -REVEAL, 0);
       if (style.bands) for (let r = 0; r <= rows; r++) on(f, trim, 0, f.len, y0 + r * fh - .14, y0 + r * fh + .1, -.05, .14);
+      if (style.quoins) { // dressed stone at the corners, and a course of it round the building over the shops and under the top storey
+        for (let y = y0 + .3, k = 0; y < yTop - .9; y += .62, k++) for (const end of [0, 1]) { const w = k % 2 ? .62 : .4; on(f, trim, end ? f.len - w : -.05, end ? f.len + .05 : w, y, y + .54, -.02, .05); }
+        for (const y of [y0 + .02, yTop - fh]) { on(f, trim, 0, f.len, y, y + .2, -.02, .09); on(f, trim, 0, f.len, y + .2, y + .28, -.02, .15); }
+      }
       if (style.fins) for (let c = 0; c <= n; c++) { const u = .7 + c * pitch; on(f, trim, u - .16, u + .16, y0, yTop + (c % 2 ? 1.5 : 2.3), 0, style.fins); }
       if (style.piers) for (let c = 0; c <= n; c++) { const u = Math.min(f.len - .45, Math.max(.45, .7 + c * pitch)); on(f, body, u - .38, u + .38, y0, yTop, 0, style.piers); on(f, trim, u - .44, u + .44, yTop - .5, yTop - .2, 0, style.piers + .07); }
       return spots;
