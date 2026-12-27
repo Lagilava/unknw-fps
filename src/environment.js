@@ -727,15 +727,16 @@
       prev.call(this, shader, renderer);
       shader.uniforms.rbSky = siteSky; shader.uniforms.rbLamp = siteLamp;
       shader.uniforms.rbNight = atmo.state; shader.uniforms.rbEdge = atmo.lines;
+      shader.uniforms.rbRimGain = { value: material.userData.rimGain ?? 1 };
       shader.uniforms.rbSkyOrigin = siteSkyOrigin; shader.uniforms.rbSkySize = siteSkySize;
       shader.vertexShader = "varying vec3 vRbActor;\n" + shader.vertexShader.replace("#include <worldpos_vertex>",
         "#include <worldpos_vertex>\n  vRbActor = (modelMatrix * vec4(transformed, 1.0)).xyz;");
       shader.fragmentShader = "varying vec3 vRbActor;\n" + RB_SKY_UNIFORMS +
-        "uniform vec4 rbNight, rbEdge;\n" + shader.fragmentShader.replace("#include <aomap_fragment>", RB_ACTOR_SKY)
+        "uniform vec4 rbNight, rbEdge; uniform float rbRimGain;\n" + shader.fragmentShader.replace("#include <aomap_fragment>", RB_ACTOR_SKY)
           // After dark the arena's light picks out the edge of every body, so nobody melts into the night.
           .replace("#include <opaque_fragment>", `{
             float rbRim = 1. - clamp(dot(normalize(normal), normalize(vViewPosition)), 0., 1.);
-            outgoingLight += (rbEdge.rgb * .7 + .15) * rbRim * rbRim * rbRim * smoothstep(.35, 1., rbNight.w) * .55;
+            outgoingLight += (rbEdge.rgb * .7 + .15) * rbRim * rbRim * rbRim * smoothstep(.35, 1., rbNight.w) * .55 * rbRimGain;
           }
           #include <opaque_fragment>`);
       useStreet(shader, .35, 1.4); // a higher floor, for the same reason as above
@@ -744,54 +745,80 @@
   }
 
   /** Light a character or gun like the world. `cast`: skinned bodies also throw a sun shadow. */
-  // Pete shares one Phong-derived texture set from his boots to his hard hat.
-  // Separate surface response without duplicating the source maps.
+  // The player shares one texture set from boots to hard hat (bake-player.py). Its alpha is how rough each spot is, and
+  // player-cloth.webp is the weave close up: a picture with mipmaps, so it fades with distance instead of crawling.
+  const clothSheet = { value: null };
   function workwear(THREE, root) {
     const vest = root.getObjectByName("Ch17_Vest");
     if (!vest?.isSkinnedMesh || vest.userData.siteFabric) return;
+    clothSheet.value = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); // plain until it loads
+    clothSheet.value.needsUpdate = true;
+    new THREE.TextureLoader().load("../assets/textures/player-cloth.webp", (t) => {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.name = "Player cloth"; clothSheet.value = t;
+    });
+    // tint, how strong the scan's folds are, brightness, and what it is made of.
     const finishes = {
-      Vest: [0xfff5c7, .56, .72, .7], Shirt: [0xadc5ce, .94, .58, 1.5],
-      Pants: [0xbac8c8, .91, .64, 1.9], Boots: [0xab9480, .73, .79],
-      Helmet: [0xffc151, .41, .45, .7]
+      Vest: [0xffffff, 1.05, 1, "knit"], Shirt: [0xb9c8d2, 1.15, 1.45, "twill"], Pants: [0xc6cccb, 1.15, 1.7, "twill"],
+      Boots: [0xc4ae98, 1.1, .9, "hide"], Helmet: [0xf0b548, .8, .86, "shell"], Body: [0xffffff, .9, .96, "skin"],
     };
-    for (const [part, [tint, rough, normal, lift = 1]] of Object.entries(finishes)) {
+    for (const [part, [tint, folds, lift, kind]] of Object.entries(finishes)) {
       const mesh = root.getObjectByName("Ch17_" + part);
       if (!mesh?.material?.isMeshStandardMaterial) continue;
       const m = mesh.material.clone();
-      m.color.multiply(new THREE.Color(tint)).multiplyScalar(lift); // the scan's trousers were nearly black
-      m.roughnessMap = null;
-      m.metalnessMap = null;
-      m.roughness = rough;
+      m.color.set(tint).multiplyScalar(lift); // the scan's trousers were nearly black
+      m.roughnessMap = m.metalnessMap = null;
+      m.roughness = { shell: .5, skin: .55 }[kind] ?? .9;
       m.metalness = 0;
-      m.normalScale.multiplyScalar(normal);
-      // Evaluate dust in bind space so the marks travel with the limbs.
-      // The vest tape is picked by its yellow pigment, never a screen mask.
-      if (!m.map) { mesh.material=m; continue; }
-      m.customProgramCacheKey=()=>"yard-fabric-"+part;
-      m.onBeforeCompile=shader=>{
-        shader.vertexShader="varying vec3 clothPos;\n"+shader.vertexShader.replace("#include <begin_vertex>",
+      m.normalScale.setScalar(folds);
+      m.userData.rimGain = .3; // the player is always close: a strong night edge made the sleeves glow
+      mesh.material = m;
+      if (!m.map) continue;
+      m.customProgramCacheKey = () => "yard-fabric2-" + kind;
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.clothSheet = clothSheet;
+        shader.vertexShader = "varying vec3 clothPos;\n" + shader.vertexShader.replace("#include <begin_vertex>",
           "#include <begin_vertex>\n clothPos=position;");
-        shader.fragmentShader="varying vec3 clothPos;\n"+shader.fragmentShader.replace("#include <color_fragment>",`
+        const cloth = kind === "twill" || kind === "knit";
+        shader.fragmentShader = "varying vec3 clothPos; uniform sampler2D clothSheet;\n" + shader.fragmentShader.replace("#include <color_fragment>", `
+          float ownRough = texture2D(map, vMapUv).a;
           #include <color_fragment>
-          vec2 weave=vMapUv*vec2(384.,452.);
-          vec2 stitch=fract(weave);
-          float thread=abs(stitch.x-.5)+abs(stitch.y-.5);
-          float nearCloth=1.-smoothstep(.24,.88,length(fwidth(weave)));
-          float grain=fract(52.982*fract(dot(floor(weave),vec2(.06711,.00584))));
-          float wear=.5+.25*sin(clothPos.x*36.+sin(clothPos.y*74.))+.25*sin(clothPos.z*67.+clothPos.y*14.);
-          float soil=1.-smoothstep(.08,.65,clothPos.y+.12*wear);
-          float grit=smoothstep(.82,.97,grain*.43+wear*.57)*nearCloth;
-          float tape=${part==='Vest'?'smoothstep(.19,.46,diffuseColor.g-diffuseColor.b)':'0.'};
-          diffuseColor.rgb*=1.+nearCloth*(thread-.5)*.22-.13*wear;
-          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.165,.117,.079),(.46*soil+.6*grit)*(1.-tape));
-          diffuseColor.rgb*=1.+.21*tape;
-        `).replace("#include <roughnessmap_fragment>",`
-          #include <roughnessmap_fragment>
-          roughnessFactor=clamp(roughnessFactor+.15*soil+.12*wear-.35*tape,.23,1.);
+          ${cloth ? `vec3 weave = texture2D(clothSheet, vMapUv * ${kind === "knit" ? "46." : "74."}).rgb;` : ""}
+          ${kind === "knit" ? `
+            float tape = smoothstep(.80, .66, ownRough); // the sewn-on strips are smoother than the knit
+            diffuseColor.rgb *= 1. - .34 * (1. - weave.b) * (1. - tape);
+          ` : kind === "twill" ? `
+            // Dust climbs from the boots; it is laid out on the unposed body, so it moves with the legs.
+            float soil = 1. - smoothstep(.06, .62, clothPos.y + .1 * sin(clothPos.x * 31. + sin(clothPos.y * 43.)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.165, .125, .088), .42 * soil);
+            diffuseColor.rgb *= 1. + (weave.r - weave.g) * .55;
+          ` : ""}
+        `).replace("#include <roughnessmap_fragment>", `
+          float roughnessFactor = clamp(ownRough, .12, 1.);
+        `).replace("#include <normal_fragment_maps>", `
+          #include <normal_fragment_maps>
+          ${kind === "twill" ? "normal = normalize(normal + tbn * vec3((weave.rg - .502) * .62, 0.));" : ""}
+        `).replace("#include <lights_fragment_end>", `
+          #include <lights_fragment_end>
+          ${kind === "skin" && !window.__rbLite ? `
+          #if NUM_DIR_LIGHTS > 0
+            { // Light goes a little way into skin and comes out red where the shadow starts.
+              float skinSun = dot(normal, directionalLights[0].direction);
+              float skinEdge = smoothstep(-.32, .02, skinSun) * (1. - smoothstep(.02, .42, skinSun));
+              reflectedLight.directDiffuse += diffuseColor.rgb * vec3(.30, .075, .035) * skinEdge * directionalLights[0].color * .22;
+            }
+          #endif` : ""}
+          ${kind === "knit" ? `
+          #if NUM_DIR_LIGHTS > 0
+            { // Glass beads send light back the way it came.
+              float back = pow(max(dot(normalize(vViewPosition), directionalLights[0].direction), 0.), 6.);
+              reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * back * smoothstep(.6, .45, ownRough) * .16;
+            }
+          #endif` : ""}
         `);
       };
-      mesh.material = m;
     }
+    const hair = root.getObjectByName("Ch17_Hair")?.material;
+    if (hair) { hair.transparent = false; hair.alphaTest = .36; }
     vest.userData.siteFabric = true;
   }
 
@@ -828,6 +855,7 @@
         #include <color_fragment>
         vec3 propA = abs(vPropNor);
         vec2 propUv = propA.y > max(propA.x, propA.z) ? vPropPos.xz : propA.x > propA.z ? vPropPos.zy : vPropPos.xy;
+        ${kind === "gear" ? "propUv *= 4.;" : ""} // things you hold are seen closer
         vec3 propFine = texture2D(propSheet, propUv * 1.7).rgb, propBroad = texture2D(propSheet, propUv.yx * .47 + .3).rgb;
         float propBend = length(fwidth(normalize(vPropNor))) / max(length(fwidth(vPropPos)), 1e-5); // rounded corners
         float propWorn = smoothstep(9., 30., propBend) * smoothstep(.3, .6, propFine.g * .6 + propBroad.g * .5);
@@ -844,8 +872,8 @@
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.13, .085, .05), propFilm);
       ` : `
         diffuseColor.rgb *= .72 + .46 * propBroad.g;
-        float propChip = smoothstep(.75, .79, propBroad.g * .55 + propFine.g * .5 + propLow * .06);
-        propChip = max(propChip, propWorn * .9);
+        float propChip = ${kind === "gear" ? ".6 * " : ""}smoothstep(.75, .79, propBroad.g * .55 + propFine.g * .5 + propLow * .06);
+        propChip = max(propChip, propWorn * ${kind === "gear" ? ".5" : ".9"});
         diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.17, .075, .035), vec3(.34, .33, .31), step(.5, propFine.g)), propChip * .85);
         diffuseColor.rgb *= 1. - .3 * smoothstep(.6, .72, propFine.r);
         float propFilm = clamp(propLow * (.4 + .4 * propFine.g) + propUp * .2 * propBroad.g, 0., .7);
@@ -2736,7 +2764,7 @@
     // Paint, timber and spoil share one patch: world-space grime over vertex colour.
     const weathered = (material, id, body) => {
       material.vertexColors = true;
-      material.customProgramCacheKey = () => `rb-set-${id}`;
+      material.customProgramCacheKey = () => `rb-set2-${id}`;
       material.onBeforeCompile = (shader) => {
         patchWorldVertex(shader);
         useLattice(THREE, shader);
@@ -2760,10 +2788,17 @@
     applyPhotographicMaterial(THREE, renderer, paint, "metal"); paint.map = null; paint.metalnessMap = null; paint.roughnessMap = null; paint.aoMap = null;
     weathered(paint, "paint", `
       diffuseColor.rgb *= .84 + .3 * rbBroad;
-      // Chips down to primer and rust, gathered in patches; dust on ledges and low down.
-      float rbChip = smoothstep(.76, .82, rbNoise(rbP * 26.) * .42 + rbBroad * .7);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.12, .055, .028), rbChip * .75);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.29, .25, .19), clamp(rbLow * .5 + rbTop * .3 * rbBroad * 1.6, 0., .7));
+      // Small chips down to primer and rust, gathered in patches and along rounded edges; dust on ledges and low down.
+      // Dark things (rubber, tracks, glass) have no paint to lose and show less dust.
+      float rbPale = smoothstep(.012, .06, dot(diffuseColor.rgb, vec3(.33)));
+      float rbBend = length(fwidth(rbN)) / max(length(fwidth(vRbWorld)), 1e-5);
+      float rbEdge = smoothstep(14., 60., rbBend) * smoothstep(.35, .6, rbBroad + rbFine * .25);
+      float rbChip = smoothstep(.78, .83, rbNoise(rbP * 61.) * .34 + rbNoise(rbP * 23. + 7.) * .16 + rbBroad * .62);
+      rbChip = max(rbChip, rbEdge * .7) * rbPale;
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.12, .055, .028), vec3(.23, .21, .19), rbFine), rbChip * .75);
+      float rbRun = smoothstep(.62, .8, rbNoise(vec2(rbP.x * 19., rbP.y * 1.3))) * smoothstep(.4, .65, rbBroad) * (1. - rbTop); // rain through the dirt
+      diffuseColor.rgb *= 1. - .22 * rbRun;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.29, .25, .19), clamp(rbLow * .5 + rbTop * .3 * rbBroad * 1.6, 0., .7) * mix(.35, 1., rbPale));
     `).userData.impactSurface = "metal";
     const wood = new THREE.MeshStandardMaterial({ roughness: .92, metalness: 0, color: 0xf2e6cf });
     applyPhotographicMaterial(THREE, renderer, wood, "wood");

@@ -4,8 +4,8 @@
 //
 // `createPackGauge` is only the behaviour (what is lit, and when), with no three.js in it.
 // `createTimePack` is the model. Everything is in the rig's bind space, on top of the receiver
-// from yard-kit.glb: +Z is the way the player faces, so the bars look towards -Z.
-// Three small draws (four while the cord is out), no lights: the bars are unlit colours above 1, which bloom picks up.
+// from player-pack.glb (build-player-pack.py): +Z is the way the player faces, so the bars look towards -Z.
+// Without that file a plain housing stands in. A few small draws, no lights: the bars are unlit colours above 1, which bloom picks up.
 
 export const PACK_BARS = 10;
 /** Dead, then waking, when it restarts. */
@@ -94,7 +94,7 @@ export function createPackGauge() {
 // Rig space. The receiver's face is at z -.16; the gauge stands proud of it.
 const FACE = -.176, WIDE = .112, PITCH = .0172, BASE = 1.262;
 
-export function createTimePack(THREE: typeof import("three"), mergeGeometries: (g: any[]) => any) {
+export function createTimePack(THREE: typeof import("three"), mergeGeometries: (g: any[]) => any, model: { shell: any; grip: any } | null = null) {
   const group = new THREE.Group();
   group.name = "Time pack";
   const gauge = createPackGauge();
@@ -142,8 +142,13 @@ export function createTimePack(THREE: typeof import("three"), mergeGeometries: (
   const colour = cells.geometry.attributes.color;
   colour.setUsage(THREE.DynamicDrawUsage);
 
-  for (const mesh of [housing, grip, cord, cells]) { mesh.frustumCulled = false; group.add(mesh); }
-  housing.receiveShadow = grip.receiveShadow = true;
+  if (model) {
+    grip.geometry = new THREE.BufferGeometry(); // only its place is used: the modelled one rides on it
+    grip.add(model.grip);
+    group.add(model.shell);
+  }
+  for (const mesh of model ? [grip, cord, cells] : [housing, grip, cord, cells]) { mesh.frustumCulled = false; group.add(mesh); }
+  group.traverse(part => { if (part instanceof THREE.Mesh && part !== cells) { part.receiveShadow = true; part.frustumCulled = false; } });
 
   // Amber when it is ready, hot while it runs, a deeper orange while it is still charging.
   const READY = [2.5, 1.42, .3], HOT = [2.1, 1.6, .85], LOW = [1.7, .5, .07], OFF = [.012, .017, .019];

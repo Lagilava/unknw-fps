@@ -16,12 +16,14 @@ any open cell gets cut off, because enemy paths run through cell centres.
 COLOR_0 is linear paint colour in rgb and sky visibility in alpha. Mesh names are
 <material>_<solid|thin>_<region>; `solid` stops bullets, `thin` does not.
 """
-import json, math, re, struct, sys
+import json, math, re, struct, sys, os
 from collections import deque
 from functools import lru_cache
 from pathlib import Path
 import numpy as np
 from PIL import Image
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import site_plant                                 # the machines and small things, modelled with Blender's tools (pip install bpy)
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / 'assets' / 'world'
@@ -296,6 +298,12 @@ def formwork_panel(x, z, w, h, y=0., braces=True):
             tube((x + q * w, y + h * .84, z + .27), (x + q * w, y + .06, z + 1.5), .036, 'redox', seg=7); tube((x + q * w, y + h * .3, z + .27), (x + q * w, y + .06, z + 1.5), .03, 'redox', seg=6)
             box(x + q * w, y, z + 1.52, .24, .03, .3, 'paint', 'galv', bevel=.004)
 
+@lru_cache(None)
+def modelled(name, *a): return getattr(site_plant, name)(*a).parts
+def plant(name, *a, x=0, y=0, z=0, kind='solid'):
+    """One piece from site_plant.py, painted by its own colours."""
+    for p, n, uv, c, i, _ in modelled(name, *a): emit('paint', kind, p + [x, y, z], n, uv / 2, c, i, p + n * .012 + [x, y, z])
+
 def pallet(y=0., w=1.2, d=1.):
     for k in (-1, 0, 1): box(0, y, k * (d / 2 - .06), w, .1, .1, 'wood', 'timberold', bevel=.006)
     for k in range(6): box(-w / 2 + .07 + k * (w - .14) / 5, y + .1, 0, .13, .025, d, 'wood', 'timberold', bevel=.004)
@@ -316,8 +324,9 @@ def bag_stack(rows=6):
     for r in range(rows):
         for i in range(2):
             for j in range(3):
-                w, d = (.58, .32); px, pz = (-.3 + i * .6, -.33 + j * .33)
-                box(px + rng.normal(0, .012), .125 + r * .125, pz + rng.normal(0, .01), w, .13, d, 'paint', C['cream'] * rng.uniform(.8, 1), bevel=.045)
+                px, pz = (-.3 + i * .6, -.33 + j * .33)
+                
+                with at(px + rng.normal(0, .012), .125 + r * .122, pz + rng.normal(0, .01), rng.normal(0, 2.5) + 180 * int(rng.integers(2))): plant('bag', int(rng.integers(6)))
 
 # ── cover props: each registers its own collider, height included ───────────
 def jersey(n=2, length=3.4):
@@ -391,51 +400,24 @@ def drum(r=.95, w=1.1):
 
 def skip(col='yellow'):
     L, D, H = 3.6, 1.75, 1.35
-    for s in (-1, 1):
-        box(0, .18, s * (D / 2 - .03), L * .72, H - .18, .05, 'paint', col, bevel=.012, tess=1.2); box(0, H - .06, s * (D / 2), L, .1, .1, 'paint', col, bevel=.02)
-        for k in range(4): box(-.95 + k * .63, .2, s * (D / 2 + .02), .08, H - .26, .07, 'paint', col, bevel=.012)
-        beam((s * L * .355, .2, 0), (s * L * .495, H - .04, 0), .05, D, 'paint', col, bevel=.012); box(s * (L / 2 - .02), H - .06, 0, .1, .1, D + .1, 'paint', col, bevel=.02)
-        for q in (-1, 1): tube((s * .7, .95, q * (D / 2 + .02)), (s * .7, .95, q * (D / 2 + .16)), .05, 'steel', seg=8, caps=True)
-        beam((s * L * .36, .7, D / 2 - .04), (s * L * .44, .7, D / 2 - .04), 1., .05, 'paint', col); beam((s * L * .36, .7, -D / 2 + .04), (s * L * .44, .7, -D / 2 + .04), 1., .05, 'paint', col)
-    box(0, .1, 0, L * .72, .1, D, 'paint', col, bevel=.012); heap(0, 0, L * .46, D * .47, .72, 'gravel', seed=int(rng.integers(99)), y=.75)
+    plant('skip', col)
+    heap(0, 0, L * .405, D * .455, .72, 'gravel', seed=int(rng.integers(99)), y=.75)
     for k in range(7):
         a = rng.random() * 6.28; p = np.array([rng.uniform(-1.2, 1.2), 1.25, rng.uniform(-.5, .5)]); beam(p, p + [math.cos(a) * .9, rng.uniform(.1, .6), math.sin(a) * .5], .04, .14, 'wood', 'timberold')
     collider(0, 0, L, D + .1, H + .1)
 
 def generator(col='orange'):
-    box(0, .0, 0, 2.5, .18, 1.1, 'paint', 'dark', bevel=.02); box(0, .18, 0, 2.4, 1.2, 1.05, 'paint', col, bevel=.06, tess=1.2)
-    for s in (-1, 1):
-        for k in range(9): box(-.75, .5 + k * .075, s * .53, .7, .03, .03, 'paint', 'dark', bevel=.004)
-        box(.55, .42, s * .53, .9, .75, .02, 'paint', C[col] * .85, bevel=.008); box(.9, .8, s * .545, .04, .16, .03, 'paint', 'dark', bevel=.006)
-    tube((-.8, 1.38, .2), (-.8, 1.75, .2), .05, 'rust', seg=8); tube((-.4, 1.4, 0), (.4, 1.4, 0), .03, 'steel', seg=6)
-    collider(0, 0, 2.5, 1.12, 1.4)
+    plant('generator', col); collider(0, 0, 2.5, 1.12, 1.4)
 
 def mixer():
-    for s in (-1, 1): tube((-.5, .3, s * .42), (-.5, .3, s * .5), .3, 'rubber', kind='solid', seg=16, caps=True); beam((-.5, .3, s * .36), (.1, 1., s * .36), .07, .06, 'paint', 'orange'); beam((.75, .02, s * .36), (.1, 1., s * .36), .07, .06, 'paint', 'orange')
-    tube((-.5, .3, -.45), (-.5, .3, .45), .03, 'steel', seg=6); beam((-.5, .32, 0), (.75, .1, 0), .07, .5, 'paint', 'orange')
-    a, b, c, d = (np.array(p) for p in ((-.35, .78, 0), (-.12, .98, 0), (.22, 1.27, 0), (.62, 1.6, 0)))
-    tube(a, b, .26, 'orange', kind='solid', seg=18, caps=True, r1=.46); tube(b, c, .46, 'orange', kind='solid', seg=18); tube(c, d, .46, 'orange', kind='solid', seg=18, r1=.27); tube(d, c + (d - c) * .3, .25, 'dark', kind='solid', seg=18, r1=.4)
-    tube(b + (c - b) * .3, b + (c - b) * .6, .49, 'steel', kind='solid', seg=22); box(-.72, .62, 0, .36, .42, .42, 'paint', 'grey', bevel=.03)
-    collider(0, 0, 1.7, 1.05, 1.5)
+    plant('mixer'); collider(0, 0, 1.7, 1.05, 1.5)
 
 def cabin(col='white', L=6.05, H=2.6, D=2.44, door=True, solid=True, y=0.):
-    box(0, y + .05, 0, L, H - .1, D, 'paint', col, bevel=.03, tess=1.5, inset=.4)
-    for s in (-1, 1):
-        for q in (-1, 1): box(s * (L / 2 - .06), y, q * (D / 2 - .06), .16, H, .16, 'paint', 'blue', bevel=.015)
-        for yy in (0, H - .15): box(0, y + yy, s * (D / 2 - .03), L - .2, .15, .12, 'paint', 'blue', bevel=.015); box(s * (L / 2 - .03), y + yy, 0, .12, .15, D - .2, 'paint', 'blue', bevel=.015)
-        for k in range(int(L / .3) - 1): box(-L / 2 + .3 + k * .3, y + .16, s * D / 2, .05, H - .33, .035, 'paint', col, bevel=.01)
-    for x in ((.6, 2.) if door else (-1.6, 1.6)):
-        box(x, y + 1.0, D / 2 + .02, 1.1, .95, .06, 'paint', 'steel', bevel=.01); box(x, y + 1.06, D / 2 + .035, .98, .83, .05, 'paint', 'glass', bevel=.004)
-        for k in range(4): tube((x - .33 + k * .22, y + 1.06, D / 2 + .1), (x - .33 + k * .22, y + 1.89, D / 2 + .1), .012, 'galv', seg=4)
-    if door: box(-1.6, y + .16, D / 2 + .02, .95, 2.05, .06, 'paint', 'blue', bevel=.01); box(-1.24, y + 1.1, D / 2 + .07, .04, .14, .05, 'paint', 'galv', bevel=.004)
+    plant('cabin', col, door, y=y)
     if solid: collider(0, 0, L, D + .08, H)
 
 def light_tower(h=6.):
-    box(0, .35, 0, 1.5, .8, .9, 'paint', 'yellow', bevel=.06);
-    for s in (-1, 1):
-        tube((0, .3, s * .46), (0, .3, s * .56), .3, 'rubber', kind='solid', seg=14, caps=True); beam((s * .7, .3, -.9), (s * .7, .3, .9), .08, .08, 'paint', 'steel')
-        for q in (-1, 1): tube((s * .7, 0, q * .88), (s * .7, .3, q * .88), .03, 'galv', seg=6)
-    tube((0, 1.1, 0), (0, h * .6, 0), .07, 'galv', seg=8); tube((0, h * .6, 0), (0, h, 0), .05, 'galv', seg=8); beam((-.9, h, 0), (.9, h, 0), .06, .06, 'paint', 'steel')
+    plant('light_tower', h)
     for x in (-.72, -.24, .24, .72): floodlight(x, h + .08, 0)
     collider(0, 0, 1.6, 1.8, 1.3)
 
@@ -444,37 +426,19 @@ def floodlight(x, y, z, s=1.):
     box(x, y + .16, z + .06, .4 * s, .3 * s, .1, 'paint', 'dark', 'thin', bevel=.02, rot=r.T); o = r.T @ [0, 0, .056]; box(x + o[0], y + .16 + o[1], z + .06 + o[2], .34 * s, .24 * s, .012, 'lamp', 'lamp', 'thin', bevel=.002, rot=r.T)
 
 def portaloo(col='blue'):
-    box(0, .12, 0, 1.1, 2.05, 1.1, 'paint', col, bevel=.04, tess=1.1); box(0, 0, 0, 1.16, .12, 1.16, 'paint', 'dark', bevel=.02); box(0, 2.16, 0, 1.2, .12, 1.2, 'paint', 'white', bevel=.05)
-    box(0, .22, .555, .74, 1.8, .03, 'paint', C[col] * 1.25, bevel=.01); box(.28, 1.1, .58, .06, .12, .03, 'paint', 'white', bevel=.006)
-    collider(0, 0, 1.2, 1.2, 2.28)
+    plant('portaloo', col); collider(0, 0, 1.2, 1.2, 2.28)
 
 def excavator():
-    for s in (-1, 1):
-        box(0, .06, s * .78, 2.3, .52, .42, 'paint', 'rubber', bevel=.14)
-        for k in range(14): box(-1.05 + k * .16, 0, s * .78, .06, .64, .45, 'paint', 'dark', bevel=.02)
-        for k in (-.85, 0, .85): tube((k, .32, s * .99), (k, .32, s * 1.02), .17, 'steel', seg=12, caps=True)
-    box(0, .3, 0, 1.3, .35, 1.2, 'paint', 'steel', bevel=.04); tube((0, .62, 0), (0, .76, 0), .5, 'dark', kind='solid', seg=18, caps=True)
-    box(-.45, .76, 0, 1.6, .75, 1.65, 'paint', 'yellow', bevel=.1, tess=.8); box(-1.2, .8, 0, .25, .62, 1.55, 'paint', 'dark', bevel=.08)
-    box(.3, .76, .38, 1., .12, .9, 'paint', 'dark', bevel=.02)
-    for px in (-.16, .76):
-        for pz in (-.04, .8): beam((px, .85, pz), (px - .06, 2.3, pz), .07, .07, 'paint', 'dark')
-    box(.27, 2.28, .38, 1.15, .09, 1.0, 'paint', 'yellow', bevel=.03); box(.3, .88, .38, .86, 1.38, .82, 'paint', 'glass', bevel=.03)
-    a, b, c, d = (np.array(p) for p in ((.55, 1.1, -.35), (1.75, 2.75, -.35), (2.75, 2.2, -.35), (3.05, .75, -.35)))
-    beam(a, b, .34, .26, 'paint', 'yellow', bevel=.03); beam(b - [.1, -.08, 0], c, .3, .26, 'paint', 'yellow', bevel=.03); beam(c + [-.1, .2, 0], d, .22, .2, 'paint', 'yellow', bevel=.03)
-    tube((.9, 1.15, -.35), (1.65, 2.2, -.35), .06, 'dark', seg=8); tube((1.9, 2.95, -.35), (2.7, 2.6, -.35), .05, 'dark', seg=8); tube((1.65, 2.2, -.35), (1.9, 2.5, -.35), .035, 'galv', seg=8)
-    for q in range(5): t = q * .42; beam(d + [-.05 - .28 * math.sin(t), .05 - .32 * (1 - math.cos(t)) - .1 * q * .4, 0], d + [-.05 - .28 * math.sin(t + .42), .05 - .32 * (1 - math.cos(t + .42)) - .1 * (q + 1) * .4, 0], .05, .8, 'paint', 'steel')
-    collider(-.1, 0, 2.6, 2.05, 2.35); collider(2.2, -.35, 1.9, .6, 1.2)
+    plant('excavator'); collider(-.1, 0, 2.6, 2.05, 2.35); collider(2.2, -.35, 1.9, .6, 1.2)
 
 def cone(x, z):
-    box(x, 0, z, .36, .035, .36, 'paint', 'rubber', 'thin', bevel=.01); tube((x, .035, z), (x, .3, z), .13, 'orange', seg=10, r1=.085); tube((x, .3, z), (x, .42, z), .085, 'white', seg=10, r1=.062); tube((x, .42, z), (x, .62, z), .062, 'orange', seg=10, r1=.03)
+    with at(x, 0, z, float(rng.uniform(0, 90))): plant('cone', kind='thin')
 
 def barrel(x, z, col='blue'):
-    tube((x, 0, z), (x, .88, z), .29, col, kind='solid', seg=16, caps=True)
-    for y in (.02, .3, .58, .86): tube((x, y - .015, z), (x, y + .015, z), .305, col, kind='solid', seg=16)
+    with at(x, 0, z, float(rng.uniform(0, 360))): plant('barrel', col)
 
 def barrow():
-    heap(0, 0, .45, .3, .2, 'gravel', y=.48); box(0, .34, 0, .9, .2, .58, 'paint', 'green', bevel=.06); tube((.62, .2, -.05), (.62, .2, .05), .2, 'rubber', kind='solid', seg=14, caps=True)
-    for s in (-1, 1): tube((.62, .2, s * .08), (-1., .6, s * .28), .02, 'steel', seg=5); tube((-.35, .4, s * .22), (-.45, 0, s * .25), .02, 'steel', seg=5)
+    heap(.0, 0, .35, .20, .13, 'gravel', y=.52); plant('barrow')
 
 def sand(rx=2.6, rz=2., h=1.35, col='sand', seed=1):
     heap(0, 0, rx, rz, h, col, seed=seed); collider(0, 0, rx * 1.35, rz * 1.35, h * .42); collider(0, 0, rx * .7, rz * .7, h * .36, y=h * .42)

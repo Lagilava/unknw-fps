@@ -1583,6 +1583,7 @@
     function buildBenches() {
       for (const side of [-1, 1]) for (const bz of [150, 184, 207]) {
         const bx = side * 37;
+        if (furniture) { placeKit("Bench", bx, .12, bz); addCollider(bx, bz, 2.6, 0.9); continue; }
         queueBox(2.4, 0.12, 0.65, bx, 0.7, bz, M.wood);
         for (const dx of [-0.9, 0.9]) queueBox(0.12, 0.6, 0.55, bx + dx, 0.4, bz, M.metalDark);
         for (const y of [1.0, 1.25]) queueBox(2.4, 0.16, 0.1, bx, y, bz + 0.3, M.wood);
@@ -1602,6 +1603,7 @@
         const poleX = lx;
         const towardRoad = poleX < 0 ? 1 : -1;
         const groundY = 0.12;
+        if (furniture) { placeKit("Lamppost", poleX, 0, lz, towardRoad > 0 ? 0 : Math.PI); addCollider(poleX, lz, 0.2, 0.2); continue; }
         queueCyl(0.06, 0.08, 7 - groundY, poleX, (7 + groundY) / 2, lz, M.lampPole, 8);
         // A horizontal arm joins the pole to the housing. The old second
         // cylinder stood vertically beside the pole, leaving both parts floating.
@@ -1619,14 +1621,20 @@
       for (const side of [-1, 1]) {
         for (const z of [158, 196]) {
           const x = side * 33.3;
-          queueCyl(0.13, 0.17, 0.68, x, 0.46, z, hydrantMat, 10);
-          queueBox(0.5, 0.13, 0.18, x, 0.7, z, hydrantMat);
+          if (furniture) placeKit("Hydrant", x, .12, z, -side * (Math.PI / 2 + .2));
+          else {
+            queueCyl(0.13, 0.17, 0.68, x, 0.46, z, hydrantMat, 10);
+            queueBox(0.5, 0.13, 0.18, x, 0.7, z, hydrantMat);
+          }
           addCollider(x, z, 0.5, 0.4);
         }
         for (const z of [151, 185, 208]) {
           const x = side * 39;
-          queueCyl(0.3, 0.3, 0.85, x, 0.545, z, M.metalDark, 12);
-          queueCyl(0.34, 0.34, 0.08, x, 1.0, z, M.metalDark, 12);
+          if (furniture) placeKit("Bin", x, .12, z, -side * Math.PI / 2 + z);
+          else {
+            queueCyl(0.3, 0.3, 0.85, x, 0.545, z, M.metalDark, 12);
+            queueCyl(0.34, 0.34, 0.08, x, 1.0, z, M.metalDark, 12);
+          }
           addCollider(x, z, 0.7, 0.7);
         }
       }
@@ -1966,8 +1974,11 @@
       const soil = std({ color: 0x4e4a36, roughness: 1 });
       soil.userData.impactSurface = "dirt";
       for (const { cx, cz } of TREE_SPOTS) {
-        queueBox(3.6, 0.20, 5.5, cx, 0.15, cz, M.concrete);
-        queueBox(3.25, 0.08, 5.15, cx, 0.265, cz, soil);
+        if (furniture) placeKit("TreeBed", cx, .02, cz, cx < 0 ? 0 : Math.PI);
+        else {
+          queueBox(3.6, 0.20, 5.5, cx, 0.15, cz, M.concrete);
+          queueBox(3.25, 0.08, 5.15, cx, 0.265, cz, soil);
+        }
         addCollider(cx, cz, 3.6, 5.5);
       }
     }
@@ -2088,9 +2099,9 @@
       for (const s of [-1, 1]) for (const w of [-3.1, 2.1, 3.0]) { queueGeo(new THREE.CylinderGeometry(.44, .44, .28, 22), PAINT.black, x + s * .98, .46, z + w, 0, 0, Math.PI / 2); queueGeo(new THREE.CylinderGeometry(.24, .24, .3, 14), M.metal, x + s * .985, .46, z + w, 0, 0, Math.PI / 2); }
       for (const s of [-1, 1]) put(redLamp, x + s * 1.0 - .1, 1.0, z + 4.1, x + s * 1.0 + .1, 1.2, z + 4.13);
       queueCyl(.1, .14, .8, x, 3.95, z + 2.4, M.metalDark, 10);
-      const dish = M.white.clone();
+      const dish = M.white.clone(); dish.color.set(0x8f9699); dish.roughness = .75; // pressed aluminium, not a white ball
       dish.side = THREE.DoubleSide;
-      queueGeo(new THREE.SphereGeometry(1.25, 22, 8, 0, Math.PI * 2, 0, .95), dish, x, 4.95, z + 3.2, -2.0, 0);
+      queueGeo(new THREE.SphereGeometry(2.1, 32, 6, 0, Math.PI * 2, 0, .62), dish, x, 5.36, z + 4.09, -2.0, 0);
       // Feed at the dish focus, held by three stays from the rim.
       for (const dx of [-.88, .88]) queueBar(x + dx, 4.18, z + 2.75, x, 5.2, z + 3.75, .022, M.metalDark);
       queueBar(x, 5.57, z + 2.12, x, 5.2, z + 3.75, .022, M.metalDark);
@@ -2123,10 +2134,85 @@
         queueCyl(.07, .1, 5.6, x, 2.8, z, M.metalDark, 8); addCollider(x, z, .3, .3);
         put(M.metalDark, Math.min(x, s * 13), 5.5, z - .05, Math.max(x, s * 13), 5.6, z + .05);
         for (const [px, py] of [[s * 13.4, 5.1], [x, 3.0]]) {
+          if (furniture) {
+            placeKit("Signal", px, py, z, n > 0 ? 0 : Math.PI);
+            [redLamp, PAINT.ochre, PAINT.green].forEach((m, i) => queueGeo(new THREE.SphereGeometry(.29, 16, 4, 0, Math.PI * 2, 0, .42), m, px, py + .3 - i * .33, z - n * .155, n * Math.PI / 2));
+            continue;
+          }
           put(PAINT.black, px - .19, py - .55, z - .15, px + .19, py + .5, z + .15); put(PAINT.black, px - .32, py - .68, z - n * .02 - .02, px + .32, py + .63, z - n * .02 + .02);
           [redLamp, PAINT.ochre, PAINT.green].forEach((m, i) => { queueGeo(new THREE.CylinderGeometry(.115, .115, .04, 14), m, px, py + .3 - i * .33, z + n * .16, Math.PI / 2); put(PAINT.black, px - .14, py + .41 - i * .33, n > 0 ? z + .15 : z - .34, px + .14, py + .44 - i * .33, n > 0 ? z + .34 : z - .15); });
         }
       }
+    }
+
+    // ── Street furniture ─────────────────────────────────────────────────
+    // Modelled in src/scripts/build-furniture.py. placeKit puts one piece out; flushKit merges everything into one mesh per
+    // material (two for paint and metal, one for each end of the street). Without the file (phones, low end) the
+    // plain shapes further down stand in: `furniture` is null and every builder asks for it.
+    let furniture = null;
+    async function furnitureModels() {
+      if (window.__mobileMode || profile.tier === "low") return null;
+      try {
+        const loader = await createExteriorGLTFLoader(), { scene: kit } = await loader.loadAsync("../assets/world/furniture.glb"), pieces = {};
+        kit.updateMatrixWorld(true);
+        kit.traverse(part => {
+          if (!part.isMesh) return;
+          // The file is packed into whole numbers: unpack once, in metres.
+          const from = part.geometry, out = new THREE.BufferGeometry(), n = from.attributes.position.count;
+          for (const [name, size] of [["position", 3], ["normal", 3], ["uv", 2], ["color", 3]]) {
+            const a = from.attributes[name], b = new Float32Array(n * size);
+            for (let i = 0; i < n; i++) for (let k = 0; k < size; k++) b[i * size + k] = a.getComponent(i, k);
+            out.setAttribute(name, new THREE.BufferAttribute(b, size));
+          }
+          out.setIndex(new THREE.BufferAttribute(new Uint32Array(from.index.array), 1));
+          out.applyMatrix4(part.matrixWorld);
+          const [, piece, material] = /([A-Za-z]+)_([A-Za-z]+)$/.exec(part.name);
+          (pieces[piece] ||= []).push([material, out]);
+        });
+        return pieces;
+      } catch (err) {
+        console.warn("[Exterior] Using basic street furniture", err);
+        return null;
+      }
+    }
+    const kitSurfaces = {}, kitParts = new Map();
+    function kitSurface(name) {
+      if (kitSurfaces[name]) return kitSurfaces[name];
+      if (name === "Lamp") return lampLens;
+      if (name === "Red") return redLamp;
+      if (name === "Glass") return carGlass;
+      const [roughness, metalness, hit, finish] = { Enamel: [.6, .1, "metal", "enamel"], Alloy: [.42, .55, "metal", "alloy"], Rubber: [.78, 0, "rubber", "coach"], Bag: [.36, 0, "rubber", "coach"],
+        Timber: [.9, 0, "wood"], Stone: [.92, 0, "concrete"], Soil: [1, 0, "dirt"], Clay: [.85, 0, "concrete"], Cloth: [1, 0, "rubber"] }[name];
+      const m = std({ roughness, metalness, vertexColors: true }), scan = { Timber: "wood", Stone: "slab", Soil: "asphalt", Clay: "concrete" }[name];
+      if (scan) { photo(THREE, renderer, m, scan); m.color.setScalar({ Timber: 2.6, Stone: 1.9, Soil: 3.2, Clay: 2.2 }[name]); }
+      m.name = `Exterior / furniture ${name}`; m.userData.impactSurface = hit;
+      if (name === "Timber") m.color.multiply(new THREE.Color(.86, 1.05, 1.16)); // years outside take the red out
+      if (finish) window.RoomBreachEnvironment.dressProp(THREE, m, finish);
+      return kitSurfaces[name] = m;
+    }
+    function placeKit(piece, x, y, z, ry = 0, size = 1) {
+      const half = z < 178 ? 0 : 1;
+      _m4.makeRotationY(ry).scale(new THREE.Vector3(size, size, size)).setPosition(x, y, z);
+      for (const [name, geo] of furniture[piece]) {
+        const material = kitSurface(name), key = material.uuid + (/Enamel|Alloy/.test(name) ? half : 0);
+        if (!material.vertexColors) { // lenses and glass join what the street already has of them
+          const plain = geo.clone().applyMatrix4(_m4);
+          plain.deleteAttribute("color"); copyUvToUv2(plain); bucket(material).push(plain);
+          continue;
+        }
+        if (!kitParts.has(key)) kitParts.set(key, { material, geos: [] });
+        kitParts.get(key).geos.push(geo.clone().applyMatrix4(_m4));
+      }
+    }
+    function flushKit() {
+      for (const { material, geos } of kitParts.values()) {
+        const mesh = new THREE.Mesh(mergeGeometries(geos), material);
+        mesh.name = "Exterior / furniture"; mesh.castShadow = mesh.receiveShadow = true;
+        mesh.userData.hidesLittle = true; // too thin to be worth drawing in the depth-first pass as well
+        scene.add(mesh); extWallMeshes.push(mesh);
+        for (const g of geos) g.dispose();
+      }
+      kitParts.clear();
     }
 
     // Works, crates, bins, a cafe: each has a collider if you could walk into it.
@@ -2255,7 +2341,7 @@
       const pieces = { Flight: [], Spool: [], Shelter: [], Bistro: [], Market: [], Lime: [], Tomato: [], Lemon: [] };
       const rng = seededRandom('street-life');
       const crate = (x, y, z, s, mat = M.wood, ry = 0) => { fittings.Freight.push({ cx:x, y, cz:z, ry, size:s }); queueBox(s, s * .8, s, x, y + s * .4, z, mat, ry); };
-      const barrier = (x, z, ry = 0) => { contact(x,.04,z,2.48,.93,ry); fittings.Barricade.push({ cx:x, cz:z, ry }); const c = Math.cos(ry), s = -Math.sin(ry); for (const [y, m] of [[.95, M.white], [.62, PAINT.rust]]) queueBox(2, .22, .05, x, y, z, m, ry); for (const k of [-.85, .85]) { queueBox(.07, 1.05, .07, x + c * k, .55, z + s * k, M.metalDark, ry); queueBox(.1, .06, .6, x + c * k, .08, z + s * k, M.metalDark, ry); } put(redLamp, x + c * .85 - .07, 1.08, z + s * .85 - .07, x + c * .85 + .07, 1.24, z + s * .85 + .07); };
+      const barrier = (x, z, ry = 0) => { contact(x,.04,z,2.48,.93,ry); fittings.Barricade.push({ cx:x, cz:z, ry }); const c = Math.cos(ry), s = -Math.sin(ry); for (const [y, m] of [[.95, M.white], [.62, PAINT.rust]]) queueBox(2, .22, .05, x, y, z, m, ry); for (const k of [-.85, .85]) { queueBox(.07, 1.05, .07, x + c * k, .55, z + s * k, M.metalDark, ry); queueBox(.1, .06, .6, x + c * k, .08, z + s * k, M.metalDark, ry); } if (furniture) placeKit("Beacon", x + c * .85, 1.09, z + s * .85, ry); else put(redLamp, x + c * .85 - .07, 1.08, z + s * .85 - .07, x + c * .85 + .07, 1.24, z + s * .85 + .07); };
       const bin = (x, z, mat, ry = 0) => { // four-wheeled street bin
         contact(x,0,z,2.62,1.77,ry);
         fittings.Refuse.push({ cx:x, cz:z, ry });
@@ -2266,6 +2352,7 @@
       const bags = (x, z, n) => {
         for (let i=0;i<n;i++) {
           const radius=.3+rng()*.14, px=x+(rng()-.5)*.9, pz=z+(rng()-.5)*.9, yaw=rng()*6;
+          if (furniture) { placeKit(i % 2 ? "BagA" : "BagB", px, 0, pz, yaw, radius * 2.9); contact(px, 0, pz, radius * 2.7, radius * 2.7); continue; }
           const bag=new THREE.SphereGeometry(radius,14,10);
           const v=bag.attributes.position;
           for(let j=0;j<v.count;j++){
@@ -2285,7 +2372,8 @@
       put(PAINT.black, -8.4, .04, 134.4, -5.6, .056, 141.6);
       for (const [x0, z0, x1, z1] of [[-8.5, 134.3, -8.4, 141.7], [-5.6, 134.3, -5.5, 141.7], [-8.5, 134.2, -5.5, 134.3], [-8.5, 141.7, -5.5, 141.8]]) put(M.wood, x0, .04, z0, x1, .24, z1);
       { const g = new THREE.ConeGeometry(1.5, 1.05, 11, 3), p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * (1 + .22 * Math.sin(i * 2.7)), p.getY(i), p.getZ(i) * (1 + .22 * Math.cos(i * 1.9))); g.computeVertexNormals(); queueGeo(g, M.ground, -3.7, .55, 139.4); }
-      for (let i = 0; i < 5; i++) queueGeo(new THREE.CylinderGeometry(.16, .16, 3.4, 12, 1, true), PAINT.rust, -3.9 + (i % 3) * .33 + (i > 2 ? .17 : 0), i > 2 ? .5 : .2, 135.6, Math.PI / 2);
+      if (furniture) for (let i = 0; i < 5; i++) placeKit("Pipe", -4.2 + (i % 3) * .41 + (i > 2 ? .205 : 0), i > 2 ? .6 : .25, 135.6 + (i % 2) * .12, i % 2 ? Math.PI : 0);
+      else for (let i = 0; i < 5; i++) queueGeo(new THREE.CylinderGeometry(.16, .16, 3.4, 12, 1, true), PAINT.rust, -3.9 + (i % 3) * .33 + (i > 2 ? .17 : 0), i > 2 ? .5 : .2, 135.6, Math.PI / 2);
       for (const z of [133.4, 142.6]) for (const x of [-8.2, -5.9, -3.6]) barrier(x, z);
       for (const x of [-9.3, -2.2]) for (const z of [135, 138, 141]) barrier(x, z, Math.PI / 2);
       addCollider(-5.75, 138, 7.3, 9.4);
@@ -2399,18 +2487,19 @@
         addCollider(x,z,.8,1.9);
       }
       if (kit) fitDetails(kit, pieces);
-      for (let i = 0; i < 6; i++) queueTilt(.05, 2.1, .16, 42.95, 1.12, 184 + i * .26, M.wood, 0, 0, -.16);
-      for (const z of [186.6, 187.5]) { queueCyl(.27, .22, .5, 42.4, .37, z, M.metal, 14); }
+      if (furniture) placeKit("Lumber", 43.05, .12, 184, -Math.PI / 2);
+      else for (let i = 0; i < 6; i++) queueTilt(.05, 2.1, .16, 42.95, 1.12, 184 + i * .26, M.wood, 0, 0, -.16);
+      for (const z of [186.6, 187.5]) { if (furniture) placeKit("Bucket", 42.4, .12, z, z); else queueCyl(.27, .22, .5, 42.4, .37, z, M.metal, 14); }
       addCollider(42.6, 185.8, .9, 4.4);
 
       // Kerbside: post box, news boxes, meters, bollards, planters.
       for (const s of [-1, 1]) {
         fittings.Post.push({ cx:s * 33.5, cz:146, ry:-s * Math.PI / 2 });
         queueCyl(.26, .28, 1.3, s * 33.5, .8, 146, PAINT.rust, 16); queueCyl(.05, .3, .16, s * 33.5, 1.53, 146, PAINT.rust, 16); addCollider(s * 33.5, 146, .6, .6);
-        for (const [i, m] of [PAINT.navy, PAINT.ochre, PAINT.green].entries()) { const z = 161.5 + i * .62; put(m, s * 33.6 - .25, .4, z - .25, s * 33.6 + .25, 1.25, z + .25); put(M.winOff, s * 33.6 - .26, .8, z - .18, s * 33.6 + .26, 1.18, z + .18); put(M.metalDark, s * 33.6 - .2, .12, z - .2, s * 33.6 + .2, .4, z + .2); }
+        for (const [i, m] of [PAINT.navy, PAINT.ochre, PAINT.green].entries()) { const z = 161.5 + i * .62; if (furniture) { placeKit(["NewsA", "NewsB", "NewsC"][i], s * 33.6, .12, z, s * Math.PI / 2 + (i - 1) * .04); continue; } put(m, s * 33.6 - .25, .4, z - .25, s * 33.6 + .25, 1.25, z + .25); put(M.winOff, s * 33.6 - .26, .8, z - .18, s * 33.6 + .26, 1.18, z + .18); put(M.metalDark, s * 33.6 - .2, .12, z - .2, s * 33.6 + .2, .4, z + .2); }
         addCollider(s * 33.6, 162.1, .6, 1.8);
-        for (let z = 132; z <= 208; z += 8) { put(M.metalDark, s * 32.6 - .03, .12, z - .03, s * 32.6 + .03, 1.2, z + .03); queueGeo(new THREE.CapsuleGeometry(.1, .16, 3, 8), M.metal, s * 32.6, 1.32, z); }
-        for (let z = 162; z <= 188; z += 3.7) { queueCyl(.11, .13, .8, s * 12.4, .45, z, M.metalBase, 10); queueCyl(.115, .115, .06, s * 12.4, .72, z, M.white, 10); }
+        for (let z = 132; z <= 208; z += 8) { if (furniture) { placeKit("Meter", s * 32.6, .12, z, s * Math.PI / 2); continue; } put(M.metalDark, s * 32.6 - .03, .12, z - .03, s * 32.6 + .03, 1.2, z + .03); queueGeo(new THREE.CapsuleGeometry(.1, .16, 3, 8), M.metal, s * 32.6, 1.32, z); }
+        for (let z = 162; z <= 188; z += 3.7) { if (furniture) { placeKit("Bollard", s * 12.4, .05, z, z); continue; } queueCyl(.11, .13, .8, s * 12.4, .45, z, M.metalBase, 10); queueCyl(.115, .115, .06, s * 12.4, .72, z, M.white, 10); }
         for (const z of [163.5, 186.5]) {
           const x=s*8;
           fittings.Garden.push({cx:x,cz:z,ry:0});
@@ -2423,11 +2512,12 @@
         // Alleys between the fronts: bins, pallets, washing overhead.
         for (const [z0, z1] of [[152, 163], [191, 200]]) {
           bin(s * 49, z0 + 1.1, s > 0 ? PAINT.green : PAINT.navy); bin(s * 52, z0 + 1.1, PAINT.rust); bags(s * 54.4, z0 + 1, 5); bags(s * 47, z0 + .9, 3);
-          for (let i = 0; i < 5; i++) for (let k = 0; k < 5; k++) put(M.wood, s * 61 - .6, .05 + i * .15, z1 - 1.8 + k * .26, s * 61 + .6, .14 + i * .15, z1 - 1.66 + k * .26);
+          if (furniture) for (let i = 0; i < 5; i++) placeKit("Pallet", s * 61 + Math.sin(i * 7 + z0) * .03, .02 + i * .147, z1 - 1.2 + Math.cos(i * 5) * .03, Math.sin(i * 3 + s) * .05);
+          else for (let i = 0; i < 5; i++) for (let k = 0; k < 5; k++) put(M.wood, s * 61 - .6, .05 + i * .15, z1 - 1.8 + k * .26, s * 61 + .6, .14 + i * .15, z1 - 1.66 + k * .26);
           addCollider(s * 61, z1 - 1.2, 1.3, 1.3); crate(s * 58.6, .02, z1 - 1, .9); crate(s * 58.5, .74, z1 - 1, .7, M.wood, .3); addCollider(s * 58.6, z1 - 1, 1, 1);
           for (const [x, y] of [[47, 8.4], [51, 11.2], [57, 9.6]]) {
             queueBar(s * x, y, z0, s * x, y - .1, z1, .02, PAINT.black);
-            for (let z = z0 + .9; z < z1 - 1; z += .75 + rng() * .5) { const w = .45 + rng() * .3, h = .6 + rng() * .8; put([PAINT.cream, M.white, PAINT.rust, PAINT.navy, PAINT.ochre][Math.floor(rng() * 5)], s * x - .012, y - .08 - h, z, s * x + .012, y - .06, z + w); }
+            for (let z = z0 + .9; z < z1 - 1; z += .75 + rng() * .5) { const w = .45 + rng() * .3, h = .6 + rng() * .8; if (furniture) { placeKit(["WashA", "WashB", "WashE", "WashC", "WashD"][Math.floor(rng() * 5)], s * x, y - .09, z + w / 2, s > 0 ? 0 : Math.PI); continue; } put([PAINT.cream, M.white, PAINT.rust, PAINT.navy, PAINT.ochre][Math.floor(rng() * 5)], s * x - .012, y - .08 - h, z, s * x + .012, y - .06, z + w); }
           }
           mark('litter', s * 50, z0 + 4, 3, 1); mark('oil', s * 56, z0 + 5, 3.6, 2);
         }
@@ -2693,13 +2783,14 @@
 
     // ── Assemble ─────────────────────────────────────────────────────────
     buildBoundaries();
-    const district = districtModels();
+    const district = districtModels(), furnished = furnitureModels();
     await setupExtSky();
     setupExtLighting();
     buildGround();
     buildAllBuildings();
     buildProceduralCity(false);
     buildTramway();
+    furniture = await furnished;
     buildCrossing();
     buildGantry(217);
     buildTram(14.5, 204, true);
@@ -2712,6 +2803,7 @@
     buildPlantedAreas();
     const leafTrees = !window.__mobileMode && !renderer.isWebGPURenderer;
     if (leafTrees) buildLeafTrees();
+    flushKit();
     flushParts();
     flushBuckets();
     buildProceduralCity(true);

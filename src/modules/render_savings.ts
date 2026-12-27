@@ -257,7 +257,7 @@ export function skipHiddenSurfaces(THREE: typeof ThreeTypes, renderPass: any, st
     if (lookAgain-- <= 0) { big = []; lookAgain = 120; scene.traverse((o: any) => { if (o.isMesh && o.userData.hides) big.push(o); }); }
     for (const list of [still, big]) for (const o of list) {
       if (list === big && o.castShadow && doubles.get(o)?.visible) continue; // already among the casters
-      if (o.isBatchedMesh || !solid(o.material) || !shown(o, scene)) continue;
+      if (o.userData.hidesLittle || o.isBatchedMesh || !solid(o.material) || !shown(o, scene)) continue;
       let d = doubles.get(o);
       if (!d || d.geometry !== o.geometry) {
         if (d) depthScene.remove(d);

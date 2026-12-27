@@ -6431,21 +6431,63 @@ function createLightningEffect() {
   // The receiver is rigid. Transform from the vest's bind coordinates to the
   // upper spine once so the aerial follows turns without bending with the cloth.
   function fitReceiverPack(model, kit) {
-    const pack = kit?.getObjectByName("ReceiverPack");
+    const own = PLAYER_PACK?.getObjectByName("PackShell"), pack = own || kit?.getObjectByName("ReceiverPack");
     const vest = model.getObjectByName("Ch17_Vest");
     if (!pack || !vest?.isSkinnedMesh) return;
     const skeleton = vest.skeleton;
     const index = skeleton.bones.findIndex(bone => /Spine2$/i.test(bone.name));
     if (index < 0) return;
-    const radio = pack.clone(), toBone = skeleton.boneInverses[index].clone().multiply(vest.bindMatrix);
-    radio.applyMatrix4(toBone);
-    radio.traverse(node => { if (node.isMesh) node.receiveShadow = true; });
-    skeleton.bones[index].add(radio);
-    timePack = createTimePack(THREE, mergeGeometries);
+    const toBone = skeleton.boneInverses[index].clone().multiply(vest.bindMatrix);
+    if (own) {
+      fitPackStraps(PLAYER_PACK.getObjectByName("PackStraps"), vest);
+      timePack = createTimePack(THREE, mergeGeometries, { shell: own.clone(), grip: PLAYER_PACK.getObjectByName("PackGrip").clone() });
+    } else {
+      const radio = pack.clone();
+      radio.applyMatrix4(toBone);
+      radio.traverse(node => { if (node.isMesh) node.receiveShadow = true; });
+      skeleton.bones[index].add(radio);
+      backGear.push(radio);
+      timePack = createTimePack(THREE, mergeGeometries);
+    }
     timePack.group.applyMatrix4(toBone);
     window.RoomBreachEnvironment.shadeActor(THREE, timePack.group);
     skeleton.bones[index].add(timePack.group);
-    backGear.push(radio, timePack.group);
+    backGear.push(timePack.group);
+  }
+
+  /** The straps lie on the vest, so each point of them follows the vest's nearest point. */
+  function fitPackStraps(straps, vest) {
+    const cloth = vest.geometry.attributes, a = new THREE.Vector3(), b = new THREE.Vector3();
+    for (const part of straps.children.filter(node => node.isMesh)) {
+      const geometry = part.geometry.clone(), at = geometry.attributes.position, n = at.count;
+      const position = new Float32Array(n * 3), bones = new Uint16Array(n * 4), weights = new Float32Array(n * 4);
+      part.updateWorldMatrix(true, false);
+      for (let i = 0; i < n; i++) {
+        a.fromBufferAttribute(at, i).applyMatrix4(part.matrixWorld).toArray(position, i * 3);
+        let near = 0, best = Infinity;
+        for (let k = 0; k < cloth.position.count; k++) {
+          const d = b.fromBufferAttribute(cloth.position, k).distanceToSquared(a);
+          if (d < best) { best = d; near = k; }
+        }
+        for (let k = 0; k < 4; k++) {
+          bones[i * 4 + k] = cloth.skinIndex.getComponent(near, k);
+          weights[i * 4 + k] = cloth.skinWeight.getComponent(near, k);
+        }
+      }
+      geometry.setAttribute("position", new THREE.BufferAttribute(position, 3));
+      geometry.setAttribute("skinIndex", new THREE.BufferAttribute(bones, 4));
+      geometry.setAttribute("skinWeight", new THREE.BufferAttribute(weights, 4));
+      const strap = new THREE.SkinnedMesh(geometry, part.material);
+      strap.name = part.name;
+      strap.frustumCulled = false;
+      strap.castShadow = vest.castShadow;
+      strap.receiveShadow = true;
+      vest.parent.add(strap);
+      strap.position.copy(vest.position); strap.quaternion.copy(vest.quaternion); strap.scale.copy(vest.scale);
+      strap.bind(vest.skeleton, vest.bindMatrix);
+      window.RoomBreachEnvironment.shadeActor(THREE, strap);
+      backGear.push(strap);
+    }
   }
 
   // ── Using the ability: the left arm and the body ────────────────────────────
@@ -8609,6 +8651,21 @@ function createLightningEffect() {
   // procedural Storm Warden — and pointed at assets/drones/angel/, which is not in the repo
   // (it would 404 in production). Removed; see git history before this note to restore.
 
+  /** The device on the player's back, its grip and its straps (build-player-pack.py). */
+  let PLAYER_PACK: import("three").Group | null = null;
+  function dressPlayerPack(pack) {
+    const feel = { Enamel: [.55, .15, "gear"], Alloy: [.42, .7, "alloy"], Rubber: [.8, 0], Cloth: [.95, 0] };
+    pack?.traverse(part => {
+      const kind = part.material?.name;
+      if (!part.isMesh || !feel[kind]) return;
+      const [roughness, metalness, wear] = feel[kind];
+      Object.assign(part.material, { roughness, metalness });
+      part.material.userData.rimGain = .3;
+      if (wear) window.RoomBreachEnvironment.dressProp(THREE, part.material, wear);
+    });
+    return pack;
+  }
+
   async function loadPlayerCharacterAssets() {
     PLAYER_CHARACTER_FBX = null;
     for (const key of Object.keys(PLAYER_CHARACTER_ANIMS)) delete PLAYER_CHARACTER_ANIMS[key];
@@ -8619,6 +8676,8 @@ function createLightningEffect() {
     }
 
     const gltfLoader = createGLTFLoader();
+    const packAsset = gltfLoader.loadAsync("../assets/models/player-pack.glb")
+      .catch(error => { console.warn("Using the plain backpack", error); return null; });
     try {
       try {
         const gltf = await gltfLoader.loadAsync(new URL(PLAYER_MODEL_GLTF_PATH, window.location.href).href);
@@ -8628,6 +8687,7 @@ function createLightningEffect() {
         console.warn("Pete.glb could not be loaded; trying the original FBX.", glbErr);
         PLAYER_CHARACTER_FBX = await withFilteredFbxWarnings(async () => (await getFbxLoader()).loadAsync(new URL(PLAYER_MODEL_PATH, window.location.href).href));
       }
+      PLAYER_PACK = dressPlayerPack((await packAsset)?.scene ?? null);
       // FBX2glTF (used to convert Pete's raw FBX into a scale-consistent GLB — see
       // scripts/convert-pete.mjs) dedupes bone names on conversion, turning
       // "mixamorigHips" into "mixamorig1Hips". The player animation clips (loaded
