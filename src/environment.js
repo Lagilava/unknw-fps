@@ -296,6 +296,8 @@
   // Weather and arena light, written by modules/arena_weather.ts and shared by every patched
   // material (plain {value} objects, so one write reaches all of them).
   const atmo = {
+    // The softer light on trial: open the game with ?light=soft. Nothing changes without it.
+    soft: new URLSearchParams(window.location.search).get("light") === "soft",
     state: { value: { x: 0, y: 0, z: 0, w: 0 } },  // wetness, rain, seconds, night
     lines: { value: { x: .34, y: .86, z: 1, w: 0 } }, // light-line colour, strength
     pulse: { value: { x: 0, y: 0, z: 0, w: 0 } },  // ring through the lines when the wave turns: x, z, radius, strength
@@ -758,7 +760,7 @@
       const mesh = root.getObjectByName("Ch17_" + part);
       if (!mesh?.material?.isMeshStandardMaterial) continue;
       const m = mesh.material.clone();
-      m.color.multiply(new THREE.Color(tint)).multiplyScalar(lift); // the scan's trousers were nearly black
+      m.color.multiply(new THREE.Color(tint)).multiplyScalar(atmo.soft && (part === "Vest" || part === "Helmet") ? .7 : lift); // the scan's trousers were nearly black
       m.roughnessMap = null;
       m.metalnessMap = null;
       m.roughness = rough;

@@ -58,7 +58,7 @@ export async function loadStreetLight(THREE: typeof ThreeTypes, atmo: any): Prom
       street.sunColor.value.x = color.r * gain; street.sunColor.value.y = color.g * gain; street.sunColor.value.z = color.b * gain;
       // The blackout has only its thin fill light: keep more of it.
       street.amount.value.x = dark ? .5 : 1;
-      street.amount.value.y = dark ? 0 : head.lampGain * Math.max(0, night - .2) * 11;
+      street.amount.value.y = dark ? 0 : head.lampGain * Math.max(0, night - .2) * (atmo.soft ? 5.5 : 11);
     },
   };
 }

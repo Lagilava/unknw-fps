@@ -119,6 +119,15 @@ export const WEATHER: Weather[] = [
     motes: 0.8, moteColor: 0xf2f8fa, moteSize: 0.02, moteFall: 0.25, night: 0.5, lines: 1.9, lattice: 0 },
 ];
 
+// The softer light (?light=soft). Players called the brightness artificial: the shade was lit nearly as much as
+// the sunny side, the haze and glow lay over everything, and the light lines outshone the sun.
+if ((window as any).RoomBreachEnvironment?.atmo.soft) for (const w of WEATHER) {
+  const sunny = Math.min(1, Math.max(0, w.sun - .5) / 3.5);
+  w.env *= .88 - .38 * sunny; // a dull day is all sky light, so it keeps most of it
+  w.haze *= .85; w.mist *= .5; w.glowPower *= .55;
+  w.lines *= .3 + .35 * w.night;
+}
+
 export function weatherFor(wave: number): Weather {
   return wave <= 0 ? WEATHER[0] : WEATHER[((wave - 1) % 10) + 1] || WEATHER[1];
 }

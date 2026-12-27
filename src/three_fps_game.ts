@@ -2367,7 +2367,7 @@ declare module "three" {
       halation: cv("gloss", L.halation), vignette: cv("vignette", L.vignette), grain: cv("grain", L.grain),
       chroma: cv("chromaIntensity", L.chroma), chromaOffset: cv("chromaOffset", L.chromaOffset),
     });
-    cinematicCfg.bloomStrength  = cv("bloomStrength", 0.16);
+    cinematicCfg.bloomStrength  = cv("bloomStrength", window.RoomBreachEnvironment.atmo.soft ? 0.09 : 0.16);
     cinematicCfg.bloomThreshold = cv("bloomThreshold", 0.9);
     cinematicCfg.bloomRadius    = cv("bloomRadius", 0.8);
     applyCinematicSettings();
