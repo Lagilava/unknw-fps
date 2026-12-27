@@ -27,7 +27,11 @@ function sample(data: Float32Array, seconds: number, share: number, into: Float3
   for (let i = 0; i < COUNT; i++) into[i] += (data[a * COUNT + i] * (1 - t) + data[b * COUNT + i] * t) * share;
 }
 
+/** A recording played by a cutscene: `seconds` into it, covering `share` of the face. */
+export interface FaceTake { kind: Kind; seconds: number; share: number }
 export interface FaceInput {
+  /** A cutscene has the face: these recordings, the lids this far shut, and the eyes exactly where lookLeft and lookDown say. */
+  acting?: { takes: FaceTake[]; lids: number };
   /** Eye at the sights, 0 to 1. */
   aim?: number;
   /** How hard the body is working: teeth together, brow down. */
@@ -92,9 +96,16 @@ export function createFace(model: any) {
         for (let i = 0; i < COUNT; i++) face[i] += (clip[i] - face[i]) * env;
       }
     } else share = 0;
+    const acting = input.acting;
+    if (acting) for (const { kind, seconds, share } of acting.takes) {
+      const data = frames(kind, 0), whole = (data.length / COUNT - 1) / RATE;
+      clip.fill(0); sample(data, seconds < whole ? seconds : whole - Math.abs((seconds - whole) % .8 - .4) * .5, 1, clip); // past its end the look is held, not frozen
+      for (let i = 0; i < COUNT; i++) face[i] += (clip[i] - face[i]) * share;
+    }
 
     // ── Eyes ─────────────────────────────────────────────────────────────────
     if ((glanceIn -= dt) <= 0) { const still = 1 - .8 * aim; glanceX = (Math.random() - .5) * .34 * still; glanceY = (Math.random() - .5) * .16 * still; glanceIn = .35 + Math.random() * 1.9; if (Math.abs(glanceX) > .13 && Math.random() < .4) blinkIn = Math.min(blinkIn, .02); }
+    if (acting) { glanceX = glanceY = 0; blinkIn = Math.max(blinkIn, .6); }
     // Eyes jump, they do not glide.
     eyeX = follow(eyeX, dead ? 0 : clamp((input.lookLeft || 0) + glanceX, -.42, .42), 32, dt); eyeY = follow(eyeY, dead ? 0 : clamp((input.lookDown || 0) + glanceY, -.2, .3), 32, dt);
     face[at.lookLeft] = eyeX / .384; face[at.lookDown] += eyeY / .314;
@@ -105,6 +116,7 @@ export function createFace(model: any) {
       for (const i of [at.blinkL, at.blinkR]) face[i] = Math.max(face[i], clip[i]);
       if (blinkTime * RATE >= data.length / COUNT) blinkTime = -1;
     } else if ((blinkIn -= dt * (1 - .75 * aim)) <= 0) { blinkTime = 0; blinkTake = Math.floor(Math.random() * FACE_CLIPS.blink.length); blinkIn = Math.random() < .14 ? .12 : 1.4 + Math.random() * 4.2; }
+    if (acting) for (const i of [at.blinkL, at.blinkR]) face[i] = Math.max(face[i], acting.lids);
     if (slack > .01) for (let i = 0; i < COUNT; i++) face[i] += ((i === at.blinkL ? .62 : i === at.blinkR ? .55 : i === at.jawOpen ? .16 : 0) - face[i]) * slack;
 
     // A squint lifts the lower lid to meet the upper one, so together they may not go further than shut.

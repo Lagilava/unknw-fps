@@ -8,6 +8,7 @@
 // FILM_FPS, so grade, halation, weave, grain, scratches and dust all belong to one strip of film.
 
 import { createCast } from "./story_people";
+import type { Performance } from "./story_acting";
 
 export type SetName = "visit" | "bus" | "bed";
 const SET: Record<SetName, number> = { visit: 0, bus: 1, bed: 2 };
@@ -140,7 +141,7 @@ void main(){
 const GLASS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
-uniform sampler2D tex; uniform float uSet, uTime, uAspect, uLids, uFocus, uFade, uPrints, uBare;
+uniform sampler2D tex; uniform float uSet, uTime, uAspect, uLids, uFocus, uFade, uPrints, uBare, uKeen;
 uniform sampler2D uStill; uniform vec4 uFrame; uniform float uShot; // framing (x, y, zoom) and picture shape; 1 on a cutaway
 uniform sampler2D uText; uniform float uTitle, uLamps; // title card strength; seconds since the studio lights came on, or -1
 ${HAND}
@@ -188,7 +189,8 @@ void main(){
     smear += smoothstep(.004,-.006,d)*(.35+.65*noise(q*90.))*(.25+.45*hash(vec2(k,6.)));
   }
   float depth = texture(tex,at).a;
-  float R = bed ? mix(.075,.016,uFocus)*(.4+depth) : bus ? mix(.030,.004,wet) : (.0010+.043*pow(depth,.92));
+  float veil = (.0010+.043*pow(depth,.92))*uKeen;
+  float R = bed ? mix(.075,.016,uFocus)*(.4+depth) : bus ? mix(.030,.004,wet) : veil;
   float turn = hash(gl_FragCoord.xy+fract(uTime)*17.)*6.283;
   vec3 sum = vec3(0.); float w = 0.;
   for (int i=0;i<40;i++){
@@ -196,7 +198,7 @@ void main(){
     vec2 off = vec2(cos(a),sin(a))*r*R;
     vec4 s = texture(tex, at+off*vec2(1./uAspect,1.));
     // a sharp thing at the glass must not smear over the soft thing behind it
-    float reach = bed||bus ? 1. : smoothstep(0.,.006,(.0010+.043*pow(s.a,.92))-r*R+.006);
+    float reach = bed||bus ? 1. : smoothstep(0.,.006,(.0010+.043*pow(s.a,.92))*uKeen-r*R+.006);
     vec3 c = s.rgb*s.rgb*3.;
     float g = reach*(1.+2.*dot(c,vec3(.33)));
     sum += c*g; w += g;
@@ -396,13 +398,18 @@ export function createStage() {
   let shown = -1, lamps = -1, title = 0, titleTo = 0;
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 1;
 
+  // An actor's take over the pose, eased in and out so that lines, cuts and silences join up.
+  let played: Performance | null = null, wanted: Performance | null = null, share = 0;
   const stage = {
     canvas, pose,
+    get look() { return look; },
+    /** What the actor's face does this frame (story_acting.ts), or null for nobody acting. */
+    play(next: Performance | null) { wanted = next; if (next && (!played || share < .02)) played = { ...next, shapes: { ...next.shapes } }; },
     /** Story lab only: no glass, no film, to judge the models. */
     bare: false,
     begin(name: SetName, person: Look, start: Partial<Pose> = {}, smears = 0, mood?: GradeName) {
       set = name; look = person; time = 0; prints = smears; shown = -1; shot = null;
-      printed = GRADES[mood || HOME[name]];
+      printed = GRADES[mood || HOME[name]]; played = wanted = null; share = 0;
       for (const key in rates) rates[key as keyof Pose] = 3;
       Object.assign(want, REST, start); Object.assign(pose, want);
       cast.cast(name, person);
@@ -433,6 +440,12 @@ export function createStage() {
     lamps(on: boolean) { lamps = on ? 0 : -1; words = { big: "", small: "", live: on }; title = titleTo = on ? 1 : 0; letter(); },
     draw(dt: number, fade: number) {
       time += dt; shotAge += dt; if (lamps >= 0) lamps += dt;
+      if (wanted && played) { // close behind the take, so the join from one line to the next never jumps
+        const k = 1 - Math.exp(-dt * 26);
+        for (const key in wanted.shapes) played.shapes[key] += (wanted.shapes[key] - played.shapes[key]) * k;
+        for (const key of ["turn", "up", "tilt"] as const) played[key] += (wanted[key] - played[key]) * k;
+      }
+      share += ((wanted ? 1 : 0) - share) * (1 - Math.exp(-dt * (wanted ? 7 : 2.2)));
       title += (titleTo - title) * (1 - Math.exp(-dt * 6));
       for (const key of Object.keys(pose) as Array<keyof Pose>) pose[key] += (want[key] - pose[key]) * (1 - Math.exp(-dt * (key === "talk" ? 14 : rates[key])));
       const picture = Math.floor(time * FILM_FPS);
@@ -446,7 +459,7 @@ export function createStage() {
       gl.uniform1f(scene.u("uSet"), SET[set]); gl.uniform1f(scene.u("uTime"), time); gl.uniform1f(scene.u("uAspect"), aspect);
       gl.uniform1f(scene.u("uLight"), pose.light);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      const people = !shot && lamps < 0 && cast.draw(target!, sw, sh, set, look, pose, time) || target;
+      const people = !shot && lamps < 0 && cast.draw(target!, sw, sh, set, look, pose, time, played, share) || target;
       gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
       gl.bindFramebuffer(gl.FRAMEBUFFER, camera); gl.viewport(0, 0, w, h);
       gl.useProgram(glass.program);
@@ -456,7 +469,7 @@ export function createStage() {
       if (shot) { const { from, to, over } = shot, t = Math.min(1, shotAge / over), e = t * t * (3 - 2 * t) * .5 + t * .5; framing = from.map((a, i) => a + (to[i] - a) * (calm ? e : .5)); }
       gl.uniform4f(glass.u("uFrame"), framing[0], framing[1], framing[2], shape); gl.uniform1f(glass.u("uShot"), +(!!shot && lamps < 0));
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, people);
-      for (const [name, value] of [["uSet", SET[set]], ["uTime", time], ["uAspect", aspect], ["uLids", pose.lids], ["uFocus", pose.focus], ["uFade", fade], ["uPrints", prints], ["uTitle", title], ["uLamps", lamps], ["uBare", +stage.bare]] as const) gl.uniform1f(glass.u(name), value);
+      for (const [name, value] of [["uSet", SET[set]], ["uTime", time], ["uAspect", aspect], ["uLids", pose.lids], ["uFocus", pose.focus], ["uFade", fade], ["uKeen", 1 - .42 * share * Math.min(1, Math.max(0, (pose.zoom - 1) / .5))], ["uPrints", prints], ["uTitle", title], ["uLamps", lamps], ["uBare", +stage.bare]] as const) gl.uniform1f(glass.u(name), value);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.useProgram(film.program);

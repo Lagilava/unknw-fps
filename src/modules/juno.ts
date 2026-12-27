@@ -5,6 +5,7 @@
 // the acting: what somebody does on which line, and what the camera does about it.
 import LINES, { type Line } from "./juno_lines";
 import { fetchPerson } from "./story_people";
+import { perform, speaks } from "./story_acting";
 import { createStage, fetchShot, type GradeName, type Look, type Pose, type ShotName, type Stage } from "./story_stage";
 
 export type LineId = keyof typeof LINES;
@@ -170,8 +171,11 @@ function openScene(audio: StoryAudio, room: Room) {
     if (playing) {
       const { id, cues, at } = playing, t = playing.since += dt, text = phrases(id)[at], long = holds(id, at);
       // The mouth stops when the words would, not when the subtitle goes.
-      const moving = t < Math.min(long - .5, .3 + text.length * .055) && !text.startsWith("(");
-      stage?.to({ talk: moving ? .25 + .55 * Math.abs(Math.sin(t * 9.1) * Math.sin(t * 5.3)) : 0 });
+      const speaking = Math.min(long - .5, .3 + text.length * .055);
+      // An actor plays the line (story_acting.ts). Singing, and a line nobody has played, only moves the mouth; whoever listens keeps it shut.
+      const acted = stage && !text.startsWith("♪") ? perform(stage.look.who, LINE[id].who, id, at, t, speaking) : null, sings = stage && speaks(stage.look.who, LINE[id].who);
+      stage?.play(acted);
+      stage?.to({ talk: !acted && sings && t < speaking ? .25 + .55 * Math.abs(Math.sin(t * 9.1) * Math.sin(t * 5.3)) : 0 });
       for (const cue of cues.filter(([phrase, , , after = 0]) => phrase === at && t >= after)) { cues.splice(cues.indexOf(cue), 1); act(cue[1], cue[2]); }
       if (t >= long) next();
     }
@@ -190,7 +194,7 @@ function openScene(audio: StoryAudio, room: Room) {
     if (!playing) { hurry(); return; }
     for (const cue of playing.cues.filter(([phrase]) => phrase === playing!.at)) { playing.cues.splice(playing.cues.indexOf(cue), 1); act(cue[1], cue[2]); }
     playing.at++; playing.since = 0;
-    if (playing.at >= LINE[playing.id].say.length) { const { said } = playing; playing = null; stage?.to({ talk: 0 }); caption(""); said(); }
+    if (playing.at >= LINE[playing.id].say.length) { const { said } = playing; playing = null; stage?.play(null); stage?.to({ talk: 0 }); caption(""); said(); }
     else caption(phrases(playing.id)[playing.at], LINE[playing.id].who);
   };
   const caption = (text: string, who = "") => {

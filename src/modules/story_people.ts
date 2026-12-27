@@ -5,6 +5,7 @@
 import { createGLTFLoader } from "./three_loaders";
 import type * as ThreeTypes from "three";
 import type { Look, Pose, SetName } from "./story_stage";
+import type { Performance } from "./story_acting";
 
 type Three = typeof ThreeTypes;
 interface Loaded { THREE: Three; scene: ThreeTypes.Group }
@@ -65,14 +66,14 @@ void main(){
   else if (kind == 3) { alb = mix(vec3(.024,.017,.014) * (.7 + .7 * fract(vC.r * 7.3)), silver * (.75 + .4 * fract(vC.r * 5.1)), smoothstep(-.05, .05, grey * 1.1 - .05 - vC.r)); gloss = .07 + .14 * grey; tight = 14.; ao = .25 + .75 * ao; }
   else if (kind == 4) { ao = .42 + .58 * ao; }
   else if (kind == 7) { alb = vec3(.86,.84,.78); }
-  else if (kind == 8) { alb = vC.rgb; gloss = 1.2; tight = 220.; ao = .75; }
+  else if (kind == 8) { alb = vC.rgb; gloss = .5; tight = 420.; ao = .75; }
   else if (kind == 6) { gloss = .5; tight = 40.; }
   float kd = dot(n, key), bd = dot(n, back);
   // Skin lets red light round the corner.
   vec3 wrap = kind == 0 ? clamp((kd + vec3(.55,.35,.28)) / vec3(1.55,1.35,1.28), 0., 1.) : vec3(max((kd + soft) / (1. + soft), 0.));
   // A grade that crushes shadows needs its faces lit up a stop, the way a gaffer would.
   if (kind == 0) alb *= 1.75;
-  if (kind == 8) alb *= 1.3;
+  if (kind == 8) alb *= .85;
   vec3 lit = alb * (keyC * wrap * mix(.55, 1., ao) + fill * (.75 + .25 * n.y) ) * ao;
   float edge = 1. - max(dot(n, v), 0.);
   float past = smoothstep(.12, .85, open);
@@ -205,7 +206,7 @@ export function createCast(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement
     },
     get ready() { return !!lead; },
     /** Pose everyone and draw them over `plate`. Returns the picture, or null if nobody is here yet. */
-    draw(plate: WebGLTexture, w: number, h: number, set: SetName, look: Look, pose: Pose, time: number): WebGLTexture | null {
+    draw(plate: WebGLTexture, w: number, h: number, set: SetName, look: Look, pose: Pose, time: number, acting: Performance | null = null, share = 0): WebGLTexture | null {
       if (!kit || !lead) return null;
       const { THREE, renderer, scene, camera, target, uniforms: u } = kit, bed = set === "bed", bus = set === "bus", v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
       const dt = Math.min(.2, time - last); last = time;
@@ -222,7 +223,8 @@ export function createCast(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement
       // ── Her.
       const a = lead, H = look.height ?? 1.66, stoop = look.stoop ?? 0;
       const idle = (rate: number, amount: number, phase = 0) => amount * Math.sin(time * rate + phase);
-      const yaw = -(pose.yaw + idle(.9, .035) + idle(2.3, .012)), pitch = pose.pitch + idle(1.3, .018) + pose.talk * .05 * Math.sin(time * 5.1), roll = -(pose.roll + idle(.8, .015));
+      const played = acting ? share : 0, still = 1 - .7 * played;   // an actor's head never needs the made-up sway
+      const yaw = -(pose.yaw + (idle(.9, .035) + idle(2.3, .012)) * still) + (acting?.turn || 0) * played, pitch = pose.pitch + idle(1.3, .018) * still + pose.talk * .05 * Math.sin(time * 5.1) - (acting?.up || 0) * played, roll = -(pose.roll + idle(.8, .015) * still) - (acting?.tilt || 0) * played;
       const breath = Math.sin(time * 1.6), sob = pose.shake * (Math.sin(time * 17) * .6 + Math.sin(time * 9.3) * .4);
       const lean = .10 * clamp(pose.near) + .05 * pose.hand;
       a.root.position.set(0, 0, 0);
@@ -265,8 +267,11 @@ export function createCast(gl: WebGL2RenderingContext, canvas: HTMLCanvasElement
       // Face.
       blinkAt -= dt; if (blinkAt < -.18) blinkAt = 1.2 + 3.2 * Math.abs(Math.sin(time * 77.7));
       const blink = blinkAt < 0 ? Math.sin(clamp(-blinkAt / .18) * 3.14159) : 0, talk = pose.talk, mouth = Math.sin(time * 7.3) * Math.sin(time * 3.1 + 1), cry = clamp(pose.cry);
-      a.face({ open: talk * .95 + cry * .12, wide: talk * Math.max(0, mouth) * .8, round: talk * Math.max(0, -mouth) * .9, smile: pose.smile * (1 - talk * .35), sad: pose.sad * (1 - .5 * pose.smile), cry: cry * .8,
-        angry: pose.angry, brows: pose.brows + talk * .18 * Math.max(0, Math.sin(time * 2.3)), blink: Math.max(blink, cry * .30, Math.max(0, pose.pitch) * .55, pose.tired * .42) });
+      // Under an actor the looks set by hand only lean the face one way; tears are nobody else's to give.
+      const under = 1 - .62 * played, shut = Math.max(blink, cry * .30, Math.max(0, pose.pitch) * .55, pose.tired * .42), take: Record<string, number> = {};
+      if (acting) for (const key in acting.shapes) take[key] = acting.shapes[key] * played;
+      a.face({ ...take, open: talk * .95 + cry * .12, wide: talk * Math.max(0, mouth) * .8, round: talk * Math.max(0, -mouth) * .9, smile: pose.smile * (1 - talk * .35) * under, sad: pose.sad * (1 - .5 * pose.smile) * under, cry: cry * .8 * (1 - .3 * played),
+        angry: pose.angry * under, brows: (pose.brows + talk * .18 * Math.max(0, Math.sin(time * 2.3))) * under, blink: Math.max(shut, take.blink || 0) });
       a.own.grey.value = look.grey; a.own.seen.value = clamp(pose.here);
       a.tints.shirt?.setRGB(...(look.shirt ?? [.19, .18, .165]) as [number, number, number], THREE.LinearSRGBColorSpace);
       a.tints.coat?.setRGB(...look.coat, THREE.LinearSRGBColorSpace); a.tints.skin?.setRGB(...(look.skin ?? [.36, .185, .105]) as [number, number, number], THREE.LinearSRGBColorSpace);
