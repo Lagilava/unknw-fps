@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Trailer cards</title>
+<!-- The trailer's title cards, in the game's own ferry look (menu_halo.css): flat ticket colours,
+     Besley for words, Archivo for the wordmark, sentence case. Rendered to transparent PNGs by render-cards.cjs. -->
+<style>
+  @font-face { font-family: Besley; src: url(../../../assets/fonts/besley.woff2) format("woff2"); font-weight: 400 900; }
+  @font-face { font-family: Archivo; src: url(../../../assets/fonts/archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; }
+  html, body { margin: 0; width: 1920px; height: 1080px; background: transparent; overflow: hidden; }
+  .card { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; }
+  .card.on { display: flex; }
+  .ticket { position: relative; padding: 30px 64px 34px 104px; color: #132621; font: 800 76px/1.05 Besley, Georgia, serif; letter-spacing: -.02em; }
+  .ticket::before { content: ""; position: absolute; left: 62px; top: 14px; bottom: 14px; border-left: 3px dashed rgba(19, 38, 33, .38); }
+  .ticket small { display: block; margin-top: 10px; font: 650 34px/1.2 Archivo, Arial, sans-serif; font-stretch: 90%; letter-spacing: 0; color: #3f554d; }
+  .yellow { background: #f4c544; } .pink { background: #f0b1ad; } .orange { background: #ee9455; } .paint { background: #edf1e8; }
+  .logo { font: 900 300px/.8 Archivo, Arial, sans-serif; font-stretch: 125%; letter-spacing: -.02em; color: #edf1e8; }
+  .bar { width: 1010px; height: 18px; margin-top: 40px; background: #c43f22; }
+  .tag { margin-top: 30px; font: 800 44px/1 Besley, Georgia, serif; color: #f4c544; }
+  .url { margin-top: 18px; font: 650 36px/1 Archivo, Arial, sans-serif; font-stretch: 90%; color: #132621; background: #a3cbdd; padding: 14px 26px; }
+</style>
+<div class="card" id="c1"><div class="ticket yellow">The site went quiet.</div></div>
+<div class="card" id="c2"><div class="ticket pink">Then something came down.</div></div>
+<div class="card" id="c3"><div class="ticket orange">Every tenth week<small>the lights go out</small></div></div>
+<div class="card" id="c4"><div style="display:flex;flex-direction:column;align-items:stretch"><div class="logo">UNKNW</div><div class="bar" style="width:auto"></div></div></div>
+<div class="card" id="c5"><div class="ticket paint" style="font-size:64px">Free, in your browser</div><div class="url">lagilava.github.io/unknw-fps</div></div>
+<script>
+  window.show = id => { document.querySelectorAll(".card").forEach(c => c.classList.toggle("on", c.id === id)); };
+</script>
