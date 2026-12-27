@@ -11,7 +11,7 @@ const ZOMBIE_ASSET_ROOT = "../assets/zombies";
 export const ZOMBIE_MODEL_GLB_PATH = `${ZOMBIE_ASSET_ROOT}/parasite_zombie.glb`;
 export const ZOMBIE_MODEL_FBX_PATH = `${ZOMBIE_ASSET_ROOT}/Parasite L Starkie.fbx`; // legacy 6100, not loadable directly
 
-// Gaits, the scream and two falls. Blows are not clips: zombie_body.ts throws them at the target.
+// Gaits, the scream and two falls. Everything else it does is in assets/zombies/motion.json.gz (zombie_motion.ts).
 export const ZOMBIE_ANIMATION_PATHS: Record<string, string> = {
   idle:       `${ZOMBIE_ASSET_ROOT}/zombie idle.fbx`,
   walk:       `${ZOMBIE_ASSET_ROOT}/zombie walk.fbx`,

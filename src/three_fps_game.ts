@@ -82,6 +82,7 @@ import { createTronSpawn } from "./modules/tron_spawn.js";
 import { createSiteCrew } from "./modules/site_crew.js";
 import { createZombieCharacter, ZOMBIE_FALL_SECONDS } from "./modules/zombie_character.js";
 import { prepareZombieClips } from "./modules/zombie_clips";
+import { BLOWS as ZOMBIE_BLOWS, loadZombieMotion, type ZombieMoves } from "./modules/zombie_motion";
 import { createCrewBody, RELOAD_SECONDS as CREW_RELOAD_SECONDS } from "./modules/crew_body";
 import { createFace, stillFace } from "./modules/face";
 import { actingAt } from "./modules/player_acting";
@@ -1527,6 +1528,7 @@ declare module "three" {
   let ZOMBIE_CHARACTER_GLB = null;       // shared base scene; per-enemy clones via SkeletonUtils
   const crewFalls: Record<string, any> = {};
   let zombieRest: any = null;
+  let ZOMBIE_MOVES: ZombieMoves | null = null;                // animated in Blender; null leaves only the clips below
   const ZOMBIE_CHARACTER_ANIMS: Record<string, any> = {};     // { idle, walk, run, attack, scream, crawl, runCrawl, dying, death }
   const SHOTGUN_PELLET_PATTERN = [
     [0.0,   0.0  ],
@@ -8900,6 +8902,7 @@ function createLightningEffect() {
     if (rawZombieClips.dying) crewFalls.deathKnees = rawZombieClips.dying;
     const { clips, ground: zGround } = prepareZombieClips(THREE, ZOMBIE_CHARACTER_GLB, rawZombieClips);
     Object.assign(ZOMBIE_CHARACTER_ANIMS, clips);
+    ZOMBIE_MOVES = await loadZombieMotion(THREE);
     window.__rbZombieGround = zGround; // metres the pelvis was lowered (−) / raised (+) per clip
   }
 
@@ -9592,10 +9595,81 @@ function createLightningEffect() {
     const atMelee = dist <= .85;
     enemy.aiLateralMul = weaving ? 4.2 : 0;
     enemy.aiRetreat = false;
-    enemy.zombieLocoMul = staggered ? 0.5 : hunting ? 1.28 : 0.55;
+    const own = enemy.mesh.userData.zombieAnim;   // each strain hunts at its own pace, and prowls no faster than it can walk
+    enemy.zombieLocoMul = staggered ? 0.5 : hunting ? 1.28 * (own?.strain?.pace ?? 1) : Math.min(.55, Math.max(.24, (own?.prowlSpeed ?? 9) * 1.9 / enemy.speed));
     enemy.locoState = atMelee ? "idle" : staggered ? "walk" : hunting ? "run" : "walk";
     enemy.aiPhase = staggered ? "stagger" : atMelee ? "melee" : hunting ? "charge" : "prowl";
     if (hunting && !staggered) enemy.lungeBoost = Math.max(enemy.lungeBoost, 0.3);
+  }
+
+  /** A body blow reaches the player: damage, the shove and what the screen does. True when it killed them. */
+  function landEnemyBlow(enemy, enemyTarget, damage, shove) {
+    const at = enemy.mesh.position;
+    if (!applyCoopTargetDamage(enemyTarget, damage, { sx: at.x, sz: at.z })) return false;
+    if (shove) {
+      const dx = yaw.position.x - at.x, dz = yaw.position.z - at.z, d = Math.hypot(dx, dz), k = d > 0.05 ? shove / d : 0;
+      player.impactVelX = dx * k; player.impactVelZ = dz * k;
+      if (shove > 5 && player.grounded && player.jumpOffset <= 0.02) { player.jumpVel = Math.max(player.jumpVel || 0, 1.35); player.grounded = false; }
+    }
+    cameraFX.damageShake = Math.min(1, cameraFX.damageShake + 0.55);
+    player.killStreak = 0;
+    updateStreak();
+    showDamageFlash({ dir: computeDamageDir(at.x, at.z) });
+    sfxDamage();
+    if (player.hp > 0 || player.unlimitedHealth) return false;
+    endGame("dead");
+    return true;
+  }
+
+  /**
+   * A zombie's blow from the wind-up to the end of the swing. The clip comes from Blender with the seconds at which it
+   * lands; this keeps its clock, carries the body in, and asks at each of those seconds whether you are still there.
+   * Returns "" when it is not striking.
+   */
+  function updateZombieStrike(enemy, enemyTarget, tx, tz, los, dt) {
+    const anim = enemy.mesh.userData.zombieAnim, at = enemy.mesh.position;
+    if (!anim?.chooseBlow || !ZOMBIE_MOVES) return "";
+    const dx = tx - at.x, dz = tz - at.z, far = Math.hypot(dx, dz) || .001;
+    let s = enemy.strike;
+    if (!s) {
+      enemy.leapWait = Math.max(0, (enemy.leapWait || 0) - dt);
+      if (!enemy.aggroed || enemy.zombieAnimLocked || enemy.hitStagger > .4) return "";
+      const near = far < 1.55 && enemy.attackCooldown <= 0;
+      const leap = !near && anim.strain.leaps > 0 && enemy.leapWait <= 0 && los && far > 2.7 && far < 4.6 && (enemy.visualSpeed || 0) > 1.8;
+      if (!near && !leap) return "";
+      if (!getSquadAI().may(enemy, "melee")) { if (near) enemy.attackCooldown = .1 + Math.random() * .12; else enemy.leapWait = .5; return ""; }
+      s = enemy.strike = anim.chooseBlow(leap);
+      if (!s) return "";
+      s.leap = leap;
+      // Longer blows hit harder, so every strain is as dangerous a second as the next.
+      s.weight = leap ? 1.5 : Math.min(2, (s.seconds * .88 + .15) / .69 / s.hits.length);
+      if (leap) enemy.leapWait = anim.strain.leaps * (.7 + Math.random() * .8);
+      enemy.attackPulse = Math.max(enemy.attackPulse, .85);
+      audio.play("swing", { at: chestOf(enemy), volume: .8, rate: leap ? .7 : .85, near: 4, priority: .8 }); // the audible telegraph
+    }
+    s.time += dt;
+    let vx = 0, vz = 0;
+    if (s.leap) {
+      // Where it will land is settled as its feet leave the ground, so a step aside beats it.
+      if (s.time >= .42 && s.time < .8) {
+        if (!s.vx && !s.vz) { const v = Math.min(9, Math.max(2, (far - .6) / .36)); s.vx = dx / far * v; s.vz = dz / far * v; }
+        vx = s.vx; vz = s.vz;
+      }
+    } else if (s.landed < s.hits.length && far > .9) {
+      const v = Math.min(3.6, (far - .85) / Math.max(.08, s.hits[s.landed] - s.time));
+      vx = dx / far * v; vz = dz / far * v;
+    }
+    enemy.smoothVelX = vx; enemy.smoothVelZ = vz;
+    if (vx || vz) tryMoveEnemy(enemy, vx * dt, vz * dt);
+    while (s.landed < s.hits.length && s.time >= s.hits[s.landed]) {
+      s.landed++; enemy.attackPulse = 1;
+      const yawNow = enemy.mesh.rotation.y, ahead = (-Math.sin(yawNow) * dx - Math.cos(yawNow) * dz) / far;
+      if (far > (s.leap ? 1.4 : 1.5) || (ahead < .25 && far > .5)) continue;
+      const damage = Math.round((enemy.damage[0] + Math.random() * (enemy.damage[1] - enemy.damage[0])) * s.weight);
+      if (landEnemyBlow(enemy, enemyTarget, damage, s.leap ? 7 : s.landed < s.hits.length ? 1.5 : 6.4)) return "killed";
+    }
+    if (s.time >= s.seconds * .88) { enemy.strike = null; enemy.attackCooldown = .08 + Math.random() * .25; }
+    return "striking";
   }
 
   // Cloned Ghost: disciplined rifleman. Fights inside an engagement band (~7–15 m):
@@ -10440,6 +10514,7 @@ function createLightningEffect() {
       const zombie = createZombieCharacter(THREE, ZOMBIE_CHARACTER_GLB, ZOMBIE_CHARACTER_ANIMS, skeletonClone, {
         targetHeight: PLAYER_H * 1.18,
         onceStates: ZOMBIE_ONCE_ANIMATIONS,
+        moves: ZOMBIE_MOVES,
       });
       const zmodel = zombie.root;
       rig.add(zmodel);
@@ -11368,6 +11443,7 @@ function createLightningEffect() {
     enemy.zombieWeaveTimer = 0;
     enemy.zombieWeaveCooldown = 0.8 + Math.random() * 1.2;
     enemy.zombieAnimLocked = false;
+    enemy.strike = null; enemy.leapWait = 1 + Math.random() * 3;
     enemy.cloneKeyF = 0;
     enemy.cloneKeyS = 0;
     enemy.cloneKeyTimer = 0;
@@ -11850,6 +11926,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (enemy.lightning) enemy.lightningStreamTimer = Math.max(enemy.lightningStreamTimer || 0, pause);
     if (emp && enemy.emp) enemy.empCooldown = Math.max(enemy.empCooldown || 0, enemy.emp.cooldown * .5);
     if (enemy.meleeWindUp >= 0) enemy.meleeWindUp = -1;
+    enemy.strike = null;
     enemy.attackCooldown = Math.max(enemy.attackCooldown || 0, pause);
     if (enemy.ranged) enemy.rangedCooldown = Math.max(enemy.rangedCooldown || 0, pause);
     enemy.lungeBoost = 0;
@@ -21535,7 +21612,7 @@ async function spawnEnemies(wave, options: any = {}) {
         enemy.cloneAdvanceMul = 1.12;
         enemy.cloneLateralMul = 0.12;
         if (isZombie) {
-          enemy.zombieLocoMul = 1.28;
+          enemy.zombieLocoMul = 1.28 * (enemy.mesh.userData.zombieAnim?.strain?.pace ?? 1);
           enemy.locoState = "run";
         }
       }
@@ -21678,7 +21755,10 @@ async function spawnEnemies(wave, options: any = {}) {
       // instead. Ranged/lightning types keep the original 1.28 band unchanged
       // (their own retreat logic, unrelated to melee contact).
       const meleeCloseRange = (enemy.ranged || enemy.lightning) ? 1.28 : 0.85;
-      if (!megaBlasting && enemy.aggroed && dist > meleeCloseRange) {
+      const striking = isZombie && !lured && !megaBlasting ? updateZombieStrike(enemy, enemyTarget, trueX, trueZ, los, dt) : "";
+      if (striking === "killed") return;
+      if (striking) { /* the blow carries it */ }
+      else if (!megaBlasting && enemy.aggroed && dist > meleeCloseRange) {
         let siegeTooClose = false;
         let target = null;
 
@@ -21857,7 +21937,7 @@ async function spawnEnemies(wave, options: any = {}) {
         }
       } else if (!megaBlasting && enemy.aggroed && trueDist <= meleeCloseRange) {
         enemy.smoothVelX = enemy.smoothVelZ = 0; // planted: do not resume the old charge
-        if (!enemy.ranged && !enemy.lightning && enemy.attackCooldown <= 0) {
+        if (!enemy.ranged && !enemy.lightning && enemy.attackCooldown <= 0 && !(isZombie && ZOMBIE_MOVES)) {
           // Melee wind-up telegraph: 0.28s warning before damage lands.
           // meleeWindUp counts DOWN; when it first hits zero, damage fires.
           if (enemy.meleeWindUp === undefined) enemy.meleeWindUp = -1;
@@ -21874,31 +21954,7 @@ async function spawnEnemies(wave, options: any = {}) {
             enemy.attackCooldown = enemy.attackRate;
             enemy.attackPulse = 1;
             const dmg = enemy.damage[0] + Math.floor(Math.random() * (enemy.damage[1] - enemy.damage[0] + 1));
-            const localHit = applyCoopTargetDamage(enemyTarget, dmg, { sx: enemy.mesh.position.x, sz: enemy.mesh.position.z });
-            if (localHit) {
-              if (enemy.typeName === "Zombie") {
-                const hitX = px - enemy.mesh.position.x;
-                const hitZ = pz - enemy.mesh.position.z;
-                const hitDist = Math.hypot(hitX, hitZ);
-                const invHitDist = hitDist > 0.05 ? 1 / hitDist : 0;
-                const knockback = 6.4;
-                player.impactVelX = hitX * invHitDist * knockback;
-                player.impactVelZ = hitZ * invHitDist * knockback;
-                if (player.grounded && player.jumpOffset <= 0.02) {
-                  player.jumpVel = Math.max(player.jumpVel || 0, 1.35);
-                  player.grounded = false;
-                }
-              }
-              cameraFX.damageShake = Math.min(1, cameraFX.damageShake + 0.55);
-              player.killStreak = 0;
-              updateStreak();
-              showDamageFlash({ dir: computeDamageDir(enemy.mesh.position.x, enemy.mesh.position.z) });
-              sfxDamage();
-              if (player.hp <= 0 && !player.unlimitedHealth) {
-                endGame("dead");
-                return;
-              }
-            }
+            if (landEnemyBlow(enemy, enemyTarget, dmg, enemy.typeName === "Zombie" ? 6.4 : 0)) return;
           }
         } else if (enemy.ranged || enemy.lightning) {
           const sx = isCharacterSiege ? 0 : -dirNormZ * enemy.strafeDir;
@@ -21915,7 +21971,7 @@ async function spawnEnemies(wave, options: any = {}) {
         // body does at arm's length. Everyone else faces where they are walking: the
         // smoothed velocity, not this frame's displacement, which crowd nudges and wall
         // slides flick around. Too slow to have a heading = keep the last one.
-        const facesMove = isCharacterEnemy && !angelFrontFlip && !(isClonedGhost && los) && dist > 1.5;
+        const facesMove = isCharacterEnemy && !angelFrontFlip && !(isClonedGhost && los) && dist > 1.5 && !enemy.strike;
         if (!facesMove) {
           enemy.faceYaw = yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z) + (angelFrontFlip ? Math.PI : 0);
         } else if (Math.hypot(enemy.smoothVelX || 0, enemy.smoothVelZ || 0) > 0.5) {
@@ -24548,6 +24604,9 @@ async function spawnEnemies(wave, options: any = {}) {
         ag: !!e.aggroed,
         ap: +(e.attackPulse || 0).toFixed(2),
         ia: !!e.isAttacking || e.meleeWindUp >= 0,
+        // A zombie's own way of moving, and the blow it is in the middle of.
+        zs: e.mesh.userData.zombieAnim?.strainIndex,
+        zb: e.strike ? [ZOMBIE_BLOWS.indexOf(e.strike.name), +e.strike.time.toFixed(2)] : undefined,
         lb: +(e.lungeBoost || 0).toFixed(2),
         vl: +(e.verticalLift || 0).toFixed(2),
         mb: e.netMegaBlast || null,
@@ -24662,6 +24721,10 @@ async function spawnEnemies(wave, options: any = {}) {
       proxy.aggroed = !!s.ag;
       proxy.attackPulse = Math.max(proxy.attackPulse || 0, s.ap || 0);
       proxy.isAttacking = !!s.ia;
+      if (Number.isInteger(s.zs)) proxy.mesh.userData.zombieAnim?.setStrain(s.zs);
+      const blow = Array.isArray(s.zb) && Number.isFinite(s.zb[1]) ? ZOMBIE_BLOWS[s.zb[0]] : null;
+      if (!blow) proxy.strike = null;
+      else if (proxy.strike?.name !== blow || Math.abs(proxy.strike.time - s.zb[1]) > .15) proxy.strike = { name: blow, time: clamp(s.zb[1], 0, 3) };
       proxy.lungeBoost = Math.max(proxy.lungeBoost || 0, s.lb || 0);
       proxy.verticalLift = s.vl || 0;
       proxy.netMegaBlast = s.mb || null;
@@ -24715,6 +24778,7 @@ async function spawnEnemies(wave, options: any = {}) {
       proxy.barrageQueue = [];
       proxy.barrageCooldown = 4;
       proxy.meleeWindUp         = -1;
+      proxy.strike              = null;
       proxy.rangedCooldown      = proxy.ranged ? 1.0 + Math.random() * 1.5 : 0;
       proxy.stuckTimer          = 0;
       if (Number.isFinite(proxy.netId)) maxNetId = Math.max(maxNetId, proxy.netId);
@@ -24743,6 +24807,7 @@ async function spawnEnemies(wave, options: any = {}) {
       proxy.attackPulse = Math.max(0, (proxy.attackPulse || 0) - dt * 2.35);
       proxy.lungeBoost = Math.max(0, (proxy.lungeBoost || 0) - dt * 2.7);
       if (proxy.isAttacking && proxy.attackPulse <= 0) proxy.isAttacking = false;
+      if (proxy.strike) proxy.strike.time += worldDt;
 
       if (proxy.netMegaBlast) {
         netTmpA.set(proxy.netMegaBlast.ox, proxy.netMegaBlast.oy, proxy.netMegaBlast.oz);
@@ -26047,7 +26112,7 @@ async function spawnEnemies(wave, options: any = {}) {
         Object.assign(enemy, { visualSpeed: state === 'run' || state === 'runCrawl' ? 3.5 : state === 'walk' || state === 'crawl' ? 1.2 : 0,
           visualTurn: state === 'turn' ? 2 : 0, aggroed: state === 'alert', hp: enemy.maxHp,
           locoState: state === 'run' ? 'run' : state === 'walk' ? 'walk' : 'idle',
-          crawling: /crawl/i.test(state), isAttacking: state.startsWith('attack'), meleeWindUp: state.startsWith('attack') ? .14 : -1,
+          crawling: /crawl/i.test(state), isAttacking: state.startsWith('attack'), meleeWindUp: -1, strike: zombie && state.startsWith('attack') ? zombie.chooseBlow() : null,
           hitFlash: state === 'hit' ? 1 : 0, barrageActive: state === 'barrage',
           phaseOut: state === 'blink' ? 1 : 0, megaBlastTimer: state === 'channel' ? 3 : 0,
           empWindUp: state === 'emp' ? .1 : 0 });
@@ -26082,7 +26147,7 @@ async function spawnEnemies(wave, options: any = {}) {
                 state === 'run' ? .15 : state === 'walk' || state === 'patrol' ? .06 : state === 'retreat' ? -.04 : 0, 12, true);
             }
           }
-          else enemy.mesh.userData.mixer?.update(dt);
+          else { if (enemy.strike) enemy.strike.time += dt; enemy.mesh.userData.mixer?.update(dt); }
           enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 5.2);
         };
         const forward = zombie || enemy.mesh.userData.clonedGhost ? -1 : 1;
