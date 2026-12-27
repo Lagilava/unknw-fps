@@ -31,7 +31,6 @@ async function record(browser, name) {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 12 });
     localStorage.setItem("rb-graphics-v1", JSON.stringify({ choice: "high", auto: "high" }));
-    localStorage.setItem("room-breach-settings-v2", JSON.stringify({ filmLook: true })); // always Cinematic Mode: NATURAL_FILM starts from it
   });
   await page.goto(`http://127.0.0.1:${PORT}/src/first_person_shooter_room_game%20(1).html?test=1&record`, { timeout: 0 }); // the first cold load can pass 30 s; the wait below bounds it
   await page.waitForFunction(() => document.body.dataset.rbReady === "1", null, { timeout: 600000 });

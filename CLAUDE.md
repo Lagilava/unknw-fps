@@ -1304,13 +1304,17 @@ All colour lives in one module: a GLSL look (ACES → levels → S-curve → tea
 and density → split tone) with two settings, both working on display-referred sRGB.
 - **`STANDARD_LOOK`** is the default (asked for: "why does the game look unrealistic? i feel like colors are the reason why"): natural
   colour, no tint in shadows or highlights. Never push it teal or amber.
-- **`CINEMATIC_LOOK`** is Settings → Video → **Cinematic Mode** (`cinematicState.enabled`, saved as `filmLook`, off until chosen, locked
-  off in PvP): the teal and amber film grade, kept as a choice on request. Dev-console category `cinematic` overrides it; its
-  `DEFAULTS` in `dev_engine.ts` must match `CINEMATIC_LOOK`.
+- **Cinematic Mode** (Settings → Video, `cinematicState.enabled`, saved as `filmLook`, off until chosen, locked off in PvP) has a film
+  grade per weather: `film` in `arena_weather.ts`, what differs from `CINEMATIC_LOOK`. One teal and amber push for all was overdone: skies
+  stay blue, fog white, dust not one yellow. `adapt` is how much of `eye` it takes. Dev-console category `cinematic` overrides
+  it; its `DEFAULTS` in `dev_engine.ts` must match `CINEMATIC_LOOK`.
+- **Grades change seamlessly** (asked for): `atmo.film` blends over the 6 s of the weather change, and a blackout's grade opens over
+  `DAWN_SECONDS`. `showLook` / `followWeatherLook` write it, uniforms only. `blackoutLook` is the grade in the dark.
 - Bloom, the -4° framing and the composer belong to both looks (`wantsFinish`, `wantsComposer`): off only by graphics level.
-- The cutscene films were recorded in the cinematic look; `NATURAL_FILM` in `recorded_films.ts` turns the arrival's colours natural.
+- The cutscene films were recorded in `RECORDED_LOOK` (what `?record` draws); `FILM_COLOURS` in `recorded_films.ts` turns the arrival into the look on
+  screen. Fit it again when wave one's grade changes.
 - **`eye`** (per weather in `arena_weather.ts`, `uEye` in the grade) is white balance: it takes back part of the light's colour so white paint
-  stays white under orange, red or blue light. Any new weather needs one; check the zebra crossing in `map_photo.html`. 1 in a blackout and in Cinematic Mode.
+  stays white under orange, red or blue light. Any new weather needs one; check the zebra crossing in `map_photo.html`. 1 in a blackout.
 - **`COLOUR`** is the last step of both looks: about 10% less colour, most off the strongest (asked for: too much "looks cartoony").
   The player's saturation slider is separate and stays at 100% by default. Compare over all waves in `map_photo.html`.
 - The composer's last colour pass (`cinematicPass`, always enabled) takes every number as a

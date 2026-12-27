@@ -20,20 +20,29 @@ async function plays4k() {
   try { const can = await navigator.mediaCapabilities.decodingInfo(AV1_4K); return can.supported && can.smooth && can.powerEfficient; } catch (_) { return false; }
 }
 
-/** The films are recorded in Cinematic Mode. This turns the arrival's colours into the natural look: a curve per channel, then a
- *  matrix, fitted on pictures of wave one in both looks. The blackout films need none: the looks are nearly the same in the dark. */
-const NATURAL_FILM = {
-  r: "0 .281 .438 .599 .771 .915", g: "0 .242 .42 .62 .755 .951", b: "0 .215 .413 .614 .757 .97",
-  mix: ".934 .26 -.233 0 0  .113 .83 .05 0 0  -.099 .16 1.003 0 0  0 0 0 1 0",
+/** The films are recorded in RECORDED_LOOK (color_grade.ts). This turns the arrival's colours into the look on screen: a curve per
+ *  channel, then a matrix, fitted on pictures of wave one in each look: fit again when wave one's grade changes. The blackout
+ *  films need none: the looks are nearly the same in the dark. */
+export type FilmColours = "natural" | "cinematic";
+const FILM_COLOURS: Record<FilmColours, { r: string; g: string; b: string; mix: string }> = {
+  natural: {
+    r: "0 .281 .438 .599 .771 .915", g: "0 .242 .42 .62 .755 .951", b: "0 .215 .413 .614 .757 .97",
+    mix: ".934 .26 -.233 0 0  .113 .83 .05 0 0  -.099 .16 1.003 0 0  0 0 0 1 0",
+  },
+  cinematic: {
+    r: "0 .216 .397 .594 .785 1", g: "0 .192 .396 .59 .803 1", b: "0 .192 .401 .6 .803 .979",
+    mix: ".948 .1 -.061 0 0  .094 .859 .042 0 0  -.026 .03 1.035 0 0  0 0 0 1 0",
+  },
 };
-function naturalFilter() {
-  if (!document.getElementById("natural-film")) {
-    const { r, g, b, mix } = NATURAL_FILM;
-    document.body.insertAdjacentHTML("beforeend", `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="natural-film" color-interpolation-filters="sRGB">
+function colourFilter(look: FilmColours) {
+  const id = `film-${look}`;
+  if (!document.getElementById(id)) {
+    const { r, g, b, mix } = FILM_COLOURS[look];
+    document.body.insertAdjacentHTML("beforeend", `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="${id}" color-interpolation-filters="sRGB">
       <feComponentTransfer><feFuncR type="table" tableValues="${r}"/><feFuncG type="table" tableValues="${g}"/><feFuncB type="table" tableValues="${b}"/></feComponentTransfer>
       <feColorMatrix values="${mix}"/></filter></svg>`);
   }
-  return "url(#natural-film)";
+  return `url(#${id})`;
 }
 
 /** How the video follows the game's clock: keep it, nudge its speed, or jump. */
@@ -87,11 +96,11 @@ export function createRecordedFilms(canvas: HTMLCanvasElement, device: { level: 
   }
 
   /** The cutscene begins. `seconds` is how long its recorded part lasts as the game would draw it now. */
-  function start(name: string, seconds: number, natural = false) {
+  function start(name: string, seconds: number, look?: FilmColours) {
     if (api.off || held !== name || !video || video.readyState < 2 || Math.abs(seconds - FILM_SECONDS[name]) > .05) return false;
     playing = true; clock = 0; seen = -1; lateSince = 0;
     const own = canvas.style.filter; // the player's own contrast and colour
-    video.style.filter = natural && name === "cue_intro" ? `${naturalFilter()} ${own === "none" ? "" : own}` : own;
+    video.style.filter = look && name === "cue_intro" ? `${colourFilter(look)} ${own === "none" ? "" : own}` : own;
     video.currentTime = 0; video.playbackRate = 1; video.hidden = false;
     video.play().catch(() => stop());
     return true;

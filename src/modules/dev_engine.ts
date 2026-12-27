@@ -321,23 +321,23 @@ export const DEFAULTS = {
   },
 
   // Cinematic Mode's film grade. Mirrors CINEMATIC_LOOK in color_grade.ts (keep the two
-  // in step) so a developer can retune the whole look live. The standard look, which is
+  // in step), the start of every weather's own grade; once applied it is the same in all of them. The standard look, which is
   // always on, is never touched.
   cinematic: {
-    exposureMul: 0.84,      // scene exposure multiplier while Cinematic Mode is on
-    warmth: 0.08,           // white balance: + warmer, - cooler
-    contrast: 0.66,         // S-curve amount, 0 = none
-    desaturate: 0.16,       // pull toward grey; 0 = full colour
-    blackCrush: 0.025,      // black point
-    whitePoint: 0.93,       // display level that becomes white
+    exposureMul: 0.88,      // scene exposure multiplier while Cinematic Mode is on
+    warmth: 0,           // white balance: + warmer, - cooler
+    contrast: 0.64,         // S-curve amount, 0 = none
+    desaturate: 0.06,       // pull toward grey; 0 = full colour
+    blackCrush: 0.02,      // black point
+    whitePoint: 0.96,       // display level that becomes white
     gamma: 1,               // midtone gamma (above 1 darkens)
-    density: 0.18,          // strong colours get darker, like a film print
-    teal: 0.85,             // pull blues and cyans toward teal
+    density: 0.2,          // strong colours get darker, like a film print
+    teal: 0,             // pull blues and cyans toward teal
     gloss: 0.35,            // red-orange halation around bright pixels
-    vignette: 0.36,         // edge darkening strength
+    vignette: 0.34,         // edge darkening strength
     grain: 0.022,           // film grain amount
-    shadowR: -0.075, shadowG: 0.011, shadowB: 0.047,   // shadow tint
-    highR: 0.052,  highG: 0.014,  highB: -0.058,       // highlight tint
+    shadowR: -0.014, shadowG: 0, shadowB: 0.016,   // shadow tint
+    highR: 0.022,  highG: 0.008,  highB: -0.016,       // highlight tint
     bloomStrength: 0.16,    // UnrealBloom strength
     bloomThreshold: 0.9,    // only pixels brighter than this bloom
     bloomRadius: 0.8,       // bloom spread
