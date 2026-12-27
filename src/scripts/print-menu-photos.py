@@ -17,7 +17,7 @@ OUT = Path(__file__).resolve().parents[2] / "assets/textures/menu"
 GUNS = "pistol rifle shotgun sniper smg lmg dmr akimbo flak".split()
 MACHINES = "warden seraph cherub clone".split()
 # Where the face is: centre across, top of the picture, and how wide a piece to cut out (all as parts of the width).
-FACES = dict(you=(.52, .13, .50), vey=(.52, .08, .52), adeyemi=(.51, .38, .46),
+FACES = dict(vey=(.52, .08, .52), adeyemi=(.51, .38, .46),
              **{f"juno_{week}": (.52, .35, .46) for week in (1, 2, 4, 7, 11, 16, 21, 26, 31)})
 
 
@@ -79,6 +79,16 @@ for name, (cx, top, wide) in FACES.items() if empty else ():
     ink = tone(grey_of(shot), shape, gamma=1.2, bite=1.2)
     backdrop = (1 - shape) * np.linspace(.10, .24, 600, dtype="float32")[:, None]
     save(name, screen(np.clip(ink + backdrop, 0, 1), 6))
+
+# You, for the staff pass: photographed on nothing, so the paper behind is put in here.
+if (SRC / "you.png").exists():
+    shot = Image.open(SRC / "you.png").convert("RGBA")
+    wide = round(shot.height * .8); left = (shot.width - wide) // 2
+    shot = shot.crop((left, 0, left + wide, shot.height)).resize((480, 600), Image.LANCZOS)
+    shape = np.asarray(shot.getchannel("A"), dtype="float32") / 255
+    ink = tone(grey_of(shot), shape, gamma=.8, bite=1.2)
+    ink = np.maximum(ink, (shape - nd.grey_erosion(shape, 3)) * .8)  # a light hat needs its outline
+    save("you", screen(np.clip(ink + (1 - shape) * np.linspace(.10, .24, 600, dtype="float32")[:, None], 0, 1), 6))
 
 # Week 36: the window with nobody at it.
 bare = np.linspace(.10, .24, 600, dtype="float32")[:, None] * np.ones((1, 480), dtype="float32")

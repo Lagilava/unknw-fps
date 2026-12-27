@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Renders the cutaway shots of the story scenes in Blender: what the first and last scenes show besides a face.
 
-  node src/scripts/unpack-glbs.mjs /tmp/story assets/Pete.glb assets/models/story/*.glb
+  node src/scripts/unpack-glbs.mjs /tmp/story assets/Pete.glb assets/models/player-pack.glb assets/models/story/*.glb
   python3 src/scripts/build-story-shots.py /tmp/story [--only table,sunday,...] [--draft]
   python3 src/scripts/print-story-shots.py /tmp/story
 
@@ -54,12 +54,13 @@ def sheet(at, turn, material, size=(.21, .297)):
     return page
 
 
-def you(at, turn=0.0):
+def you(at, turn=0.0, working=False):
+    """You without the hard hat, made from the game's own player by build-story-player.py. The vest is only for the way to work: at home it
+    is dyed like the shirt under it, which has no back of its own."""
     root, meshes, rig = bring("you_21.glb", at, turn)
-    tint = {"coat": (.05, .065, .09), "hair": (.012, .009, .008), "shirt": (.12, .12, .13), "skin": (.34, .175, .10), "trim": (.03, .03, .03), "eye": (.02, .015, .012)}
-    for m in meshes:
-        for key, colour in tint.items():
-            if key in m.name: m.data.materials.clear(); m.data.materials.append(paint(key, colour, .8))
+    if not working:
+        for m in meshes:
+            if m.name.endswith("vest"): m.data.materials.clear(); m.data.materials.append(paint("shirt", (.034, .040, .058), .9))
     return root, meshes, rig
 
 
@@ -395,7 +396,7 @@ def bus():
     eyes = double_decker((-3.2, 4.6, 0), -math.pi / 2 + .02)   # drives left
     beams(eyes, (-10, 0, -1.0), 2600)
     # One passenger, by the window.
-    _, meshes, rig = you((-.86, 3.17, .20), -math.pi / 2)
+    _, meshes, rig = you((-.86, 3.17, .20), -math.pi / 2, working=True)
     nod(rig, "neck_01", (1, 0, 0), -10); nod(rig, "head", (1, 0, 0), -14)
     box((-1.6, 2.92, .35), (-.1, 2.96, 1.27), paint("panel", (.035, .13, .12), .3, .2, grime=.25))
     write("40", (-2.75, 3.30, 2.60), .42, paint("side", (1, .70, .20), glow=7))

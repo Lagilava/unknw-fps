@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Models everyone in the story scenes, in Blender: Juno in the year she visits, Mrs. Adeyemi, Lucan Vey, and
-the passenger on the night bus.
+"""Models everyone in the story scenes, in Blender: Juno in the year she visits, Mrs. Adeyemi and Lucan
+Vey. The player is not made here but from the game's own model: build-story-player.py.
 
   python3 src/scripts/build-story-people.py --base <mpfb2>/src/mpfb/data [--only juno_17,...] [--blend]
   node src/scripts/pack-weapons.mjs assets/models/story/*.glb
@@ -31,7 +31,6 @@ DATA = Path(ARGS.base)
 PEOPLE = {
     "juno_17": dict(age=17, hair="ponytail", wear="coat", tall=1.64),       # her red coat
     "juno_library": dict(age=17.6, hair="ponytail", wear="cardigan", tall=1.64), # straight from the library
-    "you_21": dict(age=21, hair="cropped", wear="jacket", tall=1.76, sex="male", who="you"),
     "vey_52": dict(age=52, hair="set", wear="coat", tall=1.80, sex="male", who="vey"),
     "adeyemi_60": dict(age=60, hair="cropped", wear="cardigan", tall=1.60, who="adeyemi", glasses=True),
 }
@@ -71,7 +70,7 @@ def body(age, sex="female", who="juno"):
     else: b = (12 - age) / 11; mix = {"baby": b, "child": 1 - b}
     V = BASE.copy()
     old = mix.get("old", 0)
-    heavy = {"juno": .10 + .30 * old * (1 - old) * 2, "you": 0, "vey": .12, "adeyemi": .62}[who]
+    heavy = {"juno": .10 + .30 * old * (1 - old) * 2, "vey": .12, "adeyemi": .62}[who]
     for a, w in mix.items():
         for r, rw in RACE.items(): add(V, f"macrodetails/{r}-{sex}-{a}", w * rw)
         add(V, f"macrodetails/universal-{sex}-{a}-averagemuscle-averageweight", w * (1 - heavy))
@@ -85,8 +84,6 @@ def body(age, sex="female", who="juno"):
         add(V, "neck/neck-scale-horiz-decr", .25 * (1 - old)); add(V, "asym/asym-mouth-1-l", .25); add(V, "asym/asym-brown-1-r", .3)
         both("cheek/{}-cheek-volume-decr", .35 * min(1, old * 1.6)); both("eyes/{}-eye-bag-incr", .7 * old)
         both("eyes/{}-eye-eyefold-down", .5 * old); add(V, "mouth/mouth-laugh-lines-in", .8 * old); add(V, "head/head-age-incr", .5 * old)
-    if who == "you":
-        add(V, "chin/chin-width-incr", .15); add(V, "head/head-oval", .3); add(V, "chin/chin-bones-incr", .2); both("cheek/{}-cheek-bones-incr", .3)
     if who == "vey":
         # A long, well kept television face with a chin on it.
         add(V, "chin/chin-width-incr", .35); add(V, "chin/chin-bones-incr", .45); both("cheek/{}-cheek-bones-incr", .55); both("cheek/{}-cheek-volume-decr", .35)

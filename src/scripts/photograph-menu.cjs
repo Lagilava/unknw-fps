@@ -13,7 +13,6 @@ const easy = { near: .55, yaw: -.22, pitch: 0, roll: .04, smile: .35, sad: 0, br
 const juno = (who, grey, coat, height = 1.66, stoop = 0, more = {}) => ({ look: { who, grey, coat, height, stoop }, pose: { ...easy, ...more } });
 const PEOPLE = {
   empty: juno("juno_17", 0, RED, 1.64, 0, { here: 0 }),   // the room alone, to cut the others out of it
-  you: juno("you_21", 0, [.05, .07, .10], 1.76, 0, { smile: 0, yaw: .15 }),
   juno_1: juno("juno_17", 0, RED, 1.64, 0, { smile: 0, angry: .6 }),
   juno_2: juno("juno_17", 0, RED, 1.64, 0, { yaw: .2 }),
   juno_4: juno("juno_17", 0, RED, 1.64, 0, { smile: .7, roll: .08, brows: .4 }),
@@ -64,16 +63,19 @@ const PEOPLE = {
   }));
 
   // Head and shoulders, from a little below, the way they look down at you.
-  if (want.includes("machines")) jobs.push(studio(["warden", "seraph", "cherub", "clone"], async kind => {
+  if (want.includes("machines")) jobs.push(studio(["warden", "seraph", "cherub", "clone", "you"], async kind => {
     const THREE = await import("three");
     const { RoomEnvironment } = await import("three/examples/jsm/environments/RoomEnvironment.js");
     const scene = new THREE.Scene(); let root, frame;
-    if (kind === "clone") {
+    if (kind === "clone" || kind === "you") {
       const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
       const { MeshoptDecoder } = await import("three/examples/jsm/libs/meshopt_decoder.module.js");
-      root = (await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync("/assets/models/crew/foreman.glb")).scene;
+      root = (await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(kind === "you" ? "/assets/Pete.glb" : "/assets/models/crew/foreman.glb")).scene;
+      if (kind === "you") for (const [part, tint, lift] of [["Shirt", 0xb9c8d2, 1.45], ["Helmet", 0xf0b548, .86]]) { // as `finishes` in environment.js
+        const mesh = root.getObjectByName("Ch17_" + part); mesh.material = mesh.material.clone(); mesh.material.color.set(tint).multiplyScalar(lift);
+      }
       root.traverse(o => { const s = /(Left|Right)(Arm|UpLeg)$/.exec(o.name); if (s && s[2] === "Arm") o.rotation.x += 1.15; });
-      frame = [.56, 1.03];
+      frame = kind === "you" ? [.70, 1.03] : [.56, 1.03]; // the staff pass: you in your hat and vest, as you look in the game
     } else {
       const { mergeGeometries } = await import("three/examples/jsm/utils/BufferGeometryUtils.js");
       const { studioDrone } = await import("/src/scripts/studio-drone.mjs");
@@ -100,7 +102,7 @@ const PEOPLE = {
     }
     const tall = size.y * (frame[1] - frame[0]), camera = new THREE.PerspectiveCamera(24, 700 / 840, .01, 100);
     const look = new THREE.Vector3(mid.x, box.min.y + size.y * (frame[0] + frame[1]) / 2, mid.z), far = tall / 2 / Math.tan(12 * Math.PI / 180);
-    const turn = { warden: -.38, seraph: .42, cherub: -.15, clone: .5 }[kind];
+    const turn = { warden: -.38, seraph: .42, cherub: -.15, clone: .5, you: .3 }[kind];
     camera.position.set(look.x + Math.sin(turn) * far, look.y - tall * .25, look.z + Math.cos(turn) * far); camera.lookAt(look);
     renderer.render(scene, camera);
     return renderer.domElement.toDataURL("image/png");

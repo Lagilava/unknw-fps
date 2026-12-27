@@ -549,8 +549,12 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
     way, lights the other, and after Juno dies the colour goes. Her red coat is the one red that stays. This look is for the story
     scenes and the loading screen only, never the game cutscenes.
 - The people are Blender models in `assets/models/story` (`juno_17`, `juno_library`, `you_21`, `vey_52`, `adeyemi_60`), built by
-  `src/scripts/build-story-people.py` (`--only juno_17` for one; then `pack-weapons.mjs`). Never hand-edit the GLBs. Only head, neck
+  `src/scripts/build-story-people.py` (`--only juno_17` for one; then `pack-weapons.mjs`). `you_21` is not: see "The player everywhere" below. Never hand-edit the GLBs. Only head, neck
   and hands are skin; there is no body under the clothes. `modules/story_people.ts` poses and lights them; their faces are acted (`docs/faces.md`).
+- **The player everywhere** (asked for: "the player model for the story cutscenes and main menu need to match the player model ingame"): there is one
+  player, `assets/Pete.glb`. When it changes, or its colours (`finishes` in `environment.js`, copied in `KIT` in `shot_kit.py`), make these again:
+  `build-story-player.py` (`you_21.glb`, then `pack-weapons.mjs`), `photograph-menu.cjs` + `print-menu-photos.py` (staff pass), `build-story-shots.py`
+  for the shots with `you(...)`, `build-loading-shots.py`, and the recorded films. Off work (home, bus) the hat and pack are off, never another person.
 - `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_4')`, `prologue()`, `ending(20)`, `finale()`, and
   `shot('kerb', 3)` for a cutaway. In game, the backquote prompt `wave 4` jumps through a visit, and `wave 53` plays the finale.
 - **F9 on the main menu** lists every cutscene, the story's and the game's own, to play one or all in a row (`modules/scene_picker.ts`; Backspace goes

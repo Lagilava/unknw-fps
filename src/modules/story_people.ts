@@ -26,7 +26,9 @@ export function fetchPerson(name: string) {
 }
 
 // What each mesh is made of; the number is `kind` in the shader.
-const KIND: Record<string, number> = { skin: 0, mouth: 1, lash: 2, hair: 3, coat: 4, shirt: 5, trim: 6, paper: 7, eye: 8, chair: 9 };
+const KIND: Record<string, number> = { skin: 0, mouth: 1, lash: 2, hair: 3, coat: 4, shirt: 5, trim: 6, paper: 7, eye: 8, chair: 9,
+  // The player, who wears the pictures of the model you play with (build-story-player.py).
+  flesh: 10, vest: 11, cloth: 12, locks: 13 };
 
 const VERT = `
 #include <common>
@@ -68,18 +70,27 @@ void main(){
   else if (kind == 7) { alb = vec3(.86,.84,.78); }
   else if (kind == 8) { alb = vC.rgb; gloss = .5; tight = 420.; ao = .75; }
   else if (kind == 6) { gloss = .5; tight = 40.; }
+  else if (kind >= 10) {
+    vec4 t = texture2D(face, vUv2);
+    if (kind == 13 && t.a < .36) discard;
+    alb = t.rgb;
+    if (kind == 10) { gloss = mix(.10, .5, vC.r); tight = mix(26., 420., vC.r); ao = mix(ao, .75, vC.r); }
+    else if (kind == 13) { alb = alb * 1.5 + .004; gloss = .10; tight = 14.; ao = .35 + .65 * ao; }
+    else { ao = .42 + .58 * ao; gloss = kind == 11 ? .03 : 0.; alb *= kind == 11 ? .8 : 1.9; }
+  }
+  bool skin = kind == 0 || (kind == 10 && vC.r < .5);
   float kd = dot(n, key), bd = dot(n, back);
   // Skin lets red light round the corner.
-  vec3 wrap = kind == 0 ? clamp((kd + vec3(.55,.35,.28)) / vec3(1.55,1.35,1.28), 0., 1.) : vec3(max((kd + soft) / (1. + soft), 0.));
+  vec3 wrap = skin ? clamp((kd + vec3(.55,.35,.28)) / vec3(1.55,1.35,1.28), 0., 1.) : vec3(max((kd + soft) / (1. + soft), 0.));
   // A grade that crushes shadows needs its faces lit up a stop, the way a gaffer would.
-  if (kind == 0) alb *= 1.75;
-  if (kind == 8) alb *= .85;
+  if (skin) alb *= kind == 0 ? 1.75 : .58; // the player's skin is painted pale already
+  if (kind == 8 || (kind == 10 && !skin)) alb *= .85;
   vec3 lit = alb * (keyC * wrap * mix(.55, 1., ao) + fill * (.75 + .25 * n.y) ) * ao;
   float edge = 1. - max(dot(n, v), 0.);
   float past = smoothstep(.12, .85, open);
   lit += alb * backC * max(bd, 0.) * .75 * past;
   lit += (alb * .7 + .03) * backC * pow(edge, 3.) * .55 * max(bd + .45, 0.) * past;
-  if (kind == 0) lit += alb * vec3(1.,.22,.10) * backC * pow(edge, 2.) * max(bd + .55, 0.) * .22 * past; // light through ears and cheeks
+  if (skin) lit += alb * vec3(1.,.22,.10) * backC * pow(edge, 2.) * max(bd + .55, 0.) * .22 * past; // light through ears and cheeks
   if (gloss > 0.) {
     vec3 hk = normalize(key + v), hb = normalize(back + v);
     lit += gloss * (keyC * pow(max(dot(n, hk), 0.), tight) + .6 * backC * pow(max(dot(n, hb), 0.), tight)) * mix(.3, 1., open);

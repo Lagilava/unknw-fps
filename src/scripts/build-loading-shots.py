@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Renders the four pictures of the loading screen in Blender, from the game's own people and places.
 
-  node src/scripts/unpack-glbs.mjs /tmp/shots assets/Pete.glb assets/models/story/juno_17.glb assets/world/interior-set.glb
+  node src/scripts/unpack-glbs.mjs /tmp/shots assets/Pete.glb assets/models/player-pack.glb assets/models/story/juno_17.glb assets/world/interior-set.glb
   node src/tests/static-server.cjs &   then   node src/scripts/export-warden.cjs /tmp/shots/warden.glb
   python3 src/scripts/build-loading-shots.py /tmp/shots [--only shaft,kitchen,lamps,grid] [--draft]
   python3 src/scripts/print-loading-shots.py /tmp/shots

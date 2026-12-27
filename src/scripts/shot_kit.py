@@ -168,9 +168,29 @@ def nod(rig, bone, axis, degrees):
     bpy.context.view_layer.update()
 
 
+# What the game paints over the scan, piece by piece: the same numbers as `finishes` in environment.js. tint, brightness, roughness.
+KIT = {"Vest": (0xffffff, 1, .9), "Shirt": (0xb9c8d2, 1.45, .9), "Pants": (0xc6cccb, 1.7, .9), "Boots": (0xc4ae98, .9, .9), "Helmet": (0xf0b548, .86, .5), "Body": (0xffffff, .96, .55)}
+
+
+def dress(meshes):
+    for m in meshes:
+        for part, (tint, lift, rough) in KIT.items():
+            if not m.name.startswith("Ch17_" + part): continue
+            material = m.data.materials[0].copy(); m.data.materials.clear(); m.data.materials.append(material)
+            nodes, links = material.node_tree.nodes, material.node_tree.links
+            surface = next(n for n in nodes if n.type == "BSDF_PRINCIPLED"); surface.inputs["Roughness"].default_value = rough
+            for name in ("Roughness", "Metallic"):
+                for link in list(surface.inputs[name].links): links.remove(link)
+            surface.inputs["Metallic"].default_value = 0
+            mix = nodes.new("ShaderNodeVectorMath"); mix.operation = "MULTIPLY"
+            links.new(surface.inputs["Base Color"].links[0].from_socket, mix.inputs[0])
+            mix.inputs[1].default_value = [((c + .055) / 1.055) ** 2.4 * lift for c in ((tint >> 16 & 255) / 255, (tint >> 8 & 255) / 255, (tint & 255) / 255)]
+            links.new(mix.outputs[0], surface.inputs["Base Color"])
+
+
 def player(at, turn=math.pi, look_up=0.0):
-    """You, in the kit the show gave you, arms down and hands half closed."""
-    root, meshes, rig = bring("Pete.glb", at, turn)
+    """You, exactly as in the game: hat, vest and the device on your back. Arms down, hands half closed."""
+    root, meshes, rig = bring("Pete.glb", at, turn); dress(meshes)
     to_rig = rig.matrix_world.inverted().to_3x3() @ root.matrix_world.to_3x3()
     for side, s in (("Left", 1), ("Right", -1)):
         swing(rig, f"mixamorig1:{side}Arm", to_rig @ Vector((s * .30, .06, -1)))
@@ -184,6 +204,13 @@ def player(at, turn=math.pi, look_up=0.0):
     if look_up:
         nod(rig, "mixamorig1:Neck", (to_rig @ Vector((1, 0, 0))).normalized(), look_up * .4)
         nod(rig, "mixamorig1:Head", (to_rig @ Vector((1, 0, 0))).normalized(), look_up * .6)
+    # The device on the back. It is modelled where it sits on a body standing straight, which this one is.
+    _, pack, _ = bring("player-pack.glb", at, turn)
+    for m in pack:
+        if m.name.startswith("PackGrip"): m.hide_render = True; continue
+        for material in m.data.materials:  # its paint is on the points
+            nodes = material.node_tree.nodes; surface = next(n for n in nodes if n.type == "BSDF_PRINCIPLED"); colour = nodes.new("ShaderNodeVertexColor")
+            if m.data.color_attributes: colour.layer_name = m.data.color_attributes[0].name; material.node_tree.links.new(colour.outputs["Color"], surface.inputs["Base Color"])
     return root, meshes, rig
 
 
