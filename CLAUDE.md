@@ -83,7 +83,9 @@ Room breach fps11/
 │   │   ├── zombie_character.ts                 ← Skinned Mixamo zombie controller (clip layering)
 │   │   ├── zombie_assets.ts                    ← Zombie model/animation asset list
 │   │   ├── arena_weather.ts                    ← Weather per wave: sky dome, fog, rain, env light, lightning
-│   │   ├── rain.ts                             ← Falling rain, splashes, run-off, and the map of what is under cover
+│   │   ├── rain.ts                             ← Falling rain, splashes, run-off, thrown water, and the map of what is under cover
+│   │   ├── wet_bodies.ts                       ← Rain bursting on bodies, dripping off them, and what feet and slides throw up
+│   │   ├── water_wake.ts                      ← Waves and wiped tracks in the water round the player
 │   │   ├── arena_post.ts                       ← Contact shade, wet reflections, light shafts (one pass)
 │   │   ├── color_grade.ts                      ← Tone map + colour: standard look and Cinematic Mode
 │   │   ├── interior_set.ts                     ← Loads the building-site set (GLB) into the interior
@@ -121,13 +123,19 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     material compiles. `RoomBreachEnvironment.atmo` holds the uniforms every surface shares (wetness,
     rain, night, light lines); `atmoGLSL` / `useAtmo` add them to a material.
   - **Rain** (`modules/rain.ts`): at boot the finished map is drawn once from above into a height map (`captureRoofs`), and
-    everything asks it where the sky is open. Streaks, distant curtains, splashes and roof run-off are four instanced draws.
+    everything asks it where the sky is open. Streaks, distant curtains, splashes, roof run-off and thrown water are five instanced draws.
     Rain was twice called fake: judge it on filmed frames 1/60 s apart, not one still. Drops are a pixel wide, long and faint, few are bright; far rain is
     fine lines in gust-driven sheets (never fat dashes); splashes stay dim or they read as snow; drops brighten only in a lamp's cone (`lit`).
     **Every drop belongs to the world, never to the view** ("it looks like it's following the player's view"): nothing may be placed, turned
     or slanted by where the camera looks or how it moves. The rain's travel is `uDrift`, added up per frame, never speed × clock.
     Film it while the camera turns and walks, not only standing still.
-    Drops burst on the player and enemies through `listRainBodies` (balls, refreshed each frame).
+    - **On bodies** ("a part of it is because of how it hits the player"): `modules/wet_bodies.ts` keeps a few hundred points on the skinned
+      surface and bursts drops only on those the rain can reach, then lets water drip off low edges. The balls of `listRainBodies` only keep rain
+      off what is under a body; never burst drops on them again. Drops fly on in the world and are short-lived: a runner must not trail a cloud.
+    - **Underfoot** (asked for: walking and sliding must move the water): `RoomBreachEnvironment.waterAt(x, z, open)` says how much film and pool lies
+      there, `modules/water_wake.ts` is a small wave simulation (4 cm dots, 10 m round the player, asleep when nothing moves) that the ground and the
+      ArenaPost reflections read through `atmo.wake`. Feet, slides, rolls, landings, falling bodies and bullets `press` it; `wipe` pushes the film aside.
+      New water comes from `arenaWeather.drop(...)`. Spray is many fine dim drops, never few big ones: those read as flakes.
     Surfaces react in `soak()` in `environment.js` (`soakWorld` for the map, `shadeActor` for bodies and guns): darker, shinier,
     beads, running water, rings. Kinds: `world`, `own`, `coat` (cars, glass), `body` (laid out on the unposed skin).
     Lay water out with the PLAIN normal, never the bumped one: bumps scatter it into noise. Things built after

@@ -19,6 +19,8 @@ import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { BLACK, blackoutFor, flashAt, LATER_FILMS, WAKE } from "./modules/blackouts";
 import { createLightning, createPowerBox } from "./modules/blackout_props";
 import { createArenaWeather, installArenaFog, type ArenaWeather } from "./modules/arena_weather";
+import { createWaterWake } from "./modules/water_wake";
+import { createWetBodies, type WetBody } from "./modules/wet_bodies";
 import { createArenaPost, prepareDepth } from "./modules/arena_post";
 import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, mixLook, RECORDED_LOOK, STANDARD_LOOK } from "./modules/color_grade";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
@@ -4554,14 +4556,47 @@ function createLightningEffect() {
     lightNight();
     if ((window as any).__rbWeather?.rain > .05) arenaWeather.setBodies(rainBodies, listRainBodies());
   }
-  /** Heads and shoulders near the view, as balls for drops to burst on (modules/rain.ts). */
+  // Rain bursting on bodies, and water answering to feet, slides and falls (modules/wet_bodies.ts, modules/water_wake.ts).
+  let waterWake: ReturnType<typeof createWaterWake> | null = null, wetBodies: ReturnType<typeof createWetBodies> | null = null;
+  const inWater: WetBody[] = [], gunFrom = new THREE.Vector3(), gunTip = new THREE.Vector3(), wetSpeed = new WeakMap<any, { x: number; z: number; vx: number; vz: number }>();
+  const waterAt = (x: number, z: number) => window.RoomBreachEnvironment.waterAt?.(x, z, arenaWeather && arenaWeather.topAt(x, z) > .35 ? 0 : 1) ?? { film: 0, pool: 0 };
+  function setUpWater() {
+    waterWake = createWaterWake(THREE, renderer, window.RoomBreachEnvironment.atmo);
+    wetBodies = createWetBodies(THREE, { drop: arenaWeather!.drop, topAt: arenaWeather!.topAt, press: waterWake.press, waterAt });
+    waterWake.warm();
+  }
+  /** Once a frame, after everyone has been posed. `dt` is the arena's time. */
+  function updateWater(dt: number) {
+    if (!waterWake || !wetBodies || !arenaWeather) return;
+    const wet = arenaWeather.wet, at = yaw.position, own = thirdPerson.root;
+    inWater.length = 0;
+    if (own && thirdPerson.model?.visible) {
+      const muzzle = thirdPerson.weapon?.muzzle, long = muzzle?.parent && thirdPerson.weapon.gun?.visible;
+      if (long) { gunFrom.setFromMatrixPosition(thirdPerson.weapon.gun.matrixWorld); gunTip.setFromMatrixPosition(muzzle.matrixWorld); }
+      inWater.push({ root: own, own: true, vx: player.velX || 0, vz: player.velZ || 0, floor: own.matrixWorld.elements[13], grounded: player.grounded && !moves.rolling,
+        slide: moves.sliding ? Math.hypot(player.velX, player.velZ) : 0, gun: long ? [gunFrom, gunTip] : undefined });
+    }
+    const near = (root: any, floor: number, grounded: boolean) => {
+      const p = root.position, was = wetSpeed.get(root), far = Math.hypot(p.x - at.x, p.z - at.z);
+      const now = was || { x: p.x, z: p.z, vx: 0, vz: 0 };
+      if (was && dt > 0) { const k = Math.min(1, dt * 12), vx = (p.x - was.x) / dt, vz = (p.z - was.z) / dt; if (Math.hypot(vx, vz) < 14) { was.vx += (vx - was.vx) * k; was.vz += (vz - was.vz) * k; } was.x = p.x; was.z = p.z; } else wetSpeed.set(root, now);
+      if (far < 13 && inWater.length < 6 && root.visible) inWater.push({ root, vx: now.vx, vz: now.vz, floor, grounded });
+    };
+    for (const e of enemies) if (e?.alive && e.mesh) near(e.mesh, e.mesh.userData.wardenAnim ? 0 : e.mesh.position.y, e.mesh.position.y < .08);
+    for (const avatar of remotePlayers.values()) if (avatar?.root && !avatar.dead) near(avatar.root, avatar.root.position.y, true);
+    wetBodies.update(dt, inWater, wet.y, wet.x, arenaWeather.lean.x / -arenaWeather.lean.y, arenaWeather.lean.z / -arenaWeather.lean.y);
+    waterWake.update(dt, at.x, at.z, wet.y);
+    arenaWeather.pace(player.velX || 0, player.velZ || 0); arenaWeather.flush();
+  }
+  /** Heads, chests and hips near the view, as balls that keep the rain off what is under them (modules/rain.ts). */
   const rainBodies = new Float32Array(40), rainSpot = new THREE.Vector3();
   function listRainBodies() {
     let n = 0;
     const ball = (x, y, z, r) => { if (n < 10) rainBodies.set([x, y, z, r], n++ * 4); };
     if (thirdPerson.headBone && thirdPerson.model?.visible) {
       const h = thirdPerson.headBone.getWorldPosition(rainSpot);
-      ball(h.x, h.y + .07, h.z, .15); ball(h.x, h.y - .2, h.z, .23); ball(h.x, h.y - .2, h.z, .23);
+      ball(h.x, h.y + .07, h.z, .15); ball(h.x, h.y - .32, h.z, .24);
+      const hips = thirdPerson.aimBones?.hips || thirdPerson.root; hips.getWorldPosition(rainSpot); ball(rainSpot.x, rainSpot.y + .1, rainSpot.z, .2);
     }
     for (const e of enemies) {
       const p = e?.alive && e.mesh?.position;
@@ -12184,7 +12219,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   // ── Moving about ───────────────────────────────────────────────────────────
   const sheltered = (x, z): boolean => !!window.RoomBreachEnvironment.roofedAt?.(scene, x, z);
-  const inPuddle = (x, z) => window.RoomBreachEnvironment.wetnessAt(x, z) > .4;
+  const inPuddle = (x, z) => waterAt(x, z).pool > .4;
   /** Props are timber and steel; the bare slab carries grit and puddles, the street does not. */
   function stepSurface(): StepSurface {
     if (player.jumpOffset > .75) return "metal";
@@ -12208,6 +12243,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function sfxJump(landed = false) {
     if (landed) {
       audio.play(`land_${stepSurface()}`, { volume: .6, room: indoors * .25 });
+      if (player.jumpOffset < .3) wetBodies?.fall(yaw.position.x, yaw.position.z, 0, 1.3, player.velX, player.velZ);
       audio.play("gear", { volume: .35 });
       return;
     }
@@ -12221,6 +12257,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   /** The shoulders and then the hips come down. */
   function sfxRollOver() {
+    if (player.jumpOffset < .3) wetBodies?.fall(yaw.position.x, yaw.position.z, 0, 1.5, player.velX, player.velZ);
     audio.play(`land_${stepSurface()}`, { volume: .38, rate: .86, room: indoors * .2 });
     audio.play("cloth", { volume: .5, rate: .9 });
     audio.play("gear", { volume: .3, delay: .12 });
@@ -12304,6 +12341,7 @@ async function spawnEnemies(wave, options: any = {}) {
     audio.play("body_fall", { ...at, volume: ghost ? .75 : .7 });
     if (ghost) audio.play("gear", { ...at, volume: .5, delay: .05 });
     if (inPuddle(p.x, p.z)) audio.play("land_water", { ...at, volume: .5 });
+    if (p.y < .3) wetBodies?.fall(p.x, p.z, p.y, 1.6, enemy.fallVX || 0, enemy.fallVZ || 0);
   }
   function sfxEnemyShotgun(enemy) {
     const p = enemy.mesh.position;
@@ -12695,7 +12733,7 @@ async function spawnEnemies(wave, options: any = {}) {
         : gunType === GUNS.PISTOL || gunType === GUNS.SMG ? .85 : 1;
       emitSurfaceHit(particleFX, surface, pos, normal, along, round * far, inSunlight(pos, normal) ? 1 : .26);
     }
-    if (surface === "water") strikeFX?.ripple(pos.x, pos.y, pos.z);
+    if (surface === "water") { strikeFX?.ripple(pos.x, pos.y, pos.z); waterWake?.press(pos.x, pos.z, pos.x, pos.z, .08, .035); }
     if (sound) sfxImpact(pos, normal, surface, gunType, own);
   }
 
@@ -25572,6 +25610,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (bloomPass) bloomPass.strength = wantsFinish()
         ? (flameState.lightActive && flameFrame.surface && flameFrame.reach < 5 ? Math.min(.12, cinematicCfg.bloomStrength) : cinematicCfg.bloomStrength)
         : 0;
+      if ((game.state === "playing" || game.state === "transition") && !cutscene.active && !menuBackdropActive() && !(isCoopGuest() && hostCoopPaused)) updateWater(dt * steps * worldScale);
       if (!juno.coversGame() && !films.covers(now)) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
       // CPU-side timing: total JS work (update + render-command issue) this frame.
       // If jsMs is small but the frame is long, the frame is GPU-bound; if jsMs is
@@ -25693,6 +25732,7 @@ async function spawnEnemies(wave, options: any = {}) {
         updateThirdPersonCharacter(dt, move);
         updateWeapon(dt);
         updateCameraFX(dt);
+        updateArenaWeather(dt); updateWater(dt);
         return { kind: moves.kind, crouched: moves.crouched, drop: moves.drop, safe: moves.safe, grounded: player.grounded,
           x: yaw.position.x, z: yaw.position.z, speed: Math.hypot(player.velX, player.velZ), stamina: player.stamina };
       },
@@ -27913,6 +27953,7 @@ async function spawnEnemies(wave, options: any = {}) {
       accelerateStaticRaycasts(wallMeshes);
       if (arenaWeather) {
         window.RoomBreachEnvironment.soakWorld(THREE, scene);
+        setUpWater();
         arenaWeather.captureRoofs(); // where the rain can reach; anything added later stays invisible to it
       }
 
