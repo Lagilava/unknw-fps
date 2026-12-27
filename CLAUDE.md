@@ -1043,12 +1043,15 @@ Rules:
   `src/scripts/audio/build-score.py`. Move a cut in the game and you must move it there and rebuild.
   `introSpots()` / `blackoutSpots()` hold the sound effects, on the cutscene clock.
 - **Nobody sings while you play** (asked for): no voice, choir or sampled vowel in any wave, stinger, blackout, ability or
-  cutscene, and the story scenes have no voices either. Juno's voice belongs to the menu and the brown door on Union Street, where it stops for good after wave 33. During play her tune is
+  cutscene, on the loading screen or in the menu, and the story scenes have no voices either. Juno's voice is heard only at the brown door on Union Street, where it stops for good after wave 33. In the score her tune is
   an instrument: `glow` (the soft synth lead), flute, horns.
 - **The score has two signatures; keep both in anything new.** The song: Juno's tune (`JUNO` in `build-score.py`, first
   notes D F A B). It breaks off before its last bar everywhere except wave 9, `sting_grid` and the way home (`story_home`). The number: eleven eighths to
-  the bar, 3+3+3+2, everywhere but cutscenes, stingers and the blackout. Around them: struck and bowed scaffolding, site percussion, Tron
+  the bar, 3+3+3+2, everywhere but cutscenes, stingers, the menu and the blackout. Around them: struck and bowed scaffolding, site percussion, Tron
   synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
+- **The menu and loading screen play one lofi track** (asked for: "ambience, lofi, mixed with the melody"; `menu` in `build-score.py`): four in the bar at 75,
+  swung, on a worn tape, with the harbour outside the window. Juno's tune goes round five times (felt piano, electric piano, flute, piano by heart,
+  soft synth), a different way each time, and never finishes. No drums the first time round: that is what plays while the game loads.
 - **The blackout is French house** ("a proper daft punk treatment" was asked for; original music, never samples or a known
   tune), synthesizers only, and the one wave in four-four (123 to the minute): `dark_base` (disco loop in a sweeping
   filter, 16 bars), `dark_drive` (kick on every beat, claps, funk bass, 48 bars), `w10_song` (six sections of eight:
@@ -1057,7 +1060,7 @@ Rules:
 - **Where she does sing, she sings real words** (`LYRIC` in `singer.py`, one line per two-bar phrase) or one held vowel, never
   filler syllables or a hummed "mm": players heard "ma ma my can mime". `singer.py` has the three commands; `sing-takes.py`
   checks every line with a speech recogniser. Never stretch spoken syllables onto notes. The last line's words stay out of
-  the menu.
+  the game.
 - **The melody must keep changing.** Each chapter's song and drive are four 8-bar sections (stated, answered,
   taken apart, brought home) and each wave treats Juno's tune differently (riff, jig, canon, half speed...). Lines are
   phrased by `phrased()`, never flat on the grid; backing stems step aside in the middle (`carve`). Keep the song
