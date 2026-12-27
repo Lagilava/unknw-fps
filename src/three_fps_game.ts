@@ -1007,6 +1007,7 @@ declare module "three" {
       // matrix, or the dome sits at the origin and every sky direction (incl. the
       // blackout sun disc) skews as the player walks away from world centre.
       dome.position.setFromMatrixPosition(cam.matrixWorld);
+      dome.updateMatrixWorld(); // or it is a frame late: on a cut its far side left a black hole in the sky
       t += 0.01667; // fixed per-render-tick advance — visual, not physics
       uniforms.uTime.value = t;
       uniforms.uFlash.value = nightFlash;
@@ -1119,6 +1120,7 @@ declare module "three" {
     let t = 0;
     dome.onBeforeRender = (_r, _s, cam) => {
       dome.position.setFromMatrixPosition(cam.matrixWorld); // world pos — cam.position is local
+      dome.updateMatrixWorld();
       t += 0.01667; // fixed per-render-tick advance — flicker/scroll are visual, not physics
       // No UV scroll any more: the painted sun must stay put at BLACKOUT_SUN_DIR so
       // the directional light keeps pointing at it (flicker below still animates).
