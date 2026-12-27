@@ -2905,9 +2905,13 @@
     return group;
   }
 
+  /** How much the lamps count for against the daylight, 0..1. */
+  let siteLampOn = 1, siteLampLevel = 1;
+  function dimInteriorLamps(level) { siteLampLevel = level; siteLamp.value = siteLampOn * level; }
+
   /** Festoon lamps on or off (they go out in a blackout wave). */
   function setInteriorLamps(scene, on) {
-    siteLamp.value = on ? 1 : 0;
+    siteLampOn = on ? 1 : 0; siteLamp.value = siteLampOn * siteLampLevel;
     const lamp = scene.userData.interiorLampMaterial;
     if (lamp) lamp.emissiveIntensity = on ? 2.4 : 0;
   }
@@ -3211,6 +3215,7 @@
     atmo,
     atmoGLSL: { lines: RB_ATMO_GLSL, use: useAtmo, get grain() { return grainGLSL(); }, useGrain, noise: RB_LATTICE_GLSL, useNoise: useLattice },
     setInteriorLamps,
+    dimInteriorLamps,
     applyDevOverrides,
     applyPhotographicMaterial,
   };
