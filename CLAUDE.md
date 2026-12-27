@@ -40,7 +40,8 @@ Room breach fps11/
 │   │   ├── dom_ui.ts                           ← getHudElements(), getMenuElements(), loading controller
 │   │   ├── netcode.ts                          ← WebRTC peer-to-peer via PeerJS (+ optional TURN)
 │   │   ├── asset_paths.ts                      ← Texture/model URL constants
-│   │   ├── sound_bank.ts                       ← What sounds exist: takes, buses, announcer lines, per-gun voices
+│   │   ├── sound_bank.ts                       ← What sounds exist: takes, buses, per-gun voices
+│   │   ├── vey.ts / vey_lines.ts              ← The host talking while you play: when he speaks, and every line
 │   │   ├── audio_engine.ts                     ← `audio`: Web Audio graph, 3D voices, rooms, ducking
 │   │   ├── hud_icons.ts                       ← HUD heart, perk flags and gun rack 
 │   │   ├── relay_glitch.ts                    ← The HUD tearing apart while you stand in the relay
@@ -514,7 +515,7 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
 - `modules/juno_lines.ts` is every line. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
 - `modules/juno.ts` directs: `SCENES` (who comes, and a cue per line: a pose to ease to, a `CUT` to another framing, or the name of a
   cutaway), `visit`, `prologue` (last Sunday, the bus, the studio), `playFinale` (week 52), `playEnding` (you put the gun down) and
-  `speak` (Vey's plea over the action). While `coversGame()` is true the main scene is not rendered. In co-op visits run by themselves.
+  `caption` (words over the action, used by the host). While `coversGame()` is true the main scene is not rendered. In co-op visits run by themselves.
 - `modules/story_stage.ts` is the picture: its own small WebGL2 canvas (room, people, glass, film), blurred by distance from the
   glass (the user likes them blurred: keep it). Sets: `visit`, `bus`, `bed`. Pose, look and camera (`zoom`, `panX`, `panY`, `orbit`) are numbers.
   - `SHOTS` are the cutaways (the bills, last Sunday, the number 40, the cell, the library, the kerb, the shoes...): Blender renders
@@ -1080,7 +1081,15 @@ Rules:
 - **Bullet impacts**: `getImpactSurface` (surface_impacts.ts) says what was hit, `sfxImpact` plays that
   material's `hit_<surface>` with the travel delay that lifts it out from under the gunshot, plus an
   occasional `ricochet`. A new surface needs its own `hit_` sound (`npm run test:sound` checks).
-- Announcer text lives once, in `VOICE_LINES`: subtitle and script. Change it → rerun `build-voice.py`.
+- **The announcer is Lucan Vey, live** (asked for: "bring back hearing his voice during gameplay", a cunning man who "just wants you to keep playing"
+  and sweet-talks you and the audience "with fake emotional words"; and "ensure his lines are not exposition thrown for no reason"). There is no other announcer.
+  - `modules/vey_lines.ts` is every line, subtitle and script in one. **A line answers what just happened and he wants something by it. Never let him explain
+    the show, the rules or the story.** Warm, flattering, moved to tears for the audience, then dry to his crew: the slip is the character. He never shouts or
+    threatens outright. He may lie about Juno but nothing he says before week 44 may give her death away, and he never says you may stop.
+  - `modules/vey.ts` decides: `vey.say(moment)` is asked at each moment and mostly answers nothing (`MANNERS`, `QUIET`). One remark at a time, no queue, a deck
+    per moment so lines do not repeat. Settings → Audio → Lucan Vey. The death screen prints the line he just said.
+  - His files load when wanted (`onDemand`, `audio.fetch`). New line: `act-vey.py` records its whole group, `check-vey.py score` then `build` cuts, checks and
+    picks. Takes are kept in `/mnt/project-files/audio/vey-takes`. Test: `npm run test:sound`.
 - Keep spells (`playSpell`) restrained: they repeat and carry long tails.
 - **Enemy voices and bodies** are built by `build-enemies.py` from CC0 recordings (ids in CREDITS.md). Moves drive the
   sound: a body pushes what it just did onto `mesh.userData.cues` (leap, swing, reel, notice, enter, a habit's name) and

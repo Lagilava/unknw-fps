@@ -5,6 +5,7 @@
 // A sound with n takes is <name>_1.ogg … <name>_n.ogg; 0 takes means a single <name>.ogg.
 
 import type { GunType } from "./gun_config";
+import { veySounds } from "./vey";
 
 export type SoundBus = "weapons" | "voices" | "world" | "cinema" | "ui" | "music";
 
@@ -62,24 +63,11 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
   ui: { ui_hover: 0, ui_select: 0, ui_back: 0, ui_open: 0, ui_start: 0, kill_tick: 0, hit_tick: 0, radio: 3, type: 5 },
 };
 
-/** The announcer. One text per take: it is both what is said and the subtitle. */
-export const VOICE_LINES = {
-  vo_game_start: ["Containment protocol active. Hold the relay."],
-  vo_wave_start: ["Hostiles incoming.", "New contacts on the grid.", "Multiple hostiles. Stay sharp."],
-  vo_wave_start_final: ["Power lost. Blackout protocol active."],
-  vo_wave_clear: ["Wave clear.", "Sector secure.", "All hostiles down."],
-  vo_grid_restored: ["Grid restored. Power is back online."],
-  vo_mission_fail: ["Mission failed.", "Operator down. Mission failed."],
-  vo_pack_ready: ["Weapon upgrade ready."],
-  vo_low_health: ["Warning: low health.", "Vitals critical. Find cover."],
-} as const;
-export type VoiceLine = keyof typeof VOICE_LINES;
-
 /** The story scenes: their rooms (build-rooms.py) and the piano under them (build-score.py story). They have no voices. */
 const STORY_SOUNDS = ["visit_room", "visit_bus", "visit_rain", "visit_touch", "visit_chime", "visit_audience", "visit_crowd", "visit_switch", "visit_beep", "visit_line",
   "story_opening", "story_visit", "story_late", "story_gone", "story_ending", "story_home", "story_message"];
 
-export interface SoundDef { bus: SoundBus; urls: string[] }
+export interface SoundDef { bus: SoundBus; urls: string[]; /** Fetched when it is wanted (audio.fetch), not with the rest. */ onDemand?: boolean }
 
 function buildBank(): Map<string, SoundDef> {
   const bank = new Map<string, SoundDef>();
@@ -89,9 +77,7 @@ function buildBank(): Map<string, SoundDef> {
       bank.set(name, { bus: bus as SoundBus, urls: files.map(f => `${BANK_URL}${f}.ogg`) });
     }
   }
-  for (const [name, lines] of Object.entries(VOICE_LINES)) {
-    bank.set(name, { bus: "ui", urls: lines.map((_, i) => `${VOICE_URL}${name}_${i + 1}.ogg`) });
-  }
+  for (const name of veySounds) bank.set(name, { bus: "ui", urls: [`${VOICE_URL}${name}.ogg`], onDemand: true });
   for (const id of STORY_SOUNDS) bank.set(id, { bus: "ui", urls: [`${VOICE_URL}${id}.ogg`] });
   return bank;
 }

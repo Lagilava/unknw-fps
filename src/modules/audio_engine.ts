@@ -272,6 +272,7 @@ export function createAudioEngine() {
     lite = !!options.lite;
     const queue: Array<() => Promise<void>> = [];
     for (const [name, def] of SOUND_BANK) {
+      if (def.onDemand) continue;
       const takes: Array<AudioBuffer | null> = def.urls.map(() => null);
       def.urls.forEach((url, i) => {
         queue.push(async () => {
@@ -295,6 +296,20 @@ export function createAudioEngine() {
     });
     return loading;
   }
+
+  /** Gets a sound that is not loaded with the rest. Only the last few are kept: spoken lines are long and rarely come again. */
+  async function fetchOne(name: string): Promise<number> {
+    const def = SOUND_BANK.get(name);
+    if (!def) return 0;
+    if (!buffers.has(name)) {
+      const buffer = await fetchBuffer(def.urls[0]);
+      if (!buffer) return 0;
+      buffers.set(name, [buffer]);
+      if (def.onDemand && fetched.push(name) > 4) buffers.delete(fetched.shift()!);
+    }
+    return buffers.get(name)?.[0]?.duration ?? 0;
+  }
+  const fetched: string[] = [];
 
   function pickTake(name: string): AudioBuffer | null {
     const takes = buffers.get(name);
@@ -459,7 +474,7 @@ export function createAudioEngine() {
       const bed = bus === "world" && name.startsWith("amb_");
       if (bed) out.connect(g.background);
       else if (bus === "weapons" && name.startsWith("gun_")) out.connect(g.localFire);
-      else if (bus === "ui" && name.startsWith("vo_")) out.connect(g.speech);
+      else if (bus === "ui" && name.startsWith("vey_")) out.connect(g.speech);
       else out.connect(g.bus[bus]);
     }
     let distance = heard?.distance ?? 0;
@@ -721,8 +736,8 @@ export function createAudioEngine() {
     get context() { return context(); },
     get running() { return ctx?.state === "running"; },
     has: (name: string) => !!buffers.get(name)?.length,
-    /** Which take `play` used last, so a subtitle can match the spoken line. */
-    lastTakeOf: (name: string) => lastTake.get(name) ?? 0,
+    /** Loads one sound and says how many seconds it lasts, 0 if it cannot be had. */
+    fetch: fetchOne,
     setOcclusion(fn: (at: Point) => number) { occlusion = fn; },
     setMono,
     setMasterVolume(v: number) { masterVolume = Math.max(0, Math.min(1, v)); applyVolumes(); },
