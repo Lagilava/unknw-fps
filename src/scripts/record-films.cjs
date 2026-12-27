@@ -1,6 +1,6 @@
 // Records the game's own cutscenes for modules/recorded_films.ts, frame by frame, so any machine gives the same film.
 //   node src/scripts/record-films.cjs [names, or all] [--height 2160] [--out assets/films]
-// Needs ffmpeg (with libsvtav1 for the 4K copy) and a real graphics chip: about 100 frames a minute at 4K on one, 8 without.
+// Needs ffmpeg (with libsvtav1 for the 4K copy) and a real graphics chip: about 200 frames a minute at 4K on one, 8 without.
 // CHROMIUM picks the browser (default: installed Chrome on Windows), FFMPEG the encoder.
 // Record again after a change to a cutscene, the map, the weather of its wave or a character in it.
 const { chromium } = require("playwright"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
@@ -17,8 +17,8 @@ const scene = (name) => ({ wave: name === "cue_intro" ? 1 : Number(name.match(/\
 
 const COLOUR = ["-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"];
 const COPIES = { // 4K in AV1, which every chip that plays 4K well can play; the others in H.264, which everything plays
-  2160: ["-c:v", "libsvtav1", "-preset", "5", "-crf", "33", "-g", "150"],
-  1080: ["-c:v", "libx264", "-preset", "slow", "-crf", "21", "-maxrate", "9M", "-bufsize", "14M", "-g", "60"],
+  2160: ["-c:v", "libsvtav1", "-preset", "5", "-crf", "44", "-g", "150"],
+  1080: ["-c:v", "libx264", "-preset", "slow", "-crf", "23", "-maxrate", "6M", "-bufsize", "10M", "-g", "60"],
   720: ["-c:v", "libx264", "-preset", "slow", "-crf", "23", "-maxrate", "4M", "-bufsize", "7M", "-g", "60"],
 };
 const run = (list) => { const done = spawnSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", ...list], { stdio: "inherit" }); if (done.status) throw new Error("ffmpeg failed"); };
@@ -30,7 +30,7 @@ async function record(browser, name) {
     Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 12 });
     localStorage.setItem("rb-graphics-v1", JSON.stringify({ choice: "high", auto: "high" }));
   });
-  await page.goto(`http://127.0.0.1:${PORT}/src/first_person_shooter_room_game%20(1).html?test=1&record`);
+  await page.goto(`http://127.0.0.1:${PORT}/src/first_person_shooter_room_game%20(1).html?test=1&record`, { timeout: 0 }); // the first cold load can pass 30 s; the wait below bounds it
   await page.waitForFunction(() => document.body.dataset.rbReady === "1", null, { timeout: 600000 });
   const { wave, kept } = scene(name);
   await page.evaluate(async ([wave, kept]) => {
