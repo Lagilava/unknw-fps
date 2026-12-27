@@ -303,6 +303,8 @@
     // Rain on surfaces (modules/rain.ts): how soaked, how hard it falls, seconds; and the height of
     // whatever is first below the sky, with the rectangle it covers.
     rain: { state: { value: { x: 0, y: 0, z: 0, w: 0 } }, top: { value: null }, box: { value: { x: 0, y: 0, z: 1, w: 1 } } },
+    // Waves and wiped water round the player (modules/water_wake.ts): the picture, its corner, 1 / metres, and 1 while in use.
+    wake: { map: { value: null }, box: { value: { x: 0, y: 0, z: 1, w: 0 } } },
     // Baked light of the street (modules/street_light.ts fills these in): three volumes,
     // x = strength (0 until loaded) and y = lamp glow, and the colour of sunlight coming off the walls.
     street: { sky: { value: null }, lamp: { value: null }, sun: { value: null }, amount: { value: { x: 0, y: 0, z: 0, w: 0 } }, sunColor: { value: { x: 0, y: 0, z: 0 } } },
@@ -313,6 +315,20 @@
     // What the distant city fades into (modules/skyline.ts): direction to the sun, and the sky above the horizon.
     air: { sun: { value: { x: 0, y: 1, z: 0, w: 0 } }, mid: { value: { x: .4, y: .5, z: .6, w: 0 } }, zenith: { value: { x: .1, y: .2, z: .4, w: 0 } } },
   };
+  function useWake(THREE, shader) {
+    if (!atmo.wake.map.value) { atmo.wake.map.value = new THREE.DataTexture(new Uint8Array(4), 1, 1); atmo.wake.map.value.needsUpdate = true; }
+    shader.uniforms.rbWake = atmo.wake.map; shader.uniforms.rbWakeBox = atmo.wake.box;
+  }
+  /** xy: how the water leans there, z: how much of the film is wiped away. */
+  const RB_WAKE_GLSL = `
+    uniform highp sampler2D rbWake; uniform vec4 rbWakeBox;
+    vec3 rbWakeAt(vec2 p) {
+      vec2 u = (p - rbWakeBox.xy) * rbWakeBox.z;
+      if (rbWakeBox.w < .5 || min(u.x, u.y) < .01 || max(u.x, u.y) > .99) return vec3(0.);
+      vec4 c = textureLod(rbWake, u, 0.); float d = 1. / 256.;
+      return vec3((c.r - textureLod(rbWake, u + vec2(d, 0.), 0.).r) * 25., (c.r - textureLod(rbWake, u + vec2(0., d), 0.).r) * 25., c.b);
+    }
+  `;
   function useAtmo(shader) {
     shader.uniforms.rbState = atmo.state; shader.uniforms.rbLines = atmo.lines; shader.uniforms.rbPulse = atmo.pulse;
   }
@@ -334,11 +350,12 @@
     vec2 rbRipples(vec2 p) {
       vec2 g = vec2(0.);
       for (int i = 0; i < 2; i++) {
-        vec2 q = p * (i == 0 ? 2.6 : 3.7) + float(i) * 13.7, c = floor(q), f = fract(q) - .5;
-        float h = rbHash12(c), t = rbState.z * (1.1 + h * .5) + h * 9., k = fract(t);
+        // A drop's ring is a hand wide at most and gone in half a second; bigger ones look stamped on.
+        vec2 q = p * (i == 0 ? 4.9 : 7.3) + float(i) * 13.7, c = floor(q), f = fract(q) - .5;
+        float h = rbHash12(c), t = rbState.z * (1.7 + h) + h * 9., k = fract(t);
         f -= (vec2(rbHash12(c + floor(t)), rbHash12(c.yx + floor(t) + 3.)) - .5) * .5;
         float d = length(f), r = d - k * .42;
-        g += f / max(d, .01) * sin(r * 62.) * smoothstep(.07, 0., abs(r)) * (1. - k) * step(d, .5);
+        g += f / max(d, .01) * sin(r * 46.) * smoothstep(.09, 0., abs(r)) * (1. - k) * (1. - k) * 1.3 * step(d, .5);
       }
       return g;
     }
@@ -559,11 +576,11 @@
     vec2 rwRings(vec2 p) {
       vec2 g = vec2(0.);
       for (int i = 0; i < 2; i++) {
-        vec2 q = p * (i == 0 ? 3.1 : 4.7) + float(i) * 13.7, c = floor(q), f = fract(q) - .5;
-        float h = rwHash(c), t = rbFall.z * (1.3 + h * .6) + h * 9., k = fract(t);
+        vec2 q = p * (i == 0 ? 5.3 : 7.9) + float(i) * 13.7, c = floor(q), f = fract(q) - .5;
+        float h = rwHash(c), t = rbFall.z * (1.7 + h) + h * 9., k = fract(t);
         f -= (vec2(rwHash(c + floor(t)), rwHash(c.yx + floor(t) + 3.)) - .5) * .5;
         float d = length(f), r = d - k * .42;
-        g += f / max(d, .01) * sin(r * 62.) * smoothstep(.07, 0., abs(r)) * (1. - k) * step(d, .5);
+        g += f / max(d, .01) * sin(r * 46.) * smoothstep(.09, 0., abs(r)) * (1. - k) * (1. - k) * 1.3 * step(d, .5);
       }
       return g;
     }
@@ -621,6 +638,11 @@
             roughnessFactor = mix(roughnessFactor, .07, rwPool * rwNear * rwUp);
             vec2 rwRing = rwRings(vRbRain.xz) * rbFall.y * rwUp * rwNear * (1. - smoothstep(4., 11., rwFar)) * (.17 + .25 * rwPool);
             rwPush += vec3(rwRing.x, 0., rwRing.y);
+            ${kind !== "world" ? "" : `if (vRbRain.y < .3) {
+              vec3 rwWk = rbWakeAt(vRbRain.xz); float rwOff = rwWk.z * (1. - rwPool) * rwNear * rwUp;
+              rwPush += vec3(rwWk.x, 0., rwWk.y) * (.3 + .7 * rwPool) * rwNear * rwUp;
+              diffuseColor.rgb *= 1. + .25 * rwOff; roughnessFactor = mix(roughnessFactor, .6, rwOff * .6);
+            }`}
           }
         }`}
       normal = normalize(normal + mat3(viewMatrix) * rwPush);
@@ -654,6 +676,7 @@
       prev.call(this, shader, renderer);
       const w = atmo.rain;
       if (kind !== "body") useLattice(THREE, shader);
+      if (kind === "world") useWake(THREE, shader);
       shader.uniforms.rbRainTop = w.top; shader.uniforms.rbRainBox = w.box; shader.uniforms.rbFall = w.state;
       shader.vertexShader = "varying vec3 vRbRain, vRbSkin;\n" + shader.vertexShader.replace("#include <worldpos_vertex>", `#include <worldpos_vertex>
         { mat4 rwM = modelMatrix;
@@ -665,7 +688,7 @@
           rwM = modelMatrix * skinMatrix;
         #endif
         vRbSkin = position * length(rwM[0].xyz); }`); // metres on the unposed body
-      shader.fragmentShader = wetNoise(kind) + RB_WET_UNIFORMS + shader.fragmentShader.replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + wetFragment(kind));
+      shader.fragmentShader = wetNoise(kind) + RB_WET_UNIFORMS + (kind === "world" ? RB_WAKE_GLSL : "") + shader.fragmentShader.replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + wetFragment(kind));
     };
     material.needsUpdate = true;
   }
@@ -796,7 +819,7 @@
           float roughnessFactor = clamp(ownRough, .12, 1.);
         `).replace("#include <normal_fragment_maps>", `
           #include <normal_fragment_maps>
-          ${kind === "twill" ? "normal = normalize(normal + tbn * vec3((weave.rg - .502) * .62, 0.));" : ""}
+          ${kind === "twill" && !window.__rbLite /* the lowest graphics level has no bumps, so no tbn */ ? "normal = normalize(normal + tbn * vec3((weave.rg - .502) * .62, 0.));" : ""}
         `).replace("#include <lights_fragment_end>", `
           #include <lights_fragment_end>
           ${kind === "skin" && !window.__rbLite ? `
@@ -1073,7 +1096,7 @@
     return map;
   }
   function patchSiteFloor(THREE, material, siteMap, origin, size) {
-    material.customProgramCacheKey = () => "rb-site-floor-3";
+    material.customProgramCacheKey = () => "rb-site-floor-4";
     material.onBeforeCompile = (shader) => {
       shader.uniforms.rbSiteMap = { value: siteMap };
       shader.uniforms.rbSiteOrigin = { value: origin };
@@ -1082,8 +1105,9 @@
       patchWorldVertex(shader);
       useLattice(THREE, shader);
       useAtmo(shader);
+      useWake(THREE, shader);
       useGrain(THREE, shader);
-      shader.fragmentShader = `${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${RB_RAIN_GLSL}\n${grainGLSL()}\nuniform sampler2D rbSiteMap;\nuniform highp sampler2D rbBroadMap;\nuniform vec2 rbSiteOrigin;\nuniform vec2 rbSiteSize;\n` +
+      shader.fragmentShader = `${RB_NOISE_GLSL}\n${RB_ATMO_GLSL}\n${RB_RAIN_GLSL}\n${RB_WAKE_GLSL}\n${grainGLSL()}\nuniform sampler2D rbSiteMap;\nuniform highp sampler2D rbBroadMap;\nuniform vec2 rbSiteOrigin;\nuniform vec2 rbSiteSize;\n` +
         shader.fragmentShader.replace("#include <map_fragment>", `
           vec4 rbBroad = textureLod(rbBroadMap, (vRbWorld.xz - rbSiteOrigin) / rbSiteSize, 0.);
           #ifdef USE_MAP
@@ -1105,6 +1129,9 @@
           float rbOpen = smoothstep(.12, .45, texture2D(rbSky, (vRbWorld.xz - rbSkyOrigin) / rbSkySize).r);
           float rbPool = smoothstep(.5, .66, rbBroad.g) * smoothstep(.1, .6, rbState.x);
           float rbDamp = rbState.x * rbOpen;
+          vec3 rbWk = rbWakeAt(vRbWorld.xz);
+          rbWk.z *= 1. - max(rbWet, rbPool); // a puddle closes behind you, a film is wiped off
+          rbDamp *= 1. - .55 * rbWk.z;
           diffuseColor.rgb *= 1. - .42 * rbDamp;
           rbWet = max(rbWet, rbPool * rbDamp);
           diffuseColor.rgb *= (.84 + .32 * rbBroad.b) * (.95 + .1 * rbNoise(vRbWorld.xz * 2.7));
@@ -1121,8 +1148,9 @@
           #include <normal_fragment_maps>
           normal = normalize(normal + rbGrainBump(rbGr * (.5 + rbBare) + rbGr2 * .5, vec3(0., 1., 0.), 1.1));
           normal = normalize(mix(normal, nonPerturbedNormal, rbWet));
+          normal = normalize(normal + mat3(viewMatrix) * vec3(rbWk.x, 0., rbWk.y) * (.3 * rbDamp + .9 * rbWet));
           if (rbState.y > .01) {
-            vec2 rbRip = rbRipples(vRbWorld.xz) * rbState.y * rbOpen * (.05 + .22 * rbWet) * smoothstep(26., 8., length(vViewPosition));
+            vec2 rbRip = rbRipples(vRbWorld.xz) * rbState.y * rbOpen * (.03 + .27 * rbWet) * smoothstep(18., 5., length(vViewPosition));
             normal = normalize(normal + mat3(viewMatrix) * vec3(rbRip.x, 0., rbRip.y));
           }
         `).replace("#include <emissivemap_fragment>", `
@@ -2055,6 +2083,21 @@
     if (!m) return 0;
     const px = Math.floor((x - m.x0) * m.PPM), py = Math.floor((z - m.z0) * m.PPM);
     return px < 0 || py < 0 || px >= m.w || py >= m.h ? 0 : m.data[(py * m.w + px) * 4 + 3] / 255;
+  }
+
+  /** Rain on the ground at a world position, as the shaders draw it: how wet the film is, and how much of a puddle. `open` is 1 under the sky. */
+  function waterAt(x, z, open = 1) {
+    const soaked = atmo.state.value.x, standing = wetnessAt(x, z);
+    if (soaked < .02) return { film: 0, pool: standing > .4 ? standing : 0 };
+    buildLattice();
+    let s = 0, a = .5, px = x * .13 + 3, pz = z * .13 + 3;
+    for (let i = 0; i < 3; i++) {
+      const c = Math.floor(px), d = Math.floor(pz); let u = px - c, v = pz - d; u *= u * (3 - 2 * u); v *= v * (3 - 2 * v);
+      const top = latticeAt(c, d) * (1 - u) + latticeAt(c + 1, d) * u, low = latticeAt(c, d + 1) * (1 - u) + latticeAt(c + 1, d + 1) * u;
+      s += a * (top + (low - top) * v); a *= .5; px = px * 2.03 + 17.1; pz = pz * 2.03 + 9.7;
+    }
+    const k = Math.min(1, Math.max(0, (s / .875 - .5) / .16)), film = soaked * open;
+    return { film, pool: Math.max(k * k * (3 - 2 * k) * Math.min(1, soaked * 1.6) * film, standing > .4 ? standing : 0) };
   }
 
   // Whole-slab site map, 4 px per metre (25 cm texels: large features only; the
@@ -3164,6 +3207,7 @@
     lightStreet,
     soakWorld,
     wetnessAt,
+    waterAt,
     atmo,
     atmoGLSL: { lines: RB_ATMO_GLSL, use: useAtmo, get grain() { return grainGLSL(); }, useGrain, noise: RB_LATTICE_GLSL, useNoise: useLattice },
     setInteriorLamps,

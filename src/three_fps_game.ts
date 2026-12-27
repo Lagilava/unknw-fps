@@ -19,6 +19,8 @@ import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { BLACK, blackoutFor, flashAt, LATER_FILMS, WAKE } from "./modules/blackouts";
 import { createLightning, createPowerBox } from "./modules/blackout_props";
 import { createArenaWeather, installArenaFog, type ArenaWeather } from "./modules/arena_weather";
+import { createWaterWake } from "./modules/water_wake";
+import { createWetBodies, type WetBody } from "./modules/wet_bodies";
 import { createArenaPost, prepareDepth } from "./modules/arena_post";
 import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, mixLook, RECORDED_LOOK, STANDARD_LOOK } from "./modules/color_grade";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
@@ -107,6 +109,8 @@ import { createTimePack, type TimePack } from "./modules/time_pack";
 import { createTimeGesture, GESTURE_SECONDS, GESTURE_STRIKE } from "./modules/time_gesture";
 import { createWeaponHandFitter, WEAPON_HAND_FITS, supportContact, RELOAD_PITCH_RELIEF } from "./modules/weapon_hand_fit";
 import { gunSlot, perkFlag } from "./modules/hud_icons";
+import { allPerksOwned, canBuyPerk, LIVE_WIRE, OVERTIME_RECHARGE, PERKS, perkCost, perkLevel, perkValue, SECOND_WIND, wavePay, type OwnedPerks, type PerkId } from "./modules/perks";
+import { createPerkScreen } from "./modules/perk_screen";
 import { audio, type Voice, type VolumeCategory } from "./modules/audio_engine";
 import { createAmbience } from "./modules/ambience";
 import { GUN_VOICES, type StepSurface } from "./modules/sound_bank";
@@ -1586,11 +1590,15 @@ declare module "three" {
     shotsFired: 0,
     shotsHit: 0,
     xp: 0,
-    // Statue perk-machine buffs (see loadWorldLandmarks/tryBuyPerk) — permanent for the run,
-    // reset in resetPlayer.
+    // The perks bought at the statue (modules/perks.ts) and what usePerks works out from them.
+    // Permanent for the run, reset in resetPlayer.
+    perks: {} as OwnedPerks,
     perkDamageMul: 1,
     perkDamageResist: 0,
-    perkTier: 0,
+    perkSpeedMul: 1,
+    perkRegen: 0,
+    perkHandsMul: 1,    // Quick hands: reload and draw times
+    windWave: 0,        // the wave Second wind was used in
     // Weapon progression: the run starts with ONLY the pistol; every other gun is
     // acquired from the exterior mystery box (see finishMysteryBoxRoll). Weapon
     // switching (digit keys / touch) is gated on this set. Per-player-local in coop.
@@ -1719,13 +1727,6 @@ declare module "three" {
   // frame that computes range + prompt text, and tryX() gated on state.active.
   // The perk machine IS the plaza's landmark statue (modules/landmarks.js,
   // 0,175) — loadWorldLandmarks anchors perkMachineState.station to it.
-  const PERK_DEFS = [
-    { id: "overcharge", name: "OVERCHARGE",  cost: 350,  desc: "+30% WEAPON DAMAGE", initial: "O", color: "#ffb020" },
-    { id: "vitality",   name: "VITALITY",    cost: 550,  desc: "+50 MAX HEALTH",     initial: "V", color: "#5eff8a" },
-    { id: "aegis",      name: "AEGIS",       cost: 850,  desc: "-25% DAMAGE TAKEN",  initial: "A", color: "#22d3ee" },
-    { id: "adrenaline", name: "ADRENALINE",  cost: 1150, desc: "+15% MOVE SPEED",    initial: "R", color: "#ff5e7a" },
-    { id: "stim",       name: "STIM MODULE", cost: 1500, desc: "REGEN 2 HP/SEC",     initial: "S", color: "#c07aff" },
-  ];
   const perkMachineState: any = { station: null, active: false, prompt: "", pulseMats: null };
   // Mystery box (CoD-zombies style): glowing chest inside the building, against the
   // south face of the core pillar north of the spawn. KeyE via tryInteract, costs XP; a random
@@ -4554,14 +4555,47 @@ function createLightningEffect() {
     lightNight();
     if ((window as any).__rbWeather?.rain > .05) arenaWeather.setBodies(rainBodies, listRainBodies());
   }
-  /** Heads and shoulders near the view, as balls for drops to burst on (modules/rain.ts). */
+  // Rain bursting on bodies, and water answering to feet, slides and falls (modules/wet_bodies.ts, modules/water_wake.ts).
+  let waterWake: ReturnType<typeof createWaterWake> | null = null, wetBodies: ReturnType<typeof createWetBodies> | null = null;
+  const inWater: WetBody[] = [], gunFrom = new THREE.Vector3(), gunTip = new THREE.Vector3(), wetSpeed = new WeakMap<any, { x: number; z: number; vx: number; vz: number }>();
+  const waterAt = (x: number, z: number) => window.RoomBreachEnvironment.waterAt?.(x, z, arenaWeather && arenaWeather.topAt(x, z) > .35 ? 0 : 1) ?? { film: 0, pool: 0 };
+  function setUpWater() {
+    waterWake = createWaterWake(THREE, renderer, window.RoomBreachEnvironment.atmo);
+    wetBodies = createWetBodies(THREE, { drop: arenaWeather!.drop, topAt: arenaWeather!.topAt, press: waterWake.press, waterAt });
+    waterWake.warm();
+  }
+  /** Once a frame, after everyone has been posed. `dt` is the arena's time. */
+  function updateWater(dt: number) {
+    if (!waterWake || !wetBodies || !arenaWeather) return;
+    const wet = arenaWeather.wet, at = yaw.position, own = thirdPerson.root;
+    inWater.length = 0;
+    if (own && thirdPerson.model?.visible) {
+      const muzzle = thirdPerson.weapon?.muzzle, long = muzzle?.parent && thirdPerson.weapon.gun?.visible;
+      if (long) { gunFrom.setFromMatrixPosition(thirdPerson.weapon.gun.matrixWorld); gunTip.setFromMatrixPosition(muzzle.matrixWorld); }
+      inWater.push({ root: own, own: true, vx: player.velX || 0, vz: player.velZ || 0, floor: own.matrixWorld.elements[13], grounded: player.grounded && !moves.rolling,
+        slide: moves.sliding ? Math.hypot(player.velX, player.velZ) : 0, gun: long ? [gunFrom, gunTip] : undefined });
+    }
+    const near = (root: any, floor: number, grounded: boolean) => {
+      const p = root.position, was = wetSpeed.get(root), far = Math.hypot(p.x - at.x, p.z - at.z);
+      const now = was || { x: p.x, z: p.z, vx: 0, vz: 0 };
+      if (was && dt > 0) { const k = Math.min(1, dt * 12), vx = (p.x - was.x) / dt, vz = (p.z - was.z) / dt; if (Math.hypot(vx, vz) < 14) { was.vx += (vx - was.vx) * k; was.vz += (vz - was.vz) * k; } was.x = p.x; was.z = p.z; } else wetSpeed.set(root, now);
+      if (far < 13 && inWater.length < 6 && root.visible) inWater.push({ root, vx: now.vx, vz: now.vz, floor, grounded });
+    };
+    for (const e of enemies) if (e?.alive && e.mesh) near(e.mesh, e.mesh.userData.wardenAnim ? 0 : e.mesh.position.y, e.mesh.position.y < .08);
+    for (const avatar of remotePlayers.values()) if (avatar?.root && !avatar.dead) near(avatar.root, avatar.root.position.y, true);
+    wetBodies.update(dt, inWater, wet.y, wet.x, arenaWeather.lean.x / -arenaWeather.lean.y, arenaWeather.lean.z / -arenaWeather.lean.y);
+    waterWake.update(dt, at.x, at.z, wet.y);
+    arenaWeather.pace(player.velX || 0, player.velZ || 0); arenaWeather.flush();
+  }
+  /** Heads, chests and hips near the view, as balls that keep the rain off what is under them (modules/rain.ts). */
   const rainBodies = new Float32Array(40), rainSpot = new THREE.Vector3();
   function listRainBodies() {
     let n = 0;
     const ball = (x, y, z, r) => { if (n < 10) rainBodies.set([x, y, z, r], n++ * 4); };
     if (thirdPerson.headBone && thirdPerson.model?.visible) {
       const h = thirdPerson.headBone.getWorldPosition(rainSpot);
-      ball(h.x, h.y + .07, h.z, .15); ball(h.x, h.y - .2, h.z, .23); ball(h.x, h.y - .2, h.z, .23);
+      ball(h.x, h.y + .07, h.z, .15); ball(h.x, h.y - .32, h.z, .24);
+      const hips = thirdPerson.aimBones?.hips || thirdPerson.root; hips.getWorldPosition(rainSpot); ball(rainSpot.x, rainSpot.y + .1, rainSpot.z, .2);
     }
     for (const e of enemies) {
       const p = e?.alive && e.mesh?.position;
@@ -5539,7 +5573,7 @@ function createLightningEffect() {
       muzzleFlashDuration: Number.isFinite(spec.muzzleFlashTime)
         ? spec.muzzleFlashTime
         : (gunType === GUNS.SNIPER ? 0.075 : gunType === GUNS.SHOTGUN ? 0.105 : 0.08),
-      equipTime: Number.isFinite(spec.equipTime) ? spec.equipTime : 0.3,
+      equipTime: (Number.isFinite(spec.equipTime) ? spec.equipTime : 0.3) * (player.perkHandsMul || 1),
       reloadDuration,
       dropPhase: reloadDuration * 0.25,
       swapPhase: reloadDuration * 0.55,
@@ -12179,12 +12213,12 @@ async function spawnEnemies(wave, options: any = {}) {
   function sfxSlowTime(on) {
     audio.setTime(on ? .5 : 1, on ? .12 : .16);
     audio.play(on ? "slow_in" : "slow_out", { volume: on ? .7 : .55, bus: "ui", jitter: 0, priority: 1 });
-    if (on) audio.duck(["music", "world"], .45, SLOW_SECONDS - .4, .3);
+    if (on) audio.duck(["music", "world"], .45, slowTime.length - .4, .3);
   }
 
   // ── Moving about ───────────────────────────────────────────────────────────
   const sheltered = (x, z): boolean => !!window.RoomBreachEnvironment.roofedAt?.(scene, x, z);
-  const inPuddle = (x, z) => window.RoomBreachEnvironment.wetnessAt(x, z) > .4;
+  const inPuddle = (x, z) => waterAt(x, z).pool > .4;
   /** Props are timber and steel; the bare slab carries grit and puddles, the street does not. */
   function stepSurface(): StepSurface {
     if (player.jumpOffset > .75) return "metal";
@@ -12208,6 +12242,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function sfxJump(landed = false) {
     if (landed) {
       audio.play(`land_${stepSurface()}`, { volume: .6, room: indoors * .25 });
+      if (player.jumpOffset < .3) wetBodies?.fall(yaw.position.x, yaw.position.z, 0, 1.3, player.velX, player.velZ);
       audio.play("gear", { volume: .35 });
       return;
     }
@@ -12221,6 +12256,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   /** The shoulders and then the hips come down. */
   function sfxRollOver() {
+    if (player.jumpOffset < .3) wetBodies?.fall(yaw.position.x, yaw.position.z, 0, 1.5, player.velX, player.velZ);
     audio.play(`land_${stepSurface()}`, { volume: .38, rate: .86, room: indoors * .2 });
     audio.play("cloth", { volume: .5, rate: .9 });
     audio.play("gear", { volume: .3, delay: .12 });
@@ -12304,6 +12340,7 @@ async function spawnEnemies(wave, options: any = {}) {
     audio.play("body_fall", { ...at, volume: ghost ? .75 : .7 });
     if (ghost) audio.play("gear", { ...at, volume: .5, delay: .05 });
     if (inPuddle(p.x, p.z)) audio.play("land_water", { ...at, volume: .5 });
+    if (p.y < .3) wetBodies?.fall(p.x, p.z, p.y, 1.6, enemy.fallVX || 0, enemy.fallVZ || 0);
   }
   function sfxEnemyShotgun(enemy) {
     const p = enemy.mesh.position;
@@ -12613,7 +12650,7 @@ async function spawnEnemies(wave, options: any = {}) {
     fightLevel = fighting ? fightIntensity(danger) : 0;
     audio.music.update(cutscene.active ? .3 : fightLevel);
     const nextDark = Math.ceil(Math.max(1, game.wave) / 10) * 10;
-    if (game.wave % 10 === 9) void films.prepare(filmName(blackoutFor(nextDark).film?.cue ?? "cue_blackout"));
+    if (!inMenu && game.wave % 10 === 9) void films.prepare(filmName(blackoutFor(nextDark).film?.cue ?? "cue_blackout"));
     void audio.music.preloadBlackout(game.wave % 10 >= 7 || (game.wave > 0 && game.wave % 10 === 0), blackoutFor(nextDark).film?.cue ?? "cue_blackout");
   }
   /** How hard the fight is right now, 0..1: who is close, how late the wave, how much is left of you. */
@@ -12695,7 +12732,7 @@ async function spawnEnemies(wave, options: any = {}) {
         : gunType === GUNS.PISTOL || gunType === GUNS.SMG ? .85 : 1;
       emitSurfaceHit(particleFX, surface, pos, normal, along, round * far, inSunlight(pos, normal) ? 1 : .26);
     }
-    if (surface === "water") strikeFX?.ripple(pos.x, pos.y, pos.z);
+    if (surface === "water") { strikeFX?.ripple(pos.x, pos.y, pos.z); waterWake?.press(pos.x, pos.z, pos.x, pos.z, .08, .035); }
     if (sound) sfxImpact(pos, normal, surface, gunType, own);
   }
 
@@ -14309,7 +14346,7 @@ async function spawnEnemies(wave, options: any = {}) {
     state.damage = spec.damage * (1 + level * 0.32);
     state.magSize = spec.magazine + Math.floor(spec.magazine * level * 0.18);
     state.fireRate = spec.fireRate * Math.max(0.68, 1 - level * 0.055);
-    state.reloadTime = spec.reloadTime * Math.max(0.72, 1 - level * 0.045);
+    state.reloadTime = spec.reloadTime * Math.max(0.72, 1 - level * 0.045) * (player.perkHandsMul || 1);
     state.spread = spec.spread * Math.max(0.62, 1 - level * 0.065);
     state.displayName = level > 0 ? `${spec.name} MK${level + 1}` : spec.name;
     if (refill) {
@@ -15300,22 +15337,14 @@ async function spawnEnemies(wave, options: any = {}) {
     // The statue is a big landmark (scale 6, ~4-unit collider) — interact range
     // reaches just past its plinth.
     perkMachineState.active = dist < 5.2 && game.state === "playing";
-    const tier = player.perkTier || 0;
-    const def = PERK_DEFS[tier];
-    perkMachineState.prompt = perkMachineState.active
-      ? !def
-        ? "ALL PERKS ACQUIRED"
-        : player.xp >= def.cost
-          ? `PRESS E: ${def.name} — ${def.desc} (${def.cost} XP)`
-          : `${def.name} NEEDS ${def.cost - player.xp} XP`
-      : "";
+    perkMachineState.prompt = !perkMachineState.active ? "" : allPerksOwned(player.perks) ? "YOU HAVE EVERY PERK" : "PRESS E: CHOOSE A PERK";
     // Statue pulse: a dim always-on idle glow (so it reads as "interactive" from
     // across the plaza, not just in interact range) that ramps to a much
     // stronger pulse once a perk is actually purchasable. emissiveIntensity only
     // (emissive is a standard uniform — no new lights, no shader relink).
     const mats = perkMachineState.pulseMats;
     if (mats && mats.length) {
-      const purchasable = perkMachineState.active && def && player.xp >= def.cost;
+      const purchasable = perkMachineState.active && canBuyPerk(player.perks, player.xp);
       const now = performance.now();
       let pulse = purchasable
         ? 0.85 + Math.sin(now * 0.004) * 0.35
@@ -15492,37 +15521,156 @@ async function spawnEnemies(wave, options: any = {}) {
     updateHUD(0);
   }
 
-  function grantPerk(def) {
-    player.perkTier = (player.perkTier || 0) + 1;
-    if (def.id === "overcharge") player.perkDamageMul = 1.3;
-    else if (def.id === "vitality") { player.maxHp += 50; player.hp = player.maxHp; }
-    else if (def.id === "aegis") player.perkDamageResist = 0.25;
-    else if (def.id === "adrenaline") player.perkSpeedMul = 1.15;
-    else if (def.id === "stim") player.perkRegen = 2; // hp/sec
+  /** Works out everything the perks change. Run it whenever they do. */
+  function usePerks() {
+    const owned = player.perks;
+    player.maxHp = PLAYER_BASE.maxHp + perkValue(owned, "vitality");
+    player.perkDamageMul = perkValue(owned, "overcharge", 1);
+    player.perkDamageResist = perkValue(owned, "aegis");
+    player.perkSpeedMul = perkValue(owned, "adrenaline", 1);
+    player.perkRegen = perkValue(owned, "stim"); // health a second
+    const hands = perkValue(owned, "quickhands", 1);
+    if (hands !== player.perkHandsMul) {
+      player.perkHandsMul = hands;
+      for (const type of Object.keys(allGuns)) applyGunUpgradeStats(type);
+      weaponAnim.animSpec = getWeaponAnimSpec(currentGun);
+    }
+    const overtime = perkLevel(owned, "overtime");
+    if (overtime) slowTime.tune(perkValue(owned, "overtime"), OVERTIME_RECHARGE[overtime - 1]);
+    else slowTime.tune();
   }
 
-  function tryBuyPerk() {
-    if (!perkMachineState.active) return;
-    const tier = player.perkTier || 0;
-    const def = PERK_DEFS[tier];
-    if (!def) { addKillFeed("ALL PERKS ACQUIRED"); return; }
-    if (player.xp < def.cost) {
-      addKillFeed(`NEED ${def.cost - player.xp} XP`);
-      sfxDenied();
-      return;
-    }
-    player.xp -= def.cost;
-    grantPerk(def);
+  /** Pays for the next level of a perk and gives it. */
+  function buyPerk(id: PerkId) {
+    const cost = perkCost(player.perks, id), perk = PERKS.find(p => p.id === id);
+    if (cost === null || player.xp < cost) { sfxDenied(); return false; }
+    player.xp -= cost;
+    const level = perkLevel(player.perks, id) + 1;
+    player.perks[id] = level;
+    usePerks();
+    if (id === "vitality") player.hp = player.maxHp;
     cameraFX.shake = Math.min(1, cameraFX.shake + 0.4);
-    sfxPerkPurchase(tier);
-    addKillFeed(`PERK ACQUIRED: ${def.name}`);
+    sfxPerkPurchase(level + 1);
+    addKillFeed(`NEW PERK: ${perk.name}${level > 1 ? `, LEVEL ${level}` : ""}`);
     updatePerkHud();
     updateHUD(0);
+    return true;
+  }
+
+  const perkScreen = createPerkScreen({
+    xp: () => player.xp, owned: () => player.perks, buy: buyPerk, close: () => resumeGame(), moved: sfxMenuMove,
+  });
+  /** The game stops while you choose; resumeGame puts the screen away. In co-op it is the same pause as Esc. */
+  function openPerkScreen() {
+    if (game.state !== "playing" || cutscene.active || player.pvpDead) return;
+    game.state = "paused";
+    pausedSince = performance.now();
+    vey.hush();
+    syncGameplayBodyClass();
+    keys.clear();
+    mouse.down = false;
+    mouse.aiming = false;
+    if (isCoopHost()) sendHostSessionState();
+    perkScreen.show();
+    document.exitPointerLock?.();
+    audio.play("ui_open", { volume: .5 * prefs.uiVolume / 100 });
+  }
+
+  /** The week's pay. */
+  function payForWave(wave: number) {
+    if (gameMode === "pvp") return;
+    addPlayerXp(wavePay(wave));
+    addKillFeed(`+${wavePay(wave)} XP FOR WAVE ${wave}`);
+  }
+
+  // Live wire and Second wind hurt enemies, so both wait for the next step: kills and hits arrive in the middle of
+  // loops over the enemies.
+  const liveWires: { x: number; y: number; z: number; wait: number }[] = [];
+  let windShove = false;
+  const perkFrom = new THREE.Vector3(), perkTo = new THREE.Vector3();
+
+  /** This player killed somebody: what the perks make of it. */
+  function perkKill(enemy, headshot: boolean) {
+    const refill = perkValue(player.perks, "sharpeye");
+    if (headshot && refill && !flameEquipped() && gunState.mag < gunState.magSize) {
+      gunState.mag = Math.min(gunState.magSize, gunState.mag + Math.ceil(gunState.magSize * refill));
+      audio.play("pickup", { volume: .5, jitter: 0, gap: .1 });
+    }
+    // One jump: what the lightning kills does not send any of its own.
+    if (perkLevel(player.perks, "livewire") && !enemy.killedByPerk) {
+      getEnemyHitCenter(enemy, perkFrom);
+      liveWires.push({ x: perkFrom.x, y: perkFrom.y, z: perkFrom.z, wait: .09 });
+    }
+  }
+
+  /** A perk's own damage. A co-op guest only asks for it, as with bullets. */
+  function perkHurt(enemy, damage: number, from: import("three").Vector3) {
+    const dirX = enemy.mesh.position.x - from.x, dirZ = enemy.mesh.position.z - from.z;
+    const contact = { weapon: "explosion" as const, share: .5 };
+    if (isCoopGuest() && enemy.isProxy) {
+      net.send({ t: "hit", id: myNetId, seq: nextNetSeq(), sentAt: Math.round(performance.now()), i: enemy.netId, dmg: damage, hs: false,
+        ...packImpact(enemy, "explosion", dirX, dirZ, .5) });
+      enemy.hp = Math.max(0, enemy.hp - damage);
+      applyEnemyHitFeedback(enemy, damage, false, dirX, dirZ, contact);
+      if (enemy.hp <= 0 && !enemy._optimisticDead) { enemy._optimisticDead = true; setEnemyAlive(enemy, false); }
+      return;
+    }
+    enemy.hp -= damage;
+    enemy.aggroed = true;
+    applyEnemyHitFeedback(enemy, damage, false, dirX, dirZ, contact);
+    if (enemy.hp > 0) return;
+    enemy.killHeadshot = false;
+    enemy.killedByPerk = true;
+    killEnemy(enemy);
+    enemy.killedByPerk = false; // the body goes back to the pool
+  }
+
+  function updatePerkEffects(dt: number) {
+    for (let i = liveWires.length - 1; i >= 0; i--) {
+      const wire = liveWires[i];
+      if ((wire.wait -= dt) > 0) continue;
+      liveWires.splice(i, 1);
+      const level = perkLevel(player.perks, "livewire");
+      if (!level) continue;
+      perkFrom.set(wire.x, wire.y, wire.z);
+      const near = enemies.filter(e => e.alive && e.mesh?.visible)
+        .map(enemy => ({ enemy, at: Math.hypot(enemy.mesh.position.x - wire.x, enemy.mesh.position.z - wire.z) }))
+        .filter(e => e.at <= LIVE_WIRE.reach).sort((a, b) => a.at - b.at).slice(0, perkValue(player.perks, "livewire"));
+      for (const { enemy } of near) {
+        getEnemyHitCenter(enemy, perkTo);
+        spawnLightningEffect(perkFrom, perkTo, 1.3, { segments: 9, branches: 2, sourceBranches: 1, jitter: .34, lift: .25, life: .3, electric: true, rings: false, tint: LIGHTNING_TINTS["Siege Drone"] });
+        perkHurt(enemy, LIVE_WIRE.damage[level - 1], perkFrom);
+      }
+      if (near.length) audio.play("armor_fault", { at: pointAt(wire.x, wire.y, wire.z), volume: .9, near: 12, gap: .05, priority: .7 });
+    }
+    if (!windShove) return;
+    windShove = false;
+    perkFrom.copy(yaw.position);
+    impactFx(perkFrom.x, .08, perkFrom.z, 0xfff0c8, 4, "emp");
+    for (const enemy of enemies.slice()) {
+      if (!enemy.alive || Math.hypot(enemy.mesh.position.x - perkFrom.x, enemy.mesh.position.z - perkFrom.z) > SECOND_WIND.reach) continue;
+      perkHurt(enemy, SECOND_WIND.damage, perkFrom);
+      if (enemy.alive && enemy.stability) staggerEnemy(enemy);
+    }
+  }
+
+  /** The hit that would have been the last one. True if you are still up. */
+  function takeSecondWind() {
+    const share = perkValue(player.perks, "secondwind");
+    if (!share || gameMode === "pvp" || player.windWave === game.wave) return false;
+    player.windWave = game.wave;
+    player.hp = Math.round(player.maxHp * share);
+    player.waveInvulnerabilityTimer = Math.max(player.waveInvulnerabilityTimer || 0, SECOND_WIND.safe);
+    windShove = true;
+    if (!net?.active && slowTime.start(true, 2)) sfxSlowTime(true); // a breath to see where you are
+    audio.play("power_up", { volume: .7, jitter: 0, priority: 1 });
+    addKillFeed("SECOND WIND: YOU ARE BACK UP");
+    return true;
   }
 
   function tryInteract() {
     if (packState.active) { tryPackUpgrade(); return; }
-    if (perkMachineState.active) { tryBuyPerk(); return; }
+    if (perkMachineState.active) { openPerkScreen(); return; }
     if (mysteryBoxState.active) { tryMysteryBox(); return; }
     if (carAlarmState.active) { tryTriggerCarAlarm(); return; }
     if (storyBeats?.active) { storyBeats.interact(); return; }
@@ -15554,7 +15702,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     damageIndicators.hit(options.sx, options.sz, amount);
     player.hp = Math.max(0, player.hp - amount);
-    return player.hp <= 0;
+    return player.hp <= 0 && !takeSecondWind();
   }
 
   function healPlayer(amount) {
@@ -15625,11 +15773,11 @@ async function spawnEnemies(wave, options: any = {}) {
     // reset max.)
     player.maxHp = PLAYER_BASE.maxHp;
     player.hp = player.maxHp;
-    player.perkDamageMul = 1;
-    player.perkDamageResist = 0;
-    player.perkSpeedMul = 1;
-    player.perkRegen = 0;
-    player.perkTier = 0;
+    player.perks = {};
+    player.windWave = 0;
+    liveWires.length = 0;
+    windShove = false;
+    usePerks();
     updatePerkHud();
     // Kill any live car alarm/lure + restore flashed emissives, and clear the
     // death fade so a restart never starts black.
@@ -16426,6 +16574,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function resumeGame() {
+    perkScreen.hide();
     if (game.state !== "paused") return;
     game.state = "playing";
     if (performance.now() - pausedSince > 60_000) vey.say("back", { after: .6 });
@@ -16467,6 +16616,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const primed = game.startTime === 0; // the wave-one enemies made at boot, not what an earlier run left behind
       const needsFreshSinglePlayerStart = !needsFreshMission && !net?.active && game.wave === 1 && enemies.length === 0;
       if (needsFreshMission || needsFreshSinglePlayerStart) {
+        clearArenaEffects();
         resetPlayer({ setStartTime: false });
       }
       if (selectedLoadout !== currentGun) switchGun(selectedLoadout);
@@ -16568,9 +16718,15 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  /** Has the opening ready for whoever presses New game. */
+  function prepareOpening() {
+    if (!prefs.skipIntro && !window.location.search.includes("test=1")) void films.prepare("cue_intro");
+    if (prefs.storyToasts) { juno.expectPrologue(); juno.expect(1); }
+  }
+
   function quitToMenu() {
     juno.hush(); vey.hush();
-    
+    prepareOpening();
     game.state = "menu";
     syncGameplayBodyClass();
     player.pvpDead = false;
@@ -16877,7 +17033,7 @@ async function spawnEnemies(wave, options: any = {}) {
       target.hp = Math.max(0, target.hp - damage);
       target.aggroed = true;
       applyEnemyHitFeedback(target, damage, false, dir?.x || 0, dir?.z || 0, { weapon: "flame" });
-      if (target.hp <= 0 && !target._optimisticDead) { target._optimisticDead = true; setEnemyAlive(target, false); }
+      if (target.hp <= 0 && !target._optimisticDead) { target._optimisticDead = true; setEnemyAlive(target, false); perkKill(target, false); }
       return;
     }
     target.hp -= damage;
@@ -17520,6 +17676,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (enemy.hp <= 0 && !enemy._optimisticDead) {
           enemy._optimisticDead = true;
           setEnemyAlive(enemy, false);
+          perkKill(enemy, critical);
           if (enemy.mesh.userData.clonedGhost) setHumanoidEnemyAction(enemy, "death", 0.05);
         }
         continue;
@@ -17635,6 +17792,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (enemy.hp <= 0 && !enemy._optimisticDead) {
           enemy._optimisticDead = true;
           setEnemyAlive(enemy, false);
+          perkKill(enemy, false);
           if (enemy.mesh.userData.clonedGhost) setHumanoidEnemyAction(enemy, "death", 0.05);
         }
         continue;
@@ -17693,6 +17851,7 @@ async function spawnEnemies(wave, options: any = {}) {
       slowTime.onKill();
       addPlayerXp(xpReward);
       for (const gun of Object.values(allGuns)) gun.ammo = Math.min(gun.ammo + ammoGain, 240);
+      perkKill(enemy, enemy.killHeadshot);
     } else if (isCoopHost()) {
       net.send({
         t: "reward",
@@ -17738,7 +17897,9 @@ async function spawnEnemies(wave, options: any = {}) {
       player.totalKills++;
       player.killStreak++;
       player.streakTimer = 4;
+      slowTime.onKill();
       addPlayerXp(enemy.xp * 3 + 4);
+      perkKill(enemy, enemy.killHeadshot);
       playKillConfirmation(enemy, enemy.killHeadshot, true);
       sfxKill();
       addKillFeed(enemy.typeName.toUpperCase());
@@ -17990,7 +18151,8 @@ async function spawnEnemies(wave, options: any = {}) {
   function resetStory() {
     juno.hush(); vey.hush();
     junoHeard = 0;
-    yearOver = false;
+    yearOver = backFromSave = false;
+    if (!net?.active) gameMode = "coop"; // a versus match, or only choosing one, must not leave a solo run without its story
     surrender.idle = surrender.still = surrender.pleaded = 0;
   }
 
@@ -18009,7 +18171,7 @@ async function spawnEnemies(wave, options: any = {}) {
     for (const [type, g] of Object.entries(allGuns)) guns[type] = { mag: g.mag, ammo: g.ammo, level: gunUpgradeLevels[type] || 0, owned: ownsWeapon(type) };
     return {
       run: runId, at: Date.now(), cleared, heard: junoHeard, counted: { ...counted },
-      score: game.score, xp: player.xp, perks: player.perkTier || 0,
+      score: game.score, xp: player.xp, perks: { ...player.perks },
       kills: player.totalKills, shots: player.shotsFired, hits: player.shotsHit, seconds: runSeconds(),
       gun: currentGun, guns,
       flame: { owned: keptFlame.owned, out: keptFlame.out, level: flameLevel },
@@ -18040,7 +18202,8 @@ async function spawnEnemies(wave, options: any = {}) {
     player.totalKills = save.kills;
     player.shotsFired = surrender.shots = save.shots;
     player.shotsHit = save.hits;
-    for (const def of PERK_DEFS.slice(0, save.perks)) grantPerk(def);
+    player.perks = { ...save.perks };
+    usePerks();
     player.hp = player.maxHp;
     flameLevel = Math.min(save.flame.level, MAX_FLAME_LEVEL);
     for (const [type, kept] of Object.entries(save.guns)) {
@@ -18157,6 +18320,7 @@ async function spawnEnemies(wave, options: any = {}) {
         audio.music.stinger("sting_clear");
       }
       recordWaveCleared(game.wave);
+      payForWave(game.wave);
       if (game.wave >= juno.LAST_WEEK && gameMode !== "pvp") { await finishYear(); return; }
       keepRun(game.wave);
       // She has been waiting. The wave does not start until you have gone back in.
@@ -18378,6 +18542,7 @@ async function spawnEnemies(wave, options: any = {}) {
       return;
     }
     const stopped = kind === "dead" && !net?.active && game.wave >= 2 && loweredGun();
+    perkScreen.hide(); // a co-op guest can go down while choosing
     juno.hush(); vey.hush();
     if (kind === "dead") {
       enterLocalDeathView();
@@ -20040,7 +20205,8 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function startIntroCutscene(force = false) {
     if (cutscene.active) return false;
-    if (!force && (introPlayedThisSession || prefs.skipIntro)) return false;
+    // Every new game opens from the beginning. Only online matches, one after another, show it once.
+    if (!force && (prefs.skipIntro || (net?.active && introPlayedThisSession))) return false;
     if (!force && window.location.search.includes("test=1")) return false; // specs act immediately after start
     // Developer control: a dev-console "cutscenes" preset can disable the intro.
     if (!devVal("cutscenes", "introEnabled", true)) return false;
@@ -22423,7 +22589,7 @@ async function spawnEnemies(wave, options: any = {}) {
     } else if (raw === "NEW: SLOW TIME") {
       el.querySelector("#pack-prompt-key").textContent = (inputBindings.KeyG || "KeyG").replace("Key", "");
       action.textContent = "Slow down time";
-      cost.textContent = `Everything but you, for ${SLOW_SECONDS} seconds`;
+      cost.textContent = `Everything but you, for ${slowTime.lasts} seconds`;
       cost.style.display = "";
       el.classList.add("has-key");
     } else {
@@ -22497,12 +22663,12 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!healthBlock) return null;
     perkHudRow = document.createElement("div");
     perkHudRow.id = "perk-row";
-    for (const def of PERK_DEFS) {
+    for (const perk of PERKS) {
       const chip = document.createElement("div");
-      chip.dataset.perk = def.id;
-      chip.title = `${def.name} — ${def.desc}`;
+      chip.dataset.perk = perk.id;
+      chip.title = `${perk.name}: ${perk.does}`;
       chip.style.display = "none";
-      chip.innerHTML = perkFlag(def.id, def.name);
+      chip.innerHTML = perkFlag(perk.id, perk.name);
       perkHudRow.appendChild(chip);
     }
     healthBlock.appendChild(perkHudRow);
@@ -22511,25 +22677,21 @@ async function spawnEnemies(wave, options: any = {}) {
   function updatePerkHud() {
     const row = ensurePerkHudRow();
     if (!row) return;
-    const owned = player.perkTier || 0;
-    // Collapse the divider row entirely while no perks are owned so the health
-    // block doesn't grow/show a stray hairline before the first perk purchase.
-    row.style.display = owned > 0 ? "flex" : "none";
-    let i = 0;
+    const count = Object.keys(player.perks).length;
+    row.style.display = count > 0 ? "" : "none";
+    row.dataset.many = String(count > 5); // a second halyard, and no names
     for (const chip of row.children) {
-      const show = i < owned;
-      const wasHidden = chip.style.display === "none";
-      chip.style.display = show ? "inline-flex" : "none";
-      // Polish: a newly-acquired chip pops in (scale overshoot settling to 1).
-      if (show && wasHidden) {
-        chip.style.transition = "none";
-        chip.style.transform = "scale(1.45)";
-        requestAnimationFrame(() => {
-          chip.style.transition = "transform .38s cubic-bezier(.2,1.6,.35,1)";
-          chip.style.transform = "scale(1)";
-        });
-      }
-      i++;
+      const level = perkLevel(player.perks, chip.dataset.perk), news = level > Number(chip.dataset.level || 0);
+      chip.dataset.level = String(level);
+      chip.style.display = level ? "" : "none";
+      // A new flag, or a new level, pops in.
+      if (!news) continue;
+      chip.style.transition = "none";
+      chip.style.transform = "scale(1.45)";
+      requestAnimationFrame(() => {
+        chip.style.transition = "transform .38s cubic-bezier(.2,1.6,.35,1)";
+        chip.style.transform = "scale(1)";
+      });
     }
   }
 
@@ -22632,11 +22794,13 @@ async function spawnEnemies(wave, options: any = {}) {
       if (gunState.reloadTimer <= 0) finishReload();
     }
 
+    // Second wind's flag fades once it is used, until the next wave.
+    if (perkHudRow) { const spent = String(player.windWave === game.wave); if (perkHudRow.dataset.spent !== spent) perkHudRow.dataset.spent = spent; }
     updateWeaponReadout(currentGun, gunState, player.unlimitedAmmo, gunUpgradeLevels[currentGun] || 0, flameHud);
     const relayHud = activeRelay();
     if (hud.ammoVal && flameHud) setClassIfChanged(hud.ammoVal, "hud-value");
     updateGameReadout({ hp: player.hp, maxHp: player.maxHp, unlimitedHealth: player.unlimitedHealth,
-      killed: game.killed, total: game.totalEnemies, slow: slowUnlocked() ? { left: slowTime.left, recharge: slowTime.recharge } : undefined,
+      killed: game.killed, total: game.totalEnemies, slow: slowUnlocked() ? { left: slowTime.left, recharge: slowTime.recharge, length: slowTime.length } : undefined,
       slowKey: (inputBindings.KeyG || "KeyG").replace("Key", ""),
       relayProgress: relayHud?.progress, contested: relayHud?.contested, blackout: darkWaveActive,
       nearestHostile: darkWaveActive ? minimapNearestHostile : undefined,
@@ -23504,7 +23668,7 @@ async function spawnEnemies(wave, options: any = {}) {
     } else if (msg.fx === "pack") {
       applyCoopPackFx(msg, sourceId);
     } else if (msg.fx === "slowtime") {
-      shareSlowTime();
+      shareSlowTime(clamp(finiteNumber(msg.seconds, SLOW_SECONDS), SLOW_SECONDS, 10));
     } else if (msg.fx === "carAlarm") {
       // Host-triggered car alarm: play the sound + emissive flash locally. The
       // lure only drives locally-simulated enemies, so on guests (host-simulated
@@ -24412,6 +24576,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (game.wave > prevWave) {
       const sb = clamp(Math.round(finiteNumber(msg.speedBonus, 0)), 0, 2000);
       if (sb > 0) addKillFeed(`+${sb} FAST CLEAR`);
+      payForWave(prevWave);
       addKillFeed(`WAVE ${game.wave} INCOMING`);
       if (darkWaveActive && game.wave % 10 !== 0) {
         // The host restarted the grid: same surge and reward it gave itself.
@@ -25347,12 +25512,12 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!slowUnlocked() || !slowTime.start()) return;
     sfxSlowTime(true);
     audio.play("pack_lever", { volume: .6, bus: "ui" });
-    if (net?.active) broadcastVisualFx("slowtime");
+    if (net?.active) broadcastVisualFx("slowtime", { seconds: slowTime.length });
   }
 
   /** A teammate pressed G. */
-  function shareSlowTime() {
-    if (slowUnlocked() && game.state === "playing" && slowTime.start(true)) sfxSlowTime(true);
+  function shareSlowTime(seconds: number) {
+    if (slowUnlocked() && game.state === "playing" && slowTime.start(true, seconds)) sfxSlowTime(true);
   }
 
   /** Once per frame, before anything moves. */
@@ -25446,6 +25611,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (game.state === "playing" && !(isCoopGuest() && hostCoopPaused)) {
           const _pf0 = performance.now();
           updateWeaponSwitch(dt);
+          updatePerkEffects(worldDt);
           if (mouse.down && gunState.fireCooldown <= 0 && !(cutscene.active && cutscene.phase < 2)) fireGun();
           const moveState = updateMovement(dt);
           const _pfm = performance.now(); frameProfileAccum.movement += _pfm - _pf0;
@@ -25572,6 +25738,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (bloomPass) bloomPass.strength = wantsFinish()
         ? (flameState.lightActive && flameFrame.surface && flameFrame.reach < 5 ? Math.min(.12, cinematicCfg.bloomStrength) : cinematicCfg.bloomStrength)
         : 0;
+      if ((game.state === "playing" || game.state === "transition") && !cutscene.active && !menuBackdropActive() && !(isCoopGuest() && hostCoopPaused)) updateWater(dt * steps * worldScale);
       if (!juno.coversGame() && !films.covers(now)) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
       // CPU-side timing: total JS work (update + render-command issue) this frame.
       // If jsMs is small but the frame is long, the frame is GPU-bound; if jsMs is
@@ -25693,6 +25860,7 @@ async function spawnEnemies(wave, options: any = {}) {
         updateThirdPersonCharacter(dt, move);
         updateWeapon(dt);
         updateCameraFX(dt);
+        updateArenaWeather(dt); updateWater(dt);
         return { kind: moves.kind, crouched: moves.crouched, drop: moves.drop, safe: moves.safe, grounded: player.grounded,
           x: yaw.position.x, z: yaw.position.z, speed: Math.hypot(player.velX, player.velZ), stamina: player.stamina };
       },
@@ -25995,7 +26163,7 @@ async function spawnEnemies(wave, options: any = {}) {
       stepCombat: (seconds: number, dt = 1 / 60) => {
         for (let t = 0; t < seconds - 1e-6; t += dt) {
           game.frame++;
-          flushPendingEnemyDeaths(1);
+          flushPendingEnemyDeaths(1); updatePerkEffects(dt);
           updateLightningEffects(dt); updateTelegraphRings(dt);
           if (isCoopGuest()) updateCoopProxies(dt, dt); else updateEnemies(dt);
           updateParticles(dt); updateDamageNumbers(dt); processEnemyRemovals(1, dt); updateTracers(dt); updateCameraFX(dt);
@@ -26180,6 +26348,8 @@ async function spawnEnemies(wave, options: any = {}) {
       // grinding kills. Prod never calls this.
       giveXp: (amount = 1000) => { player.xp += amount; updateHUD(0); return player.xp; },
       getXp: () => player.xp,
+      /** Perks by level, e.g. { livewire: 2 }; without an argument it only reports. */
+      perks: (owned?: OwnedPerks) => { if (owned) { player.perks = { ...owned }; usePerks(); player.hp = player.maxHp; updatePerkHud(); updateHUD(0); } return { ...player.perks }; },
       getDebugState: () => ({ xp: player.xp, hp: player.hp, state: game.state, y: yaw.position.y }),
       getEnemyCount: () => enemies.filter(e => e.alive).length,
       getState: () => game.state,
@@ -26704,6 +26874,8 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       return;
     }
+
+    if (perkScreen.open) { perkScreen.key(e, code); return; }
 
     if (code === "Backquote") {
       e.preventDefault();
@@ -27913,6 +28085,7 @@ async function spawnEnemies(wave, options: any = {}) {
       accelerateStaticRaycasts(wallMeshes);
       if (arenaWeather) {
         window.RoomBreachEnvironment.soakWorld(THREE, scene);
+        setUpWater();
         arenaWeather.captureRoofs(); // where the rain can reach; anything added later stays invisible to it
       }
 
@@ -27957,8 +28130,7 @@ async function spawnEnemies(wave, options: any = {}) {
       getEnemyNav().survey(); // look at the whole map now, not in the middle of the first chase
       bootComplete = true;
       document.body.dataset.rbReady = "1";
-      if (!prefs.skipIntro && !window.location.search.includes("test=1")) void films.prepare("cue_intro");
-      if (prefs.storyToasts) { juno.expectPrologue(); juno.expect(1); }
+      prepareOpening();
       setTimeout(hideLoadingScreen, 180);
       if (chip.weak && !mobileMode && !window.location.search.includes("test=1")) showGraphicsChipNotice(chip.weak, chip.name);
       requestAnimationFrame(animate);

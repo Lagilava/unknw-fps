@@ -1,6 +1,5 @@
 import { setTextIfChanged } from './dom_ui';
 
-import { SLOW_SECONDS } from './slow_time';
 import { RELAY_UPLOAD_SECONDS } from './gameplay_pacing';
 import { BOAT } from './ferry_ui';
 import { HEART, HUD_ICON_CSS } from './hud_icons';
@@ -12,7 +11,7 @@ export interface GameHudState {
   hp: number; maxHp: number; unlimitedHealth: boolean;
   killed: number; total: number;
   /** The ability on G; absent until it is earned. Seconds. */
-  slow?: { left: number; recharge: number }; slowKey?: string;
+  slow?: { left: number; recharge: number; length: number }; slowKey?: string;
   relayProgress?: number; contested?: boolean; blackout?: boolean; objectiveDistance?: number; nearestHostile?: number; spawnShieldSeconds?: number; pvp: boolean;
 }
 
@@ -186,7 +185,7 @@ export function createGameHud(doc = document) {
     const slowKey = doc.body.classList.contains('touch-device') ? '' : `${state.slowKey || 'G'}  `;
     setTextIfChanged(equipment, slowState === 'charging' ? `Slow time in ${Math.ceil(slow!.recharge)}s` : slowState === 'none' ? '' : `${slowKey}Slow time`);
     // What is left of it: a line under the crosshair, closing in from both ends.
-    if (slowing) slowLine.style.transform = `scaleX(${(slow!.left / SLOW_SECONDS).toFixed(3)})`;
+    if (slowing) slowLine.style.transform = `scaleX(${(slow!.left / slow!.length).toFixed(3)})`;
     if (slowLine.hidden === slowing) slowLine.hidden = !slowing;
     const relay = state.relayProgress !== undefined;
     setTextIfChanged(tracker, relay && Number.isFinite(state.objectiveDistance)

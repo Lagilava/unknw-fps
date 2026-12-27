@@ -25,6 +25,7 @@ const GATHER = /* glsl */`
   uniform sampler2D tColor, tDepth, tSite, tSky;
   uniform mat4 uProj, uInvProj, uCam, uView;
   uniform vec2 uSize;         // full-size pixels
+  uniform highp sampler2D tWake; uniform vec4 uWake; // waves round the player (water_wake.ts)
   uniform vec4 uState, uBox;  // wetness, rain, seconds, night / slab x0, z0, width, depth
   float h12(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
   float ns(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
@@ -80,9 +81,16 @@ const GATHER = /* glsl */`
     float pool = smoothstep(.5, .66, fbm(W.xz * .13 + 3.));
     float wet = max(uState.x * open * (.3 + .7 * pool), puddle);
     if (wet < .05) return;
+    vec2 wk = (W.xz - uWake.xy) * uWake.z, lean = vec2(0.);
+    if (uWake.w > .5 && min(wk.x, wk.y) > .01 && max(wk.x, wk.y) < .99) {
+      vec4 c = textureLod(tWake, wk, 0.); float d = 1. / 256.;
+      lean = vec2(c.r - textureLod(tWake, wk + vec2(d, 0.), 0.).r, c.r - textureLod(tWake, wk + vec2(0., d), 0.).r) * 25. * clamp(wet, .25, 1.);
+      wet *= 1. - .7 * c.b * (1. - max(pool * open, puddle)); // the film is wiped off there
+    }
     vec3 V = normalize(W - uCam[3].xyz);
     float rough = .035 * (1. - pool * open);
     vec3 n = normalize(vec3((ns(W.xz * 5. + uState.z * .5 * uState.y) - .5) * (rough + .03 * uState.y), 1., (ns(W.zx * 5. + 9.) - .5) * (rough + .03 * uState.y)));
+    n = normalize(n + vec3(lean.x, 0., lean.y));
     vec3 D = reflect(V, n);
     D.y = abs(D.y);
     float t = .12 + z * .004, step_ = t; bool hit = false; vec2 at = vec2(-1.);
@@ -269,7 +277,7 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
   const gather = new THREE.ShaderMaterial({ ...twoOut, fragmentShader: GATHER,
     defines: { AO_TAPS: high ? 14 : 9, SSR_TAPS: high ? 26 : 18, SSR_GROWTH: high ? ".24" : ".36" },
     uniforms: { tColor: tex(), tDepth: tex(), tSite: atmo.siteMap, tSky: atmo.siteSky, uProj: mat4(), uInvProj: mat4(), uCam: mat4(), uView: mat4(),
-      uSize: { value: size }, uState: atmo.state, uBox: atmo.siteBox } });
+      uSize: { value: size }, uState: atmo.state, uBox: atmo.siteBox, tWake: atmo.wake?.map ?? tex(), uWake: atmo.wake?.box ?? { value: new THREE.Vector4() } } });
   const shafts = new THREE.ShaderMaterial({ ...base, fragmentShader: SHAFTS,
     uniforms: { tColor: tex(), tDepth: tex(), uSun: { value: new THREE.Vector3() }, uAspect: { value: 1 } } });
   const blur = new THREE.ShaderMaterial({ ...twoOut, fragmentShader: SMOOTH,

@@ -739,6 +739,9 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     shaft: () => (dark ? 0 : now.shaft * now.glowPower),
     glow: () => now.glow,
     setBodies: rain.setBodies,
+    /** Thrown water and what the rain falls on, for wet_bodies.ts. */
+    drop: rain.drop, topAt: rain.topAt, flush: rain.flush, lean: rain.lean, pace: rain.pace,
+    get wet() { return atmo.rain.state.value; },
     /** Call once the map stands: rain stops at the first thing below the sky. */
     captureRoofs: rain.capture,
     warm: [...rain.parts, motes, shield, beams, billboard],
