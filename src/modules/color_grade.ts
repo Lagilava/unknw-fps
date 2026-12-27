@@ -112,8 +112,11 @@ function lookGLSL(name: string, x: Record<string, string>) {
     c = clamp((c - ${x.blackPoint}) / (${x.whitePoint} - ${x.blackPoint}), 0.0, 1.0);
     c = pow(c, vec3(${x.gamma}));
     float l = dot(c, ${LUMA});
-    vec3 onLuma = c * ((l + (l * l * (3.0 - 2.0 * l) - l) * ${x.curve}) / max(l, 1e-4));
-    vec3 onRgb = c + (c * c * (3.0 - 2.0 * c) - c) * ${x.curve};
+    // Its bright half is held back: ACES has a shoulder already, and a second one burnt skies out two stops over grey.
+    float bent = l * l * (3.0 - 2.0 * l) - l;
+    vec3 bentRgb = c * c * (3.0 - 2.0 * c) - c;
+    vec3 onLuma = c * ((l + (min(bent, 0.0) + max(bent, 0.0) * 0.3) * ${x.curve}) / max(l, 1e-4));
+    vec3 onRgb = c + (min(bentRgb, 0.0) + max(bentRgb, 0.0) * 0.3) * ${x.curve};
     c = clamp(mix(onRgb, onLuma, 0.6), 0.0, 1.0);
 
     l = dot(c, ${LUMA});
@@ -169,6 +172,7 @@ export function createGradeShader(THREE: any) {
       tDiffuse: { value: null },
       time: { value: 0 },
       uExposure: { value: 1 },
+      uMeter: { value: null }, // one texel: stops the camera has opened or closed (camera_exposure.ts); nothing there is 0
       uBalance: { value: new THREE.Vector3(1, 1, 1) },
       uEye: { value: new THREE.Vector3(1, 1, 1) },
       uBlackPoint: { value: 0 }, uWhitePoint: { value: 1 }, uGamma: { value: 1 }, uCurve: { value: 0 },
@@ -186,7 +190,7 @@ export function createGradeShader(THREE: any) {
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: /* glsl */`
-      uniform sampler2D tDiffuse;
+      uniform sampler2D tDiffuse, uMeter;
       uniform float time, uExposure, uBlackPoint, uWhitePoint, uGamma, uCurve, uSaturation, uVibrance, uDensity, uTeal;
       uniform float uHalation, uVignette, uGrain, uChroma, uChromaOffset, uDrain, uAim;
       uniform vec3 uBalance, uEye, uShadowTint, uHighTint;
@@ -197,11 +201,13 @@ export function createGradeShader(THREE: any) {
         shadowTint: "uShadowTint", highTint: "uHighTint",
       })}
       float rbHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+      float exposure;
       float rbHot(vec2 uv) {
-        vec3 c = min(texture2D(tDiffuse, uv).rgb * uExposure, vec3(4.0));
+        vec3 c = min(texture2D(tDiffuse, uv).rgb * exposure, vec3(4.0));
         return max(dot(c, ${LUMA}) - 0.8, 0.0);
       }
       void main() {
+        exposure = uExposure * exp2(texelFetch(uMeter, ivec2(0), 0).r);
         vec3 c = texture2D(tDiffuse, vUv).rgb;
         vec2 size = vec2(textureSize(tDiffuse, 0));
         vec2 fromCentre = vUv - 0.5;
@@ -224,7 +230,7 @@ export function createGradeShader(THREE: any) {
           }
           c *= 1.0 - 0.34 * uAim * smoothstep(0.35, 1.0, length(p));
         }
-        c *= uExposure * uEye;
+        c *= exposure * uEye;
         if (uHalation > 0.0) {
           // Light scattered back through the film base: red goes furthest.
           vec2 px = vec2(size.y / size.x, 1.0) * 0.006;

@@ -22,6 +22,7 @@ import { createArenaWeather, installArenaFog, type ArenaWeather } from "./module
 import { createWaterWake } from "./modules/water_wake";
 import { createWetBodies, type WetBody } from "./modules/wet_bodies";
 import { createArenaPost, prepareDepth } from "./modules/arena_post";
+import { createExposurePass } from "./modules/camera_exposure";
 import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, mixLook, RECORDED_LOOK, STANDARD_LOOK } from "./modules/color_grade";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
 import { blastDebris, createMuzzleFlashFX, defineBlastDebris, type MuzzleFlashFX } from "./modules/muzzle_flash";
@@ -2179,6 +2180,19 @@ declare module "three" {
   let composer = null;
   let cinematicRenderPass = null;
   let cinematicPass = null;
+  // The camera meters the picture in play only. Cutscenes keep the exposure they were lit and filmed for, blackouts and the
+  // menu theirs, and play starts from there, so the last shot of a cutscene runs into the wave without a jump.
+  let exposurePass: any = null, guessedStops = 0;
+  const meterFree = () => (game.state === "playing" || game.state === "transition") && !darkWaveActive && !cutscene.active && !menuBackdropActive();
+  const meterState = () => ({ key: arenaWeather?.meter() ?? -3, sun: arenaWeather?.sunLevel() ?? 99, free: arenaWeather && meterFree() ? 1 : 0, cut: cutscene.active || menuBackdropActive() });
+  /** The lower graphics levels have no picture to meter: there the camera only opens up under a deck by day. */
+  function guessExposure(dt: number) {
+    const day = 1 - Math.min(1, Math.max(0, (arenaWeather?.night() ?? 1) - .15) / .6);
+    const want = !exposurePass && meterFree() && sheltered(yaw.position.x, yaw.position.z) ? .7 * day : 0;
+    guessedStops += (want - guessedStops) * (1 - Math.exp(-dt / (want < guessedStops ? .45 : 1.1)));
+    return exposurePass ? 1 : 2 ** guessedStops;
+  }
+  window.__rbExposure = () => ({ ...exposurePass?.read(), ...meterState(), guessedStops });
   let arenaPass = null;
   let bloomPass = null;
   let fxaaPass = null;
@@ -2263,6 +2277,8 @@ declare module "three" {
         composer.addPass(arenaPass);
       }
       composer.addPass(bloomPass);
+      exposurePass = createExposurePass(THREE, cinematicPass, meterState);
+      composer.addPass(exposurePass);
       composer.addPass(cinematicPass);
       composer.addPass(fxaaPass);
       upscalePass = mobileMode ? null : createUpscalePass(THREE);
@@ -2284,6 +2300,7 @@ declare module "three" {
       console.warn('Failed to initialize cinematic postprocessing composer:', e);
       composer = null;
       cinematicPass = null;
+      exposurePass = null;
       arenaPass = null;
       bloomPass = null;
       fxaaPass = null;
@@ -21967,7 +21984,8 @@ async function spawnEnemies(wave, options: any = {}) {
     // Small on purpose: exposure lifts the fire itself too, and that is what
     // turned the stream into a white fireball.
     const _flameExposureBump = flameState.lightActive ? FLAMETHROWER_CONFIG.lighting.exposureBump * flameState.throttle * flameState.light.flicker : 0;
-    const nextExposure = getBaseExposure() + Math.max(lightingState.shootFlash * 0.2, flashT * 0.12, lightingState.lightningFlash * 0.22, _flameExposureBump);
+    // A shot lights the world, it does not open the camera: its share here is only a trace of glare.
+    const nextExposure = getBaseExposure() * guessExposure(dt) + Math.max(lightingState.shootFlash * 0.05, flashT * 0.04, lightingState.lightningFlash * 0.22, _flameExposureBump);
     if (Math.abs(nextExposure - renderer.toneMappingExposure) > 0.005) renderer.toneMappingExposure = nextExposure;
 
     if (gunState.muzzleTimer > 0) {
