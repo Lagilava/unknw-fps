@@ -819,7 +819,7 @@
           float roughnessFactor = clamp(ownRough, .12, 1.);
         `).replace("#include <normal_fragment_maps>", `
           #include <normal_fragment_maps>
-          ${kind === "twill" ? "normal = normalize(normal + tbn * vec3((weave.rg - .502) * .62, 0.));" : ""}
+          ${kind === "twill" && !window.__rbLite /* the lowest graphics level has no bumps, so no tbn */ ? "normal = normalize(normal + tbn * vec3((weave.rg - .502) * .62, 0.));" : ""}
         `).replace("#include <lights_fragment_end>", `
           #include <lights_fragment_end>
           ${kind === "skin" && !window.__rbLite ? `
