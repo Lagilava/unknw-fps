@@ -22,7 +22,8 @@ const REAL = `updateEnemies updateEnemyBrain updateZombieCombatState updateClone
   choosePassingLane updateSquadFormations pickSquadOrbitDir prepareEnemyForSpawn getDroneAnimProfile
   getWaveSpeedScale scaleDamageRange clamp clamp01 dampValue angleDelta yawFromDirection
   enemyRouteTarget steerEnemyVelocity freeBlockedEnemy getEnemyNav enemyNavBlocked
-  getSquadAI enemySees solidHeightAt getSolidProps takeStation recoverEnemy`.split(/\s+/);
+  getSquadAI enemySees solidHeightAt getSolidProps takeStation recoverEnemy
+  updateZombieStrike landEnemyBlow`.split(/\s+/);
 const REAL_CONSTS = `SIEGE_SMART_THINK_MIN SIEGE_SMART_THINK_MAX SIEGE_SMART_UNSTUCK_SCAN_INTERVAL
   ANGEL_MAX_DRIFT_MUL formationClock neighbourGrid spareCells ENEMY_TYPES
   CLONED_GHOST_TYPE_NAME PLAYER_FOOT_CLEARANCE enemyNav enemyNavColliders squadAI solidProps steeredVelocity ENEMY_WALK_RADIUS_MAX`.split(/\s+/);
@@ -95,6 +96,20 @@ function loadModule(name) {
   return module.exports;
 }
 
+/** The zombie's Blender moves without its body: which blow, and when it lands. */
+let zombieMotion;
+function zombieActs() {
+  const { STRAINS, dealStrain, readZombieMotion } = zombieMotion.code, strain = STRAINS[dealStrain()], moves = zombieMotion.moves;
+  return { strain, setDead() {}, prowlSpeed: moves[strain.prowl]?.speed ?? .5, chooseBlow(leap) {
+    const name = leap ? "pounce" : strain.blows[Math.floor(Math.random() * strain.blows.length)];
+    return { name, time: 0, hits: moves[name].hits, seconds: moves[name].seconds, landed: 0 };
+  } };
+}
+function loadZombieMoves() {
+  const code = loadModule("modules/zombie_motion.ts"), file = path.join(SRC, "../assets/zombies/motion.json.gz");
+  return zombieMotion ??= { code, moves: code.readZombieMotion(THREE, JSON.parse(require("node:zlib").gunzipSync(require("node:fs").readFileSync(file)))) };
+}
+
 const TYPE_BODY = {
   "Siege Drone": { siegeCharacterModel: true, collisionRadius: 0.92, collisionMinY: 0.04, collisionMaxY: 3 },
   "Blink Seraph": { siegeCharacterModel: true, collisionRadius: 0.8, collisionMinY: 0.04, collisionMaxY: 3 },
@@ -116,7 +131,7 @@ async function createSim({ seed = 1 } = {}) {
   let clock = 0;
 
   const player = { x: 0, z: 0, vx: 0, vz: 0 };
-  const live = [];
+  const live = [], blows = [];
   const scope = Object.assign(Object.create(null), {
     ...loadModule("modules/enemy_nav.ts"), ...loadModule("modules/combat_impact.ts"),
     ...loadModule("modules/ai/squad_director.ts"), ...loadModule("modules/ai/navigation_recovery.ts"),
@@ -132,8 +147,9 @@ async function createSim({ seed = 1 } = {}) {
     }),
     yaw: { position: { get x() { return player.x; }, get z() { return player.z; } } },
     getCoopEnemyTarget: () => ({ id: "me", ...player }),
+    ZOMBIE_MOVES: loadZombieMoves().moves, audio: { play() {} }, chestOf: e => e.mesh.position,
     tryEnemyTeleport: () => false, updateNullCherubMegaBlast: () => false, blackoutGodMode: () => true,
-    applyCoopTargetDamage: () => false,
+    applyCoopTargetDamage: (_target, amount) => { blows.push({ time: clock, amount }); return false; },
     liveEnemies: live, enemies: live, setEnemyAlive: (e, alive) => { e.alive = alive; },
     cutscene: { active: false }, darkWaveActive: false, remotePlayers: new Map(), soundLure: { until: 0 }, game: { state: "playing", wave: 1, frame: 0 },
     ai: { initialized: false }, lightingState: {}, cameraFX: {}, player: { hp: 100, auraTimer: 0, auraDamageTick: 0, unlimitedHealth: true, speed: 3.5, sprintSpeed: 6.3 },
@@ -151,12 +167,13 @@ async function createSim({ seed = 1 } = {}) {
     return { ${names.map(n => `${n}: typeof ${n} === "undefined" ? undefined : ${n}`).join(", ")} }; })(); }`)(lookup);
 
   return {
-    world, boxes, player, live, game, missing,
+    world, boxes, player, live, blows, game, missing,
     get time() { return clock; },
     spawn(typeName, x, z, wave = 1) {
       const type = game.ENEMY_TYPES.find(t => t.name === typeName) || game.ENEMY_TYPES.find(t => t.clonedGhost);
       const mesh = new THREE.Group();
       Object.assign(mesh.userData, TYPE_BODY[typeName]);
+      if (typeName === "Zombie") mesh.userData.zombieAnim = zombieActs();
       const e = { mesh, barrageQueue: [] };
       game.prepareEnemyForSpawn(e, type, { x, z }, wave, 1);
       e.lightning = e.emp = null; e.ranged = type.ranged ? { ...type.ranged } : null;
@@ -168,4 +185,4 @@ async function createSim({ seed = 1 } = {}) {
   };
 }
 
-module.exports = { createSim, loadModule };
+module.exports = { createSim, loadModule, loadZombieMoves };
