@@ -12,7 +12,7 @@ export interface Weather { wind: number; rain: number; dust: number; night: numb
 export interface Surroundings {
   /** Seconds, any steady clock. */
   now: number;
-  mode: "off" | "menu" | "day" | "blackout";
+  mode: "off" | "day" | "blackout";
   /** 0 on the street .. 1 inside the building. */
   indoors: number;
   /** A deck overhead. */
@@ -95,17 +95,17 @@ export function createAmbience(play: Play) {
   }
 
   function mix(s: Surroundings) {
-    const live = s.mode === "day" ? 1 : 0, black = s.mode === "blackout" ? 1 : 0, menu = s.mode === "menu" ? 1 : 0;
+    const live = s.mode === "day" ? 1 : 0, black = s.mode === "blackout" ? 1 : 0;
     const outdoors = 1 - s.indoors, w = weather, lull = 1 - .25 * s.intensity;
     const clear = (1 - w.rain) * (1 - w.dust);
     const levels: Record<typeof LOOPS[number], number> = {
       amb_interior: live * .55 * s.indoors,
-      amb_exterior: menu * .3 + live * (.16 + .5 * outdoors),
-      amb_day: menu * .16 + live * clear * (1 - w.night) * (.1 + .3 * outdoors),
+      amb_exterior: live * (.16 + .5 * outdoors),
+      amb_day: live * clear * (1 - w.night) * (.1 + .3 * outdoors),
       amb_night: live * clear * w.night * (.25 + .3 * outdoors),
-      amb_wind: menu * .3 * gust + (live + .7 * black) * (.08 + .85 * gust) * (.75 + .25 * outdoors),
+      amb_wind: (live + .7 * black) * (.08 + .85 * gust) * (.75 + .25 * outdoors),
       // The building has no roof yet: rain is everywhere, but under a deck it is on the deck.
-      amb_rain: (live + menu * .5) * w.rain * (s.roofed ? .28 : .75),
+      amb_rain: live * w.rain * (s.roofed ? .28 : .75),
       amb_rain_roof: live * w.rain * (s.roofed ? .7 : 0),
       amb_dust: live * w.dust * (.35 + .55 * gust),
       amb_blackout: black * .8,

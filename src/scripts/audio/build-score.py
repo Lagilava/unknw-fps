@@ -1399,7 +1399,7 @@ def dark_song():
 
 # --- The menu ---------------------------------------------------------------------------------
 #
-# Lofi, and the place outside the window: this plays under the loading screen and the main menu, so it has to
+# Lofi, and nothing but instruments (sounds of the place under it were taken out on request): this plays under the loading screen and the main menu, so it has to
 # be good company for ten minutes. Four in the bar at 75, lazily swung, on a worn tape. No voice. The tune goes
 # round five times and never the same way twice; it still breaks off before the end.
 
@@ -1473,49 +1473,6 @@ def soft_drum(kind):
     return level(bp(noise(size, 18), 5200, 10500, 3) * env(size, (0, 1), (size * .3, .35), (size, 0)), -24)
 
 
-def outside(seconds):
-    """What comes in at the window: air, water against the piles, a train, a ferry a long way out, wind in the scaffold."""
-    s = Score(seconds)
-    rng = np.random.default_rng(52)
-
-    def around(x, at, gain, pan=0.0, wet=None):
-        s.add(x, at, gain, pan, wet)
-    over = 6
-    for name, gain in (("amb_night", -6), ("amb_exterior", -9)):
-        x = load(BANK / f"{name}.ogg")
-        x = level(lp(hp(x, 170, 6), 2600), -32)  # their rumble would sit on the bass
-        step = len(x) / SR - over
-        count = round(seconds / step)  # as many lengths as fit, their seams slid to close the circle
-        for k in range(count):
-            piece = x[:round((seconds / count + over) * SR)]
-            around(fade(piece, over, over), k * seconds / count, gain)
-    at = 0
-    while at < seconds - 1:  # small waves, never two alike
-        size = rng.uniform(1.6, 3.2)
-        lap = hp(bp(noise(size, int(at * 100) + 7, .5), rng.uniform(180, 300), rng.uniform(700, 1300)), 140, 4)
-        around(level(fade(lap, size * .4, size * .55), -34), at, rng.uniform(-6, 0), rng.uniform(-.6, .6), -8)
-        at += rng.uniform(1.4, 3.4)
-    around(lp(load(BANK / "city_train.ogg"), 1400), 38, -21, .5, -4)
-    for at, gain in ((21.5, -20), (24.2, -23), (92.0, -22)):  # the ferry
-        horn = mix((play("tuba", n("D2"), 2.0, .5, 0, .8), 0), (play("bones", n("A2"), 2.0, .4, 0, .8), -4))
-        around(lp(horn, 700), at, gain + 6, -.5, 4)
-    for at in (5.2, 6.4, 27.0, 53.4, 54.0, 79.8, 104.6, 121.0):
-        around(tube([n("A4"), n("D5"), n("E5"), n("C5")][int(at) % 4], .25, int(at) % 3), at, -22, rng.uniform(-.7, .7), -1)
-    return s.loop()
-
-
-def crackle(seconds):
-    """The record under it: dust, and now and then a scratch."""
-    rng = np.random.default_rng(33)
-    size = round(seconds * SR)
-    x = np.zeros((size, 2), np.float32)
-    for _k in range(int(seconds * 24)):
-        i, loud = rng.integers(0, size - 200), 10 ** rng.uniform(-2.2, -.7)
-        x[i:i + 60] += (rng.normal(size=(60, 1)) * np.exp(-np.arange(60) / rng.uniform(4, 16))[:, None] * loud * rng.uniform(.4, 1, 2)).astype(np.float32)
-    hiss = loop(bp(noise(seconds + 1.1, 34), 1500, 8000), seconds, 1)[:size]
-    return bp(np.concatenate([x[-SR:], x]), 700, 7500)[SR:] * db(-6) + level(hiss, -52)
-
-
 def worn_tape(x):
     """Wow and flutter, in whole turns so the loop still closes; then a dull head and a warm amplifier."""
     size = len(x)
@@ -1531,7 +1488,7 @@ def worn_tape(x):
 
 
 def menu():
-    """The night outside, a worn record, and the tune nobody finishes."""
+    """A worn tape, and the tune nobody finishes."""
     s = Score(LOFI_BARS * LOFI_BAR)
     rng = np.random.default_rng(40)
     human = lambda: float(rng.normal(0, .006))
@@ -1613,12 +1570,7 @@ def menu():
     s.add(lp(glow, 1800), 4 * long + 3 * LOFI_STEP, -13, .6, -5)
     line(4, [x for k, x in enumerate(LOFI_TUNE) if x[2] >= 6], felt(-3, 2200, 1))
 
-    music = level(worn_tape(s.loop(.35)), -14)
-    # The window is open while the record is quiet, and pushed to when the drums come in.
-    bars = np.arange(len(music)) / SR / LOFI_BAR
-    window = 10 ** (np.interp(bars, [0, 6, 10, 36, 40], [13, 13, 9.5, 9.5, 13]) / 20)[:, None].astype(np.float32)
-    x = music + outside(s.seconds) * window + crackle(s.seconds)
-    save_stem("menu", x, -20.5, 3, 1.2, behind=False)  # small: it is the first file the game asks for
+    save_stem("menu", worn_tape(s.loop(.35)), -20.5, 3, 1.2, behind=False)  # small: it is the first file the game asks for
 
 
 # --- Stingers --------------------------------------------------------------------------------
