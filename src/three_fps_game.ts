@@ -12514,7 +12514,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     ambience.update({
       now, indoors, wave: game.wave, listener: yaw.position,
-      mode: inMenu ? "menu" : !live ? "off" : darkWaveActive ? "blackout" : "day",
+      mode: inMenu || !live ? "off" : darkWaveActive ? "blackout" : "day",
       roofed: indoors > .5 && sheltered(yaw.position.x, yaw.position.z),
       level: cutscene.active ? .5 : 1, // cutscenes keep the place alive under the score
       intensity: fightLevel,

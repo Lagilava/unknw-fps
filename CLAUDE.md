@@ -1057,7 +1057,7 @@ Rules:
   the bar, 3+3+3+2, everywhere but cutscenes, stingers, the menu and the blackout. Around them: struck and bowed scaffolding, site percussion, Tron
   synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
 - **The menu and loading screen play one lofi track** (asked for: "ambience, lofi, mixed with the melody"; `menu` in `build-score.py`): four in the bar at 75,
-  swung, on a worn tape, with the harbour outside the window. Juno's tune goes round five times (felt piano, electric piano, flute, piano by heart,
+  swung, on a worn tape. Instruments only: ambient sounds (waves, wind, crackle) were removed on request, in the track and from `ambience.ts`. Juno's tune goes round five times (felt piano, electric piano, flute, piano by heart,
   soft synth), a different way each time, and never finishes. No drums the first time round: that is what plays while the game loads.
 - **The blackout is French house** ("a proper daft punk treatment" was asked for; original music, never samples or a known
   tune), synthesizers only, and the one wave in four-four (123 to the minute): `dark_base` (disco loop in a sweeping
