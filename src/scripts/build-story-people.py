@@ -105,6 +105,13 @@ MORPHS = {  # what the face can do; the runtime mixes these
     "angry": [("eyebrows-left-down", .9), ("eyebrows-right-down", .9), ("nose-left-elevation", .35), ("nose-right-elevation", .35), ("mouth-compression", .45)],
     "brows": [("eyebrows-left-up", .9), ("eyebrows-right-up", .9)],
     "blink": [("eye-left-closure", 1.), ("eye-right-closure", 1.)],
+    # One movement each, for the recorded actors (story_acting.ts): the nine above are whole looks, set by hand.
+    "jaw": [("mouth-open", 1.)], "grin": [("mouth-corner-puller", 1.)], "frown": [("mouth-depression", .9)], "stretch": [("mouth-retraction", .9)],
+    "upper": [("mouth-upward-retraction", .8), ("mouth-part-later", .3)], "lower": [("mouth-depression-retraction", .5), ("mouth-part-later", .5)],
+    "pucker": [("mouth-pursing", .9)], "press": [("mouth-compression", 1.)],
+    "inner": [("eyebrows-left-inner-up", 1.), ("eyebrows-right-inner-up", 1.)], "outer": [("eyebrows-left-extern-up", 1.), ("eyebrows-right-extern-up", 1.)],
+    "down": [("eyebrows-left-down", 1.), ("eyebrows-right-down", 1.)],
+    "squint": [("eye-left-slit", 1.), ("eye-right-slit", 1.)], "alert": [("eye-left-opened-up", 1.), ("eye-right-opened-up", 1.)], "sneer": [("nose-left-elevation", 1.), ("nose-right-elevation", 1.)],
 }
 def deltas():
     out = {}

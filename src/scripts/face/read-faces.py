@@ -45,6 +45,11 @@ def clip(c,a,b,rest=True,gain={}):
     x=gaussian_filter1d(x,.7,axis=0)*[GAIN.get(k,1)*gain.get(k,1) for k in SHAPES];i=SHAPES.index
     x[:,i('sneer')]=.6*np.minimum(x[:,i('upperUp')],np.maximum(x[:,i('browDownL')],x[:,i('browDownR')]))   # MediaPipe never reports the nose
     return np.clip(x[a:b],0,1)
+def look(c,a,b,gain={}):
+    # An expression without its words: the brow and eyes as they were acted, the mouth only as open as the feeling makes it.
+    x=clip(c,a,b,gain=gain);mouth=[SHAPES.index(k) for k in ('jawOpen','upperUp','lowerDown','stretch','funnel','pucker','press','lipsIn','smile','frown','cheeks','sneer')]
+    x[:,mouth]=gaussian_filter1d(x[:,mouth],7,axis=0);x[:,SHAPES.index('smile')]=0
+    return np.clip(x,0,1)
 def blink(cs):
     o=[]
     for c,p in cs:
@@ -55,7 +60,11 @@ N=next(n for _,_,n in films if n);z={a:b for a,b,_ in films if len(b)}
 S={'blink':[blink([('1004_IEO_NEU_XX',11)]),blink([('1089_IEO_NEU_XX',10)]),blink([('1072_IEO_NEU_XX',50)])],
  'shout':[clip('1042_IEO_ANG_HI',10,62),clip('1064_IEO_ANG_HI',46,82),clip('1011_IEO_ANG_HI',12,64)],
  'pain':[clip('1026_IEO_DIS_HI',0,45,gain={'blinkL':1.5,'blinkR':1.5}),clip('1042_IEO_DIS_HI',10,50,gain={'blinkL':1.5,'blinkR':1.5}),clip('1027_IEO_DIS_HI',5,50,gain={'blinkL':1.5,'blinkR':1.5})],
- 'aim':[clip('1042_IEO_ANG_HI',58,74,gain={'jawOpen':0,'smile':0,'upperUp':0,'lowerDown':0})]}
+ 'aim':[clip('1042_IEO_ANG_HI',58,74,gain={'jawOpen':0,'smile':0,'upperUp':0,'lowerDown':0})],
+ # for the cutscenes (player_acting.ts)
+ 'dread':[look('1061_IEO_FEA_HI',2,66,gain={'wide':9,'browInUp':1.1,'jawOpen':1})],
+ 'alarm':[look('1047_IEO_FEA_HI',2,46,gain={'wide':3,'browInUp':1.15,'jawOpen':.7})],
+ 'resolve':[clip('1042_IEO_ANG_HI',54,76,gain={'jawOpen':0,'smile':0,'upperUp':.3,'lowerDown':0,'press':2.2,'squint':1.9,'browDownL':1.3,'browDownR':1.3})]}
 lines=[]
 for k,v in S.items():
     lines.append(f'  {k}: [')
@@ -66,5 +75,5 @@ open(OUT,'w').write('''// Real faces: movements read off film of actors (CREMA-D
 // GENERATED, never edit by hand. Thirty frames a second; each frame is one character per shape, "#" for 0 up to "|" for 1
 // ("}" stands in for the backslash).
 export const FACE_SHAPES = ['''+', '.join(f'"{s}"' for s in SHAPES)+'''] as const;
-export const FACE_CLIPS: Record<"blink" | "shout" | "pain" | "aim", string[]> = {
+export const FACE_CLIPS: Record<"blink" | "shout" | "pain" | "aim" | "dread" | "alarm" | "resolve", string[]> = {
 '''+'\n'.join(lines)+'\n};\n')

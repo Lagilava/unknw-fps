@@ -61,3 +61,54 @@ test('aiming half shuts the eye that is off the sights; the dead stop moving; a 
   h.mesh.morphTargetInfluences.forEach((v, i) => assert.ok(Math.abs(v - was[i]) < .02));
   const plain = createFace({ traverse: f => f({}) }); plain.update(1 / 60); assert.equal(plain.real, false);
 });
+
+async function modules(...names) {
+  const { build } = require('esbuild');
+  const out = await build({ stdin: { contents: names.map((n, i) => `export * as m${i} from ${JSON.stringify(path.join(ROOT, 'src/modules', n))};`).join('\n'), resolveDir: ROOT }, bundle: true, write: false, format: 'cjs', platform: 'node' });
+  const mod = { exports: {} };
+  new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, require);
+  return names.map((_, i) => mod.exports[`m${i}`]);
+}
+test('the story people carry the shapes the performances drive', async () => {
+  const [{ TAKE_SHAPES }] = await modules('story_takes.ts');
+  for (const name of ['juno_17', 'juno_library', 'you_21', 'vey_52', 'adeyemi_60']) {
+    const b = fs.readFileSync(path.join(ROOT, `assets/models/story/${name}.glb`)), j = JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)));
+    const has = new Set(j.meshes.flatMap(m => m.extras?.targetNames || []));
+    for (const shape of TAKE_SHAPES) assert.ok(has.has(shape), `${name} has no ${shape}: run build-story-people.py again`);
+  }
+});
+test('every acted line has one mood per subtitle and a take for each, and faces stay in range', async () => {
+  const [{ MOODS, perform }, { default: LINES }, { TAKES, TAKE_SHAPES }] = await modules('story_acting.ts', 'juno_lines.ts', 'story_takes.ts');
+  for (const [cast, moods] of Object.entries(TAKES)) for (const [mood, takes] of Object.entries(moods)) for (const [from, to, data] of takes) {
+    const frames = data.length / (TAKE_SHAPES.length + 3);
+    assert.ok(Number.isInteger(frames) && from < to && to <= frames, `${cast} ${mood}`);
+  }
+  const look = { Juno: 'juno_17', You: 'you_21', 'Lucan Vey': 'vey_52', 'Mrs. Adeyemi': 'adeyemi_60' };
+  for (const [id, moods] of Object.entries(MOODS)) {
+    const line = LINES[id]; assert.ok(line, id);
+    assert.equal(moods.length, line.say.length, `${id}: one letter for each subtitle`);
+    let widest = 0;
+    for (let phrase = 0; phrase < moods.length; phrase++) for (let t = 0; t < 6; t += .1) {
+      const p = perform(look[line.who], line.who, id, phrase, t, 3);
+      assert.ok(p, `${id} ${phrase}`);
+      for (const v of Object.values(p.shapes)) assert.ok(v >= -.02 && v <= 1.02, `${id} ${phrase} ${v}`);
+      assert.ok(Math.abs(p.turn) < .5 && Math.abs(p.up) < .5 && Math.abs(p.tilt) < .5);
+      if (t < 3) widest = Math.max(widest, p.shapes.jaw); else if (t > 3.6) assert.ok(p.shapes.jaw < .15, `${id} ${phrase}: the mouth closes after the words`);
+    }
+    assert.ok(widest > .15, `${id}: the mouth works`);
+  }
+  assert.equal(perform('juno_17', 'You', 'you_ferry', 0, 1, 3), null);
+});
+test('the player acts inside the cutscene, with recordings that exist', async () => {
+  const [{ ACTED, actSpan, actingAt }, { FACE_CLIPS }] = await modules('player_acting.ts', 'face_clips.ts');
+  assert.deepEqual([...ACTED].sort((a, b) => a - b), [1, 10, 20, 30, 40]);
+  for (const wave of ACTED) {
+    const [from, to] = actSpan(wave); let played = 0;
+    assert.equal(actingAt(wave, from - .1), null); assert.equal(actingAt(wave, to + .1), null);
+    for (let t = from; t <= to; t += .05) {
+      const now = actingAt(wave, t); assert.ok(now.lids >= 0 && now.lids <= 1);
+      for (const take of now.takes) { assert.ok(FACE_CLIPS[take.kind]?.length, take.kind); assert.ok(take.share >= 0 && take.share <= 1); played = Math.max(played, take.share); }
+    }
+    assert.ok(played > .4, `wave ${wave}`);
+  }
+});

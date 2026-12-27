@@ -516,7 +516,7 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
     scenes and the loading screen only, never the game cutscenes.
 - The people are Blender models in `assets/models/story` (`juno_17`, `juno_library`, `you_21`, `vey_52`, `adeyemi_60`), built by
   `src/scripts/build-story-people.py` (`--only juno_17` for one; then `pack-weapons.mjs`). Never hand-edit the GLBs. Only head, neck
-  and hands are skin; there is no body under the clothes. `modules/story_people.ts` poses and lights them.
+  and hands are skin; there is no body under the clothes. `modules/story_people.ts` poses and lights them; their faces are acted (`docs/faces.md`).
 - `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_4')`, `prologue()`, `ending(20)`, `finale()`, and
   `shot('kerb', 3)` for a cutaway. In game, the backquote prompt `wave 4` jumps through a visit, and `wave 53` plays the finale.
 - **F9 on the main menu** lists every cutscene, the story's and the game's own, to play one or all in a row (`modules/scene_picker.ts`; Backspace goes
@@ -876,6 +876,8 @@ cannot be judged from one still: film it as a strip.
   alone. A reload also stops him shooting (`rangedCooldown`). Co-op guests run the same `updateClonedGhostVisual`.
 - **Faces** (`modules/face.ts`, `docs/faces.md`): the player and the groundworker, as a test. Real recordings drive 23 shapes stored in their GLBs. After
   rebuilding either model run `src/scripts/face/build-faces.py player|groundworker` again; `npm run test:faces` checks. Film one with `__rbTest.filmFace(...)`.
+  - In the game's cutscenes `modules/player_acting.ts` says what the player's face does (then record the film again). In the story scenes actors' performances
+    are solved onto the people (`story_acting.ts`, `story_takes.ts`): a new or changed line needs one mood letter per subtitle in `MOODS`.
 - **Joint maths is shared** in `modules/body_rig.ts` (turn, two-joint reach, springs, pose keeper). Use it for a new body.
 - **Entrances**: `enemy.enters` (set in `spawnEnemies`, never on wave one, which the intro cuts to) makes a zombie get up
   off the ground, a drone drop in, a clone rise from a knee. The body clears the flag.

@@ -79,6 +79,8 @@ import { createZombieCharacter, ZOMBIE_FALL_SECONDS } from "./modules/zombie_cha
 import { prepareZombieClips } from "./modules/zombie_clips";
 import { createCrewBody, RELOAD_SECONDS as CREW_RELOAD_SECONDS } from "./modules/crew_body";
 import { createFace, stillFace } from "./modules/face";
+import { actingAt } from "./modules/player_acting";
+import { createBodyRig } from "./modules/body_rig";
 import { createBlendLayer, measureGait } from "./modules/anim_blend";
 import { groundClip, measureFootRest } from "./modules/anim_grounding";
 import { inPlaceClip, trackNode } from "./modules/anim_inplace";
@@ -6688,6 +6690,7 @@ function createLightningEffect() {
   }
 
   function clearThirdPersonAimOffsets() {
+    if (thirdPerson.headHeld) { const [neck, neckWas, head, headWas] = thirdPerson.headHeld; neck.quaternion.copy(neckWas); head.quaternion.copy(headWas); thirdPerson.headHeld = null; }
     thirdPerson.moveBody?.restoreRoll(); // laid on last, so it comes off first
     if (!thirdPerson.aimOffsets?.length) { thirdPerson.moveBody?.restoreLegs(); thirdPerson.turning?.restore(); return; }
     // Undo in REVERSE application order. Offsets are applied with premultiply, so
@@ -7816,10 +7819,13 @@ function createLightningEffect() {
     updateThirdPersonReloadClip(reloadActive, reloadT, rightHandTmp, easeReload);
   }
 
-  /** The operator's own face: you see it when you look back (V). */
+  /** The operator's own face: you see it when you look back (V), and in the cutscenes, where it acts (modules/player_acting.ts). */
   function updatePlayerFace(dt, moveState) {
     const face = thirdPerson.face;
+    if (dt > 0) thirdPerson.acting = cutscene.active && (cutscene.introMode || cutscene.phase === 0) ? actingAt(cutscene.introMode ? 1 : game.wave, cutscene.phaseT) : null;
     if (!face?.real || dt <= 0) return;
+    const acting = thirdPerson.acting;
+    if (acting) { face.update(dt, { acting, lookLeft: acting.eyesLeft, lookDown: acting.eyesDown }); return; }
     if (player.meleeTimer > 0 && !(thirdPerson.faceMelee > 0)) face.shout(.55, .9);
     thirdPerson.faceMelee = player.meleeTimer;
     const firing = (gunState?.muzzleTimer || 0) > 0;
@@ -7827,6 +7833,18 @@ function createLightningEffect() {
     const spent = player.maxStamina > 0 ? clamp01(1 - player.stamina / player.maxStamina * 1.6) : 0;
     face.update(dt, { aim: Math.max(viewState.ads, .25), strain: Math.max(thirdPerson.faceFire * .8, moveState?.sprinting ? .3 : 0), breath: spent * .8,
       wounds: clamp01(1 - player.hp / Math.max(1, player.maxHp || 100) / .4), dead: player.hp <= 0 || player.pvpDead });
+  }
+
+  /** In a cutscene the head turns too, from wherever the clip holds it. Comes off again before the next frame is posed. */
+  function turnActingHead() {
+    const { acting, headBone: head, model, root } = thirdPerson, neck = head?.parent;
+    if (!acting || !neck?.isBone || !(acting.up || acting.left || acting.tip)) return;
+    if (thirdPerson.actingRig?.model !== model) thirdPerson.actingRig = { model, ...createBodyRig(THREE, root, model) };
+    const { begin, turn } = thirdPerson.actingRig;
+    thirdPerson.headHeld = [neck, neck.quaternion.clone(), head, head.quaternion.clone()];
+    begin();
+    turn(neck, -acting.up * .45, acting.left * .4, acting.tip * .4); neck.updateMatrixWorld(true);
+    turn(head, -acting.up * .55, acting.left * .6, acting.tip * .6); head.updateMatrixWorld(true);
   }
 
   function updateThirdPersonCharacter(dt, moveState) {
@@ -8137,6 +8155,7 @@ function createLightningEffect() {
     applySlowGestureArm();
     thirdPerson.vestMotion?.(dt,yaw.rotation.y);
     if (canMove) thirdPerson.moveBody?.roll(moves, yaw.rotation.y, thirdPerson.weapon?.gun, thirdPerson.reloadTimer <= 0);
+    turnActingHead();
     if(authoredSkin)thirdPerson.skinDiagnostic=compareSolvedSkin(authoredSkin);
   }
 
@@ -19445,7 +19464,7 @@ async function spawnEnemies(wave, options: any = {}) {
         }
         const t = (cutscene.phaseT - T_BLACK - T_WIDE) / (T_CLOSE * 1.25); // still moving when the cut lands
         const k = 1 - (1 - Math.min(1, t)) * (1 - Math.min(1, t));
-        const dist = 3.0 - 0.95 * k;
+        const dist = 3.0 - 1.2 * k;
         cutsceneEyeTmp.set(
           yaw.position.x + fx * dist + breatheX * 0.5,
           1.14 + 0.1 * k + breatheY * 0.5,
@@ -20107,7 +20126,7 @@ async function spawnEnemies(wave, options: any = {}) {
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
       applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, 38 - b * 3);
     } else if (t < INTRO_T_C2) {
-      // BEAT C — Halo teleport at the EMPTY spawn (unchanged grammar).
+      // BEAT C — Halo teleport at the EMPTY spawn, then the face of whoever it brought.
       const c = (t - INTRO_T_C) / INTRO_DUR_C;
       if (intro.beatLatch < 2) {
         intro.beatLatch = 2;
@@ -20196,8 +20215,9 @@ async function spawnEnemies(wave, options: any = {}) {
       //                                the teleport coming down.
       //   2) HOLD       (0.26 → 0.36)  on the head of the column.
       //   3) TILT DOWN  (0.36 → 0.52)  follow it back down to the deck.
-      //   4) SETTLE     (0.52 → 1)     locked on the floor as the operator
-      //                                materialises in frame (reveal fires at 0.54).
+      //   4) SETTLE     (0.52 → 0.57)  on the floor as the operator materialises in
+      //                                frame (reveal fires at 0.54).
+      //   5) CLOSE IN   (0.57 → 1)     to their face as they come round.
       const teleFov = intro.teleportFov ?? 45;
       const TILT_UP_END = 0.26, TILT_HOLD_END = 0.36, TILT_DOWN_END = 0.52;
       const DECK_Y = 0.30;      // camera height — right down on the floor
@@ -20220,11 +20240,27 @@ async function spawnEnemies(wave, options: any = {}) {
       const camR = intro.camDist * (0.95 - cutsceneEaseCine(c) * 0.13);
       cutsceneEyeTmp.set(px + Math.cos(intro.camAz) * camR, DECK_Y, pz + Math.sin(intro.camAz) * camR);
       cutsceneTargetTmp.set(px, tgtY, pz);
+      // Once they lie there it goes to them: in low and close, for the moment they lift their head and see where they are
+      // (player_acting.ts). It is still coming nearer, very slowly, when the next shot shows what they saw.
+      const near = thirdPerson.headBone ? cutsceneEaseCine(Math.max(0, Math.min(1, (c - 0.57) / 0.26))) : 0;
+      if (near > 0) {
+        thirdPerson.headBone.getWorldPosition(intro.face ||= new THREE.Vector3());
+        const facing = Math.atan2(-Math.cos(yaw.rotation.y), -Math.sin(yaw.rotation.y)); // from them, straight ahead
+        const side = Math.atan2(Math.sin(intro.camAz - facing), Math.cos(intro.camAz - facing));
+        const az = facing + Math.sign(side || 1) * 0.42, close = 1.02 - 0.10 * Math.max(0, (c - 0.8) / 0.2);
+        cutsceneSunDirTmp.set(intro.face.x + Math.cos(az) * close, intro.face.y + 0.02, intro.face.z + Math.sin(az) * close);
+        cutsceneEyeTmp.lerp(cutsceneSunDirTmp, near);
+        cutsceneSunDirTmp.copy(intro.face); cutsceneSunDirTmp.y += 0.06;
+        cutsceneTargetTmp.lerp(cutsceneSunDirTmp, near);
+        // The column stands between the lens and them, so it thins as the lens goes through it; what is left of it lights their face.
+        for (const m of [intro.beam, intro.beamCore, ...(intro.riseRings || [])]) m.material.opacity *= (1 - near) ** 2;
+      }
       cutsceneLookQuat(cutsceneEyeTmp, cutsceneTargetTmp, cutsceneQuatTmp);
       // Wide enough while craned up to hold the column in frame, easing to a
       // tighter lens as it settles on the body. No roll, no jitter.
       const tiltUpAmt = Math.max(0, Math.min(1, (tgtY - FLOOR_LOOK_Y) / (COLUMN_TOP_Y - FLOOR_LOOK_Y)));
-      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, teleFov + tiltUpAmt * 8);
+      applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, teleFov + tiltUpAmt * 8 - near * 12);
+      if (near > 0) { gunFlashMuzzleTmp.copy(cutsceneEyeTmp); gunFlashMuzzleTmp.y += 0.45; placeCutsceneGlow(0xcfeeff, 3.2 * near); }
     } else if (t < INTRO_T_GRAB) {
       // BEAT C2 — THE CHOIR ARRIVES behind the Pack-a-Punch, gliding in from the far side and
       // stopping on the exact spots where wave one is waiting, hidden, for the handoff.
@@ -26956,11 +26992,11 @@ async function spawnEnemies(wave, options: any = {}) {
   document.getElementById("stateRetryBtn")?.addEventListener("click", () => void loadRun(checkpoint));
   installArmory(document.getElementById("loadoutPanel"));
   installBriefing(document.getElementById("briefingPanel"), () => inputBindings);
-  // The licence of one of the sound libraries asks for this line (assets/audio/CREDITS.md).
+  // The licences of one of the sound libraries and of the actors' recordings ask for this line (assets/audio/CREDITS.md, docs/faces.md).
   const soundCredit = document.createElement("p");
   soundCredit.id = "sound-credit";
   soundCredit.className = "set-diff-note";
-  soundCredit.innerHTML = `Sounds include edited material from <a href="https://developers.meta.com/vr/downloads/package/oculus-audio-pack-1/" target="_blank" rel="noopener" style="color:inherit">"Oculus Audio Pack 01"</a> by Oculus VR, LLC, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:inherit">CC BY 4.0</a>.`;
+  soundCredit.innerHTML = `Sounds include edited material from <a href="https://developers.meta.com/vr/downloads/package/oculus-audio-pack-1/" target="_blank" rel="noopener" style="color:inherit">"Oculus Audio Pack 01"</a> by Oculus VR, LLC, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:inherit">CC BY 4.0</a>. The faces are moved by actors in <a href="https://github.com/CheyneyComputerScience/CREMA-D" target="_blank" rel="noopener" style="color:inherit">CREMA-D</a>, made available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener" style="color:inherit">Open Database License</a>.`;
   document.getElementById("opt-vol-world")?.closest(".set-page")?.append(soundCredit);
   installIntelRecords();
   installArchive(document.getElementById("intelPanel"), { onMove: sfxMenuMove });
