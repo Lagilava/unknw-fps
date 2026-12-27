@@ -76,8 +76,8 @@ export const VOICE_LINES = {
 export type VoiceLine = keyof typeof VOICE_LINES;
 
 /** The story scenes: their rooms (build-rooms.py) and the piano under them (build-score.py story). They have no voices. */
-const STORY_SOUNDS = ["visit_room", "visit_bus", "visit_rain", "visit_touch", "visit_chime", "visit_audience",
-  "story_opening", "story_visit", "story_late", "story_gone", "story_ending", "story_home"];
+const STORY_SOUNDS = ["visit_room", "visit_bus", "visit_rain", "visit_touch", "visit_chime", "visit_audience", "visit_crowd", "visit_switch", "visit_beep", "visit_line",
+  "story_opening", "story_visit", "story_late", "story_gone", "story_ending", "story_home", "story_message"];
 
 export interface SoundDef { bus: SoundBus; urls: string[] }
 

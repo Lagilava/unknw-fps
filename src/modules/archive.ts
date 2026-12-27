@@ -42,7 +42,7 @@ const DOCUMENTS: Record<string, [Kind, string]> = {
   draw: ["voice", "Voice message"], grid: ["cards", "Host's cards"], rent: ["log", "Rent book"],
   homework: ["scratch", "Homework"], library: ["log", "Staff notes"], depot: ["log", "Bus driver's log"],
   school: ["diary", "Letter"], sunday: ["diary", "Juno's notebook"], eighteen: ["spoken", "Birthday speech"],
-  calendar: ["diary", "Calendar"], orders: ["chat", "Staff chat"], goodbye: ["spoken", "Funeral speech"], home: ["diary", "Juno's note"],
+  calendar: ["diary", "Calendar"], orders: ["chat", "Staff chat"], goodbye: ["spoken", "Funeral speech"], home: ["voice", "Phone message"],
 };
 const stamp = (label: string) => `<span class="ar-stamp">${escape(label)}</span>`;
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;

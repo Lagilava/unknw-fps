@@ -41,7 +41,14 @@ export const SHOTS = {
   lights: { grade: "night", from: [0, .04, 1.14], to: [.01, .04, 1.22], over: 4 },
   drawer: { grade: "gone", from: [-.04, -.05, 1.12], to: [.05, .04, 1.24], over: 14 },
   shoes: { grade: "home", from: [0, 0, 1.04], to: [-.02, 0, 1.24], over: 10 },
-  empty: { grade: "morning", from: [0, 0, 1.24], to: [0, 0, 1.0], over: 14 },
+  empty: { grade: "morning", from: [0, -.06, 1.2], to: [0, 0, 1.0], over: 9 },
+  crowd: { grade: "show", from: [0, .06, 1.24], to: [0, 0, 1.0], over: 10 },
+  crowd_off: { grade: "ice", from: [0, 0, 1.0], to: [0, -.04, 1.14], over: 12 },
+  calendar: { grade: "home", from: [-.10, .10, 1.2], to: [.30, -.17, 1.62], over: 6 },
+  answer: { grade: "morning", from: [0, -.08, 1.12], to: [.0, -.12, 1.30], over: 16 },
+  ringing: { grade: "night", from: [0, 0, 1.0], to: [.02, -.12, 1.4], over: 12 },
+  plates: { grade: "home", from: [0, -.10, 1.35], to: [0, .07, 1.2], over: 9 },
+  alone: { grade: "morning", from: [0, 0, 1.22], to: [0, 0, 1.0], over: 20 },
   supper: { grade: "home", from: [0, 0, 1.0], to: [.01, .02, 1.16], over: 14 },
 } satisfies Record<string, Move>;
 export type ShotName = keyof typeof SHOTS;

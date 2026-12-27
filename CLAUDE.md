@@ -488,12 +488,12 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
 - The show pays **only at week 52**; go down earlier and the family gets nothing. So Juno has to pay the rent herself: she misses
   weeks, takes a job at the library, works later and later, and in week 33 (`LOST_WEEK`) she is hit by the number 40 bus on her way
   home, tired. The player sees it coming before they are told: nobody comes in week 36, Vey lies in 40, Mrs. Adeyemi tells them in
-  44 (and is cut off), and how it happened is only said in the last scene. **Nothing readable before wave 44 may say she dies, or before 52 how.**
+  44 (and is cut off), and how it happened is only said in the last scenes. **Nothing readable before wave 44 may say she dies, or before 52 how.**
 - **A new player must follow it from the scenes alone, without the Archive.** Testers could not follow the first script. Whole
   plain sentences; set a thing up in one visit, pay it off in a later one: Sunday and the unfinished song (opening → 2, 21, 26 → end),
   "I can't do this with you here" (opening → 21), "How does it" end (opening → end), eight months or nine (opening → end), the shoes by the brown door (2 → end), the number 40
   (opening → 11 → end), the driver who wakes her (11 → end), "already eaten" (16, and "Have you eaten?" chalked on the street), being tired (11 → 31 → end), the drawer (31 → end),
-  the ferry lie (opening → 1 → 2). Change one line and check its partners. You are never given a gender or a name.
+  the ferry lie (opening → 1 → 2), your phone (1 → 4 → end), the crowd that is only on a screen (end). Change one line and check its partners. You are never given a gender or a name.
 - **The hidden layer (asked for; a first-time player should not notice it).** The show cuts the sound if a visitor says how to leave,
   so Juno hides it: the first letters of her nine visits spell LAY IT DOWN. Put the gun down before week 33 and she is alive when you
   wake. Never change the first word of a visit without keeping its letter. Hints: "careful how I start" (2), "I've told you
@@ -504,6 +504,13 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
   comes from two feelings at once (Juno enjoys her birthday, then feels bad; Mrs. Adeyemi didn't want the money and took it every week).
 - **No voices in the scenes, only subtitles** (asked for), a room, and a quiet piano (`story` in `build-score.py`, `build-rooms.py`).
   Space is the next line, Esc skips. A subtitle stays as long as a slow reader needs (`holds`).
+- **Week 52** (`playFinale`, `told`, `home`; asked for: "a hollow victory ... a gut wrenching ending that will leave players crying"). You win; the cheering
+  crowd is a picture on a screen over empty seats, and somebody switches it off. The show pays a rent Juno had already paid. You ride the number 40 home to
+  nobody. She rang your phone in the weeks she couldn't visit: three small messages, then the last, from the bus stop, happy, where she sings the end of the song.
+  Rules it was built on (Pixar's "Married Life", "Manchester by the Sea", a study of what brings film tears): she is happy in the last message and only the
+  player knows; every object was set up earlier (shoes, calendar, plates, phone, song); faces close when somebody feels something, wide and still after;
+  no music from the bus home until she sings, silence for four seconds after "I'll see you"; nobody explains a feeling. `story_message` is cut to `call_song`,
+  7.4 s a line. The last message can be played again as often as you like (E).
 - `modules/juno_lines.ts` is every line. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
 - `modules/juno.ts` directs: `SCENES` (who comes, and a cue per line: a pose to ease to, a `CUT` to another framing, or the name of a
   cutaway), `visit`, `prologue` (last Sunday, the bus, the studio), `playFinale` (week 52), `playEnding` (you put the gun down) and
@@ -1046,7 +1053,7 @@ Rules:
   cutscene, and the story scenes have no voices either. Juno's voice belongs to the menu and the brown door on Union Street, where it stops for good after wave 33. During play her tune is
   an instrument: `glow` (the soft synth lead), flute, horns.
 - **The score has two signatures; keep both in anything new.** The song: Juno's tune (`JUNO` in `build-score.py`, first
-  notes D F A B). It breaks off before its last bar everywhere except wave 9, `sting_grid` and the way home (`story_home`). The number: eleven eighths to
+  notes D F A B). It breaks off before its last bar everywhere except wave 9, `sting_grid` the last message (`story_message`) and the way home (`story_home`). The number: eleven eighths to
   the bar, 3+3+3+2, everywhere but cutscenes, stingers and the blackout. Around them: struck and bowed scaffolding, site percussion, Tron
   synths, orchestra. Do not go back to four-four epic-trailer chords: that was called generic.
 - **The blackout is French house** ("a proper daft punk treatment" was asked for; original music, never samples or a known

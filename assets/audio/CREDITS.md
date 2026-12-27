@@ -41,7 +41,7 @@ compressed-gas-leak-sfx, 100-cc0-sfx (water), 100-cc0-metal-and-wood-sfx (splint
   libraries above, synths generated. Juno's singing is [SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer)
   (Apache-2.0) in `sing-takes.py`, given an invented voice; no real singer is imitated.
 - **Announcer** (`vo/`): spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), then processed in `build-voice.py`.
-- **Story scenes** (`vo/visit_*`, `story_*`): rooms and rain generated in `build-rooms.py`; piano and strings from VSCO 2 CE in `build-score.py`. They have no voices.
+- **Story scenes** (`vo/visit_*`, `story_*`): rooms, rain, the crowd on the loudspeaker and the phone generated in `build-rooms.py`; piano and strings from VSCO 2 CE in `build-score.py`. They have no voices.
 - **The site crew** (`bank/crew_*`): six invented voices by the same model from `act-crew.py`; their grunts are FSD50K recordings.
 - **Intro cutscene** (`bank/cine_grid`, `cine_air`, `cine_rez`, `cine_hover`, `cine_teleport`): synthesised in `build-sfx.py`,
   with the landing taken from `land_concrete_1.ogg`.
