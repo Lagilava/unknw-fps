@@ -101,7 +101,8 @@ const VEIL = /* glsl */`${COMMON}
     float turn = seed.w * 311.; vec3 a = normalize(uVel * own), face = vec3(cos(turn), 0., sin(turn)), side = normalize(cross(a, face));
     vP = position.xy + .5; vS = seed.w * 61. + seed.x * 17.;
     float gust = smoothstep(.3, .75, n2(p.xz * .07 - uDrift.xz * .05) * .7 + .3 * n2(p.xz * .23 - uDrift.xz * .12));
-    vA = uAmount * (.22 + 1.1 * gust) * step(topAt(p.xz), p.y) * smoothstep(9., 17., dist) * (1. - smoothstep(30., 41., dist)) * smoothstep(.15, .6, abs(dot(face, to)) / dist);
+    vA = uAmount * (.22 + 1.1 * gust) * step(topAt(p.xz), p.y) * smoothstep(9., 24., dist) * (1. - smoothstep(30., 41., dist)) * smoothstep(.15, .6, abs(dot(face, to)) / dist)
+      * (1. - smoothstep(.3, .6, abs(to.y) / dist)); // from below a sheet is a feather hanging in the sky: only the drops show there
     vC = vA > .002 ? lit(p) : uTint;
     p += a * position.y * 5. + side * position.x * 3.;
     gl_Position = vA > .002 ? projectionMatrix * viewMatrix * vec4(p, 1.) : vec4(2., 2., 2., 1.);
@@ -115,8 +116,8 @@ const VEIL_INK = `varying float vS; uniform float uTime;
   }
   void main() {
     float a = lines(vP.x * 104., vP.y * 3.1, vS) + lines(vP.x * 71. + 7., vP.y * 2.3 + uTime * .5, vS + 19.);
-    vec2 e = smoothstep(vec2(0.), vec2(.35, .3), vP) * smoothstep(vec2(0.), vec2(.35, .3), 1. - vP);
-    gl_FragColor = vec4(vC, a * e.x * e.y * vA * .16);`;
+    vec2 e = smoothstep(vec2(0.), vec2(.5, .45), vP) * smoothstep(vec2(0.), vec2(.5, .45), 1. - vP); // no edge anywhere, or it shows as a patch
+    gl_FragColor = vec4(vC, a * e.x * e.y * vA * .21);`;
 
 // Four instances share one hit: a burst of spray and three beads thrown out of it on real arcs.
 const SPLASH = /* glsl */`${COMMON}
