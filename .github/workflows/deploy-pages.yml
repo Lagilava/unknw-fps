@@ -52,6 +52,7 @@ jobs:
           <meta http-equiv="refresh" content="0; url=play/">
           <a href="play/">Play UNKNW</a>
           HTML
+          cp docs/media/trailer.mp4 _site/trailer.mp4 2>/dev/null || true
           du -sh _site
       - uses: actions/configure-pages@v5
         if: github.event_name != 'pull_request'
