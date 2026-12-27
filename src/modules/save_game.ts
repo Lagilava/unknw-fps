@@ -1,6 +1,8 @@
 // Saved games. A save is always a checkpoint: the moment a wave was cleared, before the next one starts.
 // Pure storage, no DOM and no three.js: what goes into a checkpoint and how it is put back is in
 // three_fps_game.ts (captureRun, restoreRun), the screen is save_screen.ts.
+import { readPerks, type OwnedPerks } from "./perks";
+
 export const SAVES_KEY = "rb-saves-v1";
 const VERSION = 1;
 
@@ -20,7 +22,7 @@ export interface SavedRun {
   cleared: number;    // waves behind you; loading starts the one after
   heard: number;      // the last wave whose visit has been watched
   counted: { kills: number; seconds: number; again: boolean }; // the part of it an earlier death already put in the lifetime record
-  score: number; xp: number; perks: number;
+  score: number; xp: number; perks: OwnedPerks;
   kills: number; shots: number; hits: number; seconds: number;
   gun: string; guns: Record<string, SavedGun>;
   flame: { owned: boolean; out: boolean; level: number };
@@ -45,7 +47,7 @@ export function readable(raw: unknown): SavedRun | null {
   return {
     run: String(s.run || "old"), at: num(s.at, 0, 1e15), cleared: whole(s.cleared, 1, 998), heard: whole(s.heard, 0, 999),
     counted: { kills: whole(counted.kills), seconds: num(counted.seconds), again: counted.again === true },
-    score: whole(s.score), xp: whole(s.xp), perks: whole(s.perks, 0, 99),
+    score: whole(s.score), xp: whole(s.xp), perks: readPerks(s.perks),
     kills: whole(s.kills), shots: whole(s.shots), hits: whole(s.hits), seconds: num(s.seconds),
     gun: String(s.gun || ""), guns,
     flame: { owned: flame.owned === true, out: flame.out === true, level: whole(flame.level, 0, 99) },

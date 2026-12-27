@@ -21,6 +21,7 @@ const bundle = file => {
 };
 const saves = bundle("src/modules/save_game.ts");
 const { GUNS, GUN_SPECS } = bundle("src/modules/gun_config.ts");
+const perks = bundle("src/modules/perks.ts");
 const { blackoutFor } = bundle("src/modules/blackouts.ts");
 
 const save = (over = {}) => saves.readable({ run: "a", at: 1000, cleared: 5, kills: 40, seconds: 300, gun: "rifle", ...over });
@@ -79,7 +80,7 @@ test("winning clears the autosave but not a slot", () => {
 // ── The game's own functions, lifted out of three_fps_game.ts ────────────────
 const source = fs.readFileSync(path.join(__dirname, "../three_fps_game.ts"), "utf8");
 const file = ts.createSourceFile("game.ts", source, ts.ScriptTarget.Latest, true);
-const WANTED = ["newRun", "runSeconds", "captureRun", "keepRun", "restoreRun", "grantPerk", "applyGunUpgradeStats", "ownsWeapon", "grantWeapon", "PERK_DEFS", "MAX_PACK_LEVEL", "MAX_FLAME_LEVEL"];
+const WANTED = ["newRun", "runSeconds", "captureRun", "keepRun", "restoreRun", "usePerks", "applyGunUpgradeStats", "ownsWeapon", "grantWeapon", "MAX_PACK_LEVEL", "MAX_FLAME_LEVEL"];
 const FLOW = ["nextWave", "startWaveAfter", "loadRun", "seeJuno", "beginMission", "startIntroCutscene", "resetStory"];
 const lifted = [], flow = [];
 (function visit(node) {
@@ -92,12 +93,13 @@ assert.deepEqual(lifted.map(([name]) => name).sort(), [...WANTED].sort());
 
 function newGame({ blocked = false, online = false } = {}) {
   const code = ts.transpileModule(lifted.map(([, text]) => text).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return new Function("GUNS", "GUN_SPECS", "saves", "blocked", "online", `
+  return new Function("GUNS", "GUN_SPECS", "saves", "perks", "blocked", "online", `
+    const { perkLevel, perkValue, OVERTIME_RECHARGE } = perks, PLAYER_BASE = { maxHp: 100 }, slowTime = { tune(...a) { this.tuned = a; } }, weaponAnim = {}, getWeaponAnimSpec = () => ({});
     const { autosave } = saves, PLAYER_H = 1.65, feed = [];
     let runId = "", checkpoint = null, setAside = false, counted, junoHeard = 0, flameLevel = 0, currentGun = "pistol";
     const net = { active: online }, surrender = {}, ai = {}, keptFlame = { owned: false, out: false, fuel: 0 };
     const game = { wave: 1, score: 0, startTime: performance.now(), idleMs: 0 };
-    const player = { xp: 0, hp: 100, maxHp: 100, perkTier: 0, perkDamageMul: 1, perkDamageResist: 0, perkSpeedMul: 1, perkRegen: 0, totalKills: 0, shotsFired: 0, shotsHit: 0, ownedWeapons: new Set(["pistol"]) };
+    const player = { xp: 0, hp: 100, maxHp: 100, perks: {}, perkDamageMul: 1, perkDamageResist: 0, perkSpeedMul: 1, perkRegen: 0, perkHandsMul: 1, totalKills: 0, shotsFired: 0, shotsHit: 0, ownedWeapons: new Set(["pistol"]) };
     const allGuns = {}, gunUpgradeLevels = {}, firstPersonWeaponCache = new Map(), thirdPersonWeaponCache = new Map();
     for (const type of Object.values(GUNS)) { allGuns[type] = { mag: GUN_SPECS[type].magazine, ammo: GUN_SPECS[type].ammo, magSize: GUN_SPECS[type].magazine }; gunUpgradeLevels[type] = 0; }
     const yaw = { position: { x: 3, y: 0, z: 30, set(x, y, z) { Object.assign(this, { x, y, z }); } }, rotation: { y: 0 } };
@@ -106,19 +108,19 @@ function newGame({ blocked = false, online = false } = {}) {
     const applyGunPackVisual = () => {}, syncIncineratorModel = () => {}, updatePerkHud = () => {}, updateWeaponSlots = () => {}, updateScoreHud = () => {};
     ${code}
     newRun();
-    return { game, player, allGuns, gunUpgradeLevels, keptFlame, yaw, feed, keepRun, captureRun, restoreRun, applyGunUpgradeStats, grantPerk, PERK_DEFS,
+    return { game, player, allGuns, gunUpgradeLevels, keptFlame, yaw, feed, keepRun, captureRun, restoreRun, applyGunUpgradeStats, usePerks, slowTime,
       set(o) { if (o.gun) currentGun = o.gun; if (o.flameLevel) flameLevel = o.flameLevel; if (o.heard) junoHeard = o.heard; },
       get state() { return { currentGun, flameLevel, junoHeard, runId, checkpoint, counted }; } };
-  `)(GUNS, GUN_SPECS, saves, blocked, online);
+  `)(GUNS, GUN_SPECS, saves, perks, blocked, online);
 }
 
 function playedGame(options) {
   const g = newGame(options);
   Object.assign(g.player, { xp: 777, totalKills: 88, shotsFired: 500, shotsHit: 210 });
   g.player.ownedWeapons.add("rifle").add("lmg");
+  g.player.perks = { overcharge: 1, vitality: 2, aegis: 1, quickhands: 3, overtime: 2 }; g.usePerks();
   g.gunUpgradeLevels.rifle = 4; g.applyGunUpgradeStats("rifle", true);
   g.allGuns.rifle.mag -= 3; g.allGuns.lmg.ammo = 11;
-  for (const def of g.PERK_DEFS.slice(0, 3)) g.grantPerk(def);
   Object.assign(g.keptFlame, { owned: true, out: false, fuel: .2 });
   g.set({ gun: "rifle", flameLevel: 2, heard: 11 });
   Object.assign(g.game, { wave: 12, score: 54321, startTime: performance.now() - 900000 });
@@ -134,10 +136,12 @@ test("a loaded run has everything the saved one had", () => {
   assert.deepEqual(is, was);
   assert.ok(Math.abs(a - b) < 2);
   assert.deepEqual(after.allGuns.rifle, before.allGuns.rifle); // damage, magazine and the rest of the upgrade
-  assert.equal(after.player.maxHp, 150);
-  assert.equal(after.player.hp, 150);
+  assert.equal(after.player.maxHp, 175);
+  assert.equal(after.player.hp, 175);
   assert.equal(after.player.perkDamageMul, 1.3);
   assert.equal(after.player.perkDamageResist, .25);
+  assert.equal(after.player.perkHandsMul, .55);
+  assert.deepEqual(after.slowTime.tuned, [8.5, 23]);
   assert.equal(after.keptFlame.fuel, 1);
   assert.equal(after.state.currentGun, "rifle");
   assert.deepEqual(before.feed, ["GAME SAVED"]);
