@@ -60,6 +60,7 @@ Room breach fps11/
 │   │   ├── street_light.ts                     ← Loads the street's baked light volumes
 │   │   ├── upscale.ts                         ← Smart upscaling: FSR 1 passes, GPU timer, resolution picker
 │   │   ├── render_savings.ts                   ← Kept sun shadows, depth-first pass, idle-light skip, graphics chip check
+│   │   ├── phone.ts                           ← Phones: smaller pictures in memory, WebGL check, whole screen
 │   │   ├── chip_notice.ts                      ← Tells the player when the browser uses the weak chip
 │   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
@@ -1234,8 +1235,11 @@ haze all the same way: the old yellow sun + cream haze turned the whole frame be
 ## Renderer Backend (perf-critical)
 
 Backend is chosen in the renderer-selection block (~line 280) and is **device-aware**:
-- `auto` (default): **desktop → WebGL**, **mobile → WebGPU-first** (WebGL can hit
-  mobile shader limits and render black).
+- `auto` (default): **WebGL everywhere, phones included** (`modules/phone.ts`). A phone whose shaders fail to link, or whose first
+  picture is black, starts again once with WebGPU (`leaveWebGL`).
+- **Phones**: `suitableLevel` starts all but the better chips on Very low. Very low (and every phone level but High) shrinks pictures as they
+  load (`installPictureBudget`; about 810 MB of picture memory became 340 on Very low). Data pictures must therefore survive being resized.
+  Starting a run takes the whole screen, sideways. `?diag` shows the drawing method and errors on the phone. Test phone: Galaxy A26 (Mali-G68).
 - **Why:** three r166's experimental WebGPU issues ~100× the draw calls of WebGL
   for this scene on many desktop GPUs (measured **43,800 vs ~424 draws**, ~16 fps
   vs smooth). The scene geometry is already well-optimized (InstancedMesh +

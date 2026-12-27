@@ -14,20 +14,22 @@ export interface DeviceProfile {
   maxDpr: number; startScale: number; minScale: number; maxScale: number;
   /** Plain surfaces: no fine grain, bumps, rain on things or highlights on rough walls. */
   lite: boolean;
+  /** The longest side a picture is kept at in memory, and whether all of them are halved (modules/phone.ts). 0 = as made. */
+  longestPicture: number; halvePictures: boolean;
 }
 
 const DESKTOP: Record<GraphicsLevel, Omit<DeviceProfile, "level" | "mobile">> = {
-  lowest: { tier: "low", antialias: false, cinematic: false, maxDpr: 0.75, startScale: 0.66, minScale: 0.36, maxScale: 0.66, lite: true },
-  low: { tier: "low", antialias: false, cinematic: false, maxDpr: 0.95, startScale: 0.66, minScale: 0.36, maxScale: 0.82, lite: false },
-  medium: { tier: "medium", antialias: true, cinematic: true, maxDpr: 1.25, startScale: 0.92, minScale: 0.54, maxScale: 1, lite: false },
-  high: { tier: "high", antialias: true, cinematic: true, maxDpr: 1.55, startScale: 1, minScale: 0.62, maxScale: 1.1, lite: false },
+  lowest: { tier: "low", antialias: false, cinematic: false, maxDpr: 0.75, startScale: 0.66, minScale: 0.36, maxScale: 0.66, lite: true, longestPicture: 1024, halvePictures: true },
+  low: { tier: "low", antialias: false, cinematic: false, maxDpr: 0.95, startScale: 0.66, minScale: 0.36, maxScale: 0.82, lite: false, longestPicture: 0, halvePictures: false },
+  medium: { tier: "medium", antialias: true, cinematic: true, maxDpr: 1.25, startScale: 0.92, minScale: 0.54, maxScale: 1, lite: false, longestPicture: 0, halvePictures: false },
+  high: { tier: "high", antialias: true, cinematic: true, maxDpr: 1.55, startScale: 1, minScale: 0.62, maxScale: 1.1, lite: false, longestPicture: 0, halvePictures: false },
 };
 // A phone keeps the light build at every level (no post effects, few textures at once); the levels only sharpen it.
 const PHONE: Record<GraphicsLevel, Omit<DeviceProfile, "level" | "mobile">> = {
-  lowest: { tier: "low", antialias: false, cinematic: false, maxDpr: 0.75, startScale: 0.7, minScale: 0.5, maxScale: 0.8, lite: true },
-  low: { tier: "low", antialias: false, cinematic: false, maxDpr: 0.92, startScale: 0.82, minScale: 0.6, maxScale: 1, lite: false },
-  medium: { tier: "low", antialias: false, cinematic: false, maxDpr: 1.3, startScale: 0.9, minScale: 0.6, maxScale: 1, lite: false },
-  high: { tier: "low", antialias: false, cinematic: false, maxDpr: 1.8, startScale: 1, minScale: 0.6, maxScale: 1, lite: false },
+  lowest: { tier: "low", antialias: false, cinematic: false, maxDpr: 1.2, startScale: 0.75, minScale: 0.5, maxScale: 1, lite: true, longestPicture: 1024, halvePictures: true },
+  low: { tier: "low", antialias: false, cinematic: false, maxDpr: 1.4, startScale: 0.75, minScale: 0.5, maxScale: 1, lite: false, longestPicture: 1024, halvePictures: false },
+  medium: { tier: "low", antialias: false, cinematic: false, maxDpr: 1.6, startScale: 0.85, minScale: 0.5, maxScale: 1, lite: false, longestPicture: 1024, halvePictures: false },
+  high: { tier: "low", antialias: false, cinematic: false, maxDpr: 1.8, startScale: 1, minScale: 0.6, maxScale: 1, lite: false, longestPicture: 0, halvePictures: false },
 };
 
 export interface Machine { chip: string; weak: "" | "built-in" | "software"; cores: number; memory: number | null; mobile: boolean }
@@ -35,7 +37,8 @@ export interface Machine { chip: string; weak: "" | "built-in" | "software"; cor
 /** The level a new player starts on. */
 export function suitableLevel(m: Machine): GraphicsLevel {
   if (m.weak === "software") return "lowest";
-  if (m.mobile) return "low";
+  // The chips of the better phones of the last few years; every other phone starts on the lightest picture.
+  if (m.mobile) return /Adreno.*\b(7[3-9]|8\d)\d|Mali-G7[1-9]\d|Immortalis|Xclipse|Apple/i.test(m.chip) ? "low" : "lowest";
   const small = m.cores <= 4 || (m.memory !== null && m.memory <= 4);
   if (m.weak === "built-in") {
     // Iris Xe and the newer Radeon chips are two to four times what a plain HD or UHD Graphics can do.
@@ -48,18 +51,20 @@ export function suitableLevel(m: Machine): GraphicsLevel {
 
 /** What the game did before there were levels, for players whose settings date from then: nothing changes for them. */
 export function formerLevel(m: Machine): GraphicsLevel {
-  if (m.mobile || m.cores <= 4 || (m.memory !== null && m.memory <= 4)) return "low";
+  if (m.mobile) return suitableLevel(m); // phones drew another way then, so what they had says nothing
+  if (m.cores <= 4 || (m.memory !== null && m.memory <= 4)) return "low";
   return m.cores >= 8 && (m.memory === null || m.memory >= 8) ? "high" : "medium";
 }
 
 const KEY = "rb-graphics-v1";
-interface Saved { choice: GraphicsChoice; auto: GraphicsLevel }
+/** `phone`: picked since phones draw with WebGL; an older pick is made again. */
+interface Saved { choice: GraphicsChoice; auto: GraphicsLevel; phone?: boolean }
 const known = (v: any): v is GraphicsLevel => GRAPHICS_LEVELS.some(([id]) => id === v);
 
 export function readGraphics(): Saved | null {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || "null");
-    if (s && known(s.auto) && (s.choice === "auto" || known(s.choice))) return { choice: s.choice, auto: s.auto };
+    if (s && known(s.auto) && (s.choice === "auto" || known(s.choice))) return { choice: s.choice, auto: s.auto, ...(s.phone ? { phone: true } : {}) };
   } catch (_) { /* start over */ }
   return null;
 }
@@ -70,7 +75,7 @@ export const LEVEL_SWITCHES = ["performanceMode", "shadows", "cinematic", "antia
 
 export function chooseGraphics(choice: GraphicsChoice, settingsKey: string) {
   const now = readGraphics();
-  write({ choice, auto: now?.auto ?? "medium" });
+  write({ ...now, choice, auto: now?.auto ?? "medium" });
   try {
     const settings = JSON.parse(localStorage.getItem(settingsKey) || "{}") || {};
     for (const name of LEVEL_SWITCHES) delete settings[name];
@@ -85,7 +90,7 @@ export function lowerAuto(): GraphicsLevel | null {
   const at = GRAPHICS_LEVELS.findIndex(([id]) => id === s.auto);
   if (at <= 0) return null;
   const auto = GRAPHICS_LEVELS[at - 1][0];
-  write({ choice: "auto", auto });
+  write({ ...s, auto });
   return auto;
 }
 
@@ -102,13 +107,14 @@ function lookAtMachine(): Machine {
 
 /** Read once, before anything is built. `returning` = this browser has settings from an earlier visit. */
 export function deviceProfileNow(returning: boolean): DeviceProfile {
+  const mobile = /Mobi|Android|iPhone|iPad/.test(navigator.userAgent);
   let saved = readGraphics();
-  if (!saved) {
+  if (!saved || (mobile && !saved.phone)) {
     const machine = lookAtMachine();
-    saved = { choice: "auto", auto: returning ? formerLevel(machine) : suitableLevel(machine) };
+    saved = { choice: saved?.choice ?? "auto", auto: returning ? formerLevel(machine) : suitableLevel(machine), ...(mobile ? { phone: true } : {}) };
     write(saved);
   }
-  const level = saved.choice === "auto" ? saved.auto : saved.choice, mobile = /Mobi|Android|iPhone|iPad/.test(navigator.userAgent);
+  const level = saved.choice === "auto" ? saved.auto : saved.choice;
   return { level, mobile, ...(mobile ? PHONE : DESKTOP)[level] };
 }
 

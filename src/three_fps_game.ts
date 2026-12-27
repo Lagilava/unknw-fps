@@ -10,6 +10,7 @@ import { loadStreetLight } from "./modules/street_light";
 import { createGpuClock, createSmartResolution, createUpscalePass, installTextureDetail, setTextureDetail } from "./modules/upscale";
 import { createRecordedFilms } from "./modules/recorded_films";
 import { chooseGraphics, deviceProfileNow, installLiteShading, levelName, lowerAuto } from "./modules/graphics_level";
+import { installPictureBudget, leaveWebGL, pictureShows, takeWholeScreen } from "./modules/phone";
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
@@ -197,6 +198,7 @@ declare module "three" {
   // What the machine gets, or what the player asked for (modules/graphics_level.ts).
   const deviceProfile = deviceProfileNow(!!loadSettings());
   (window as any).__rbLite = deviceProfile.lite; // environment.js writes its surfaces by it
+  if (deviceProfile.longestPicture) installPictureBudget(THREE, deviceProfile.longestPicture, deviceProfile.halvePictures);
   const lowEndMode = deviceProfile.tier === "low";
   let performanceModeEnabled = lowEndMode;
   const mobileMode = !!deviceProfile.mobile;
@@ -486,10 +488,9 @@ declare module "three" {
   // ── Renderer backend selection ─────────────────────────────────────────────
   // Measured reality: three r166's experimental WebGPU path issues ~100× the
   // draw calls of WebGL for this exact scene on many desktop GPUs (43k vs ~424),
-  // dragging desktops to ~16 fps. WebGL is the mature/fast path there. BUT mobile
-  // GPUs can exceed WebGL shader limits on this multi-map/multi-light scene and
-  // render black, where WebGPU compiles reliably. So the choice is device-aware:
-  //   • "auto" (default): desktop → WebGL, mobile → WebGPU-first (WebGL fallback).
+  // dragging desktops to ~16 fps, and phones are weaker still. So "auto" is WebGL
+  // everywhere. A phone whose WebGL cannot take the shaders, or draws black, is
+  // noticed at boot and starts again with WebGPU (leaveWebGL in modules/phone.ts).
   //   • "webgl" / "webgpu": force a backend.
   // Precedence: explicit localStorage `rb_renderer` > legacy `rb_force_webgl`
   // > dev-console Performance preset (quality.renderer) > "auto".
@@ -502,7 +503,7 @@ declare module "three" {
     const q = devVal("quality", "renderer", "auto");
     return ["auto", "webgl", "webgpu"].includes(q) ? q : "auto";
   })();
-  // auto → only mobile prefers WebGPU; desktop takes the fast WebGL path. A desktop never uses
+  // A desktop never uses
   // WebGPU, even if it was picked before: it has none of the weather, runs at a fraction of the
   // speed and three r166 can crash on skinned shadows there. `?renderer=webgpu` still forces it.
   const forceWebGPU = /[?&]renderer=webgpu\b/.test(window.location.search);
@@ -510,7 +511,7 @@ declare module "three" {
     console.info("WebGPU is not used on desktop; switching to WebGL.");
     try { if (localStorage.getItem("rb_renderer") === "webgpu") localStorage.setItem("rb_renderer", "auto"); } catch (_) {}
   }
-  const wantWebGPU = forceWebGPU || (mobileMode && rendererPref !== "webgl");
+  const wantWebGPU = forceWebGPU || (mobileMode && rendererPref === "webgpu");
   if (wantWebGPU && typeof navigator !== "undefined" && 'gpu' in navigator) {
     try {
       const adapter = await withStartupTimeout(
@@ -544,6 +545,10 @@ declare module "three" {
     // multisample the last full-screen triangle. FXAA smooths the picture.
     renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: deviceProfile.tier === "low" ? "low-power" : "high-performance" });
     console.info('Using WebGL renderer');
+    if (mobileMode) renderer.debug.onShaderError = (gl: any, program: any, vertex: any, fragment: any) => {
+      const why = gl.getProgramInfoLog(program) || gl.getShaderInfoLog(vertex) || gl.getShaderInfoLog(fragment) || "a shader failed";
+      if (rendererPref === "auto" && !gl.isContextLost()) leaveWebGL(why); else console.error("[graphics]", why);
+    };
   }
   const rendererBackend = renderer.isWebGPURenderer || /WebGPU/i.test(renderer.constructor?.name || "") ? "webgpu" : "webgl";
   canvas.dataset.rendererBackend = rendererBackend;
@@ -16323,6 +16328,7 @@ async function spawnEnemies(wave, options: any = {}) {
     syncGameplayBodyClass();
     overlay?.classList.add("hidden");
     requestCanvasPointerLock();
+    if (mobileMode) void takeWholeScreen();
     showTransitionCover(); // hide the world/HUD until the intro cutscene (or gameplay) takes over
 
     try {
@@ -25425,8 +25431,8 @@ async function spawnEnemies(wave, options: any = {}) {
 
     requestAnimationFrame(animate);
   }
-  // Mobile-only render diagnostic (surfaces backend + any frame error on screen).
-  const mobileDiag = isTouchDevice ? document.getElementById("mobile-diag") : null;
+  // `?diag` on a phone: the drawing method and any frame error, on screen.
+  const mobileDiag = isTouchDevice && /[?&]diag\b/.test(window.location.search) ? document.getElementById("mobile-diag") : null;
   let mobileDiagErr = "";
   if (mobileDiag) mobileDiag.style.display = "block";
 
@@ -26873,21 +26879,20 @@ async function spawnEnemies(wave, options: any = {}) {
     if (knifeBtn && !document.getElementById("tc-slow")) {
       const slowBtn = knifeBtn.cloneNode() as HTMLElement;
       slowBtn.id = "tc-slow";
-      slowBtn.textContent = "SLOW";
-      slowBtn.style.cssText = "display:none;right:36px;bottom:214px;width:66px;height:66px";
+      slowBtn.textContent = "Slow";
+      slowBtn.style.cssText = "display:none;right:36px;bottom:182px;width:58px;height:58px";
       knifeBtn.after(slowBtn);
     }
     tapBtn("tc-slow",   () => useSlowTime());
-    if (knifeBtn && !document.getElementById("tc-roll")) for (const [id, label, right, bottom] of [["tc-roll", "ROLL", 112, 232], ["tc-crouch", "CROUCH", 188, 232]] as const) {
+    if (knifeBtn && !document.getElementById("tc-roll")) for (const [id, label, right, bottom] of [["tc-roll", "Roll", 222, 164], ["tc-crouch", "Crouch", 226, 98]] as const) {
       const button = knifeBtn.cloneNode() as HTMLElement;
       button.id = id; button.textContent = label;
-      button.style.cssText = `right:${right}px;bottom:${bottom}px;width:66px;height:66px;font-size:12px`;
+      button.style.cssText = `right:${right}px;bottom:${bottom}px;width:58px;height:58px;font-size:13px`;
       knifeBtn.after(button);
     }
     tapBtn("tc-roll", () => { touchRoll = game.state === "playing"; });
     tapBtn("tc-crouch", () => { touchCrouch = !touchCrouch && game.state === "playing"; });
     tapBtn("tc-pack",   () => { if (game.state === "playing") tryInteract(); });
-    tapBtn("tc-view",   () => toggleThirdPersonView());
     tapBtn("tc-pause",  () => {
       if (game.state === "playing") pauseGame();
       else if (game.state === "paused") resumeGame();
@@ -27775,6 +27780,10 @@ async function spawnEnemies(wave, options: any = {}) {
       // The menu's reveal animation has its own watchdog timer and can put the Start
       // button on screen before we get here. Publish readiness so it — and beginMission
       // — can tell a finished boot from a still-building world.
+      if (mobileMode && rendererBackend === "webgl" && rendererPref === "auto") {
+        renderer.setRenderTarget(null); renderer.render(scene, menuCam);
+        if (!pictureShows(renderer.getContext()) && leaveWebGL("the picture is black")) return;
+      }
       getEnemyNav().survey(); // look at the whole map now, not in the middle of the first chase
       bootComplete = true;
       document.body.dataset.rbReady = "1";
