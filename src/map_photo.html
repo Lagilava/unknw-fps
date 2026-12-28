@@ -27,6 +27,8 @@ env.buildLevel(THREE,scene,renderer,[]);
 const { loadInteriorSet } = await import('./modules/interior_set.ts');
 await loadInteriorSet(THREE,scene,renderer,[],GLTFLoader);
 await window.buildExteriorPlayArea(THREE,scene,renderer);
+const { createMapObjects } = await import('./modules/map_objects.ts'), { createMapObjectProps } = await import('./modules/map_object_props.ts');
+const things=createMapObjects({solid:()=>false,on(){}}),thingProps=await createMapObjectProps(THREE,scene,things,GLTFLoader,[]);
 const { buildSkyline } = await import('./modules/skyline.ts');
 await buildSkyline(THREE,scene).userData.ready;
 const hdr=await new RGBELoader().loadAsync('../assets/hdri/kloppenheim_06_puresky_2k.hdr');
@@ -94,7 +96,7 @@ function view(name){const v=views[name]||views.Street;camera.position.fromArray(
 for(const name of Object.keys(views)){const b=document.createElement('button');b.textContent=name;b.onclick=()=>view(name);document.getElementById('views').append(b);}
 document.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='h')document.body.classList.toggle('clean');});
 addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();});
-window.mapPhoto={shadows,depthFirst,street,scene,camera,renderer,view,views,wave,weather,composer,arena,look,draw,slow,meter,metering};
+window.mapPhoto={things,thingProps,shadows,depthFirst,street,scene,camera,renderer,view,views,wave,weather,composer,arena,look,draw,slow,meter,metering};
 wave(Number(new URLSearchParams(location.search).get('wave')??1));
 view(new URLSearchParams(location.search).get('view')||'Street');
 if(!new URLSearchParams(location.search).has('still'))renderer.setAnimationLoop(()=>{weather.update(1/60,camera.position,camera);composer.render();});

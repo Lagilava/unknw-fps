@@ -21,6 +21,8 @@ export interface WetBody {
   floor: number; grounded: boolean;
   /** Sliding on the hip, metres a second; 0 when not. */
   slide?: number; gun?: any;
+  /** Caught by a hydrant, 0 to 1: it drips whatever the weather. */
+  soaked?: number;
 }
 interface Water { film: number; pool: number }
 export interface Splashes {
@@ -174,7 +176,8 @@ export function createWetBodies(THREE: typeof ThreeTypes, to: Splashes) {
       for (const body of bodies) {
         const k = know(body); if (!k?.points.length) continue;
         tread(k, body, dt); plough(k, body, dt);
-        if (soaked < .03) continue;
+        const wetThrough = Math.max(soaked, body.soaked || 0);
+        if (wetThrough < .03) continue;
         const share = body.own ? 1 : .35;
         let due = rain * 800 * share * dt; due = Math.floor(due) + (Math.random() < due % 1 ? 1 : 0);
         const r = body.root.matrixWorld.elements, ox = r[12], oz = r[14];
@@ -209,7 +212,7 @@ export function createWetBodies(THREE: typeof ThreeTypes, to: Splashes) {
           facing(best, c); if (n.y > .1 && to.topAt(c.x, c.z) <= c.y + .25) burst(c.x, c.y, c.z, best.hard, body);
         }
         // It runs off at the low edges, and goes on for a while after the rain or under a roof.
-        k.drip += dt * soaked * (4 + 14 * rain) * (body.own ? 1 : .5);
+        k.drip += dt * (wetThrough * (4 + 14 * rain) * (body.own ? 1 : .5) + (body.soaked || 0) * 40);
         for (; k.drip > 1; k.drip--) {
           const s = k.edges[Math.floor(Math.random() * k.edges.length)]; if (!s?.mesh.visible) continue;
           place(s.mesh, s.vertex, v);

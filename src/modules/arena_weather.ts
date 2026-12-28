@@ -626,6 +626,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
 
   // ── Lightning ──
   const falling = () => dark ? night.rain : now.rain;
+  let flooding = 0, flooded = 0;
   let flash = 0, nextFlash = 4, strikes = 0, restrike = 0, peak = 1;
   function updateLightning(dt: number) {
     flash = Math.max(0, flash - dt * 5.5);
@@ -680,6 +681,8 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     },
     /** A ring runs down the dome, from overhead to the horizon, in `seconds`. */
     ring(seconds: number) { sweep = 0; announced = false; ringSpeed = 1 / seconds; },
+    /** 0..1: how much of the ground the open hydrants have under water. It spreads and drains by itself. */
+    flood(level: number) { flooding = level; },
     /** Lightning now, over there. `power` under 1 keeps it in the clouds, so a stroke still stands out against them. */
     strike(az: number, power = 1) { flash = 1; strikes++; restrike = .13; nextFlash = 9; peak = power; skyU.uFlashAz.value = az; },
     /** No lightning of its own accord for this long. */
@@ -727,6 +730,10 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
         copy(now, from, to, t);
         mixEnvironment(t);
         apply();
+      }
+      if (flooded !== flooding || flooded > 0) {
+        flooded += Math.max(-dt * .12, Math.min(dt * .25, flooding - flooded));
+        atmo.state.value.x = Math.max(now.wet, .95 * flooded);
       }
       updateLightning(dt);
       const gust = now.wind * (.75 + .25 * Math.sin(time * .43) + .2 * Math.sin(time * 1.13 + 1.7));

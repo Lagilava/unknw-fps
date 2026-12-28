@@ -70,7 +70,7 @@ const STEPS = [
   ["Survive the blackout", "On every tenth wave the lights go out and you are given a flamethrower. Nothing can hurt you until the lights are back."],
   ["Slow down time", "The show freezes you after every episode. Clear wave 4 and you can turn that on the machines: press G, and for five seconds everything slows down except you. Kills charge it faster."],
   ["Stop when you like", "The game saves itself every time you clear a wave, so a year does not have to be one sitting. If you go down, you can try the same wave again."],
-  ["Use the street", "The exits lead outside. Set off a parked car's alarm and the machines walk to the noise instead of to you."],
+  ["Use what is lying around", "Shoot the gas bottles when machines are next to them, or drop the crane's load on their heads. Soak them with a hydrant or a water tap, then press E on the generator beside it: electricity hits wet machines far harder and jumps between them."],
 ];
 const THREATS = [
   ["warden", "Siege Drone", "Slow, with a lot of armour. It marks the ground and then burns it, so keep moving sideways."],

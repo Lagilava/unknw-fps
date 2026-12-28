@@ -185,4 +185,4 @@ async function createSim({ seed = 1 } = {}) {
   };
 }
 
-module.exports = { createSim, loadModule, loadZombieMoves };
+module.exports = { createSim, loadModule, loadWorld, loadZombieMoves };
