@@ -222,6 +222,8 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     Lightning is `createLightning` (strike, current down the mast, arcs on the ground); the rolling dark is `arenaPass.dark` (a wall or a
     closing ring of smoke, marched in the ArenaPost pass, so it needs Reflections and shading on); `fire`, `turn`, `key` (light on a face)
     and `current` in the film drive the rest. The only light used is `gunFlash`.
+  - 40 was sent back again ("fix the wave 40 blackout cutscene"). The smoke is ash lit from the sky with air in front of it, never a flat black shape, and what
+    stands higher than it stays in daylight. The ring shots look down at an angle, not straight down. A gun may only change in the player's hands on a cut.
   - Spots are [ahead, right, height] from the player, who is turned to the freest ground first. The wave's own drones act in it; everyone
     else waits below ground, because hiding them could change the light count. Props are in `modules/blackout_props.ts`, built at boot.
   - Film one by hand: `pauseForAnimationReview()`, `__rbTest.filmBlackout(40, true)`, `filmStep(seconds)`, `filmFrame()`. Report 8 cores

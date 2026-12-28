@@ -203,19 +203,16 @@ const JOIN = /* glsl */`
     return mix(mix(mix(h13(i), h13(i + vec3(1, 0, 0)), f.x), mix(h13(i + vec3(0, 1, 0)), h13(i + vec3(1, 1, 0)), f.x), f.y),
       mix(mix(h13(i + vec3(0, 0, 1)), h13(i + vec3(1, 0, 1)), f.x), mix(h13(i + vec3(0, 1, 1)), h13(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
   float within(vec3 p) { return uDark.w > .5 ? distance(p.xz, uDark.xy) - uDark.z : uDark.z - dot(p.xz, uDark.xy); }
-  float billow(vec3 p) { // big rolls that turn over at the face, small ones on them
-    float s = uDarkState.y > 15. ? .085 : .34; vec3 q = p * s; q.y -= uDarkState.z * .22 * (s > .2 ? 1.6 : 1.); q.xz += uDarkState.z * .07;
-    float a = n3(q), b = n3(q * 2.3 + 7.1 + a * .8), c = n3(q * 5.1 + 3.3 - uDarkState.z * .1);
-    return a * .55 + b * .3 + c * .15;
-  }
+  vec3 rollAt(vec3 p) { float s = uDarkState.y > 15. ? .085 : .34; vec3 q = p * s; q.y -= uDarkState.z * .22 * (s > .2 ? 1.6 : 1.); q.xz += uDarkState.z * .07; return q; }
+  float rolls(vec3 q) { float a = n3(q); return a * .62 + n3(q * 2.3 + 7.1 + a * .8) * .38; } // big rolls that turn over at the face, small ones on them
   vec3 theDark(vec3 c) {
     float d = textureLod(tDepth, vUv, 0.).r;
     vec4 v = uInvProj * vec4(vec3(vUv, d) * 2. - 1., 1.);
     vec3 w = (uCam * vec4(v.xyz / v.w, 1.)).xyz, eye = uCam[3].xyz, ray = w - eye;
     float len = length(ray), H = uDarkState.y, big = H > 15. ? 1. : .3; ray /= len;
-    // What it is about to reach is already in its shadow; the sky over it is not, so its crest stands out.
+    // What it is about to reach is already in its shadow. What stands higher than it is still in daylight.
     if (d >= .999999) len = 520.;
-    else c *= mix(1., .22, smoothstep(-uDarkState.w, 0., within(w)) * uDarkState.x);
+    else c *= mix(1., H > 15. ? .36 : .22, smoothstep(-uDarkState.w, 0., within(w)) * (1. - smoothstep(H * .8, H * 1.7, w.y) * step(15., H)) * uDarkState.x);
     float t0 = 0., run = H > 15. ? 62. : 15.;
     if (uDark.w < .5) { float s0 = within(eye), rate = -dot(ray.xz, uDark.xy); if (s0 < -9.) { if (rate < 1e-3) return c; t0 = (-9. - s0) / rate; } }
     else {
@@ -228,13 +225,16 @@ const JOIN = /* glsl */`
     float step_ = min(run, len - t0) / float(DARK_TAPS), through = 1.; vec3 lit = vec3(0.);
     for (int i = 0; i < DARK_TAPS; i++) {
       float t = t0 + (float(i) + ign) * step_; vec3 p = eye + ray * t;
-      float s = within(p), b = billow(p), top = H * (1. - exp(-max(s + 6. * big, 0.) / (9. * big))) + (b - .5) * H * .55;
-      float dens = smoothstep(0., 3.5 * big, s + (b - .5) * 22. * big) * smoothstep(0., 3. * big, top - p.y);
+      vec3 q = rollAt(p); float s = within(p), r = rolls(q), b = r * .8 + .12 * n3(q * 5.1 + 3.3 - uDarkState.z * .1) + .08 * n3(q * 11.3 + 1.7);
+      // Some of it towers and some of it lags, or its crest is a hedge.
+      float tower = big > .5 ? .62 + .8 * n3(vec3(p.xz * .021, uDarkState.z * .05).xzy) : 1., top = H * tower * (1. - exp(-max(s + 6. * big, 0.) / (9. * big))) + (b - .5) * H * .6;
+      float dens = smoothstep(0., 5. * big, s + (b - .5) * 26. * big) * smoothstep(0., big > .5 ? 11. : 1.6, top - p.y);
       if (dens < .004) continue;
-      // Daylight reaches the bulges of the face and the crown, never the folds.
-      float face = exp(-max(s, 0.) / (7. * big)), bulge = smoothstep(.42, .72, b);
-      vec3 col = uDarkDay * (.004 + .085 * bulge * bulge * face * (.25 + .75 * clamp(p.y / H, 0., 1.)));
-      for (int k = 0; k < 6; k++) { vec3 o = p - uCores[k].xyz; col += vec3(.16, .46, 1.) * uCores[k].w * (.2 + b * b * 1.6) / (1. + dot(o, o) * uCoreFall); }
+      // Ash, lit from the sky: a roll is pale on top and dark beneath, and the light is gone a few metres in.
+      float deep = exp(-max(min(s, top - p.y), 0.) / (9. * big)), shade = clamp(.42 + (r - rolls(q + vec3(0., .5, -.28))) * 2.4, 0., 1.);
+      vec3 col = uDarkDay * (.006 + .15 * shade * shade * deep * (.3 + .7 * clamp(p.y / H, 0., 1.)));
+      if (big > .5) col = mix(col, uDarkDay * .15, 1. - exp(-t * .0024)); // the air between it and us
+      for (int k = 0; k < 6; k++) { vec3 o = p - uCores[k].xyz; col += vec3(.2, .46, .88) * uCores[k].w * (.2 + b * b * 1.6) / (1. + dot(o, o) * uCoreFall); }
       float gone = 1. - exp(-dens * step_ * (big > .5 ? .55 : 1.5));
       lit += col * gone * through; through *= 1. - gone;
       if (through < .01) break;

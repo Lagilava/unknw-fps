@@ -19368,7 +19368,7 @@ async function spawnEnemies(wave, options: any = {}) {
       } else if (ran >= 1.1 && cutscene.pilotFrom < 0) gunFlash.intensity = 0;
     }
     const key = film.key?.(t);
-    if (key) { placeFilm(key.at, gunFlashMuzzleTmp); placeCutsceneGlow(key.color, key.power); gunFlash.distance = 7; }
+    if (key) { if (key.site) gunFlashMuzzleTmp.fromArray(key.at); else placeFilm(key.at, gunFlashMuzzleTmp); placeCutsceneGlow(key.color, key.power); gunFlash.distance = 7; }
     if (film.turn) yaw.rotation.y = cutscene.heading + film.turn(t);
     if (cutscene.unveilFrom >= 0) {
       const veil = window.__rbFireSkyDome?.material?.uniforms?.uVeil;
@@ -19454,7 +19454,9 @@ async function spawnEnemies(wave, options: any = {}) {
           flameJetFX?.emit(flameFrame);
           if (flameFrame.surface) { filmSpot.copy(flameMuzzleTmp).addScaledVector(flameDirTmp, lands); flameJetFX?.emitSurface(filmSpot, flameUpNormal, flameDirTmp, fire.throttle, lands); }
           const light = flameJetFX?.lightSample(flameFrame, flameState.light);
-          if (light) { gunFlashMuzzleTmp.set(light.x, light.y, light.z); if (flameFrame.surface) gunFlashMuzzleTmp.lerp(flameMuzzleTmp, .6); placeCutsceneGlow(0xff8a3c, light.intensity); gunFlash.distance = GUN_FLASH_DISTANCE; }
+          if (light) { gunFlashMuzzleTmp.set(light.x, light.y, light.z); if (flameFrame.surface) gunFlashMuzzleTmp.lerp(flameMuzzleTmp, film.turn ? .85 : .6); // in a fast turn the stream trails behind the aim, and so must its light
+            if (film.dark) gunFlashMuzzleTmp.y = .55; // low, or its mirror image lies on the wet slab as a ball of its own
+            placeCutsceneGlow(0xff8a3c, light.intensity * (film.dark ? .6 : 1)); gunFlash.distance = GUN_FLASH_DISTANCE; }
         }
       }
     }
