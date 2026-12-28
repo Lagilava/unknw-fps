@@ -82,7 +82,7 @@ Room breach fps11/
 │   │   ├── crew_body.ts                       ← The clones' acting on top of the player's clips
 │   │   ├── face.ts / face_clips.ts            ← Moving faces, played from recordings of real people
 │   │   ├── zombie_character.ts                 ← Skinned zombie controller (clip layering)
-│   │   ├── zombie_motion.ts                    ← The zombies' Blender moves, and the six strains that share them out
+│   │   ├── zombie_motion.ts                    ← The zombies' Blender moves, and the five strains that share them out
 │   │   ├── zombie_assets.ts                    ← Zombie model/animation asset list
 │   │   ├── arena_weather.ts                    ← Weather per wave: sky dome, fog, rain, env light, lightning
 │   │   ├── rain.ts                             ← Falling rain, splashes, run-off, thrown water, and the map of what is under cover
@@ -906,7 +906,7 @@ cannot be judged from one still: film it as a strip.
   `choreography/zombie_moves.py` is every move: which recording it stands on (a zombie, a gorilla, a bear, someone stumbling), then keys over it. `zombies.py`
   writes `Zombie-Motion.blend` and `assets/zombies/motion.json.gz` (seconds to run; see `choreography/README.md`). Never pose a zombie in code.
   - No hand may go through the body (reported in the frenzy): `zombie_touch.py` measures it on the skin and corrects it on every run. Check a new move with it.
-  - `modules/zombie_motion.ts` reads the file and holds `STRAINS`: six ways of being a zombie (sprinter, reacher, stumbler, stooper, scuttler on all fours,
+  - `modules/zombie_motion.ts` reads the file and holds `STRAINS`: five ways of being a zombie (sprinter, reacher, stooper, scuttler on all fours,
     brute), each with its own run, walk, idle, blows, leap, rise and pace, dealt like cards. A new strain needs its own `chase` and `blows`; paces average 1.
   - What scares: the head stays on you while the body breaks up under it (`gaze`), dead arms with real weight (`limpR`), stillness and then too much speed.
     Never both arms held out in front.

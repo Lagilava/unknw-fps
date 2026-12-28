@@ -28,17 +28,15 @@ export interface Strain {
 
 export const STRAINS: Strain[] = [
   // Flat out behind its own face, arms dead behind it.
-  { name: "sprinter", chase: "sprint", prowl: "shamble", idle: "sway", pace: 1.16, blows: ["rake", "latch", "backhandLeft", "frenzy"], leaps: 7, notice: ["", "", "scream"], rises: ["riseFront", "riseSide"] },
+  { name: "sprinter", chase: "sprint", prowl: "shamble", idle: "sway", pace: 1.12, blows: ["rake", "latch", "backhandLeft", "frenzy"], leaps: 7, notice: ["", "", "scream"], rises: ["riseFront", "riseSide"] },
   // One claw out in front the whole way.
-  { name: "reacher", chase: "reach", prowl: "drag", idle: "idle", pace: 1.04, blows: ["latch", "chop", "rakeLeft", "backhand"], leaps: 10, notice: ["scream", ""], rises: ["riseBack", "riseSide"] },
-  // Falling forward and never landing.
-  { name: "stumbler", chase: "stagger", prowl: "shamble", idle: "sway", pace: .8, blows: ["thrash", "frenzy", "rakeTwo", "chopLeft"], leaps: 0, notice: ["", "scream"], rises: ["riseSide", "riseBack"] },
+  { name: "reacher", chase: "reach", prowl: "drag", idle: "idle", pace: 1, blows: ["latch", "chop", "rakeLeft", "frenzy"], leaps: 10, notice: ["scream", ""], rises: ["riseBack", "riseSide"] },
   // Bent double and quick.
-  { name: "stooper", chase: "stoop", prowl: "stalk", idle: "lurk", pace: 1.12, blows: ["rakeTwo", "backhand", "chopLeft", "latch"], leaps: 5, notice: ["", "roar"], rises: ["riseFront", "riseBack"] },
+  { name: "stooper", chase: "stoop", prowl: "stalk", idle: "lurk", pace: 1.07, blows: ["rakeTwo", "backhand", "chopLeft", "latch"], leaps: 5, notice: ["", "roar"], rises: ["riseFront", "riseBack"] },
   // On all fours.
-  { name: "scuttler", chase: "scuttle", prowl: "stalk", idle: "lurk", pace: .92, blows: ["chop", "hammer", "hammerLeft", "latch"], leaps: 4.5, notice: ["roar", ""], rises: ["riseFront"], low: true },
+  { name: "scuttler", chase: "scuttle", prowl: "stalk", idle: "lurk", pace: .89, blows: ["chop", "hammer", "hammerLeft", "latch"], leaps: 4.5, notice: ["roar", ""], rises: ["riseFront"], low: true },
   // Upright and heavy.
-  { name: "brute", chase: "run", prowl: "walk", idle: "idle", pace: .96, blows: ["hammer", "chop", "thrash", "hammerLeft", "backhandLeft"], leaps: 0, notice: ["roar", "scream"], rises: ["riseBack", "riseSide"] },
+  { name: "brute", chase: "run", prowl: "walk", idle: "idle", pace: .92, blows: ["hammer", "chop", "thrash", "hammerLeft", "backhandLeft"], leaps: 0, notice: ["roar", "scream"], rises: ["riseBack", "riseSide"] },
 ];
 
 let deck: number[] = [];

@@ -37,8 +37,6 @@ def build(folder, only=None):
     # Bent low, one claw already out for you, the other arm dead.
     gait("reach", "16_35", .1, .85, dict(bend=26, twist=lambda u: 14 + 7 * np.sin(2*np.pi*u), gaze=1, nod=4, turn=-4, tilt=-14, limpL=1, wind=1.6, jaw=.5, claw=.1, hipY=-.07,
          handR=[(0, -.14, 1.36, .74, 1), (.18, -.2, 1.44, .8, 1), (.36, -.12, 1.3, .7, 1), (.55, -.24, 1.4, .78, 1)]), stride=1.15)
-    # Falls forward the whole way and never lands.
-    gait("stagger", "104_13", 1., 4.35, dict(gaze=.85, nod=6, tilt=beat(1, 16), jaw=.55, claw=.15), stride=1.3, seam=.3, search=.3, steady=.55)
     # Doubled over and quick, like something used to four legs.
     gait("stoop", "139_10", 1.95, 2.7, dict(bend=16, gaze=1, nod=4, tilt=beat(1, 9), jaw=.35, claw=.75, hipY=-.05, shrugR=8, shrugL=8), stride=1.12)
     # On all fours.
