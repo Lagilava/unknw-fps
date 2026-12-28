@@ -22,7 +22,8 @@ REC=json.load(open(HERE/'hand-work-recordings.json'))
 STAND=1.12                     # how far from the middle of the machine or the box the player stands
 BOX=1.0
 SLOT=Vector((.20,STAND-.53,1.03))
-rad=math.radians; WRIST=56
+RIM=.815                       # the top of the box's front rim
+rad=math.radians; WRIST=56; PALM_UP,PALM_DOWN=88,82
 def smooth(x): x=min(1,max(0,x)); return x*x*(3-2*x)
 def lerp(a,b,k): return a+(b-a)*k
 def track(keys,t,soft=True):
@@ -41,6 +42,7 @@ def rec(name,t):
 def ax(d,h):
     """frame: x along the limb, z its hinge or the palm's back"""
     x=d.normalized(); z=(h-x*h.dot(x)).normalized(); return Matrix((x,z.cross(x),z)).transposed()
+EASY=(.14,.2,.26,.32)            # an easy open hand: each finger a little more bent than the one before
 class Rig:
     def __init__(s,path):
         bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.import_scene.gltf(filepath=path,bone_heuristic='TEMPERANCE')
@@ -95,18 +97,25 @@ class Rig:
             H=h['hand']; inner=s.palmIn[S]
             for _ in range(8):
                 A,B,T=s.limb(S+'Arm',S+'ForeArm',S+'Hand',h['palm']-H@inner,Vector(h['elbow']),146)
-                f=(T-B).normalized(); x=(H.to_matrix()@s.F[S+'Hand'].transposed()).col[0]; over=x.angle(f)-rad(WRIST)
+                f=(T-B).normalized(); x=(H.to_matrix()@s.F[S+'Hand'].transposed()).col[0]; over=x.angle(f)-rad(h.get('wrist',WRIST))
                 if over<=0: break
                 H=Quaternion(x.cross(f).normalized(),over)@H          # a wrist folds no further: the hand gives way, not the joint
             u=(B-A).normalized(); f=(T-B).normalized(); hinge=u.cross(f)*sg; hinge.normalize()
             Hf=H.to_matrix()@s.F[S+'Hand'].transposed(); Fr=ax(f,hinge)
             tw=(Fr.transposed()@Hf).to_quaternion(); roll=2*math.atan2(tw.x,tw.w); roll=(roll+math.pi)%(2*math.pi)-math.pi
+            if h.get('human'):
+                # An empty hand turns only as far as a forearm does: palm up at PALM_UP, palm down at PALM_DOWN, thumb up at 0.
+                want=min(rad(h.get('up',PALM_UP)),max(-rad(PALM_DOWN),(roll*-sg+rad(130))%(2*math.pi)-rad(130))); back=(want*-sg-roll)*(1-h['hold'])
+                H=Quaternion(f,back)@H; Hf=H.to_matrix()@s.F[S+'Hand'].transposed(); roll+=back
             s.setw(S+'Arm',ax(u,hinge)@s.F[S+'Arm']); s.setw(S+'ForeArm',Fr@Matrix.Rotation(roll*.6,3,'X')@s.F[S+'ForeArm']); s.setw(S+'Hand',H.to_matrix())
             o=1-h['open'];
             for i,n in enumerate(['Index','Middle','Ring','Pinky']):
                 for j in (1,2,3):
-                    b=s.pb[P+S+'Hand'+n+str(j)]; q=s.basis[b.name].to_quaternion(); b.matrix_basis=Matrix.LocRotScale(s.basis[b.name].translation,Quaternion().slerp(q,.35+.65*o),None)
-            s.diag[S]=dict(elbow=180-math.degrees((A-B).angle(T-B)),bend=math.degrees(f.angle(Hf.col[0])),twist=(math.degrees(2*math.atan2(tw.x,tw.w))+180)%360-180,miss=(s.palm(S)-h['palm']).length,slip=math.degrees(H.rotation_difference(h['hand']).angle)*h['hold'])
+                    b=s.pb[P+S+'Hand'+n+str(j)]; q=s.basis[b.name].to_quaternion(); c=EASY[i] if h.get('human') else .35
+                    b.matrix_basis=Matrix.LocRotScale(s.basis[b.name].translation,Quaternion().slerp(q,c+(1-c)*o),None)
+            if h.get('human'):
+                for j in (1,2,3): b=s.pb[P+S+'HandThumb'+str(j)]; q=s.basis[b.name].to_quaternion(); b.matrix_basis=Matrix.LocRotScale(s.basis[b.name].translation,Quaternion().slerp(q,.1+.9*o),None)
+            s.diag[S]=dict(elbow=180-math.degrees((A-B).angle(T-B)),bend=math.degrees(f.angle(Hf.col[0])),twist=(math.degrees(2*math.atan2(tw.x,tw.w))+180)%360-180,miss=(s.palm(S)-h['palm']).length,slip=math.degrees(H.rotation_difference(h['hand']).angle)*h['hold'],palm=math.degrees(roll)*-sg,hold=h['hold'],H=H.copy(),at=T.copy(),el=B.copy())
         bpy.context.view_layer.update()
 def wrists(r,k):
     """shoulders of the bent body with the arms left alone"""
@@ -127,6 +136,7 @@ def free(S,k):
     """an empty hand, by where its fingers point and its back faces; keyed for the right, mirrored for the left"""
     m=1 if S=='Right' else -1; return ax(Vector((k[0]*m,k[1],k[2])),-Vector((k[3]*m,k[4],k[5])))
 # An empty hand: hanging ready; over the thing it is about to take; flat under a lid.
+IN=(-.12,.9,-.4,.95,.1,.2); FLAT=(-.12,.95,-.28,.1,.3,.95)
 READY=(.02,.55,-.83,.75,.55,.3); OVER=(-.08,.86,-.5,.45,.45,.77); UNDER=(-.05,.95,.3,.25,.3,-.92); SIDE=(-.35,.93,.05,.85,.3,.42)
 # Somebody taking an arrow from over the shoulder (subject 79 trial 86): seconds, wrist from the shoulder and elbow, as (out, ahead, up).
 OVERHEAD=[(1.08,.04,.05,-.77,-.02,-.28,-.47),(1.14,.13,.23,-.46,.07,-.21,-.5),(1.18,.16,.31,-.17,.22,.01,-.5),(1.22,.16,.3,.01,.33,.2,-.39),(1.26,.13,.23,.15,.39,.32,-.21),(1.30,.12,.18,.21,.43,.33,-.08),(1.42,.11,.14,.26,.45,.31,.01)]
@@ -200,7 +210,7 @@ def pack(r):
 
 def box(r):
     """The gun goes over the shoulder, both hands throw the lid up, and later take the new gun out of the air (3.5)."""
-    w=Work(r); p0=r.palm0['Right']; LID=lambda a,m:Vector((.31*m,BOX+.51-1.08*math.cos(a),.84+1.08*math.sin(a)))
+    w=Work(r); p0=r.palm0['Right']; LID=lambda a,m:Vector((.27*m,BOX+.51-1.10*math.cos(a),.80+1.10*math.sin(a)))
     up=Quaternion((0,0,1),rad(-15))@Quaternion((1,0,0),rad(100))@w.flat                      # the barrel to the sky, on the way over the shoulder
     offer=Quaternion((0,0,1),rad(30))@w.flat; TAKE=Vector((.15,.40,1.18))
     def back(t):
@@ -209,11 +219,14 @@ def box(r):
         a=mixed(a,body('reach',lerp(3.1,3.62,smooth((t-.4)/.42)),1),smooth((t-.4)/.25))
         if t>.9: a=mixed(a,body('lift',lerp(9.1,10.8,smooth((t-.9)/.42)),1),smooth((t-.9)/.14))
         if t>1.22: a=mixed(a,body('shelf',lerp(2.0,2.6,smooth((t-1.22)/.5)),.8),smooth((t-1.22)/.35))
-        if t>1.6: b=body('shelf',2.6,.5); b['spine'][0]+=5; b['spine'][1]+=2*math.sin(t*2.1); b['head'][0]-=7; a=mixed(a,b,smooth((t-1.6)/.5))
+        if t>1.35: b=body('reach',3.5,.85); b['spine'][0]+=1.2*math.sin(t*2.6); b['spine'][1]+=1.5*math.sin(t*2.1); b['head'][0]-=6; b['head'][1]+=3*math.sin(t*1.9); a=mixed(a,b,smooth((t-1.35)/.4))
         if t>3.1: a=mixed(a,body('shelf',lerp(1.45,1.95,smooth((t-3.1)/.4)),1),smooth((t-3.1)/.25))
         if t>3.5: a=mixed(a,none,smooth((t-3.55)/.5))
-        sq=track([(0,0),(.3,0),(.62,1),(1.2,1),(1.7,.35),(3.1,.35),(3.5,.8),(4.1,0)],t)[0]
-        a['spine'][1]+=(34+12*track([(0,0),(.4,0),(.75,1),(1.15,1),(1.4,0)],t)[0])*sq; a['head'][1]-=30*sq; a['hips'][1]+=.12*track([(0,0),(.3,0),(.65,1),(1.2,1),(1.7,0)],t)[0]; return a
+        sq=track([(0,0),(.3,0),(.62,1),(1.2,1),(1.7,.85),(3.1,.85),(3.5,.8),(4.1,0)],t)[0]
+        a['spine'][1]+=(34+12*track([(0,0),(.4,0),(.75,1),(1.15,1),(1.4,0)],t)[0])*sq; a['head'][1]-=30*sq; a['hips'][1]+=.12*track([(0,0),(.3,0),(.65,1),(1.2,1),(1.7,0)],t)[0]
+        # Weight on the hands: the hips come up to the box and the back goes down over it.
+        on=track([(0,0),(.35,0),(.7,.85),(.95,.85),(1.24,0),(1.38,0),(1.72,.9),(2.2,.78),(3.08,.78),(3.45,0)],t)[0]; a['head'][0]-=27*track([(1.5,0),(2.1,1),(3.1,1),(3.45,0)],t)[0]     # looking up at what comes out
+        a['spine'][0]+=19*on; a['head'][0]-=14*on; a['hips'][1]+=.13*on; a['hips'][2]-=.08*on; a['spine'][1]+=8*on; a['head'][1]-=7*on; return a
     def gun(t):
         if t<.6:
             return Vector(track([(0,*p0),(.14,.20,.34,1.30),(.30,.25,.20,1.52),(.42,.21,-.02,1.50),(.60,.12,-.22,1.05)],t)),r.Q0.slerp(up,smooth(t/.34))
@@ -221,21 +234,34 @@ def box(r):
     def lid(t): return rad(27)*smooth((t-.92)/.3)**1.3 if t<1.3 else rad(27)
     def at(t):
         b=back(t); sh=w.shoulders(b); g,q=gun(t); k=dict(b,gun=g+q@r.off,gunq=q,hidden=.58<t<3.2,grip=g)
+        gunq_at=lambda t,S:gun(t)[1]@r.rel[S]
         for S in ('Right','Left'):
             m=1 if S=='Right' else -1; R=S=='Right'; held=g+(q@r.leftOn if not R else Vector((0,0,0))); hq=q@r.rel[S]
-            on=3.5 if R else 3.6; off=.40 if R else .06; rest=Vector((.20*m,.22 if R else .32,1.02)); reach=.82 if R else .62
+            on=3.5 if R else 3.6; off=.40 if R else .06; rest=Vector((.29*m,.445,RIM+.03)); reach=.84 if R else .62
             hold=(1-smooth((t-off)/.1)) if t<2 else smooth((t-on+.12)/.12)
             edge=LID(lid(t),m); start=gun(off)[0]+(gun(off)[1]@r.leftOn if not R else Vector((0,0,0)))
+            # Under the lid and up with it, then down on to the rim to lean there and look in, then out to the gun.
+            down=1.72 if R else 1.66; go=3.12 if R else 3.2
             if t<.95: fp,e=w.fit(S,b,sh,[(off,'reach',3.15,start),(reach,'reach',3.6,edge),(2,'reach',3.6,edge)],max(t,off))
-            else: fp,e=w.fit(S,b,sh,[(.95,'lift',9.2,edge),(1.22,'lift',10.8,edge),(1.75,'lift',9.6,rest),(3.08,'lift',9.6,rest),(on,'lift',10.6,g if R else g+q@r.leftOn),(5,'lift',10.6,None)],t)
-            if t>3.08: _,e=w.raw(S,sh,'shelf',lerp(1.3,1.7,smooth((t-3.08)/.4)))
-            if R and t<.75:
-                o=track(OVERHEAD,1.08+.34*smooth(t/.38) if t<.45 else 1.42-.3*smooth((t-.45)/.3)); e=Vector(e).normalized().lerp(Vector(o[3:]).normalized(),1-smooth((t-.5)/.25))
-                if t>off: fp=fp.lerp(sh[S]+Vector(o[:3])*w.L[S],0)
-            fk=track([(0,*OVER),(reach-.1,*OVER),(reach+.05,*UNDER),(1.22,*UNDER),(1.6,*READY),(3.08,*READY),(3.4,*SIDE),(5,*SIDE)],t)
+            elif t<go: fp,e=w.fit(S,b,sh,[(.95,'lift',9.2,edge),(1.24,'lift',10.8,edge),(down,'lift',9.4,rest),(5,'lift',9.4,rest)],t)
+            else: fp,e=w.fit(S,b,sh,[(go,'lift',9.4,rest),(on,'lift',10.6,held),(5,'lift',10.6,None)],t)
+            if R and t<1: fp+=Vector((.17,.03,.02))*math.sin(math.pi*min(1,max(0,(t-off)/.42)))       # round the shoulder, not through it
+            fp.z+=.07*track([(1.24,0),(1.45,1),(down,0)],t)[0]           # over the rim, not through it
+            # Elbows: by the ribs to lift, easy and a little out to lean, under the gun to take it.
+            e=Vector(e).normalized(); out=lambda x,y,z:Vector((x*m,y,z)).normalized()
+            LIFT,LEAN,GRAB=out(.5,-.6,-.62),out(.62,-.62,-.48),out(.45,-.35,-.82)
+            c=track([(0,0,0,0),(off if R else reach-.3,0,0,0),(reach-(.2 if R else .05),1,0,0),(1.24,1,0,0),(down,0,1,0),(go,0,1,0),(on-.08,0,0,1),(5,0,0,1)],t)
+            e=e*(1-sum(c))+LIFT*c[0]+LEAN*c[1]+GRAB*c[2]
+            if R and t<.7:
+                o=track(OVERHEAD,1.08+.34*smooth(t/.38)); e=e.normalized().lerp(Vector(o[3:]).normalized(),1-smooth((t-.4)/.26)); e+=out(.8,.15,-.55)*track([(.4,0),(.55,1.5),(.75,0)],t)[0]
+            fk=track([(0,*(UNDER if R else IN)),(reach-.16,*(UNDER if R else IN)),(reach,*UNDER),(1.24,*UNDER),(1.44,*IN),(down,*FLAT),(go,*FLAT),(go+.2,*IN),(5,*IN)],t)
             fq=(free(S,fk)@r.F[S+'Hand']).to_quaternion(); live=1-smooth(t/.2) if t<2 else smooth((t-3.7)/.4)
+            if t<1: fq=gunq_at(off,S).slerp(fq,smooth((t-off)/(.36 if R else .22)))      # off the gun, the hand turns over on its way
+            turn=max(hold,smooth((t-go-.12)/(on-go-.16)) if t>go else 0)   # the open hand is already turned for the grip when it gets there
             a=r.live; el=(a[S+'ForeArm'].translation-a[S+'Arm'].translation).normalized()
-            k[S]=dict(clav=(0,0),palm=fp.lerp(held,hold),hand=fq.slerp(hq,hold),elbow=tuple(Vector(e).normalized().lerp(el,live)),open=1-hold,hold=hold)
+            k[S]=dict(clav=(0,0),palm=fp.lerp(held,hold),hand=fq.slerp(hq,turn),elbow=tuple(e.normalized().lerp(el,live)),open=1-hold,hold=max(hold,turn),human=True)
+            if t<go: k[S]['wrist']=track([(off,WRIST),(off+.1,16),(reach-.14,16),(reach,WRIST),(1.2,WRIST),(1.32,20),(down-.16,20),(down,WRIST)],t)[0]    # through the air the wrist is loose, near straight
+            if R and t<.9: k[S]['up']=track([(.4,60),(.52,15),(.64,15),(reach,PALM_UP)],t)[0]        # coming off the back the palm faces the ear, not the crowd
         return k
     return at,4.1
 CLIPS=dict(pack=pack,box=box)
@@ -255,7 +281,10 @@ def stage(clip):
     def cube(at,size,c):
         bpy.ops.mesh.primitive_cube_add(size=1,location=at); o=bpy.context.object; o.scale=size; m=bpy.data.materials.new('c'); m.use_nodes=True; m.node_tree.nodes['Principled BSDF'].inputs[0].default_value=(*c,1); o.data.materials.append(m); return o
     if clip=='pack': cube((0,STAND,1.45),(1.35,.96,.52),(.05,.25,.22)); cube((0,STAND,.44),(1.35,.96,.88),(.05,.25,.22)); cube((0,STAND,SLOT.z),(1.02,1.0,.3),(.005,.005,.005))
-    else: cube((0,BOX,.4),(1.78,1.02,.78),(.2,.12,.05))
+    else: cube((0,BOX,.4),(1.78,1.02,.78),(.2,.12,.05)); return lid_plate(cube)
+def lid_plate(cube):
+    h=bpy.data.objects.new('hinge',None); bpy.context.scene.collection.objects.link(h); h.location=(0,BOX+.51,.80); o=cube((0,-.52,.08),(1.8,1.04,.14),(.05,.25,.22)); o.parent=h; return h
+def LIFTED(t): return rad(27)*smooth((t-.92)/.3)**1.3 if t<1.22 else rad(min(115,27+(t-1.22)*300))
 
 def gltf_nodes(path):
     import struct
@@ -272,13 +301,14 @@ def gltf_nodes(path):
     return W
 ARMS=[S+n for S in ('Right','Left') for n in ('Shoulder','Arm','ForeArm','Hand')]
 FINGERS=[S+'Hand'+n+str(j) for S in ('Right','Left') for n in ('Index','Middle','Ring','Pinky') for j in (1,2,3)]
+THUMBS=[S+'HandThumb'+str(j) for S in ('Right','Left') for j in (1,2,3)]
 def bake(r,path,out):
     """Blender turns bones to suit itself; the live pose, known in both, gives the turn back."""
-    Z=Matrix(((1,0,0),(0,0,-1),(0,1,0))); G=gltf_nodes(path); Kb={n:r.live[n].to_3x3().normalized().transposed()@Z@G[n] for n in ['Spine2']+ARMS+FINGERS}
+    Z=Matrix(((1,0,0),(0,0,-1),(0,1,0))); G=gltf_nodes(path); Kb={n:r.live[n].to_3x3().normalized().transposed()@Z@G[n] for n in ['Spine2']+ARMS+FINGERS+THUMBS}
     parent=lambda n:'Spine2' if n.endswith('Shoulder') else r.pb[P+n].parent.name[len(P):]
     game=lambda q:(q.x,q.z,-q.y,q.w)            # a turn, from Blender's axes to the game's
     o='// Baked by src/scripts/animate-hand-work.py. Do not edit by hand.\n'
-    o+='export const WORK_FPS = %d;\nexport const WORK_ARMS = %s;\nexport const WORK_FINGERS = %s;\n'%(FPS,json.dumps(ARMS),json.dumps(FINGERS))
+    o+='export const WORK_FPS = %d;\nexport const WORK_ARMS = %s;\nexport const WORK_FINGERS = %s;\n'%(FPS,json.dumps(ARMS),json.dumps(FINGERS+THUMBS))
     def quats(names,last):
         w={n:r.m(n).to_3x3().normalized()@Kb[n] for n in Kb}; row=[]
         for n in names:
@@ -287,8 +317,9 @@ def bake(r,path,out):
             last[n]=q; row+=[q.x,q.y,q.z,q.w]
         return row
     fmt=lambda row:'['+','.join(('%g'%round(v,4)).replace('0.','.',1) if abs(v)<1 else '%g'%round(v,4) for v in row)+']'
-    o+='/** How far each hand holds the gun when the pose was baked: finger turns of an open hand. */\n'
-    k=box(r)[0](1.8); r.pose(k); o+='export const WORK_OPEN = '+fmt(quats(FINGERS,{}))+';\n'
+    o+='/** Finger turns of the open hand, per job. At the press the thumbs stay as they hold the gun. */\nexport const WORK_OPEN = {\n'
+    r.pose(pack(r)[0](1.3)); o+='  pack: '+fmt(quats(FINGERS,{}))+',\n'
+    r.pose(box(r)[0](2.4)); o+='  box: '+fmt(quats(FINGERS+THUMBS,{}))+',\n};\n'
     o+='/** Per frame: hips right, up, back (m), their bend; torso lean, twist, tilt; head nod, turn, tilt (degrees); the right palm (right, up, back) and the gun\'s turn from how it is held level ahead; how far right and left hand hold it; then x, y, z, w for each arm bone in its parent. */\n'
     o+='export const WORK_CLIPS = {\n'
     for name,make in CLIPS.items():
@@ -304,18 +335,21 @@ def main(r,src,what,rest):
     if what=='bake': bake(r,src+'/hold-rifle.glb','src/modules/hand_work_clip.ts')
     elif what=='check':
         for name,make in CLIPS.items():
-            at,T=make(r); print(name)
+            at,T=make(r); print(name); was={}
             for f in range(round(T*FPS)+1):
                 r.pose(at(f/FPS)); bad=[]
                 for S in ('Right','Left'):
                     d=r.diag[S]
-                    if d['miss']>.012 or d['elbow']>146 or d['slip']>25 or 'all' in rest: bad.append(S[0]+' elbow %3d bend %3d twist %4d miss %.3f slip %3d'%tuple(d[x] for x in ('elbow','bend','twist','miss','slip')))
+                    p=was.get(S,d); was[S]=d; spin=math.degrees(p['H'].rotation_difference(d['H']).angle)*FPS; fast=(d['at']-p['at']).length*FPS; el=(d['el']-p['el']).length*FPS
+                    if d['miss']>.012 or d['elbow']>146 or d['slip']>25 or d['hold']<.5 and not -84<d['palm']<90 or spin>900 or el>4 or 'all' in rest:
+                        bad.append(S[0]+' elbow %3d bend %3d palm %4d miss %.3f slip %3d'%tuple(d[x] for x in ('elbow','bend','palm','miss','slip'))+' spin %4d hand %.1f elbow %.1f m/s'%(spin,fast,el))
                 if bad: print('%.2f'%(f/FPS),*bad)
     elif what=='film':
         from PIL import Image
-        name,views,frames,out=rest; at,T=CLIPS[name](r); stage(name); V=views.split(','); F=[int(x) for x in frames.split(',')]; im=Image.new('RGB',(300*len(F),300*len(V)))
+        name,views,frames,out=rest; at,T=CLIPS[name](r); cover=stage(name); V=views.split(','); F=[int(x) for x in frames.split(',')]; im=Image.new('RGB',(300*len(F),300*len(V)))
         for j,f in enumerate(F):
             r.pose(at(f/FPS))
+            if name=='box': cover.rotation_euler.x=-LIFTED(f/FPS)
             for i,v in enumerate(V): camera(v); bpy.context.scene.render.filepath='/tmp/hw.jpg'; bpy.ops.render.render(write_still=True); im.paste(Image.open('/tmp/hw.jpg'),(300*j,300*i))
         im.save(out,quality=88)
     else:

@@ -104,9 +104,10 @@ export function createHandWork(THREE: typeof import("three"), root: any, model: 
         v.copy(at).sub(along.copy(hand.inner).applyQuaternion(wantQ)); rig.reach(l, v, hint, 1);
         rig.level(l, wantQ); l.c.updateWorldMatrix(false, true);
       });
+      const flat = WORK_OPEN[work];
       fingers.forEach((bone, i) => {
-        const open = (1 - row[HOLD + (i < fingers.length / 2 ? 0 : 1)]) * w;
-        if (bone && open > .01) bone.quaternion.slerp(q.fromArray(WORK_OPEN, i * 4), open);
+        const open = (1 - row[HOLD + (WORK_FINGERS[i].startsWith("Right") ? 0 : 1)]) * w;
+        if (bone && open > .01 && i * 4 < flat.length) bone.quaternion.slerp(q.fromArray(flat, i * 4), open);
       });
       gun.position.copy(root.worldToLocal(at.copy(offset).applyQuaternion(gunQ).add(palm)));
       gun.quaternion.copy(inverse).multiply(gunQ);

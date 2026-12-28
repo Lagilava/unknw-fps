@@ -15126,7 +15126,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   /** Sets the press going. `t` below zero waits for the player to walk up; without hands it starts at the lever. */
   function runPress(level, options: any = {}) {
-    packState.run = { t: options.t ?? PRESS.sound, level, side: options.side ?? 1, remote: !!options.remote, gun: options.gun ?? null, blow: 0, sounded: false, marked: false, steam: 0, mine: !options.remote };
+    packState.run = { t: options.t ?? PRESS.sound, level, wound: level, until: PRESS.seconds, side: options.side ?? 1, remote: !!options.remote, gun: options.gun ?? null, blow: 0, sounded: false, marked: false, steam: 0, mine: !options.remote };
   }
   /** The gun comes out engraved: the cut glows from end to end and cools. */
   function finishPackMark() {
@@ -15155,13 +15155,13 @@ async function spawnEnemies(wave, options: any = {}) {
   function updatePress(dt) {
     const run = packState.run, root = packState.station, parts = root.userData.moving, heatMat = root.userData.heat;
     if (!run) { heatMat.opacity = 0; return; }
-    run.t += dt;
+    run.t += dt; run.wound += (run.level - run.wound) * Math.min(1, dt * 6);
     if (!run.sounded && run.t >= PRESS.sound) {
       run.sounded = true;
       if (run.remote) audio.play("pack_upgrade", { at: { x: root.position.x, y: 1.2, z: root.position.z }, volume: .8, jitter: 0 });
       else sfxPackUpgrade(run.level);
     }
-    const { head, shutter, heat } = pressMotion(run.t, run.level);
+    const { head, shutter, heat } = pressMotion(run.t, run.wound);
     if (parts) { parts.head.position.y = parts.headY + head; parts.shutter.position.y = parts.shutterY - .32 * shutter; }
     heatMat.opacity = heat * .95;
     heatMat.color.setHex(0xff6a1c).lerp(pressWhite, Math.max(0, heat - .6) * 1.1);
@@ -15172,7 +15172,7 @@ async function spawnEnemies(wave, options: any = {}) {
       run.steam = .07;
       particleFX?.emit("pressSteam", { x: root.position.x + (Math.random() - .5) * .7, y: 1.1, z: root.position.z + run.side * .56 }, { x: 0, y: .6, z: run.side }, { intensity: 1 - (run.t - PRESS.open) * .8 });
     }
-    if (run.t > PRESS.seconds) packState.run = null;
+    if (run.t > run.until) packState.run = null;
   }
   const pressWhite = new THREE.Color(0xffe2b0), pressGlow = new THREE.Color(0xff8a3a);
 
@@ -15182,7 +15182,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const level = gunUpgradeLevels[currentGun] || 0;
     const cost = getPackCost(currentGun);
     const dist = Math.hypot(yaw.position.x - packState.station.position.x, yaw.position.z - packState.station.position.z);
-    packState.active = dist < 2.75 && game.state === "playing" && !benchBusy();
+    packState.active = dist < 2.75 && game.state === "playing" && !(benchBusy() && bench.work !== "pack"); // at the press you may keep buying
     packState.prompt = packState.active
       ? flameEquipped()
         ? flameLevel >= MAX_FLAME_LEVEL
@@ -15201,7 +15201,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // a glowing beacon in the dark (emissive only, no lights).
     const visualActive = packState.active || remotePackActive || darkWaveActive || !!packState.run;
     // The rings ride on the crosshead, spin up as it winds and are knocked still by the blow.
-    const run = packState.run, lift = run ? pressMotion(run.t, run.level) : null, wind = lift ? Math.max(0, lift.head) * 14 : 0, rise = lift ? lift.head * .8 : 0;
+    const run = packState.run, lift = run ? pressMotion(run.t, run.wound) : null, wind = lift ? Math.max(0, lift.head) * 14 : 0, rise = lift ? lift.head * .8 : 0;
     const now = performance.now();
     const ringPulse = 0.5 + Math.sin(now * 0.0048) * 0.5;
     // Blackout polish: the beacon BREATHES in the dark (slow throb) instead of
@@ -15885,6 +15885,13 @@ async function spawnEnemies(wave, options: any = {}) {
 
   /** The upgrade is paid for and counts already; this is the show of it. */
   function startPress(level, gun) {
+    const show = packState.run;
+    if (show?.mine && show.gun === gun) {
+      // Several levels bought in a row are one show: it goes on, hits as hard as the newest level and engraves them all at once.
+      show.level = level; show.until = Math.max(show.until, show.t + 1.5);
+      if (show.marked) { show.marked = false; audio.play("land_metal", { volume: .3, rate: 1.25 }); } else audio.play("gear", { volume: .35 });
+      return;
+    }
     finishPackMark(); // the last one, if it was cut short
     const side = Math.sign(yaw.position.z - packState.station.position.z) || 1;
     runPress(level, startBench("pack", packState.station) ? { t: bench.t, side, gun } : { side, gun });
@@ -16592,8 +16599,9 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function tryInteract() {
-    if (benchBusy()) return;
+    if (benchBusy() && bench.work !== "pack") return;
     if (packState.active) { tryPackUpgrade(); return; }
+    if (benchBusy()) return;
     if (perkMachineState.active) { openPerkScreen(); return; }
     if (mysteryBoxState.active) { tryMysteryBox(); return; }
     if (carAlarmState.active) { tryTriggerCarAlarm(); return; }

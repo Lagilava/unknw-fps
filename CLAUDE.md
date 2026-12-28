@@ -410,6 +410,8 @@ Earned the hard way on the flamethrower:
     `modules/hand_work_clip.ts`, played by `modules/hand_work.ts`. Never pose them in code. Move the mouth, box or standing place and it must be baked again.
   - In the game: `startBench` / `updateBench` / `applyBenchHands` / `aimBenchCamera`. What was bought counts at once, so any NEW key press (moving, jumping, firing, aiming) ends it
     at once and loses nothing; keys already held do not. If the player cannot stand there, the machine does it alone. Co-op teammates see the machine and the box work.
+  - **Levels bought in a row are one animation** (asked for: players spam it): E keeps buying during the press, `startPress` adds it to the running show and all of it is engraved at once.
+  - An empty hand turns only as far as a forearm does (`human` in the script; players saw "funny" hands): palms under the lid, then resting on the rim, never hanging in the air. `check` prints the turn.
   - `runPress` / `pressBlow`: every level winds higher and hits harder. The box: `boxShow` slows down and nearly gives a rare one; rare guns (`isRare`) come up in gold.
     The dud is `teddy.glb` (`build-teddy.py`, then `pack-weapons.mjs`), squeak by `build-teddy-sound.py`. The press's moving parts are `Shutter` and `Crosshead` in `yard-press.glb`.
   - The old ring and shockwave burst was removed on request: do not bring it back. The light in the box must never burn out the guns.
