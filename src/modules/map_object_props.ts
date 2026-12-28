@@ -1,0 +1,216 @@
+// What the things in map_objects.ts look like: the models (src/scripts/build-map-objects.py), the crane's load cut loose from the
+// building-site set, and the water and fire they throw. No lights: the light count must not change (CLAUDE.md).
+import type * as ThreeTypes from "three";
+import { BALL, CRANE, type MapObjects, type Thing } from "./map_objects";
+import { createGLTFLoader } from "./three_loaders";
+
+type Three = typeof ThreeTypes;
+const URL_KIT = "../assets/world/map-objects.glb";
+/** The load and its hook in the building-site set: the boxes its triangles lie in, by material. */
+const LOAD = [
+  { mesh: /wood solid/, x: [6, 10], y: [9.8, 11.2], z: [23.5, 30] },
+  { mesh: /paint thin/, x: [6, 10], y: [10.6, 13.3], z: [23.5, 30] },
+  { mesh: /paint solid/, x: [6, 10], y: [13, 14], z: [25, 28.5] },
+];
+const ROPE_TOP = 13.7;
+
+/** One mesh per model and material, unpacked to plain metres. */
+async function loadKit(THREE: Three, GLTFLoader: any) {
+  const { scene } = await createGLTFLoader(THREE, GLTFLoader).loadAsync(URL_KIT), kit: Record<string, Record<string, ThreeTypes.BufferGeometry[]>> = {};
+  scene.updateMatrixWorld(true);
+  scene.traverse((part: any) => {
+    if (!part.isMesh) return;
+    const from = part.geometry, out = new THREE.BufferGeometry(), count = from.attributes.position.count;
+    for (const [name, size] of [["position", 3], ["normal", 3], ["uv", 2], ["color", 3]] as const) {
+      const a = from.attributes[name], b = new Float32Array(count * size);
+      for (let i = 0; i < count; i++) for (let k = 0; k < size; k++) b[i * size + k] = a.getComponent(i, k);
+      out.setAttribute(name, new THREE.BufferAttribute(b, size));
+    }
+    out.setIndex(new THREE.BufferAttribute(new Uint32Array(from.index.array), 1));
+    out.applyMatrix4(part.matrixWorld);
+    const [, piece, material] = /([A-Za-z]+)_([A-Za-z]+)$/.exec(part.name)!;
+    ((kit[piece] ??= {})[material === "Lit" ? "Lit" : "Painted"] ??= []).push(out);
+  });
+  return kit;
+}
+
+function join(THREE: Three, parts: ThreeTypes.BufferGeometry[]) {
+  const out = new THREE.BufferGeometry(), index: number[] = []; let base = 0;
+  for (const g of parts) { for (const i of g.index!.array) index.push(i + base); base += g.attributes.position.count; }
+  for (const name of ["position", "normal", "uv", "color"]) {
+    const size = parts[0].attributes[name].itemSize, all = new Float32Array(base * size); let at = 0;
+    for (const g of parts) { all.set(g.attributes[name].array, at); at += g.attributes[name].array.length; }
+    out.setAttribute(name, new THREE.BufferAttribute(all, size));
+  }
+  out.setIndex(index); out.computeBoundingBox(); out.computeBoundingSphere();
+  return out;
+}
+
+/** Take the crane's load out of the building-site set, so that it can move. */
+function cutLoose(THREE: Three, scene: ThreeTypes.Scene) {
+  const load = new THREE.Group(); load.name = "Crane load";
+  const set = scene.getObjectByName("Interior set");
+  for (const mesh of (set?.children.slice() ?? []) as ThreeTypes.Mesh[]) {
+    const box = LOAD.find(b => b.mesh.test(mesh.name));
+    if (!box || !mesh.geometry?.index) continue;
+    const g = mesh.geometry, p = g.attributes.position, mine: number[] = [], rest: number[] = [], ix = g.index!.array;
+    const inside = (i: number) => p.getX(i) > box.x[0] && p.getX(i) < box.x[1] && p.getY(i) > box.y[0] && p.getY(i) < box.y[1] && p.getZ(i) > box.z[0] && p.getZ(i) < box.z[1];
+    for (let i = 0; i < ix.length; i += 3) (inside(ix[i]) && inside(ix[i + 1]) && inside(ix[i + 2]) ? mine : rest).push(ix[i], ix[i + 1], ix[i + 2]);
+    if (!mine.length) continue;
+    // Only the corners it uses, or the depth pass would carry the whole site twice.
+    const seat = new Map<number, number>(), out = new THREE.BufferGeometry();
+    const index = mine.map(i => { if (!seat.has(i)) seat.set(i, seat.size); return seat.get(i)!; });
+    for (const [name, a] of Object.entries(g.attributes) as Array<[string, ThreeTypes.BufferAttribute]>) {
+      const b = new Float32Array(seat.size * a.itemSize);
+      for (const [i, to] of seat) for (let k = 0; k < a.itemSize; k++) b[to * a.itemSize + k] = a.getComponent(i, k);
+      out.setAttribute(name, new THREE.BufferAttribute(b, a.itemSize));
+    }
+    out.setIndex(index); out.computeBoundingBox(); out.computeBoundingSphere();
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(rest), 1));
+    const loose = new THREE.Mesh(out, mesh.material);
+    loose.name = "Crane load / part"; loose.castShadow = mesh.castShadow; loose.receiveShadow = true; loose.userData.hidesLittle = true;
+    load.add(loose);
+  }
+  return load;
+}
+
+export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene, objects: MapObjects, GLTFLoader: any, wallMeshes: ThreeTypes.Object3D[]) {
+  const env = (window as any).RoomBreachEnvironment;
+  const kit = await loadKit(THREE, GLTFLoader);
+  const group = new THREE.Group(); group.name = "Things to use";
+  const painted = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .12, name: "Things / painted" });
+  painted.userData.impactSurface = "metal";
+  env.dressProp(THREE, painted, "enamel");
+  const leather = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .48, metalness: 0, name: "Things / leather" });
+  // The machines' own light is in their colours. It never lights anything else.
+  const lit = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .35, emissive: 0xffffff, emissiveIntensity: .5, name: "Things / lit front" });
+  lit.userData.impactSurface = "glass";
+  lit.onBeforeCompile = shader => { shader.fragmentShader = shader.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vColor.rgb;"); };
+  lit.customProgramCacheKey = () => "things-lit";
+  (scene.userData.nightGlow ||= []).push([lit, .4, 1.15]);
+
+  const shape = (piece: string, part = "Painted") => join(THREE, kit[piece][part]);
+  const whole = shape("GasCart"), burnt = shape("GasCartBurnt"), post = shape("CranePost"), machine = shape("Vending"), front = shape("Vending", "Lit"), football = shape("Ball");
+  const add = (geometry: ThreeTypes.BufferGeometry, material: ThreeTypes.Material, thing: Thing, name: string, still = true) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = `Thing / ${name}`; mesh.position.set(thing.x, thing.y, thing.z); mesh.rotation.y = thing.ry;
+    mesh.castShadow = material !== lit; mesh.receiveShadow = true;
+    mesh.userData.noInstancing = true; mesh.userData.hidesLittle = true;
+    if (still) wallMeshes.push(mesh);
+    group.add(mesh); mesh.updateMatrixWorld(true);
+    return mesh;
+  };
+  /** What stands in the way. For good: a wrecked trolley is as wide as a whole one, so nobody's route has to be worked out again. */
+  const block = (thing: Thing, w: number, d: number, h: number) => {
+    const turned = Math.abs(Math.sin(thing.ry)) > .7, [a, b] = turned ? [d, w] : [w, d];
+    scene.userData.propColliders.push({ minX: thing.x - a / 2, maxX: thing.x + a / 2, minZ: thing.z - b / 2, maxZ: thing.z + b / 2, minY: 0, maxY: h });
+  };
+  const carts = new Map<Thing, ThreeTypes.Mesh>(), balls = new Map<Thing, ThreeTypes.Mesh>();
+  for (const thing of objects.things) {
+    if (thing.kind === "gas") { carts.set(thing, add(whole, painted, thing, "gas bottles", false)); block(thing, .68, .62, 1.3); }
+    if (thing.kind === "crane") { add(post, painted, thing, "crane control"); block(thing, .6, .5, 1.7); }
+    if (thing.kind === "vending") { add(machine, painted, thing, "drinks"); add(front, lit, thing, "drinks front"); block(thing, 1, .76, 1.96); }
+    if (thing.kind === "ball") balls.set(thing, add(football, leather, thing, "football", false));
+  }
+  const load = cutLoose(THREE, scene);
+  if (load.children.length) {
+    const rope = new THREE.CylinderGeometry(.018, .018, 1, 5); rope.translate(0, -.5, 0); rope.deleteAttribute("uv");
+    const colour = new Float32Array(rope.attributes.position.count * 3).fill(.03); rope.setAttribute("color", new THREE.BufferAttribute(colour, 3));
+    for (const side of [-.25, .25]) {
+      const line = new THREE.Mesh(rope, leather);
+      line.name = "Crane load / rope"; line.position.set(CRANE.x - side * .95, ROPE_TOP, CRANE.z + side * .31); line.scale.y = .01;
+      line.userData.rope = true; group.add(line);
+    }
+  }
+  scene.add(group, load);
+  env.lightStreet(THREE, group);
+  const ropes = group.children.filter(o => o.userData.rope), turn = new THREE.Quaternion(), roll = new THREE.Vector3();
+  let hung = 0;
+
+  return {
+    group, load,
+    /** Put every model where the rules say it is. Touches nothing that has not changed, so the kept shadows stay kept. */
+    update() {
+      for (const [thing, mesh] of carts) {
+        const shape = thing.state === "spent" ? burnt : whole;
+        if (mesh.geometry !== shape) mesh.geometry = shape;
+      }
+      for (const [thing, mesh] of balls) {
+        const dx = thing.x - mesh.position.x, dz = thing.z - mesh.position.z, far = Math.hypot(dx, dz);
+        if (!far && thing.y === mesh.position.y) continue; // lying still
+        if (far > 1e-5 && far < 3) mesh.quaternion.premultiply(turn.setFromAxisAngle(roll.set(dz / far, 0, -dx / far), far / BALL.radius));
+        mesh.position.set(thing.x, thing.y, thing.z);
+      }
+      const drop = objects.loadDrop();
+      if (drop !== hung) {
+        hung = drop; load.position.y = -drop;
+        for (const rope of ropes) rope.scale.y = Math.max(.01, drop);
+      }
+    },
+  };
+}
+export type MapObjectProps = Awaited<ReturnType<typeof createMapObjectProps>>;
+
+// ── What they throw ──────────────────────────────────────────────────────────
+interface Hands {
+  particles: any; strike: any;
+  weather(): any; wake(): any;
+  burn(at: { x: number; y: number; z: number }, up: { x: number; y: number; z: number }, power: number): void;
+}
+const PRESETS: Record<string, any> = {
+  // Burning gas: out at once, slowed by the air, then rolling upwards.
+  gasFire: { layer: "add", shape: 12, count: 16, speed: [3, 11], spread: .95, life: [.45, .95], size: [.9, 3.7], sizePow: .5, clip: [.03, .72], heat: [1.25, .95], gain: 1.2,
+    color: [0xffb53c, 0x5a1204], colorMid: 0xff5f14, alpha: .95, gravity: -3.2, drag: 4.2, attack: .02, jitter: .35, rise: .5, occlusion: .9 },
+  gasSmoke: { layer: "alpha", shape: 14, count: 12, speed: [1.2, 4.5], spread: .7, life: [1.6, 3.2], size: [1, 4.4], sizePow: .55, clip: [.2, .95],
+    color: [0x3a3531, 0x55504a], alpha: .72, gravity: -1.7, drag: 2.1, fadeInAt: .1, attack: .16, jitter: .5, rise: .9, occlusion: .9 },
+  gasScrap: { layer: "alpha", shape: 7, count: 12, speed: [6, 14], spread: .8, life: [.9, 1.7], size: [.14, .1], color: [0x3b3936, 0x25221f], alpha: 1,
+    gravity: 16, drag: .4, bounce: .35, jitter: .3, rise: .8, occlusion: 1 },
+  // A burst main: a solid column that breaks into ropes and mist, and falls back all round.
+// Streaks and soft puffs, not the smoke shape: that one starts thin, and thin white over a pale street is nothing at all.
+  mainJet: { layer: "alpha", shape: 1, life: [.8, 1.35], size: [.5, .95], color: [0xffffff, 0xdfe9ec], alpha: .9, gravity: 13, drag: .12, attack: 0, stretch: 2.2, occlusion: 1 },
+  mainCore: { layer: "alpha", shape: 4, life: [.55, .85], size: [.24, 1.25], sizePow: .9, color: [0xffffff, 0xe4edf0], alpha: .62, gravity: 13, drag: .2, attack: 0, occlusion: 1 },
+  mainMist: { layer: "alpha", shape: 4, life: [.9, 1.5], size: [.8, 2.9], color: [0xf4f8fa, 0xdde6ea], alpha: .2, gravity: 2.4, drag: 1.2, attack: .2, occlusion: 1 },
+  mainSplash: { layer: "alpha", shape: 1, life: [.22, .42], size: [.2, .34], color: [0xffffff, 0xe4edf0], alpha: .75, gravity: 12, drag: .8, attack: 0, stretch: 1.6, occlusion: 1 },
+};
+
+export function createThingEffects(hands: Hands) {
+  const { particles, strike } = hands, up = { x: 0, y: 1, z: 0 }, rand = (a: number, b: number) => a + Math.random() * (b - a);
+  for (const [name, preset] of Object.entries(PRESETS)) particles.definePreset(name, preset);
+  const owed = { jet: 0, mist: 0, splash: 0, drops: 0 };
+  const due = (key: keyof typeof owed, perSecond: number, dt: number) => { owed[key] += perSecond * dt; const n = Math.floor(owed[key]); owed[key] -= n; return Math.min(n, 24); };
+  /** Is there room for the many small drops? */
+  const drops = (n: number, each: (drop: any) => void) => { const w = hands.weather(); if (w?.drop) for (let i = 0; i < n; i++) each(w.drop); };
+
+  return {
+    /** A bottle going off. */
+    blast(x: number, y: number, z: number) {
+      const at = { x, y: y + .7, z };
+      particles.emit("explosion", at, up, { intensity: .8 });
+      for (const name of ["gasFire", "gasSmoke", "gasScrap", "strikeMolten"]) particles.emit(name, at, up);
+      strike?.shell(x, 0, z, 5.4, 0xffb469, .32, 0, 1);
+      // Fuel thrown about goes on burning.
+      for (let i = 0; i < 5; i++) { const a = i * 1.256 + rand(0, .8), d = i ? rand(.7, 2.1) : 0; hands.burn({ x: x + Math.sin(a) * d, y: y + .01, z: z + Math.cos(a) * d }, up, .9); }
+    },
+
+    /** The cap flies off the hydrant. */
+    burst(x: number, y: number, z: number) {
+      particles.emit("strikeGrit", { x, y: y + .7, z }, up);
+      for (let i = 0; i < 40; i++) { const a = rand(0, 6.283), v = rand(2, 7); particles.spawn("mainSplash", x, y + .7, z, Math.sin(a) * v, rand(1, 5), Math.cos(a) * v, 0, 0, 1.6); }
+    },
+
+    /** One frame of the column. */
+    water(x: number, y: number, z: number, dt: number, t: number, seconds: number) {
+      // Full pressure at once; the last second and a half it sinks.
+      const power = Math.min(1, t * 6) * Math.min(1, Math.max(.12, (seconds - t) / 1.6)), top = y + .72, wave = 1 + .06 * Math.sin(t * 23) + .05 * Math.sin(t * 9.1);
+      for (let i = due("jet", 130, dt); i > 0; i--) { const a = rand(0, 6.283), v = 2.1 * Math.random() ** 1.5; particles.spawn(i % 2 ? "mainJet" : "mainCore", x, top, z, Math.sin(a) * v, 11.2 * power * wave * rand(.8, 1.04), Math.cos(a) * v, rand(0, dt), 0, 1); }
+      for (let i = due("mist", 16, dt); i > 0; i--) { const a = rand(0, 6.283), v = rand(.4, 1.8); particles.spawn("mainMist", x, top + 4.4 * power * power * rand(.5, 1), z, Math.sin(a) * v, rand(-.6, .8), Math.cos(a) * v, 0, 0, 1); }
+      const ring = () => { const a = rand(0, 6.283), d = .4 + 2.3 * power * Math.sqrt(Math.random()); return [x + Math.sin(a) * d, z + Math.cos(a) * d, Math.sin(a), Math.cos(a)]; };
+      for (let i = due("splash", 90, dt); i > 0; i--) { const [sx, sz, ax, az] = ring(); particles.spawn("mainSplash", sx, .05, sz, ax * rand(.3, 1.6), rand(1.2, 2.8), az * rand(.3, 1.6), 0, 0, 1); hands.wake()?.press(sx, sz, sx, sz, .16, .03); }
+      drops(due("drops", 620, dt), drop => {
+        const a = rand(0, 6.283), v = rand(.3, 2.3);
+        drop(x, top, z, Math.sin(a) * v, 10.8 * power * wave * rand(.72, 1.06), Math.cos(a) * v, rand(.012, .03), rand(1.3, 1.9), Math.random() < .3 ? 1 : 0, y < .1 ? 0 : .12);
+      });
+    },
+  };
+}
+export type ThingEffects = ReturnType<typeof createThingEffects>;

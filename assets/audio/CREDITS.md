@@ -29,6 +29,8 @@ The drones' armour (`armor_*`, `core_burst_*`, `wreck_land_*`) is synthesised fr
 [FSD50K](https://huggingface.co/datasets/Fhrozen/FSD50k) clips released as CC0, for the enemies' voices, bodies and falls
 (`build-enemies.py`), each at `freesound.org/s/<id>`: 60002, 104030, 104032, 127167, 128227, 132929, 160350, 166943, 169811, 170671, 187136, 193759, 196718, 196720, 196721, 218893, 218894, 218895, 221650, 222589, 233141, 233146, 233148, 233152, 233155, 233157, 233171, 233173, 233186, 242622, 242623, 244926, 249791, 249811, 256603, 257926, 263619, 269483, 270383, 280206, 319104, 328816, 340510, 340512, 340606, 341090, 341178, 344712, 346692, 346693, 346694, 346695, 369589, 369590, 375530, 375531, 375549, 375550, 377337, 380156, 384213, 386289, 389523, 394732, 395423, 396240, 396536, 398077, 401756, 406197, 406678, 410343, 415136, 426229, 429124, 429130, 433735.
 
+More of them for the things to use on the map (`build-things.py`): 57939, 88499, 177959, 250194, 328760, 349263, 349264, 349266, 349268, 369981, 406110.
+
 OpenGameArt pages (`opengameart.org/content/<name>`): 150-combat-sound-effects,
 80-cc0-creature-sfx, 80-cc0-creture-sfx-2, 75-cc0-breaking-falling-hit-sfx, 50-cc0-sci-fi-sfx,
 100-cc0-sfx-2, misc-sfx-pack, catching-fire, zombies-sound-pack, flare-ignition,
@@ -46,5 +48,6 @@ compressed-gas-leak-sfx, 100-cc0-sfx (water), 100-cc0-metal-and-wood-sfx (splint
 - **Intro cutscene** (`bank/cine_grid`, `cine_air`, `cine_rez`, `cine_hover`, `cine_teleport`): synthesised in `build-sfx.py`,
   with the landing taken from `land_concrete_1.ogg`.
 - **Car alarm** (`bank/car_alarm.ogg`): synthesised in `build-sfx.py`, no recordings.
+- **Hydrant** (`bank/hydrant_*.ogg`): the water is synthesised in `build-things.py`.
 - **Slow time** (`bank/slow_*.ogg`, `pack_*.ogg`): synthesised in `build-sfx.py`, no recordings.
 - **Room reverbs** (`bank/ir_*.ogg`): simulated with pyroomacoustics.

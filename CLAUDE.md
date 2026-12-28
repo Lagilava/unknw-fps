@@ -70,6 +70,7 @@ Room breach fps11/
 │   │   ├── drone_motion.ts                     ← Plays the drones' Blender moves (choreography/)
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── perks.ts / perk_screen.ts          ← The perks the statue sells, and the screen that sells them
+│   │   ├── map_objects.ts / map_object_props.ts ← Gas bottles, crane, generators, hydrants, drinks, footballs: rules, and looks
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
 │   │   ├── time_gesture.ts                     ← Plays the reach to that device, animated in Blender
 │   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
@@ -401,6 +402,13 @@ Earned the hard way on the flamethrower:
   emissive flash, 30 s per-car cooldown, host-only in coop; enemies steer to the
   global `soundLure` while ringing). Wall-buy crates + horde beacon were removed.
   Currency = `player.xp`.
+- **Things to use on the map** (asked for: "players want more interactive objects in the interior and exterior"). Gas trolleys (shoot or burn them), the crane's load
+  (drop it, it winches back up), generators (E: arcs for 6 s, and the noise draws enemies in), hydrants (shoot or E: water that pushes them back), vending machines (XP for health) and two footballs.
+  - `modules/map_objects.ts` is the rules, numbers and places (`PLACES`), without three.js. `modules/map_object_props.ts` is the models, colliders and effects. The game's part is
+    "Things to use on the map" before `tryInteract()`: `onThing` turns each event into damage, sound and picture. They run on `worldDt` and are refilled each wave.
+  - Models: `src/scripts/build-map-objects.py`, then `pack-weapons.mjs`. Sounds: `src/scripts/audio/build-things.py`. No lights: blasts borrow the strike's.
+  - In co-op the host decides what is hurt; guests ask with the `mapThing` effect message. A new place must pass `npm run test:things` (walls, routes, spawns).
+  - Look: `mapPhoto.things` in `map_photo.html`; in game `__rbTest.things()`, `setOff(i)`, `photographSpot(from, to, fov)`.
 - **Perks** (asked for: E pauses the game and shows them all to choose from, and XP that keeps players interested). `modules/perks.ts` is every
   perk, level and price, `modules/perk_screen.ts` the screen, `player.perks` what is owned (`{ livewire: 2 }`). Ten perks, three levels each, any order.
   - `usePerks()` works out what they change; `perkKill`, `updatePerkEffects` and `takeSecondWind` are the three that act in a fight. Perk damage

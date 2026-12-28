@@ -1,0 +1,75 @@
+"""The sounds of the things on the map (modules/map_objects.ts): the crane's load, the generator, the hydrant, the drinks machine, the football.
+
+  python src/scripts/audio/build-things.py <clips>
+
+<clips> holds CC0 recordings from FSD50K (huggingface.co/datasets/Fhrozen/FSD50k, clips/dev or clips/eval) as <id>.wav: 57939, 88499, 177959,
+250194, 328760, 349263, 349264, 349266, 349268, 369981, 406110. Water is shaped noise, as rain and gas are elsewhere in the game."""
+import sys
+from pathlib import Path
+import numpy as np
+import pedalboard as pb
+from audiolib import *
+
+SRC, OUT = Path(sys.argv[1]), Path(__file__).resolve().parents[3] / "assets/audio/bank"
+clip = lambda n, a=0.0, b=None: load(SRC / f"{n}.wav", a, b)
+hall = load(OUT / "ir_hall.ogg")
+one = lambda name, x, target=-13, quality=5: save(OUT / f"{name}.ogg", level(fade(x, .001, .04), target), 1, quality)
+loud = lambda x, target: level(trim(x), target)
+
+
+def bend(x, *points):
+    """Play a recording at a changing speed: (seconds, speed) points."""
+    n = int(points[-1][0] * SR); speed = np.interp(np.arange(n) / SR, [p[0] for p in points], [p[1] for p in points])
+    at = np.cumsum(speed) % (len(x) - 1)
+    return np.stack([np.interp(at, np.arange(len(x)), x[:, c]) for c in range(2)], 1).astype(np.float32)
+
+
+# The brake lets go, the drum runs away faster and faster, the air comes down in front of it. 1.44 s, as in CRANE.fall.
+clank = loud(clip(369981, 4.4, 5.2), -14)
+drum = bend(clip(328760, 1, 9), (0, .7), (.3, 1.2), (1.44, 3.1)) * env(1.44, (0, .15), (.2, .7), (1.36, 1), (1.44, 0))
+air = bp(noise(1.44, 3, .5), 160, 1500) * env(1.44, (0, 0), (.5, .15), (1.4, 1), (1.44, 0)) ** 1.5
+one("crane_drop", mix((clank, -3), (loud(drum, -17), 0, .02), (loud(air, -19), 0)), -14)
+
+# A ton of timber lands flat: ground, then every beam against every other, then the slings and the hook.
+woods = [loud(clip(n), -12) for n in (349266, 349263, 349264, 349268)]
+body = mix((sweep(105, 31, 1.1, .3), 2), (loud(clip(369981, 4.4, 6.5), -12), 0), *[(pitch(w, -7 + i), -2 - i, .012 * i) for i, w in enumerate(woods)],
+           *[(pitch(w, -3 - i), -9 - i * 2, .17 + .13 * i) for i, w in enumerate(woods)], (pitch(loud(clip(177959, .1, 3), -16), -5), -9, .05))
+one("crane_land", convolve(body, hall, -13, 0)[:int(3 * SR)], -9)
+
+# Hauling it up again: the same winch, slow, and an electric motor under it.
+t = np.arange(int(9.4 * SR)) / SR; hum = sum(np.sin(2 * np.pi * 49 * k * t + k) / k ** 1.2 for k in (1, 2, 3, 4, 6, 9))
+motor = lp(np.stack([hum, hum], 1).astype(np.float32) * .2, 900)
+ratchet = bend(clip(328760, 1, 10), (0, .35), (.6, .78), (8.6, .78), (9.4, .3))
+one("crane_winch", mix((loud(ratchet, -20), 0), (loud(motor, -24), 0)) * env(9.4, (0, 0), (.4, 1), (8.7, 1), (9.4, 0)), -20, 4)
+
+# The generator runs up far past what it is built for, and gives out at six seconds.
+run = clip(406110, .8, 4.4)
+over = bend(run, (0, .8), (.7, 1.5), (5.4, 2.05), (6, 1.9), (6.9, .3))
+whine = bend(clip(57939, 6, 20), (0, .9), (.8, 1.9), (5.6, 2.6), (6.9, .4))
+buzz = np.sign(np.sin(2 * np.pi * 100 * np.arange(int(6.9 * SR)) / SR)) * (.5 + .5 * np.abs(noise(6.9, 8, .7)[:, 0] * 2.5))
+buzz = bp(np.stack([buzz, buzz], 1).astype(np.float32), 700, 5200)
+power = env(6.9, (0, .3), (.5, 1), (6, 1), (6.25, .5), (6.9, 0))
+one("generator_over", mix((loud(over, -13), 0), (loud(whine, -20), 0), (loud(buzz, -26), 0)) * power, -14, 4)
+
+# The cap goes, then ten tons of water a minute through a hole the size of a hand.
+def water(seconds, seed):
+    rough = 1 + .35 * lp(noise(seconds, seed + 1, .4), 14) * 3
+    roar, hiss, fall = bp(noise(seconds, seed, .5), 130, 900), bp(noise(seconds, seed + 2, .1), 1400, 9000), bp(noise(seconds, seed + 3, .3), 500, 4200)
+    patter = fall * (lp(np.abs(noise(seconds, seed + 4, 0)), 60) * 1.6)
+    return mix((loud(roar, -14), 0), (loud(hiss, -22), 0), (loud(patter, -20), 0)) * rough
+pop = mix((sweep(180, 60, .4, .07), 0), (loud(clip(369981, 4.4, 4.9), -11), 0), (loud(clip(177959, .2, .9), -18), 0))
+one("hydrant_burst", mix((pop, 0), (water(1.5, 40) * env(1.5, (0, 0), (.03, 1.5), (.5, 1), (1.5, 0)), 1, .02)), -12)
+w = loop(water(6.2, 50), 5, 1)
+save(OUT / "hydrant_loop.ogg", limit(w * db(-19 - loudness(w, 3.0)), -2), 1, 4)
+
+# A coin, the button, the can coming down the chute.
+machine = clip(250194)
+one("vending", mix((loud(machine[int(1.1 * SR):int(1.95 * SR)], -21), 0), (loud(machine[int(3.45 * SR):int(6.3 * SR)], -14), 0, .28)), -15)
+
+# A football is a drum with a leather skin: the hand's slap on a real ball, over the thump of the air inside it.
+hits = clip(88499); m = np.abs(hits).max(1); taps = []
+while len(taps) < 6:
+    i = int(m.argmax()); taps.append(fade(hits[max(0, i - 100):i + int(.22 * SR)], .001, .12)); m[max(0, i - SR // 3):i + SR // 3] = 0
+for i in range(3):
+    one(f"ball_kick_{i + 1}", mix((sweep(210 - i * 12, 78, .28, .055), 3), (loud(pitch(taps[i], -3), -13), 0), (loud(clip(369981, 4.4, 4.6), -18), -5)), -14)
+    one(f"ball_bounce_{i + 1}", mix((sweep(260 + i * 14, 120, .22, .045), 0), (loud(taps[3 + i], -14), 0)), -17)
