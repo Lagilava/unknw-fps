@@ -140,42 +140,40 @@ const BROUGHT: Blackout = {
   squad: [WARDEN, SERAPH, CHERUB],
   sky: { eclipse: 0, fire: 0, grid: 0, stars: 0, cloud: [.030, .034, .038], above: 0x9aa4ab, below: 0x5e666c, fill: 2.1, fog: 0x24292d, haze: .020, lines: 0, rain: 0, storm: 0, beams: false },
   film: {
-    cue: "cue_blackout_40", opens: 9, air: { haze: .0034, mist: .006, shaft: .1 }, room: [6, 6], cuts: [BLACK, 3.5, 5.9, 7.9, 10.4, 11.3, 12.2], fade: 14.5, out: 15.2,
+    cue: "cue_blackout_40", opens: 9, air: { haze: .0034, mist: .006, shaft: .1 }, room: [6, 6], cuts: [BLACK, 3.5, 5.9, 8.4, 9.3, 10.2], fade: 12.5, out: 13.2,
+    // The single drone gliding through the smoke (5.9-7.9 s) was cut (asked for): everything after it is 2 s earlier.
     view(shot, t, roofed) {
       if (shot === 0) { const k = span(t, .5, 3.5); return { site: true, eye: move([20, 30, 116], [17, 26, 110], k), look: move([-6, 17, 20], [-5, 20, 20], k), fov: 54 }; }
       if (shot === 1) { const k = span(t, 3.5, 5.9); return { site: true, eye: move([1.4, 1.05, 99], [1, 1.25, 105], k * k), look: move([.4, 4.4, 60], [.2, 3.6, 70], k), fov: 50, roll: .03 * k, shake: .02 + .13 * k * k }; }
-      if (shot === 2) { const k = span(t, 5.9, 7.9); return { site: true, eye: [-4.4, 3.1, mix(58.9, 65, k)], look: [1.5, 3.1, mix(58.6, 64.4, k)], fov: 47 }; }
-      if (shot === 3) {
-        const k = cine(span(t, 7.9, 10.4));
+      if (shot === 2) {
+        const k = cine(span(t, 5.9, 8.4));
         return roofed ? { eye: move([-5, 0, 3.9], [-4.4, 0, 3.6], k), look: [1, 0, 1], fov: 62 } : { eye: move([-13, 2.3, 13.5], [-7.2, -2.4, 8.6], k), look: move([1.5, 0, 0], [.4, 0, .9], k), fov: 46 };
       }
-      if (shot === 4) { const k = span(t, 10.4, 11.3); return { eye: move([2.5, 1.35, 1.35], [2, 1.15, 1.45], k), look: [-.4, -.1, 1.72], fov: 44 }; }
+      if (shot === 3) { const k = span(t, 8.4, 9.3); return { eye: move([2.5, 1.35, 1.35], [2, 1.15, 1.45], k), look: [-.4, -.1, 1.72], fov: 44 }; }
       // The gun is lit between two pictures, close on its mouth: seen from further off it was suddenly just there.
-      if (shot === 5) { const k = out(span(t, 11.3, 12.2)); return { eye: move([2.1, -.85, 1.5], [1.85, -.6, 1.5], k), look: [.45, .12, 1.46], fov: 38 }; }
-      const k = out(span(t, 12.2, 14.9));
+      if (shot === 4) { const k = out(span(t, 9.3, 10.2)); return { eye: move([2.1, -.85, 1.5], [1.85, -.6, 1.5], k), look: [.45, .12, 1.46], fov: 38 }; }
+      const k = out(span(t, 10.2, 12.9));
       return roofed ? { eye: move([-3.6, 1.6, 3.7], [-4.4, 1.6, 3.9], k), look: [1.5, 0, 1], fov: 64, shake: .02 } : { eye: move([-5.2, -1.7, 6.6], [-12.5, -3, 14], k), look: move([.8, 0, .9], [.6, 0, 0], k), fov: 50, shake: .02 };
     },
-    marks: [[3.9, "burst", [9, 10]], [4.4, "level", .85], [4.6, "burst", [7, 8]], [4.6, "level", .74], [5.2, "level", .6], [5.9, "level", .8], [6.7, "burst", [5, 6]], [10.4, "dark"], [11.3, "pilot", 8]],
-    sounds: [[.5, "amb_wind", .6], [1.4, "cine_hover", .4], [3.5, "amb_dust", .6], [3.9, "hit_glass", .5, -.3], [4.6, "hit_glass", .6, .3], [4.7, "warden_move", .7], [5.9, "warden_loop", .6], [6.7, "hit_glass", .4, .4], [7, "cloth", .3], [8, "cine_hover", .6, -.2], [9, "seraph_loop", .35, .3], [10.4, "slow_in", .3],
-      [11.2, "flame_ignite", .4], [11.3, "flame_pilot", .6], [12.3, "flame_roar", 1], [13, "warden_reel", .5, -.4], [13.5, "warden_reel", .4, .4, .85]],
+    marks: [[3.9, "burst", [9, 10]], [4.4, "level", .85], [4.6, "burst", [7, 8]], [4.6, "level", .74], [5.2, "level", .6], [5.9, "level", .8], [6.3, "burst", [5, 6]], [8.4, "dark"], [9.3, "pilot", 8]],
+    sounds: [[.5, "amb_wind", .6], [1.4, "cine_hover", .4], [3.5, "amb_dust", .6], [3.9, "hit_glass", .5, -.3], [4.6, "hit_glass", .6, .3], [4.7, "warden_move", .7], [6, "cine_hover", .6, -.2], [6.3, "hit_glass", .4, .4], [7, "seraph_loop", .35, .3], [8.4, "slow_in", .3],
+      [9.2, "flame_ignite", .4], [9.3, "flame_pilot", .6], [10.3, "flame_roar", 1], [11, "warden_reel", .5, -.4], [11.5, "warden_reel", .4, .4, .85]],
     drones(t) {
       if (t < 3.5) return { at: [] };
       if (t < 5.9) { const r = front(t), lead = Math.min(100.4, r + mix(-7, 5, span(t, 4.4, 5.6))); return { site: true, at: [[1.5, lead], [-5.6, Math.min(97, r + mix(-9, 1.5, span(t, 4.4, 5.8)))], [7, Math.min(95.5, r + mix(-10, .5, span(t, 4.5, 5.8)))]] }; }
-      if (t < 7.9) return { site: true, at: [[1.5, mix(58.4, 64.7, span(t, 5.9, 7.9))]] };
-      if (t < 12.2) { const k = cine(span(t, 7.9, 10.4)); return { at: ring(mix(14.5, 5.4, k), k * .5) }; }
-      return { at: ring(mix(5.4, 10.5, out(span(t, 12.5, 14.3))), .5) }; // the fire is what they give way to
+      if (t < 10.2) { const k = cine(span(t, 5.9, 8.4)); return { at: ring(mix(14.5, 5.4, k), k * .5) }; }
+      return { at: ring(mix(5.4, 10.5, out(span(t, 10.5, 12.3))), .5) }; // the fire is what they give way to
     },
     dark(t) {
       if (t < 3.5) return { reach: front(t), height: 62, shadow: 60, day: [.95, 1, 1.05] };
       if (t < 5.9) return { reach: front(t), height: 24, shadow: 26, day: [.62, .67, .72] };
-      if (t < 7.9) return { reach: front(t), height: 7.5, shadow: 1, day: [.7, .76, .82] };
-      if (t < 10.4) return { ring: true, reach: mix(15, 2.1, cine(span(t, 7.9, 10.4))), height: 4.6, shadow: 3.5, day: [.6, .66, .72] };
-      if (t < 12.2) return { ring: true, reach: 4.4, height: 7, shadow: 2.5, day: [.16, .2, .26] }; // night now: what is in it lights it
-      return { ring: true, reach: mix(3.4, 11.5, out(span(t, 12.4, 14.4))), height: 4.2, shadow: 1.5, day: [1.5, .52, .13].map(x => x * span(t, 12.3, 12.7)) as Spot };
+      if (t < 8.4) return { ring: true, reach: mix(15, 2.1, cine(span(t, 5.9, 8.4))), height: 4.6, shadow: 3.5, day: [.6, .66, .72] };
+      if (t < 10.2) return { ring: true, reach: 4.4, height: 7, shadow: 2.5, day: [.16, .2, .26] }; // night now: what is in it lights it
+      return { ring: true, reach: mix(3.4, 11.5, out(span(t, 10.4, 12.4))), height: 4.2, shadow: 1.5, day: [1.5, .52, .13].map(x => x * span(t, 10.3, 10.7)) as Spot };
     },
-    key: t => t > 5.9 && t < 7.9 ? { site: true, at: [-1.6, 4.4, mix(62.2, 68.4, span(t, 5.9, 7.9))], color: 0xb9cbe0, power: 75 } : t > 10.4 && t < 11.3 ? { at: [2, 1.6, 2.2], color: 0x8fb4e0, power: 9 } : null,
-    turn: t => 2.15 * Math.PI * (1 - (1 - span(t, 12.45, 14.7)) ** 1.35),
-    fire: t => t < 12.25 ? null : { throttle: span(t, 12.25, 12.5), down: .2 },
+    key: t => t > 8.4 && t < 9.3 ? { at: [2, 1.6, 2.2], color: 0x8fb4e0, power: 9 } : null,
+    turn: t => 2.15 * Math.PI * (1 - (1 - span(t, 10.45, 12.7)) ** 1.35),
+    fire: t => t < 10.25 ? null : { throttle: span(t, 10.25, 10.5), down: .2 },
   },
 };
 

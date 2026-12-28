@@ -1,11 +1,11 @@
-// The game's own cutscenes as recorded films, so a slow graphics chip plays a video instead of drawing them.
+﻿// The game's own cutscenes as recorded films, so a slow graphics chip plays a video instead of drawing them.
 // Only the picture is recorded (src/scripts/record-films.cjs): sound, black bars and fades still run live on top, and
 // the last shot into the wave is always live. No film, or not downloaded in time: the cutscene is drawn as before.
 import type { GraphicsLevel } from "./graphics_level";
 
 /** Seconds each film covers from the start of its cutscene. A cutscene cut differently since then is drawn live. */
 export const FILM_SECONDS: Record<string, number> = {
-  cue_intro: 22.8, cue_blackout: 16.1, cue_blackout_20: 13.4, cue_blackout_20_kept: 13.4, cue_blackout_30: 14.7, cue_blackout_40: 15.2, cue_blackout_50: 13,
+  cue_intro: 22.8, cue_blackout: 16.1, cue_blackout_20: 13.4, cue_blackout_20_kept: 13.4, cue_blackout_30: 14.7, cue_blackout_40: 13.2, cue_blackout_50: 13,
 };
 export type FilmSize = 2160 | 1080 | 720;
 /** 4K is AV1, half the size of H.264 at that quality; every chip that can really play 4K can play it. */
