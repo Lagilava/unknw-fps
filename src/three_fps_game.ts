@@ -26352,7 +26352,11 @@ async function spawnEnemies(wave, options: any = {}) {
         void watchCutscene(wave, () => { animationReviewPaused = true; if (cinematicPass) cinematicPass.uniforms.uGrain.value = 0; ready(); }, kept);
       }),
       /** One frame of a recording: on by `seconds`, drawn, and the canvas to read in the same task. Nothing once it is over. */
-      filmDraw: (seconds: number) => { window.__rbTest.filmStep(seconds, 60); if (!cutscene.active) return { canvas: null }; renderScene(); return { canvas: renderer.domElement }; },
+      filmDraw: (seconds: number) => {
+        window.__rbTest.filmStep(seconds, 60); if (!cutscene.active) return { canvas: null };
+        camera.updateWorldMatrix(true, false); updateArenaWeather(0); // or the rain falls round the player, not round the film's camera
+        renderScene(); return { canvas: renderer.domElement };
+      },
       filmFrame: () => { renderScene(); return { picture: renderer.domElement.toDataURL("image/jpeg", .85), black: +(cutscene.blackEl?.style.opacity || 0) }; },
       skipCutscene: () => { requestCutsceneSkip(); return cutscene.phase; },
       // Distance between the camera's world position and the expected TP camera
