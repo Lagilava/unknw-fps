@@ -129,7 +129,7 @@ class Forge:
         cu = bpy.data.curves.new("t", "FONT"); cu.body, cu.align_x, cu.align_y = words, "CENTER", "CENTER"; cu.size, cu.extrude, cu.resolution_u = high * 1.4, 0 if deep < .0025 else deep / 2, 1
         ob = bpy.data.objects.new("t", cu); bpy.context.collection.objects.link(ob); bpy.context.view_layer.update()
         me = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh(); bm = bmesh.new(); bm.from_mesh(me); bpy.data.objects.remove(ob); bpy.data.curves.remove(cu)
-        bm.transform(Matrix.Translation(at) @ turn(rx, ry).to_4x4()); return s.take(bm, col, mat)
+        bm.transform(Matrix.Translation(at) @ turn(rx, ry).to_4x4()); return s.take(bm, col, mat, face=tuple(turn(rx, ry) @ Vector((0, 0, 1))) if deep < .0025 else None)
 
     # ── out ─────────────────────────────────────────────────────────────────
     def arrays(s): return s.parts

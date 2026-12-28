@@ -167,10 +167,10 @@ const PRESETS: Record<string, any> = {
     gravity: 16, drag: .4, bounce: .35, jitter: .3, rise: .8, occlusion: 1 },
   // A burst main: a solid column that breaks into ropes and mist, and falls back all round.
 // Streaks and soft puffs, not the smoke shape: that one starts thin, and thin white over a pale street is nothing at all.
-  mainJet: { layer: "alpha", shape: 1, life: [.8, 1.35], size: [.5, .95], color: [0xffffff, 0xdfe9ec], alpha: .9, gravity: 13, drag: .12, attack: 0, stretch: 2.2, occlusion: 1 },
-  mainCore: { layer: "alpha", shape: 4, life: [.55, .85], size: [.24, 1.25], sizePow: .9, color: [0xffffff, 0xe4edf0], alpha: .62, gravity: 13, drag: .2, attack: 0, occlusion: 1 },
-  mainMist: { layer: "alpha", shape: 4, life: [.9, 1.5], size: [.8, 2.9], color: [0xf4f8fa, 0xdde6ea], alpha: .2, gravity: 2.4, drag: 1.2, attack: .2, occlusion: 1 },
-  mainSplash: { layer: "alpha", shape: 1, life: [.22, .42], size: [.2, .34], color: [0xffffff, 0xe4edf0], alpha: .75, gravity: 12, drag: .8, attack: 0, stretch: 1.6, occlusion: 1 },
+  mainJet: { layer: "alpha", shape: 1, life: [.8, 1.35], size: [.8, 1.5], color: [0xffffff, 0xdfe9ec], alpha: .9, gravity: 13, drag: .12, attack: 0, stretch: 2.2, occlusion: .55 },
+  mainCore: { layer: "alpha", shape: 4, life: [.55, .85], size: [.42, 1.7], sizePow: .9, color: [0xffffff, 0xe4edf0], alpha: .85, gravity: 13, drag: .2, attack: 0, occlusion: .55 },
+  mainMist: { layer: "alpha", shape: 4, life: [.9, 1.5], size: [.8, 2.9], color: [0xf4f8fa, 0xdde6ea], alpha: .3, gravity: 2.4, drag: 1.2, attack: .2, occlusion: .55 },
+  mainSplash: { layer: "alpha", shape: 1, life: [.22, .42], size: [.28, .46], color: [0xffffff, 0xe4edf0], alpha: .75, gravity: 12, drag: .8, attack: 0, stretch: 1.6, occlusion: .55 },
 };
 
 export function createThingEffects(hands: Hands) {
