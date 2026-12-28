@@ -15,7 +15,7 @@ import { installPictureBudget, leaveWebGL, pictureShows, takeWholeScreen } from 
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
-import { createMapObjects, BALL, CRANE, GAS, GENERATOR, HYDRANT, VENDING, type Thing, type ThingEvent } from "./modules/map_objects";
+import { createMapObjects, shockChain, SOAK, BALL, CRANE, GAS, GENERATOR, HYDRANT, VENDING, type Thing, type ThingEvent } from "./modules/map_objects";
 import { createMapObjectProps, createThingEffects, type MapObjectProps, type ThingEffects } from "./modules/map_object_props";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { BLACK, blackoutFor, flashAt, LATER_FILMS, WAKE } from "./modules/blackouts";
@@ -4602,14 +4602,14 @@ function createLightningEffect() {
       inWater.push({ root: own, own: true, vx: player.velX || 0, vz: player.velZ || 0, floor: own.matrixWorld.elements[13], grounded: player.grounded && !moves.rolling,
         slide: moves.sliding ? Math.hypot(player.velX, player.velZ) : 0, gun: long ? [gunFrom, gunTip] : undefined });
     }
-    const near = (root: any, floor: number, grounded: boolean) => {
+    const near = (root: any, floor: number, grounded: boolean, soaked = 0) => {
       if (root.position.y < -.5) return; // waiting below ground, as in a cutscene
       const p = root.position, was = wetSpeed.get(root), far = Math.hypot(p.x - at.x, p.z - at.z);
       const now = was || { x: p.x, z: p.z, vx: 0, vz: 0 };
       if (was && dt > 0) { const k = Math.min(1, dt * 12), vx = (p.x - was.x) / dt, vz = (p.z - was.z) / dt; if (Math.hypot(vx, vz) < 14) { was.vx += (vx - was.vx) * k; was.vz += (vz - was.vz) * k; } was.x = p.x; was.z = p.z; } else wetSpeed.set(root, now);
-      if (far < 13 && inWater.length < 6 && root.visible) inWater.push({ root, vx: now.vx, vz: now.vz, floor, grounded });
+      if (far < 13 && inWater.length < 6 && root.visible) inWater.push({ root, vx: now.vx, vz: now.vz, floor, grounded, soaked });
     };
-    for (const e of enemies) if (e?.alive && e.mesh) near(e.mesh, e.mesh.userData.wardenAnim ? 0 : e.mesh.position.y, e.mesh.position.y < .08);
+    for (const e of enemies) if (e?.alive && e.mesh) near(e.mesh, e.mesh.userData.wardenAnim ? 0 : e.mesh.position.y, e.mesh.position.y < .08, clamp01((e.soaked || 0) / 3));
     for (const avatar of remotePlayers.values()) if (avatar?.root && !avatar.dead) near(avatar.root, avatar.root.position.y, true);
     wetBodies.update(dt, inWater, wet.y, wet.x, arenaWeather.lean.x / -arenaWeather.lean.y, arenaWeather.lean.z / -arenaWeather.lean.y);
     waterWake.update(dt, at.x, at.z, wet.y);
@@ -11320,6 +11320,7 @@ function createLightningEffect() {
 
   function prepareEnemyForSpawn(enemy, type, pos, wave, hpScale) {
     restoreEnemySpawnState(enemy.mesh);
+    enemy.soaked = 0;
     enemy.mesh.position.set(pos.x, enemy.mesh.userData.siegeCharacterModel || enemy.mesh.userData.clonedGhostModel || enemy.mesh.userData.zombieCharacterModel ? 0 : 1.18, pos.z);
     if (enemy.mesh.userData.cues) enemy.mesh.userData.cues.length = 0;
     enemy.mesh.visible = true;
@@ -15906,14 +15907,21 @@ async function spawnEnemies(wave, options: any = {}) {
   /** The generator throws an arc at the nearest few. */
   function shockAround(thing: Thing) {
     thingFrom.set(thing.x, 1.35, thing.z);
-    const near = enemies.filter(e => e.alive && e.mesh?.visible)
-      .map(enemy => ({ enemy, far: Math.hypot(enemy.mesh.position.x - thing.x, enemy.mesh.position.z - thing.z) }))
-      .filter(e => e.far <= GENERATOR.reach).sort((a, b) => a.far - b.far).slice(0, GENERATOR.targets);
+    const near = shockChain(thing, enemies.filter(e => e.alive && e.mesh?.visible)
+      .map(enemy => ({ enemy, x: enemy.mesh.position.x, z: enemy.mesh.position.z, wet: enemy.soaked > 0 })));
     const bolt = (to, power) => spawnLightningEffect(thingFrom, to, power, { segments: 9, branches: 2, sourceBranches: 1, jitter: .36, lift: .3, life: .28, electric: true, rings: false, tint: LIGHTNING_TINTS["Siege Drone"] });
-    for (const { enemy } of near) {
-      bolt(getEnemyHitCenter(enemy, thingTo), 1.2);
-      if (!isCoopGuest() && gameMode !== "pvp") thingHurt(enemy, GENERATOR.damage + GENERATOR.share * (enemy.maxHp || 0), thing.x, thing.z, thing.by);
+    let wetDead = 0;
+    for (const { body: { enemy }, wet, from } of near) {
+      // From wet body to wet body it goes straight across. The one it came from may just have died: it still lies there.
+      if (from) getEnemyHitCenter(from.enemy, thingFrom); else thingFrom.set(thing.x, 1.35, thing.z);
+      bolt(getEnemyHitCenter(enemy, thingTo), wet ? 2 : 1.2);
+      if (wet) thingFX?.crackle(thingTo.x, thingTo.y, thingTo.z);
+      if (isCoopGuest() || gameMode === "pvp") continue;
+      const hurt = (GENERATOR.damage + GENERATOR.share * (enemy.maxHp || 0)) * (wet ? SOAK.shock : 1);
+      if (thingHurt(enemy, hurt, thing.x, thing.z, thing.by) && wet) wetDead++;
     }
+    thingFrom.set(thing.x, 1.35, thing.z);
+    if (wetDead > 1 && (!thing.by || thing.by === myNetId)) addKillFeed(`${wetDead} WITH ONE SHOCK`);
     // Nobody there: it cracks at the ground around itself, so you can see what it would do.
     if (!near.length) {
       const a = Math.random() * Math.PI * 2, d = 1.4 + Math.random() * 2;
@@ -15967,7 +15975,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const wait = mapObjects.wait(thing);
     if (wait) return `${{ crane: "CRANE", generator: "GENERATOR", hydrant: "WATER" }[thing.kind as string]} READY AGAIN IN ${wait}s`;
     if (thing.state !== "ready") return "";
-    return { crane: "PRESS E: DROP THE CRANE'S LOAD", generator: "PRESS E: OVERLOAD THE GENERATOR (IT DRAWS AND SHOCKS ENEMIES)", hydrant: "PRESS E: BURST THE HYDRANT (PUSHES ENEMIES BACK)" }[thing.kind as string] ?? "";
+    return { crane: "PRESS E: DROP THE CRANE'S LOAD", generator: "PRESS E: OVERLOAD THE GENERATOR (SOAKED ENEMIES TAKE FAR MORE)", hydrant: "PRESS E: LET THE WATER OUT (IT SOAKS ENEMIES, THEN SHOCK THEM)" }[thing.kind as string] ?? "";
   }
   /** E, next to one. True if there was one. */
   function tryThing() {
@@ -15996,16 +16004,28 @@ async function spawnEnemies(wave, options: any = {}) {
     const pvp = gameMode === "pvp", host = !isCoopGuest() && !pvp;
     for (const thing of mapObjects.things) {
       if (thing.kind === "hydrant" && thing.state === "on") {
-        thingFX?.water(thing.x, thing.y, thing.z, dt, thing.t, HYDRANT.seconds);
-        if (host) for (const enemy of liveEnemies) {
+        thingFX?.water(thing.x, thing.y, thing.z, dt, thing.t, HYDRANT.seconds, thing.own ? .8 : 1);
+        for (const enemy of enemies) {
+          if (!enemy.alive || !enemy.mesh) continue;
           const p = enemy.mesh.position, dx = p.x - thing.x, dz = p.z - thing.z, far = Math.hypot(dx, dz);
           if (far > HYDRANT.reach || far < .05) continue;
+          enemy.soaked = SOAK.seconds;
+          if (!host) continue;
           const push = HYDRANT.push * (1.15 - far / HYDRANT.reach) * dt / far;
           tryMoveEnemy(enemy, dx * push, dz * push);
           if (enemy.burnTimer > 0) enemy.burnTimer = 0;
         }
       } else if (thing.kind === "ball") updateBall(thing, host);
       else if (thing.kind === "crane" && thing.state === "on" && thing.t > CRANE.fall && thing.t < CRANE.fall + CRANE.down) standClear(dt);
+    }
+    thingProps.clearMarks();
+    for (const enemy of enemies) if (enemy.soaked > 0) {
+      enemy.soaked -= dt;
+      const p = enemy.mesh?.position;
+      if (!enemy.alive || !enemy.mesh.visible || !p || Math.hypot(p.x - yaw.position.x, p.z - yaw.position.z) > 45) continue;
+      const c = getEnemyHitCenter(enemy, thingHit);
+      thingProps.mark(c.x, c.y + (enemy.angelModel ? 1.1 : .88), c.z, enemy.soaked, camera);
+      thingFX?.drip(c.x, c.y, c.z, enemy.angelModel ? .55 : .3, dt);
     }
   }
   /** Nobody stands inside the load while it lies there: it eases you out to the nearer side. */
@@ -16046,6 +16066,8 @@ async function spawnEnemies(wave, options: any = {}) {
     thingVoices.clear();
     if (craneRing) { fadeTelegraphRing(craneRing); craneRing = null; }
     mapObjects.reset();
+    for (const enemy of enemies) enemy.soaked = 0;
+    thingProps?.clearMarks();
     thingProps?.update();
   }
 

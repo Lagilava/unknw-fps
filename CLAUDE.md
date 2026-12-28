@@ -404,9 +404,12 @@ Earned the hard way on the flamethrower:
   global `soundLure` while ringing). Wall-buy crates + horde beacon were removed.
   Currency = `player.xp`.
 - **Things to use on the map** (asked for: "players want more interactive objects in the interior and exterior"). Gas trolleys (shoot or burn them), the crane's load
-  (drop it, it winches back up), generators (E: arcs for 6 s, and the noise draws enemies in), hydrants (shoot or E: water that pushes them back), vending machines (XP for health) and two footballs.
+  (drop it, it winches back up), generators (E: arcs for 6 s, and the noise draws enemies in), hydrants (shoot or E: water that pushes them back and soaks them), vending machines (XP for health) and two footballs.
   - `modules/map_objects.ts` is the rules, numbers and places (`PLACES`), without three.js. `modules/map_object_props.ts` is the models, colliders and effects. The game's part is
     "Things to use on the map" before `tryInteract()`: `onThing` turns each event into damage, sound and picture. They run on `worldDt` and are refilled each wave.
+  - **Water and electricity work together** (asked for). A hydrant or site standpipe soaks whoever it reaches for `SOAK.seconds` (`enemy.soaked`, on hosts and guests alike);
+    `shockChain` hits soaked bodies first, 3.5 times as hard, and jumps on from wet to wet. A drop over the head (`mark`, one instanced draw) says who is soaked: drips alone
+    could not be seen. Every generator needs water within its reach, and the test checks it. `own` in `PLACES`: the model is ours and does not already stand on the map.
   - Models: `src/scripts/build-map-objects.py`, then `pack-weapons.mjs`. Sounds: `src/scripts/audio/build-things.py`. No lights: blasts borrow the strike's.
   - In co-op the host decides what is hurt; guests ask with the `mapThing` effect message. A new place must pass `npm run test:things` (walls, routes, spawns).
   - Look: `mapPhoto.things` in `map_photo.html`; in game `__rbTest.things()`, `setOff(i)`, `photographSpot(from, to, fov)`.

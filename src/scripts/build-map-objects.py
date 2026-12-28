@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The things on the map a player can use: the welder's gas bottles (whole, and after they have gone off), the vending machine,
-the crane's control post and the football.
+the crane's control post, the football, a standpipe for the site and the site's generator once more for the street.
 
   python3 src/scripts/build-map-objects.py && node src/scripts/pack-weapons.mjs assets/world/map-objects.glb
 
@@ -9,6 +9,7 @@ import sys, math
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from prop_forge import *
+import site_plant
 ROOT = Path(__file__).resolve().parents[2]
 GALV, STEEL, DARK, RUBBER, BRASS = 0x8f9699, 0x5d6163, 0x26282a, 0x19191a, 0x9a7b44
 YELLOW, RED, CREAM, HULL = 0xc98f1e, 0x9c2f22, 0xd8cba6, 0x1f4a42
@@ -97,6 +98,25 @@ def crane_post():
     for s in (-1, 1): f.tube([(s * .2, 1.3, -.075), (s * .2, 1.84, -.075)], .012, GALV, "Alloy")
     return f
 
+def standpipe():
+    """The site's water: a riser out of the slab, braced to a stake, a gate valve with its red wheel, two outlets, a coil of hose and a board."""
+    f = Forge(56, light=True); BLUE = 0x2b5f86
+    f.box((0, .012, 0), (.40, .024, .34), STEEL, "Alloy", .004); f.bolts(4, .19, .024, .013, .016, phase=.5)
+    f.lathe([(.075, .02), (.075, .036), (.048, .042), (.044, .06), (.044, .40), (.058, .405), (.058, .43), (.044, .435)], GALV, "Alloy", 20)
+    f.lathe([(.062, .43), (.066, .45), (.07, .50), (.066, .55), (.05, .57), (.05, .60), (.058, .605), (.058, .63), (.04, .64), (.036, .70), (.044, .705), (.044, .73), (.036, .735)], BRASS, "Alloy", 20)
+    for s in (-1, 1):       # an outlet each side with its lever and claw coupling
+        f.lathe([(.03, .04), (.03, .12), (.038, .125), (.038, .16), (.032, .165), (.032, .185)], BRASS, "Alloy", 14, (0, .52, 0), (s, 0, 0)); f.box((s * .105, .575, 0), (.085, .008, .02), RED, r=.003); f.lathe([(.01, 0), (.01, .03)], STEEL, "Alloy", 8, (s * .085, .545, 0))
+        for k in (-1, 1): f.box((s * .19, .52 + k * .024, 0), (.014, .012, .018), BRASS, "Alloy", .002)
+    f.lathe([(.014, .06), (.014, .15)], STEEL, "Alloy", 10, (0, .50, 0), "z")
+    f.tube([(.085 * math.cos(a), .50 + .085 * math.sin(a), .15) for a in np.linspace(0, math.tau, 21)], .010, RED)
+    for a in (0, 1, 2): f.tube([(.085 * math.cos(a * 1.0472), .50 + .085 * math.sin(a * 1.0472), .15), (-.085 * math.cos(a * 1.0472), .50 - .085 * math.sin(a * 1.0472), .15)], .006, RED)
+    f.box((0, .62, -.13), (.05, 1.24, .05), 0x8a6a41, r=.006); f.tube([(-.05, .33, .0), (-.05, .33, -.11), (.05, .33, -.11), (.05, .33, 0)], .006, GALV, "Alloy")
+    f.box((0, 1.10, -.098), (.36, .22, .010), BLUE, r=.004); f.text("WATER", (0, 1.125, -.0915), .062, CREAM); f.text("NOT FOR DRINKING", (0, 1.045, -.0915), .024, CREAM)
+    pts = []                # the hose: off the right outlet, down, and round three times on the slab
+    for t in np.linspace(0, 1, 46): a = t * math.tau * 3 + 1.2; r = .30 - .05 * t; pts.append((.10 + r * math.cos(a), .05 + .028 * t * 2, .30 + r * .8 * math.sin(a)))
+    f.tube([(.185, .52, 0), (.26, .50, .02), (.33, .30, .10), (.32, .08, .30), *pts], .017, 0xb08a2a, "Rubber", 8)
+    return f
+
 def ball(R=.15):
     """A football: twelve dark pentagons, twenty pale hexagons, stitched in."""
     f = Forge(55); g = (1 + 5 ** .5) / 2; ico = [Vector(p).normalized() for a in (-1, 1) for b in (-g, g) for p in ((0, a, b), (a, b, 0), (b, 0, a))]
@@ -114,7 +134,7 @@ def ball(R=.15):
         f.take(bm, col, "Rubber", sharp=60, jitter=.03, face=tuple(n))
     return f
 
-props = dict(GasCart=gas_cart(), GasCartBurnt=gas_cart_burnt(), Vending=vending(), CranePost=crane_post(), Ball=ball())
+props = dict(GasCart=gas_cart(), GasCartBurnt=gas_cart_burnt(), Vending=vending(), CranePost=crane_post(), Standpipe=standpipe(), Genset=site_plant.generator("yellow"), Ball=ball())
 for n, f in props.items():
     if n == "Ball": continue
     lit = [p[3].copy() for p in f.parts]; f.shade(rays=40)

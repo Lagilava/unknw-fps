@@ -90,7 +90,7 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
   (scene.userData.nightGlow ||= []).push([lit, .4, 1.15]);
 
   const shape = (piece: string, part = "Painted") => join(THREE, kit[piece][part]);
-  const whole = shape("GasCart"), burnt = shape("GasCartBurnt"), post = shape("CranePost"), machine = shape("Vending"), front = shape("Vending", "Lit"), football = shape("Ball");
+  const whole = shape("GasCart"), burnt = shape("GasCartBurnt"), post = shape("CranePost"), machine = shape("Vending"), front = shape("Vending", "Lit"), football = shape("Ball"), genset = shape("Genset"), standpipe = shape("Standpipe");
   const add = (geometry: ThreeTypes.BufferGeometry, material: ThreeTypes.Material, thing: Thing, name: string, still = true) => {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = `Thing / ${name}`; mesh.position.set(thing.x, thing.y, thing.z); mesh.rotation.y = thing.ry;
@@ -110,6 +110,8 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
     if (thing.kind === "gas") { carts.set(thing, add(whole, painted, thing, "gas bottles", false)); block(thing, .68, .62, 1.3); }
     if (thing.kind === "crane") { add(post, painted, thing, "crane control"); block(thing, .6, .5, 1.7); }
     if (thing.kind === "vending") { add(machine, painted, thing, "drinks"); add(front, lit, thing, "drinks front"); block(thing, 1, .76, 1.96); }
+    if (thing.kind === "generator" && thing.own) { add(genset, painted, thing, "generator"); block(thing, 2.5, 1.12, 1.4); }
+    if (thing.kind === "hydrant" && thing.own) { add(standpipe, painted, thing, "standpipe"); block(thing, .5, .4, 1.2); }
     if (thing.kind === "ball") balls.set(thing, add(football, leather, thing, "football", false));
   }
   const load = cutLoose(THREE, scene);
@@ -122,13 +124,34 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
       line.userData.rope = true; group.add(line);
     }
   }
-  scene.add(group, load);
+  // A water drop over the head of everybody who is soaked: water on a body in a fight is too little to go by. One draw, none while all are dry.
+  const drop = (r: number, z: number, colour: number) => {
+    const line = new THREE.Shape(); line.moveTo(0, r * 1.75); line.bezierCurveTo(r * .25, r * 1.1, r, r * .65, r, 0); line.absarc(0, 0, r, 0, -Math.PI, true); line.bezierCurveTo(-r, r * .65, -r * .25, r * 1.1, 0, r * 1.75);
+    const g = new THREE.ShapeGeometry(line, 10), c = new THREE.Color(colour), all = new Float32Array(g.attributes.position.count * 3);
+    for (let i = 0; i < all.length; i += 3) c.toArray(all, i);
+    g.translate(0, 0, z); g.setAttribute("color", new THREE.BufferAttribute(all, 3)); return g;
+  };
+  const shine = drop(.11, .02, 0xffffff); shine.scale(.8, .8, 1); shine.translate(-.38, -.1, 0);
+  const marks = new THREE.InstancedMesh(join(THREE, [drop(1.22, 0, 0x10202a), drop(1, .01, 0x3fa9e0), shine]),
+    new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, fog: false, name: "Things / soaked mark" }), 24);
+  marks.name = "Soaked marks"; marks.count = 0; marks.frustumCulled = false; marks.renderOrder = 6; marks.userData.noInstancing = true;
+  const turn = new THREE.Quaternion(), markAt = new THREE.Matrix4(), markSize = new THREE.Vector3(), markPlace = new THREE.Vector3();
+  scene.add(group, load, marks);
   env.lightStreet(THREE, group);
-  const ropes = group.children.filter(o => o.userData.rope), turn = new THREE.Quaternion(), roll = new THREE.Vector3();
+  const ropes = group.children.filter(o => o.userData.rope), roll = new THREE.Vector3();
   let hung = 0;
 
   return {
     group, load,
+    clearMarks() { marks.count = 0; },
+    /** Mark one soaked body this frame. `left`: seconds until it is dry. */
+    mark(x: number, y: number, z: number, left: number, view: ThreeTypes.Camera) {
+      if (marks.count >= 24) return;
+      const e = view.matrixWorld.elements, far = Math.hypot(x - e[12], y - e[13], z - e[14]);
+      const size = .075 * Math.max(1, far / 9) * Math.min(1, left / 1.5) * (1 + .06 * Math.sin(left * 7));
+      markAt.compose(markPlace.set(x, y, z), turn.setFromRotationMatrix(view.matrixWorld), markSize.setScalar(size));
+      marks.setMatrixAt(marks.count++, markAt); marks.instanceMatrix.needsUpdate = true;
+    },
     /** Put every model where the rules say it is. Touches nothing that has not changed, so the kept shadows stay kept. */
     update() {
       for (const [thing, mesh] of carts) {
@@ -166,10 +189,13 @@ const PRESETS: Record<string, any> = {
   gasScrap: { layer: "alpha", shape: 7, count: 12, speed: [6, 14], spread: .8, life: [.9, 1.7], size: [.14, .1], color: [0x3b3936, 0x25221f], alpha: 1,
     gravity: 16, drag: .4, bounce: .35, jitter: .3, rise: .8, occlusion: 1 },
   // A burst main: a solid column that breaks into ropes and mist, and falls back all round.
-// Streaks and soft puffs, not the smoke shape: that one starts thin, and thin white over a pale street is nothing at all.
+  // Streaks and soft puffs, not the smoke shape: that one starts thin, and thin white over a pale street is nothing at all.
   mainJet: { layer: "alpha", shape: 1, life: [.8, 1.35], size: [.8, 1.5], color: [0xffffff, 0xdfe9ec], alpha: .9, gravity: 13, drag: .12, attack: 0, stretch: 2.2, occlusion: .55 },
-  mainCore: { layer: "alpha", shape: 4, life: [.55, .85], size: [.42, 1.7], sizePow: .9, color: [0xffffff, 0xe4edf0], alpha: .85, gravity: 13, drag: .2, attack: 0, occlusion: .55 },
+  mainCore: { layer: "alpha", shape: 4, life: [.55, .85], size: [.5, 2.1], sizePow: .9, color: [0xffffff, 0xe4edf0], alpha: .85, gravity: 13, drag: .2, attack: 0, occlusion: .55 },
   mainMist: { layer: "alpha", shape: 4, life: [.9, 1.5], size: [.8, 2.9], color: [0xf4f8fa, 0xdde6ea], alpha: .3, gravity: 2.4, drag: 1.2, attack: .2, occlusion: .55 },
+  soakDrip: { layer: "alpha", shape: 1, life: [.4, .62], size: [.3, .36], color: [0xffffff, 0xe6f2f6], alpha: 1, gravity: 9.8, drag: .1, attack: 0, stretch: 1.8, occlusion: .4 },
+  soakVeil: { layer: "alpha", shape: 4, life: [.5, .8], size: [.45, .95], color: [0xf4fafc, 0xdcebf0], alpha: .3, gravity: 1.6, drag: 1.4, attack: .15, occlusion: .45 },
+  soakSteam: { layer: "alpha", shape: 14, life: [.6, 1.1], size: [.5, 1.5], clip: [.2, .9], color: [0xf4f8fa, 0xdde6ea], alpha: .4, gravity: -.8, drag: 1.5, attack: .1, occlusion: .6 },
   mainSplash: { layer: "alpha", shape: 1, life: [.22, .42], size: [.28, .46], color: [0xffffff, 0xe4edf0], alpha: .75, gravity: 12, drag: .8, attack: 0, stretch: 1.6, occlusion: .55 },
 };
 
@@ -198,11 +224,25 @@ export function createThingEffects(hands: Hands) {
       for (let i = 0; i < 40; i++) { const a = rand(0, 6.283), v = rand(2, 7); particles.spawn("mainSplash", x, y + .7, z, Math.sin(a) * v, rand(1, 5), Math.cos(a) * v, 0, 0, 1.6); }
     },
 
-    /** One frame of the column. */
-    water(x: number, y: number, z: number, dt: number, t: number, seconds: number) {
+    /** One frame of water running off somebody it caught. */
+    drip(x: number, y: number, z: number, wide: number, dt: number) {
+      for (let i = Math.floor(dt * 48 + Math.random()); i > 0; i--) {
+        const a = rand(0, 6.283), d = wide * rand(.7, 1.05);
+        particles.spawn("soakDrip", x + Math.sin(a) * d, y + rand(-.6, .6), z + Math.cos(a) * d, Math.sin(a) * .5, rand(-.6, .4), Math.cos(a) * .5, 0, 0, 1);
+      }
+      if (Math.random() < dt * 7) particles.spawn("soakVeil", x + rand(-wide, wide), y + rand(-.3, .5), z + rand(-wide, wide), 0, rand(-.3, .2), 0, 0, 0, 1);
+    },
+    /** The water on somebody flies off as the current goes through them. */
+    crackle(x: number, y: number, z: number) {
+      for (let i = 0; i < 12; i++) { const a = rand(0, 6.283), v = rand(1.2, 3.6); particles.spawn("mainSplash", x, y + rand(-.4, .4), z, Math.sin(a) * v, rand(.4, 2.6), Math.cos(a) * v, 0, 0, 1.1); }
+      for (let i = 0; i < 2; i++) particles.spawn("soakSteam", x + rand(-.2, .2), y + rand(-.2, .4), z + rand(-.2, .2), rand(-.4, .4), rand(.4, 1), rand(-.4, .4), 0, 0, 1);
+    },
+
+    /** One frame of the column. `force`: a standpipe has less behind it than a street main, and a deck above it. */
+    water(x: number, y: number, z: number, dt: number, t: number, seconds: number, force = 1) {
       // Full pressure at once; the last second and a half it sinks.
-      const power = Math.min(1, t * 6) * Math.min(1, Math.max(.12, (seconds - t) / 1.6)), top = y + .72, wave = 1 + .06 * Math.sin(t * 23) + .05 * Math.sin(t * 9.1);
-      for (let i = due("jet", 130, dt); i > 0; i--) { const a = rand(0, 6.283), v = 2.1 * Math.random() ** 1.5; particles.spawn(i % 2 ? "mainJet" : "mainCore", x, top, z, Math.sin(a) * v, 11.2 * power * wave * rand(.8, 1.04), Math.cos(a) * v, rand(0, dt), 0, 1); }
+      const power = force * Math.min(1, t * 6) * Math.min(1, Math.max(.12, (seconds - t) / 1.6)), top = y + .72, wave = 1 + .06 * Math.sin(t * 23) + .05 * Math.sin(t * 9.1);
+      for (let i = due("jet", 165, dt); i > 0; i--) { const a = rand(0, 6.283), v = 2.1 * Math.random() ** 1.5; particles.spawn(i % 2 ? "mainJet" : "mainCore", x, top, z, Math.sin(a) * v, 11.2 * power * wave * rand(.8, 1.04), Math.cos(a) * v, rand(0, dt), 0, 1); }
       for (let i = due("mist", 16, dt); i > 0; i--) { const a = rand(0, 6.283), v = rand(.4, 1.8); particles.spawn("mainMist", x, top + 4.4 * power * power * rand(.5, 1), z, Math.sin(a) * v, rand(-.6, .8), Math.cos(a) * v, 0, 0, 1); }
       const ring = () => { const a = rand(0, 6.283), d = .4 + 2.3 * power * Math.sqrt(Math.random()); return [x + Math.sin(a) * d, z + Math.cos(a) * d, Math.sin(a), Math.cos(a)]; };
       for (let i = due("splash", 90, dt); i > 0; i--) { const [sx, sz, ax, az] = ring(); particles.spawn("mainSplash", sx, .05, sz, ax * rand(.3, 1.6), rand(1.2, 2.8), az * rand(.3, 1.6), 0, 0, 1); hands.wake()?.press(sx, sz, sx, sz, .16, .03); }

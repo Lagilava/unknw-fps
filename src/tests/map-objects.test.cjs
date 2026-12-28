@@ -3,9 +3,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { loadModule, loadWorld } = require("./helpers/enemy-sim.cjs");
 
-const { createMapObjects, BALL, CRANE, GAS, GENERATOR, HYDRANT, VENDING } = loadModule("modules/map_objects.ts");
+const { createMapObjects, shockChain, SOAK, BALL, CRANE, GAS, GENERATOR, HYDRANT, VENDING } = loadModule("modules/map_objects.ts");
 const { createEnemyNav } = loadModule("modules/enemy_nav.ts");
-const SIZE = { gas: [.34, .31], crane: [.3, .25], vending: [.5, .38] };
+const SIZE = { gas: [.34, .31], crane: [.3, .25], vending: [.5, .38], generator: [1.25, .56], hydrant: [.25, .2] };
 
 function arena(solid = () => false) {
   const events = [], objects = createMapObjects({ solid, on: e => events.push({ type: e.type, id: e.thing.id }) });
@@ -19,7 +19,7 @@ test("every one stands on open ground, inside and outside, and shuts nobody's wa
     || list.some(c => (c.minY ?? 0) < 1.9 && c.maxY > .04 && x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ);
   const added = [];
   for (const thing of objects.things) {
-    if (!SIZE[thing.kind]) continue;
+    if (!SIZE[thing.kind] || (!thing.own && /generator|hydrant/.test(thing.kind))) continue;
     const [w, d] = Math.abs(Math.sin(thing.ry)) > .7 ? [...SIZE[thing.kind]].reverse() : SIZE[thing.kind];
     for (const [ax, az] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]])
       assert.ok(!solid(thing.x + ax * w, thing.z + az * d, .02, props), `${thing.kind} ${thing.id} at ${thing.x}, ${thing.z} is inside something`);
@@ -86,6 +86,26 @@ test("generators shock on a beat, hydrants run dry, both come back", () => {
   run(GENERATOR.rest);
   assert.equal(gen.state, "ready");
   assert.equal(hydrant.state, "ready");
+});
+
+test("every generator has water close by, so that what it soaks can be shocked", () => {
+  const { all } = arena();
+  for (const g of all("generator")) {
+    const far = Math.min(...all("hydrant").map(h => Math.hypot(h.x - g.x, h.z - g.z)));
+    assert.ok(far > 3 && far < GENERATOR.reach + .5, `generator ${g.id}: water ${far.toFixed(1)} m away`);
+  }
+});
+
+test("a shock finds the wet ones first and jumps on from wet to wet, never to the dry", () => {
+  const at = { x: 0, z: 0 }, body = (name, x, wet) => ({ name, x, z: 0, wet });
+  const dry = [body("d1", 1, false), body("d2", 2, false), body("d3", 3, false), body("d4", 4, false)];
+  assert.deepEqual([...shockChain(at, dry).map(s => s.body.name)], ["d1", "d2", "d3"]);
+  const wet = [body("w1", 6, true), body("w2", 6 + SOAK.jump - .5, true), body("w3", 5 + SOAK.jump * 2, true), body("off", 60, true)];
+  const chain = shockChain(at, [...dry, ...wet]);
+  assert.deepEqual([...chain.map(s => s.body.name)], ["w1", "d1", "d2", "w2", "w3"]);
+  assert.deepEqual([...chain.map(s => s.from?.name ?? null)], [null, null, null, "w1", "w2"]);
+  assert.equal(shockChain(at, Array.from({ length: 20 }, (_, i) => body(i, i * .5, true))).length, SOAK.most);
+  assert.equal(shockChain(at, [wet[3]]).length, 0);
 });
 
 test("a machine holds three drinks a wave", () => {
