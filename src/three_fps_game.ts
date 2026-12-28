@@ -17101,7 +17101,7 @@ async function spawnEnemies(wave, options: any = {}) {
     syncs.push(bindSettingChoice("opt-inverty", () => invertY ? "on" : "off", value => { invertY = value === "on"; saveSettings({ invertY }); }));
     syncs.push(bindSettingChoice("opt-toggleads", () => toggleAds ? "on" : "off", value => { toggleAds = value === "on"; saveSettings({ toggleAds }); mouse.aiming = false; }));
     syncs.push(bindSettingSlider("opt-motion", () => Math.round(cameraMotionScale * 100), pct => { cameraMotionScale = pct / 100; saveSettings({ cameraMotionScale }); }, pct => pct + "%"));
-    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Slow time", KeyQ: "Melee", KeyV: "Look back", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Crouch (with Sprint)", KeyX: "Change shoulder", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
+    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Slow time", KeyQ: "Melee", KeyV: "Look back", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Crouch (slide at a sprint)", KeyX: "Change shoulder", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
     const bindingList = document.getElementById("keybinding-list");
     let awaitingBinding: string | null = null;
     const formatKey = code => code.replace("Key", "").replace("Digit", "");
@@ -21431,7 +21431,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (crouch && !crouchWasDown && sprinting && player.grounded && !moves.kind && moves.slide(player.velX, player.velZ)) sfxSlide();
     crouchWasDown = crouch;
     const before = moves.t;
-    moves.update(dt, crouch && (moves.low || moves.rolling || shift || touchCrouch), player.grounded);
+    moves.update(dt, crouch, player.grounded); // C held crouches; pressed at a sprint it slides first
     if (moves.rolling && before < .34 && moves.t >= .34) sfxRollOver();
     if (moves.kind) {
       if (moves.sliding && (f || s)) { // a slide can be steered a little

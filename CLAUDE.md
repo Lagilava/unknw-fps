@@ -1003,7 +1003,7 @@ cannot be judged from one still: film it as a strip.
 - A blocked axis zeroes that velocity component (no running in place against
   walls, no stored knockback). pvpDead / cutscene zero the momentum.
 - **Dodge roll, slide, crouch** (`modules/body_moves.ts`; keys chosen by the user): Shift + Space with A, D or S rolls (straight ahead
-  stays the sprint jump), Shift + C crouches while C is held, and at a sprint it slides first. Plain C does nothing. Nothing hurts in the
+  stays the sprint jump), holding C crouches, and pressing it at a sprint (Shift) slides first (plain C was asked for: "why can't crouch when i press c?"). Nothing hurts in the
   first half of a roll (`moves.safe`); no firing or aiming in it. Slide and crouch keep the gun on the aim. Enemies aim lower at a low player.
   - The camera drops with the body and pulls back (`moveBack`), or the player never sees the move. A roll pressed too early waits (`rollWaits`).
   - The roll is a recorded person (CMU 127_23); slide and crouch are clips of the Universal Animation Library (Quaternius, CC0). All fitted by
