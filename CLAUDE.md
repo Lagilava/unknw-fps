@@ -902,6 +902,7 @@ cannot be judged from one still: film it as a strip.
 - **The zombies are animated in Blender from recordings of real people** (players: "corny and not scary enough", "the same animations over and over").
   `choreography/zombie_moves.py` is every move: which recording it stands on (a zombie, a gorilla, a bear, someone stumbling), then keys over it. `zombies.py`
   writes `Zombie-Motion.blend` and `assets/zombies/motion.json.gz` (seconds to run; see `choreography/README.md`). Never pose a zombie in code.
+  - No hand may go through the body (reported in the frenzy): `zombie_touch.py` measures it on the skin and corrects it on every run. Check a new move with it.
   - `modules/zombie_motion.ts` reads the file and holds `STRAINS`: six ways of being a zombie (sprinter, reacher, stumbler, stooper, scuttler on all fours,
     brute), each with its own run, walk, idle, blows, leap, rise and pace, dealt like cards. A new strain needs its own `chase` and `blows`; paces average 1.
   - What scares: the head stays on you while the body breaks up under it (`gaze`), dead arms with real weight (`limpR`), stillness and then too much speed.

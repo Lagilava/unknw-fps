@@ -44,13 +44,14 @@ def rest(bone): return np.array(bone.bone.matrix_local.to_3x3())
 
 def author(folder):
     from zombie_moves import build
+    from zombie_touch import clear_all
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=str(HERE.parent / "assets/zombies/parasite_zombie.glb"))
     rig = next(o for o in bpy.data.objects if o.type == "ARMATURE"); rig.name = "Zombie"; bones = names(rig)
     for a in list(bpy.data.actions): bpy.data.actions.remove(a)
     B0 = {b: rest(bones[b]) for b in KEYED}; rig.animation_data_create()
     for p in rig.pose.bones: p.rotation_mode = "QUATERNION"
-    moves = build(folder)
+    moves = build(folder); clear_all(moves)                                      # no hand goes through the body
     for m in moves:
         action = bpy.data.actions.new(m.name); action.use_fake_user = True; action.use_cyclic = m.loop
         action["speed"], action["hits"] = m.speed, [float(h) for h in m.hits]; rig.animation_data.action = action

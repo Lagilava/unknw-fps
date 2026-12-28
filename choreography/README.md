@@ -21,6 +21,7 @@ Drone-Motion.blend holds the three drones, each on its own control rig, and ever
 - `zombie_moves.py` is the animation: which stretch of which recording, how its timing is bent, and the keys on top. Change a move here.
 - `zombie_rig.py` is the puppet: retargeting, closing a gait into a cycle, legs that keep the feet where they were, a head that stays on the target, and dead arms that swing by their own weight.
 - The numbered recordings (`09_01` and so on) are the CMU Graphics Lab Motion Capture Database, free for any use, as single GLB files named `<subject>_<trial>.glb`: huggingface.co/datasets/codepawl/cmu-mocap-glb. They are not kept here. The data was obtained from mocap.cs.cmu.edu; the database was created with funding from NSF EIA-0196217. `running crawl`, `zombie attack` and `zombie neck bite` are the Mixamo files in this folder.
+- `zombie_touch.py` keeps hands and forearms out of the body, measured on the real skin; every full run applies it. `python choreography/zombie_touch.py <folder> [move]` lists what is left (`--before` leaves the correction out). It only smooths over small contact: a hand that goes deep needs its own keys (`handL`, `handR`, `awayL`). Hand edits are not checked.
 - To animate by hand instead, edit an action in Zombie-Motion.blend, save, and run `python choreography/zombies.py --export`. A full run replaces hand edits.
 - Look at a move without booting the game: src/anim_lab.html, `animLab.film('zombie', 'run:scuttler')`. `npm run test:enemies` checks the file.
 

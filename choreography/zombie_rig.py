@@ -165,7 +165,7 @@ def loop(rec, a, b, seam=.16, search=.14, stride=1., lift=1., mirror=False, whol
         t = f / n * T
         def got(base):
             p = turned(sample(rec, base / fps + t), ang, start if base == i else poses[j].p * [1, 0, 1]); p.p[2] -= speed * t
-            return turned(p, -steady * heading(p), p.p * [1, 0, 1]) if steady else p
+            h = heading(p); return turned(p, (1 - steady) * np.degrees(np.sin(np.radians(h))) - h, p.p * [1, 0, 1]) if steady else p      # by its sine: somebody who spins right round never jumps
         p = got(i)
         if t < seam and not whole: p = blend(got(j), p, smooth(t / seam))
         out.append(p)
@@ -213,9 +213,9 @@ class Move:
     def build(s, keys):
         """Angles in degrees: bend bows forward, twist turns to its left, side tips to its right. gaze: 0..1, the head faces ahead whatever the
         chest does, and nod, turn and tilt are then measured from straight ahead. Lengths in metres.
-        handR / handL: [(second, x, y, z, weight), ...] measured from the hips' place over the floor, y from the floor."""
+        handR / handL: [(second, x, y, z, weight), ...] measured from the hips' place over the floor, y from the floor. awayR / awayL: metres a hand is held further out from the chest."""
         n = len(s.poses); c = {k: s.ch(keys, k) for k in ("hipX", "hipY", "hipZ", "hipPitch", "hipYaw", "hipRoll", "bend", "twist", "side", "nod", "turn", "tilt", "shrugR", "shrugL",
-                                                            "footRx", "footRy", "footRz", "footLx", "footLy", "footLz", "limpR", "limpL", "gaze")}
+                                                            "footRx", "footRy", "footRz", "footLx", "footLy", "footLz", "limpR", "limpL", "gaze", "awayR", "awayL")}
         s.jaw = s.ch(keys, "jaw", .12); s.claw = s.ch(keys, "claw", .35)
         known = set(c) | {"jaw", "claw", "handR", "handL", "elbowR", "elbowL", "floor", "wind"}
         assert not set(keys) - known, (s.name, set(keys) - known)
@@ -235,6 +235,7 @@ class Move:
             p.D.update(keep)
         if c["limpR"].any() or c["limpL"].any(): s.hang(c, keys.get("wind", 1.))
         for x in ("Right", "Left"):
+            for i, p in enumerate(s.poses): away = c["away" + x[0]][i]; reach(p, x + "Arm", x + "ForeArm", x + "Hand", p.at(x + "Hand") + p.D["Spine2"] @ Z * away, amount=float(away != 0))
             k = keys.get("hand" + x[0])
             if not k: continue
             t = np.arange(n) / FPS; v = [curve([(q[0], q[j]) for q in k], t, s.seconds if s.loop else None) for j in range(1, 5)]
@@ -262,7 +263,8 @@ class Move:
                         out = (e - S) @ (chest[i] @ (X * m)); e = e + chest[i] @ (X * m) * max(0, .05 - out)          # beside the ribs, not in them
                         bow = unit(chest[i] @ Z - unit(e - S) * (chest[i] @ Z @ unit(e - S))); back = (h - e) @ bow
                         if back < .03: h = h + bow * (.03 - back)                                                      # an elbow bends one way
-                    e = S + unit(e - S) * u; h = e + unit(h - e) * l; ve, vh = (e - e0) / dt, (h - h0) / dt
+                    h = h + chest[i] @ (X * m) * max(0, -(h - S) @ (chest[i] @ (X * m)))                               # nor the hand in the hip
+                    e = S + unit(e - S) * u; h = e + unit(h - e) * l; ve, vh = (unit(x) * min(6, np.linalg.norm(x)) for x in ((e - e0) / dt, (h - h0) / dt))      # a push off the ribs must not fling it
                 got.append((j, e - (sh[j]), h - e))
             for j, a, b in got[-n:] if s.loop else [(0, *got[0][1:])] + got[:-1]:
                 p = s.poses[j]; D = dict(p.D); A, F = side + "Arm", side + "ForeArm"

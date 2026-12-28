@@ -36,7 +36,7 @@ def build(folder, only=None):
     gait("reach", "16_35", .1, .85, dict(bend=26, twist=lambda u: 14 + 7 * np.sin(2*np.pi*u), gaze=1, nod=4, turn=-4, tilt=-14, limpL=1, wind=1.6, jaw=.5, claw=.1, hipY=-.07,
          handR=[(0, -.14, 1.36, .74, 1), (.18, -.2, 1.44, .8, 1), (.36, -.12, 1.3, .7, 1), (.55, -.24, 1.4, .78, 1)]), stride=1.15)
     # Falls forward the whole way and never lands.
-    gait("stagger", "104_13", 1., 4.35, dict(gaze=.85, nod=6, tilt=beat(1, 16), jaw=.55, claw=.15), stride=1.3, seam=.3, search=.3, steady=.75)
+    gait("stagger", "104_13", 1., 4.35, dict(gaze=.85, nod=6, tilt=beat(1, 16), jaw=.55, claw=.15), stride=1.3, seam=.3, search=.3, steady=.55)
     # Doubled over and quick, like something used to four legs.
     gait("stoop", "139_10", 1.95, 2.7, dict(bend=16, gaze=1, nod=4, tilt=beat(1, 9), jaw=.35, claw=.75, hipY=-.05, shrugR=8, shrugL=8), stride=1.12)
     # On all fours.
@@ -44,11 +44,11 @@ def build(folder, only=None):
 
     # ── ways of walking ──
     gait("shamble", "120_22", 2.6, 6.8, dict(gaze=.7, nod=8, tilt=lambda u: 19 + 6 * np.sin(4*np.pi*u), bend=8, limpL=.8, jaw=.3, claw=.4), seam=.3, search=.4)
-    gait("drag", "77_22", 3., 6.6, dict(gaze=.6, nod=4, tilt=-22, limpR=.85, jaw=.35), seam=.3, search=.5)
+    gait("drag", "77_22", 3., 6.6, dict(gaze=.6, nod=4, tilt=-22, limpR=.85, awayL=.16, jaw=.35), seam=.3, search=.5)
     gait("stalk", "137_12", 2.6, 5.4, dict(nod=beat(4, 5), turn=beat(2, 9), claw=.8, jaw=.1), seam=.25, search=.4)
 
     # ── standing about ──
-    gait("sway", "137_15", 5.2, 10.6, dict(bend=12, nod=8, tilt=16, limpR=.8, limpL=.8, jaw=.2), seam=.6, search=.5)
+    gait("sway", "137_15", 5.2, 10.6, dict(bend=12, nod=8, tilt=16, limpR=1, limpL=.9, jaw=.2), seam=.6, search=.5)
     gait("lurk", "137_11", .6, 4.6, dict(tilt=beat(1, 10), nod=-6, claw=.85, jaw=.12), seam=.5, search=.5)
 
     # ── blows ──
@@ -58,7 +58,10 @@ def build(folder, only=None):
     both("hammer", "120_02", 1.35, [(0, 5.2), (.36, 5.66), (.52, 5.92), (.74, 6.3), (.9, 6.5), (1.35, 6.75)], hits=[.7], face=6.1, **thrown(.7, 1.35, lift=34, far=.3), handR=onto(.7, -.1, 1.45), handL=onto(.7, .14, 1.4, w=.6), jaw=[(0, .2), (.4, 1), (.8, .3)], claw=.3)
     both("backhand", "54_02", .95, [(0, 18.88), (.26, 19.05), (.4, 19.22), (.56, 19.4), (.95, 19.62)], hits=[.38], face=19.2, **thrown(.38, .95, lift=30), handL=onto(.38, -.1, 1.42), jaw=[(0, .2), (.3, .7), (.7, .2)], claw=.2)
     act("thrash", "zombie attack", 1.35, [(0, .2), (.34, .5), (.62, .78), (.86, 1.04), (1.35, 1.6)], hits=[.4, .86], face=.0, **thrown(.4, 1.35, lift=4), handL=onto(.4, .1, 1.45, w=.7), handR=onto(.86, -.1, 1.45, w=.7), jaw=[(0, .3), (.4, .8), (.6, .4), (.9, .9), (1.3, .2)], claw=.15)
-    act("frenzy", "28_15", 1.5, [(0, 16.5), (.26, 16.85), (.5, 17.2), (.75, 17.55), (1., 17.9), (1.5, 18.4)], hits=[.32, .68, 1.04], face=17.2, gaze=1, nod=6, hipZ=[(0, 0), (.3, .16), (1., .24), (1.5, 0)], bend=[(0, 0), (.3, 16), (1.1, 18), (1.5, 0)], jaw=.7, claw=.1)
+    # The hand that comes back for the next blow goes round in front of the chest: the recording is of somebody slimmer.
+    act("frenzy", "28_15", 1.5, [(0, 16.5), (.26, 16.85), (.5, 17.2), (.75, 17.55), (1., 17.9), (1.5, 18.4)], hits=[.32, .68, 1.04], face=17.2, gaze=1, nod=6, hipZ=[(0, 0), (.3, .16), (1., .24), (1.5, 0)], bend=[(0, 0), (.3, 16), (1.1, 18), (1.5, 0)],
+        handL=[(0, -.22, 1.38, .36, 1), (.13, -.19, 1.52, .42, 1), (.22, -.14, 1.54, .52, .7), (.32, -.05, 1.3, .64, 0), (1.05, .4, 1.05, .58, 0), (1.14, .02, .97, .47, 1), (1.24, -.2, 1.28, .4, 1), (1.34, -.24, 1.5, .4, 1), (1.5, -.22, 1.55, .4, 1)],
+        handR=[(.5, -.42, 1.1, .58, 0), (.6, -.16, .99, .47, 1), (.7, -.01, 1.18, .46, 1), (.78, -.08, 1.26, .5, 1), (.9, -.3, 1.12, .48, 0)], jaw=.7, claw=.1)
     act("latch", "zombie neck bite", 1.9, [(0, .2), (.42, .8), (.6, 1.1), (1.3, 2.4), (1.6, 3.2), (1.9, 3.6)], hits=[.5, 1.2], face=0., jaw=[(0, .3), (.4, 1), (.55, .1), (.9, .7), (1.2, 0), (1.6, .6)], nod=shudder(.62, .75, 11, 6.), turn=shudder(.62, .75, 13, 5., 1.), travel=.45, hipZ=[(0, 0), (.5, .12), (1.3, .12), (1.9, 0)], claw=.6)
     act("pounce", "13_11", 1.35, [(0, 1.35), (.3, 1.78), (.42, 1.95), (.78, 2.3), (.92, 2.5), (1.35, 2.9)], hits=[.76], face=1.8, floor=None, gaze=1, nod=[(0, 4), (.5, -4), (.8, 8), (1.35, 4)],
         hipPitch=[(0, 0), (.3, 14), (.5, 40), (.72, 34), (.9, 16), (1.35, 0)], bend=[(0, 10), (.3, 24), (.6, 10), (.9, 34), (1.35, 14)], hipY=[(0, 0), (.3, -.1), (.5, -.05), (.76, -.12), (.92, -.36), (1.35, -.04)],
