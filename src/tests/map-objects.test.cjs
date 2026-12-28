@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { loadModule, loadWorld } = require("./helpers/enemy-sim.cjs");
 
 const { createMapObjects, shockChain, SOAK, BALL, CRANE, GAS, GENERATOR, HYDRANT, VENDING } = loadModule("modules/map_objects.ts");
-const { STORM, linkBodies } = loadModule("modules/grid_storm.ts");
+const { STORM, createIris, linkBodies } = loadModule("modules/grid_storm.ts");
 const { createEnemyNav } = loadModule("modules/enemy_nav.ts");
 const SIZE = { gas: [.34, .31], crane: [.3, .25], vending: [.5, .38], generator: [1.25, .56], hydrant: [.25, .2], switch: [.82, .32] };
 
@@ -145,6 +145,16 @@ test("the storm reaches everybody on the map, however many and wherever, and is 
       if (link.from >= 0) assert.ok(link.from !== i && links[link.from].at < link.at, "lit by one that is already lit");
     }
   }
+});
+
+test("the camera is blinded by each strike, shuts against the light, and is back to normal at the end", () => {
+  const iris = createIris(), seen = [];
+  for (let t = 1 / 60; t < STORM.seconds; t += 1 / 60) seen.push([t, iris(1 / 60, t, t > STORM.linked ? 1 : 0)]);
+  const at = when => seen.find(([t]) => t >= when)[1];
+  assert.ok(at(.25) < .9, "it answers as soon as the current runs");
+  for (const strike of [STORM.strike, STORM.end]) assert.ok(at(strike + .01) > at(strike - .05) * 1.8 && at(strike + .5) < at(strike - .05), `strike at ${strike}`);
+  assert.ok(at(STORM.hush - .05) < .45 && at(STORM.end - .05) > at(STORM.hush - .05) * 1.3, "it opens in the quiet");
+  assert.ok(Math.abs(seen.at(-1)[1] - 1) < .05);
 });
 
 test("a machine holds three drinks a wave", () => {

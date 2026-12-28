@@ -422,7 +422,7 @@ Earned the hard way on the flamethrower:
     next. What is started keeps running over waves and in saves (`done`, `SavedRun.running`); the storm uses it all up (`spend`).
     - The storm is `startStorm` / `updateStorm` / `aimStormCamera`, on the times in `STORM` (`modules/grid_storm.ts`, which also links the bodies and draws all bolts in one draw).
       `grid_storm` in `build-things.py` is cut to the same times. It kills everybody. Alone, the camera leaves the player, who cannot be hurt meanwhile (`stormWatched`); in co-op it does not.
-      The day is darkened by exposure (`stormDusk`), never by lights. `nextWave` waits for it. Test hook: `__rbTest.grid(true)` starts everything, then `setOff(switch id)` and `stepCombat`.
+      The camera answers to the electricity (asked for): blown out by each strike, shut fast, opened slowly (`createIris`). The day goes dark that way, never by lights. `nextWave` waits for it. Test hook: `__rbTest.grid(true)` starts everything, then `setOff(switch id)` and `stepCombat`.
   - Models: `src/scripts/build-map-objects.py`, then `pack-weapons.mjs`. Sounds: `src/scripts/audio/build-things.py`. No lights: blasts borrow the strike's.
   - In co-op the host decides what is hurt; guests ask with the `mapThing` effect message. A new place must pass `npm run test:things` (walls, routes, spawns).
   - Look: `mapPhoto.things` in `map_photo.html`; in game `__rbTest.things()`, `setOff(i)`, `photographSpot(from, to, fov)`.

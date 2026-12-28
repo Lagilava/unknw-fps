@@ -26,6 +26,21 @@ export function linkBodies(bodies: Array<{ x: number; z: number }>, crane: { x: 
   return out;
 }
 
+/**
+ * The camera in the middle of it. It answers to the electricity as a real one does: the picture is blown out for an instant by each
+ * strike, the iris shuts fast against the light, and opens again slowly once it is dark. `lit`: how many of the bodies burn, 0 to 1.
+ */
+export function createIris() {
+  let open = 1;
+  const glare = (since: number) => since < 0 ? 0 : Math.exp(-since * 7);
+  return (dt: number, t: number, lit: number) => {
+    const light = t < STORM.run ? .3 : t < STORM.strike ? .3 + .6 * (t - STORM.run) / (STORM.strike - STORM.run) : t < STORM.hush ? 1 + .7 * lit : t < STORM.end ? .15 : t < STORM.ended ? 2.3 : 0;
+    const want = 1 / (1 + 1.1 * light), speed = want < open ? 7 : t < STORM.ended ? 1.8 : 3.8;
+    open += (want - open) * (1 - Math.exp(-dt * speed));
+    return open * (1 + 1.5 * Math.max(glare(t - STORM.strike), glare(t - STORM.end)));
+  };
+}
+
 /** The same jagged path for a given seed, so a bolt holds still between two flickers. */
 const hash = (a: number, b: number, c: number) => { const s = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453; return (s - Math.floor(s)) * 2 - 1; };
 const MOST = 5200, SIDES = 2;

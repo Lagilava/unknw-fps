@@ -15,7 +15,7 @@ import { installPictureBudget, leaveWebGL, pictureShows, takeWholeScreen } from 
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
-import { STORM, createBolts, linkBodies, type Bolts } from "./modules/grid_storm";
+import { STORM, createBolts, createIris, linkBodies, type Bolts } from "./modules/grid_storm";
 import { RAIN_ENOUGH, createMapObjects, shockChain, SOAK, BALL, CRANE, GAS, GENERATOR, HYDRANT, VENDING, type Thing, type ThingEvent } from "./modules/map_objects";
 import { createMapObjectProps, createThingEffects, type MapObjectProps, type ThingEffects } from "./modules/map_object_props";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
@@ -2406,7 +2406,7 @@ declare module "three" {
   }
 
   function getBaseExposure() {
-    return baseToneMappingExposure * activeLook().exposure * (darkWaveActive ? 1.12 : storm ? stormDusk() : 1);
+    return baseToneMappingExposure * activeLook().exposure * (darkWaveActive ? 1.12 : storm ? storm.exposure : 1);
   }
 
   // ── Halo-style menu backdrop camera ───────────────────────────────────────
@@ -16126,7 +16126,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const bodies = enemies.filter(e => e.alive && e.mesh), links = linkBodies(bodies.map(e => e.mesh.position), GRID_CRANE);
     // Alone, the camera leaves you for it. With others about, everybody keeps their own eyes.
     const view = !net?.active && gameMode !== "pvp";
-    storm = { t: 0, by: thing.by, thing, view, tick: 0, flash: 0, dead: 0, spark: 0, close: stormCloseUps(bodies),
+    storm = { t: 0, iris: createIris(), exposure: 1, by: thing.by, thing, view, tick: 0, flash: 0, dead: 0, spark: 0, close: stormCloseUps(bodies),
       bodies: bodies.map((enemy, i) => ({ enemy, ...links[i], at3: getEnemyHitCenter(enemy, new THREE.Vector3()), hit: false, over: false, seed: i * 17 + 3 })) };
     if (view) { mouse.down = mouse.aiming = false; vey.hush(); }
     audio.play("switch_throw", { at: pointAt(thing.x, 1.2, thing.z), volume: 1, near: 10, priority: 1, jitter: 0 });
@@ -16163,10 +16163,12 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function updateStorm(dt: number) {
-    renderer.toneMappingExposure = getBaseExposure();
     const s = storm, was = s.t, t = (s.t += dt), pass = (at: number) => was < at && t >= at, host = !isCoopGuest() && gameMode !== "pvp";
     const beat = Math.floor(t * 24), flick = (n: number) => { const v = Math.sin((beat + n) * 91.7) * 4371.3; return v - Math.floor(v); };
     const { thing } = s;
+    // The camera shuts down against the light, and the day goes dark behind it.
+    s.exposure = s.iris(dt, t, s.bodies.length ? s.bodies.filter(b => b.hit).length / s.bodies.length : 0);
+    renderer.toneMappingExposure = getBaseExposure();
     if (s.view && pass(STORM.run)) setCutsceneDomActive(true);
     const bolts = gridBolts;
     bolts?.begin();
@@ -16270,8 +16272,6 @@ async function spawnEnemies(wave, options: any = {}) {
     storm = null;
     lightning?.off(); gridBolts?.begin(); gridBolts?.end();
   }
-  /** Next to the lightning the day looks dark, as it would to any camera. */
-  const stormDusk = () => 1 - .6 * THREE.MathUtils.smoothstep(storm.t, STORM.run, STORM.strike) * (1 - THREE.MathUtils.smoothstep(storm.t, STORM.ended, STORM.seconds));
   /** Has the camera left the player? Then nothing can touch them and nothing they press counts. */
   const stormWatched = () => !!storm?.view && storm.t < STORM.home;
 
