@@ -37,6 +37,8 @@ interface Weather {
   /** White balance, as an eye adapts: takes back part of the light's own colour, so white paint looks white
    *  and only the sky and sunlit walls stay coloured. */
   eye: [number, number, number];
+  /** What the camera's meter reads on an ordinary view of this weather (camera_exposure.ts). Changed the light? Measure it again. */
+  meter: number;
   /** Cinematic Mode's colours for this weather, where they differ from CINEMATIC_LOOK. */
   film: Film;
 }
@@ -51,39 +53,39 @@ const BASE: Weather = {
   env: 0.5, haze: 0.00289, mist: 0.004, shaft: 1,
   wet: 0.22, rain: 0, wind: 0.25,
   motes: 0.5, moteColor: 0xffd9a0, moteSize: 0.022, moteFall: 0.05, sheets: 0,
-  night: 0.12, storm: 0, lines: 0.256, lineColor: 0x56dcff, lattice: 0.35, eye: [1.03, 1, 0.96],
+  night: 0.12, storm: 0, lines: 0.256, lineColor: 0x56dcff, lattice: 0.35, eye: [1.03, 1, 0.96], meter: -2.55,
   film: { curve: 0.74, vignette: 0.4, shadowTint: [-0.03, 0, 0.034], highTint: [0.046, 0.018, -0.034] },
 };
 
 /** Index 0 is the menu; 1..9 are the waves. Wave 10 is the blackout, which the game lights itself. */
 export const WEATHER: Weather[] = [
-  { ...BASE, name: "STANDBY", eye: [0.93, 1.05, 0.94],
+  { ...BASE, name: "STANDBY", meter: -3.65, eye: [0.93, 1.05, 0.94],
     film: { adapt: 0.3, curve: 0.7, shadowTint: [-0.03, -0.004, 0.034], highTint: [0.04, 0.014, -0.024] },
     sunAz: -72, sunEl: 5, sunColor: 0xff8f5a, sun: 2.4,
     zenith: 0x16234a, mid: 0x54476f, horizon: 0xbd8078, glow: 0xff8a4a, glowPower: 0.715,
     cloudLit: 0xff9a78, cloudShade: 0x40355c, clouds: 0.9, stars: 0.35,
     env: 0.64, haze: 0.00408, mist: 0.01, wet: 0.7, night: 0.85, lines: 0.896, lattice: 0.42, motes: 0.5, moteColor: 0xffa777 },
   BASE,
-  { ...BASE, name: "VIOLET HOUR", eye: [0.92, 1.06, 0.93],
+  { ...BASE, name: "VIOLET HOUR", meter: -3.45, eye: [0.92, 1.06, 0.93],
     film: { adapt: 0.55, shadowTint: [-0.022, -0.008, 0.04], highTint: [0.034, 0.006, -0.008] },
     sunAz: -58, sunEl: 8, sunColor: 0xffa384, sun: 3.2,
     zenith: 0x1f3263, mid: 0x5f6480, horizon: 0x9d96a3, glow: 0xff9474, glowPower: 0.413,
     cloudLit: 0xffa090, cloudShade: 0x4c3f6c, clouds: 0.95, stars: 0.25,
     env: 0.763, haze: 0.00374, mist: 0.008, wet: 0.35, night: 0.75, lines: 0.759, lattice: 0.38, moteColor: 0xff9fb4 },
-  { ...BASE, name: "RAIN", eye: [1.1, 1.01, 0.92],
+  { ...BASE, name: "RAIN", meter: -3.1, eye: [1.1, 1.01, 0.92],
     film: { adapt: 0.75, saturation: 0.8, curve: 0.72, shadowTint: [-0.028, 0, 0.022], highTint: [-0.004, 0.002, 0.004] },
     sunAz: -30, sunEl: 48, sunColor: 0xb9cede, sun: 0.75,
     zenith: 0x3c4d5a, mid: 0x5c7280, horizon: 0x7f949e, glow: 0x9fb4be, glowPower: 0.165,
     cloudLit: 0x93a6b0, cloudShade: 0x36444f, clouds: 1, overcast: 1, env: 0.81,
     haze: 0.00697, mist: 0.015, shaft: 0.15, wet: 1, rain: 0.85, wind: 0.55, motes: 0,
     night: 0.6, lines: 0.765, lattice: 0.25 },
-  { ...BASE, name: "AFTERGLOW", eye: [0.95, 1.03, 0.99],
+  { ...BASE, name: "AFTERGLOW", meter: -3.35, eye: [0.95, 1.03, 0.99],
     film: { adapt: 0.4, teal: 0.35, shadowTint: [-0.045, 0.004, 0.034], highTint: [0.05, 0.014, -0.036] },
     sunAz: -128, sunEl: 9, sunColor: 0xffae6e, sun: 4.2,
     zenith: 0x1b4478, mid: 0x6c859c, horizon: 0xb3a193, glow: 0xff9c58, glowPower: 0.33,
     cloudLit: 0xffbd7c, cloudShade: 0x5b5f7e, clouds: 0.95, env: 0.475,
     haze: 0.00323, mist: 0.012, wet: 0.95, wind: 0.15, motes: 0.25, night: 0.4, lines: 0.462, lattice: 0.4 },
-  { ...BASE, name: "DUST STORM", eye: [0.84, 1.01, 1.3],
+  { ...BASE, name: "DUST STORM", meter: -2.85, eye: [0.84, 1.01, 1.3],
     film: { adapt: 0.7, saturation: 0.9, curve: 0.74, shadowTint: [-0.03, 0, 0.03], highTint: [0.034, 0.014, -0.02] },
     sunAz: -20, sunEl: 34, sunColor: 0xffb066, sun: 3.4,
     zenith: 0x46586c, mid: 0x7d7a74, horizon: 0x927c66, glow: 0xffb765, glowPower: 0.33,
@@ -91,28 +93,28 @@ export const WEATHER: Weather[] = [
     haze: 0.00697, mist: 0.017, shaft: 0.6, wet: 0, wind: 1,
     motes: 1, moteColor: 0xe0a465, moteSize: 0.026, moteFall: 0.35, sheets: 1,
     night: 0.5, lines: 0.855, lineColor: 0x5fe0ff, lattice: 0.15 },
-  { ...BASE, name: "NIGHT CYCLE", eye: [1.2, 1.04, 0.78],
+  { ...BASE, name: "NIGHT CYCLE", meter: -3.7, eye: [1.2, 1.04, 0.78],
     film: { adapt: 0, teal: 0.8, saturation: 0.86, shadowTint: [-0.07, 0.01, 0.046], highTint: [0.052, 0.014, -0.054] },
     sunAz: -50, sunEl: 42, sunColor: 0xb4ceff, sun: 2.3,
     zenith: 0x070e24, mid: 0x14294b, horizon: 0x2a5570, glow: 0x5f9ad8, glowPower: 0.248,
     cloudLit: 0x3a5378, cloudShade: 0x0c1630, clouds: 0.6, stars: 1, env: 2.46,
     haze: 0.00442, mist: 0.015, shaft: 0.35, wet: 0.6, wind: 0.15,
     motes: 0.6, moteColor: 0x7fe4ff, moteSize: 0.018, moteFall: -0.12, night: 1, lines: 1.36, lattice: 0.5 },
-  { ...BASE, name: "THUNDERSTORM", eye: [1.1, 1.01, 0.91],
+  { ...BASE, name: "THUNDERSTORM", meter: -3.6, eye: [1.1, 1.01, 0.91],
     film: { adapt: 0, teal: 0.7, saturation: 0.84, shadowTint: [-0.065, 0.008, 0.046], highTint: [0.05, 0.014, -0.05] },
     sunAz: -50, sunEl: 50, sunColor: 0xb0c2d8, sun: 1.1,
     zenith: 0x11161f, mid: 0x232e3a, horizon: 0x3a4a55, glow: 0x58707f, glowPower: 0.11,
     cloudLit: 0x56646f, cloudShade: 0x0f1826, clouds: 1, overcast: 1, env: 2.2,
     haze: 0.00782, mist: 0.0225, shaft: 0.1, wet: 1, rain: 1, wind: 0.95, motes: 0,
     night: 1, storm: 1, lines: 1.3, lattice: 0.4 },
-  { ...BASE, name: "ASHFALL", eye: [0.76, 1.07, 1.22],
+  { ...BASE, name: "ASHFALL", meter: -3.55, eye: [0.76, 1.07, 1.22],
     film: { adapt: 0.6, curve: 0.74, blackPoint: 0.028, shadowTint: [-0.04, 0.002, 0.034], highTint: [0.05, 0.008, -0.034] },
     sunAz: -34, sunEl: 21, sunColor: 0xff8a62, sun: 4.4,
     zenith: 0x2a2b36, mid: 0x474a52, horizon: 0x685853, glow: 0xff6a3a, glowPower: 0.385,
     cloudLit: 0xa06e5c, cloudShade: 0x2c2328, clouds: 1, overcast: 0.75, env: 0.85,
     haze: 0.00612, mist: 0.012, shaft: 0.8, wet: 0.1, wind: 0.3,
     motes: 1, moteColor: 0xb8aaa4, moteSize: 0.034, moteFall: 0.55, night: 0.7, lines: 0.872, lineColor: 0xff6a3c, lattice: 0.4 },
-  { ...BASE, name: "WHITEOUT", eye: [1.09, 1, 0.93],
+  { ...BASE, name: "WHITEOUT", meter: -2.45, eye: [1.09, 1, 0.93],
     film: { adapt: 1, saturation: 0.74, curve: 0.95, blackPoint: 0.045, shadowTint: [-0.018, 0, 0.018], highTint: [0.006, 0.003, -0.004] },
     sunAz: -39, sunEl: 26, sunColor: 0xfff0dc, sun: 1.9,
     zenith: 0x5f7684, mid: 0x7d929d, horizon: 0x8d9fa8, glow: 0xf4ead8, glowPower: 0.248,
@@ -368,7 +370,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
 
   // A state holds every number and colour of a weather, ready to lerp.
   const NUMS = ["sunAz", "sunEl", "sun", "glowPower", "clouds", "overcast", "stars", "env", "haze", "mist", "shaft", "wet", "rain", "wind",
-    "motes", "moteSize", "moteFall", "sheets", "night", "storm", "lines", "lattice"] as const;
+    "motes", "moteSize", "moteFall", "sheets", "night", "storm", "lines", "lattice", "meter"] as const;
   const COLS = ["sunColor", "zenith", "mid", "horizon", "glow", "cloudLit", "cloudShade", "moteColor", "lineColor"] as const;
   type State = Record<typeof NUMS[number], number> & Record<typeof COLS[number], ThreeTypes.Color> & { eye: number[]; film: Look };
   const make = (w: Weather): State => {
@@ -549,6 +551,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   // ── Applying a state ──
   const daylight = new THREE.Color();
   let shadowAt = 0;
+  const LAMPS_BY_DAY = .4;
   function apply() {
     const s = now;
     aim(sunDir, s.sunAz, s.sunEl);
@@ -562,6 +565,8 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     const lens = scene.userData.streetLampLens;
     if (lens) lens.emissiveIntensity = .25 + 5 * Math.max(0, s.night - .3);
     for (const [mat, day, night] of scene.userData.nightGlow || []) mat.emissiveIntensity = day + (night - day) * s.night;
+    // By day the festoon lamps are nothing next to the sun; the camera opens up under a deck instead.
+    env.dimInteriorLamps?.(LAMPS_BY_DAY + (1 - LAMPS_BY_DAY) * Math.min(1, Math.max(0, s.night - .15) / .6));
     // The site's floodlights come on with the dusk, in step with their baked light (street_light.ts).
     scene.userData.siteFloods?.(dark || !lamps ? 0 : Math.max(0, s.night - .2) / .8, .08 + 6 * s.haze + s.mist);
     (beams.material as any).uniforms.uTint.value.copy(s.lineColor).lerp(s.sunColor, .45).multiplyScalar(.2 * Math.max(0, s.night - .3));
@@ -737,6 +742,11 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     sunDir,
     /** Strength of the light shafts in the post pass. */
     shaft: () => (dark ? 0 : now.shaft * now.glowPower),
+    /** What the camera should read on an ordinary view right now, log2 (camera_exposure.ts). */
+    meter: () => now.meter,
+    /** Brighter than this is the sun's own disc; out of reach by night, when lamps come close to it. */
+    sunLevel: () => (dark || now.night > .8 || now.sun < 3 ? 99 : .25 * skyU.uDisc.value),
+    night: () => now.night,
     glow: () => now.glow,
     setBodies: rain.setBodies,
     /** Thrown water and what the rain falls on, for wet_bodies.ts. */

@@ -90,6 +90,7 @@ Room breach fps11/
 │   │   ├── water_wake.ts                      ← Waves and wiped tracks in the water round the player
 │   │   ├── arena_post.ts                       ← Contact shade, wet reflections, light shafts (one pass)
 │   │   ├── color_grade.ts                      ← Tone map + colour: standard look and Cinematic Mode
+│   │   ├── camera_exposure.ts                  ← The camera metering what it sees
 │   │   ├── interior_set.ts                     ← Loads the building-site set (GLB) into the interior
 │   │   ├── model_fit.ts                        ← Standard size, height and turn of the imported character models
 │   │   ├── menu_photos.ts                      ← The one-ink printed photographs in the menus
@@ -1375,10 +1376,15 @@ and density → split tone) with two settings, both working on display-referred 
 - **Grades change seamlessly** (asked for): `atmo.film` blends over the 6 s of the weather change, and a blackout's grade opens over
   `DAWN_SECONDS`. `showLook` / `followWeatherLook` write it, uniforms only. `blackoutLook` is the grade in the dark.
 - Bloom, the -4° framing and the composer belong to both looks (`wantsFinish`, `wantsComposer`): off only by graphics level.
-- The cutscene films were recorded in `RECORDED_LOOK` (what `?record` draws); `FILM_COLOURS` in `recorded_films.ts` turns the arrival into the look on
-  screen. Fit it again when wave one's grade changes.
+- The cutscene films are recorded in the standard look (`RECORDED_LOOK`, what `?record` draws), so they match the game exactly by default; `CINEMATIC_COLOURS`
+  in `recorded_films.ts` turns the arrival into Cinematic Mode. When wave one's grade changes, film the arrival again and fit that again.
 - **The light is kept soft** (players: "artificial brightness"; the softer version was chosen from pictures): low `env` on sunny waves so shade is shade, thin haze and
   glow, light lines dim in daylight, bloom .09, quieter floodlights, a vest that is not fluorescent. Do not raise them again. Enemies must still read on every wave.
+- **The camera meters the light** (`modules/camera_exposure.ts`; asked for: "our game camera does not capture exposure realistically"): with the sun in view
+  it closes down about a stop, under a deck by day it opens up and the yard outside glares. One tiny pass before the grade, all on the graphics chip.
+  - It only works in play. Cutscenes, films, blackouts and the menu keep the wave's own exposure, so films match and the last shot runs into play.
+  - `meter` per weather is what an ordinary view reads: changed a wave's light, measure it again. The festoon lamps are dimmed by day (`LAMPS_BY_DAY`).
+  - A shot must not brighten the whole picture. Lower levels have no pass: `guessExposure` opens up under a deck. See `__rbExposure()`; `map_photo.html?meter=0` is without.
 - **`eye`** (per weather in `arena_weather.ts`, `uEye` in the grade) is white balance: it takes back part of the light's colour so white paint
   stays white under orange, red or blue light. Any new weather needs one; check the zebra crossing in `map_photo.html`. 1 in a blackout.
 - **`COLOUR`** is the last step of both looks: about 10% less colour, most off the strongest (asked for: too much "looks cartoony").

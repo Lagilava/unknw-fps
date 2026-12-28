@@ -22,6 +22,7 @@ import { createArenaWeather, installArenaFog, type ArenaWeather } from "./module
 import { createWaterWake } from "./modules/water_wake";
 import { createWetBodies, type WetBody } from "./modules/wet_bodies";
 import { createArenaPost, prepareDepth } from "./modules/arena_post";
+import { createExposurePass } from "./modules/camera_exposure";
 import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, mixLook, RECORDED_LOOK, STANDARD_LOOK } from "./modules/color_grade";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
 import { blastDebris, createMuzzleFlashFX, defineBlastDebris, type MuzzleFlashFX } from "./modules/muzzle_flash";
@@ -1008,6 +1009,7 @@ declare module "three" {
       // matrix, or the dome sits at the origin and every sky direction (incl. the
       // blackout sun disc) skews as the player walks away from world centre.
       dome.position.setFromMatrixPosition(cam.matrixWorld);
+      dome.updateMatrixWorld(); // or it is a frame late: on a cut its far side left a black hole in the sky
       t += 0.01667; // fixed per-render-tick advance — visual, not physics
       uniforms.uTime.value = t;
       uniforms.uFlash.value = nightFlash;
@@ -1120,6 +1122,7 @@ declare module "three" {
     let t = 0;
     dome.onBeforeRender = (_r, _s, cam) => {
       dome.position.setFromMatrixPosition(cam.matrixWorld); // world pos — cam.position is local
+      dome.updateMatrixWorld();
       t += 0.01667; // fixed per-render-tick advance — flicker/scroll are visual, not physics
       // No UV scroll any more: the painted sun must stay put at BLACKOUT_SUN_DIR so
       // the directional light keeps pointing at it (flicker below still animates).
@@ -2179,6 +2182,19 @@ declare module "three" {
   let composer = null;
   let cinematicRenderPass = null;
   let cinematicPass = null;
+  // The camera meters the picture in play only. Cutscenes keep the exposure they were lit and filmed for, blackouts and the
+  // menu theirs, and play starts from there, so the last shot of a cutscene runs into the wave without a jump.
+  let exposurePass: any = null, guessedStops = 0;
+  const meterFree = () => (game.state === "playing" || game.state === "transition") && !darkWaveActive && !cutscene.active && !menuBackdropActive();
+  const meterState = () => ({ key: arenaWeather?.meter() ?? -3, sun: arenaWeather?.sunLevel() ?? 99, free: arenaWeather && meterFree() ? 1 : 0, cut: cutscene.active || menuBackdropActive() });
+  /** The lower graphics levels have no picture to meter: there the camera only opens up under a deck by day. */
+  function guessExposure(dt: number) {
+    const day = 1 - Math.min(1, Math.max(0, (arenaWeather?.night() ?? 1) - .15) / .6);
+    const want = !exposurePass && meterFree() && sheltered(yaw.position.x, yaw.position.z) ? .7 * day : 0;
+    guessedStops += (want - guessedStops) * (1 - Math.exp(-dt / (want < guessedStops ? .45 : 1.1)));
+    return exposurePass ? 1 : 2 ** guessedStops;
+  }
+  window.__rbExposure = () => ({ ...exposurePass?.read(), ...meterState(), guessedStops });
   let arenaPass = null;
   let bloomPass = null;
   let fxaaPass = null;
@@ -2263,6 +2279,8 @@ declare module "three" {
         composer.addPass(arenaPass);
       }
       composer.addPass(bloomPass);
+      exposurePass = createExposurePass(THREE, cinematicPass, meterState);
+      composer.addPass(exposurePass);
       composer.addPass(cinematicPass);
       composer.addPass(fxaaPass);
       upscalePass = mobileMode ? null : createUpscalePass(THREE);
@@ -2284,6 +2302,7 @@ declare module "three" {
       console.warn('Failed to initialize cinematic postprocessing composer:', e);
       composer = null;
       cinematicPass = null;
+      exposurePass = null;
       arenaPass = null;
       bloomPass = null;
       fxaaPass = null;
@@ -4578,6 +4597,7 @@ function createLightningEffect() {
         slide: moves.sliding ? Math.hypot(player.velX, player.velZ) : 0, gun: long ? [gunFrom, gunTip] : undefined });
     }
     const near = (root: any, floor: number, grounded: boolean) => {
+      if (root.position.y < -.5) return; // waiting below ground, as in a cutscene
       const p = root.position, was = wetSpeed.get(root), far = Math.hypot(p.x - at.x, p.z - at.z);
       const now = was || { x: p.x, z: p.z, vx: 0, vz: 0 };
       if (was && dt > 0) { const k = Math.min(1, dt * 12), vx = (p.x - was.x) / dt, vz = (p.z - was.z) / dt; if (Math.hypot(vx, vz) < 14) { was.vx += (vx - was.vx) * k; was.vz += (vz - was.vz) * k; } was.x = p.x; was.z = p.z; } else wetSpeed.set(root, now);
@@ -18964,7 +18984,7 @@ async function spawnEnemies(wave, options: any = {}) {
     cutsceneSound.cue = cue;
     cutsceneSound.spots = spots.sort((a, b) => a[0] - b[0]);
     cutsceneSound.next = 0;
-    films.start(filmName(cue), cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB, cinematicState.enabled ? "cinematic" : "natural");
+    films.start(filmName(cue), cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB, cinematicState.enabled);
   }
   function updateCutsceneSound(t: number) {
     films.at(t);
@@ -22020,7 +22040,8 @@ async function spawnEnemies(wave, options: any = {}) {
     // Small on purpose: exposure lifts the fire itself too, and that is what
     // turned the stream into a white fireball.
     const _flameExposureBump = flameState.lightActive ? FLAMETHROWER_CONFIG.lighting.exposureBump * flameState.throttle * flameState.light.flicker : 0;
-    const nextExposure = getBaseExposure() + Math.max(lightingState.shootFlash * 0.2, flashT * 0.12, lightingState.lightningFlash * 0.22, _flameExposureBump);
+    // A shot lights the world, it does not open the camera: its share here is only a trace of glare.
+    const nextExposure = getBaseExposure() * guessExposure(dt) + Math.max(lightingState.shootFlash * 0.05, flashT * 0.04, lightingState.lightningFlash * 0.22, _flameExposureBump);
     if (Math.abs(nextExposure - renderer.toneMappingExposure) > 0.005) renderer.toneMappingExposure = nextExposure;
 
     if (gunState.muzzleTimer > 0) {
@@ -25803,7 +25824,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (bloomPass) bloomPass.strength = wantsFinish()
         ? (flameState.lightActive && flameFrame.surface && flameFrame.reach < 5 ? Math.min(.12, cinematicCfg.bloomStrength) : cinematicCfg.bloomStrength)
         : 0;
-      if ((game.state === "playing" || game.state === "transition") && !cutscene.active && !menuBackdropActive() && !(isCoopGuest() && hostCoopPaused)) updateWater(dt * steps * worldScale);
+      if ((game.state === "playing" || game.state === "transition") && !menuBackdropActive() && !films.covers(now) && !(isCoopGuest() && hostCoopPaused)) updateWater(dt * steps * worldScale);
       if (!juno.coversGame() && !films.covers(now)) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
       // CPU-side timing: total JS work (update + render-command issue) this frame.
       // If jsMs is small but the frame is long, the frame is GPU-bound; if jsMs is
@@ -26321,7 +26342,7 @@ async function spawnEnemies(wave, options: any = {}) {
         for (let k = 0, n = Math.round(seconds * fps), dt = 1 / fps; k < n && cutscene.active; k++) {
           updateArenaWeather(dt); updateThirdPersonCharacter(dt, { f: 0, s: 0, sprinting: false, jumping: false }); updateWeapon(dt); updateCameraFX(dt); updateFlamethrower(dt);
           if (!cutscene.introMode) for (const e of liveEnemies) ensureLiveEnemyVisible(e);
-          updateParticles(dt); updateCutsceneCamera(dt); updateIntroCutscene(dt);
+          updateParticles(dt); updateCutsceneCamera(dt); updateIntroCutscene(dt); updateWater(dt);
         }
         return { t: cutscene.phaseT, phase: cutscene.phase, dark: darkWaveActive, ahead: cutscene.ahead, behind: cutscene.behind };
       },
@@ -26331,7 +26352,11 @@ async function spawnEnemies(wave, options: any = {}) {
         void watchCutscene(wave, () => { animationReviewPaused = true; if (cinematicPass) cinematicPass.uniforms.uGrain.value = 0; ready(); }, kept);
       }),
       /** One frame of a recording: on by `seconds`, drawn, and the canvas to read in the same task. Nothing once it is over. */
-      filmDraw: (seconds: number) => { window.__rbTest.filmStep(seconds, 60); if (!cutscene.active) return { canvas: null }; renderScene(); return { canvas: renderer.domElement }; },
+      filmDraw: (seconds: number) => {
+        window.__rbTest.filmStep(seconds, 60); if (!cutscene.active) return { canvas: null };
+        camera.updateWorldMatrix(true, false); updateArenaWeather(0); // or the rain falls round the player, not round the film's camera
+        renderScene(); return { canvas: renderer.domElement };
+      },
       filmFrame: () => { renderScene(); return { picture: renderer.domElement.toDataURL("image/jpeg", .85), black: +(cutscene.blackEl?.style.opacity || 0) }; },
       skipCutscene: () => { requestCutsceneSkip(); return cutscene.phase; },
       // Distance between the camera's world position and the expected TP camera
