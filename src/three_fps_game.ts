@@ -96,6 +96,7 @@ import { buildSkyline } from "./modules/skyline.js";
 import { bodyKind, IMPACT_PROFILES, newStability, resolveImpact, stepStability, WEAPON_IDS } from "./modules/combat_impact";
 import type { BodyAction, CombatImpact, ImpactWeapon } from "./modules/combat_impact";
 import { createSlowTime, SLOW_AFTER_WAVE, SLOW_SECONDS } from "./modules/slow_time";
+import { createSlowGlass, type SlowGlass } from "./modules/slow_glass";
 import { createRelayGrove, RELAY_RADIUS } from "./modules/relay_grove.js";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
 import { createSquadDirector, type SquadDirector } from "./modules/ai/squad_director";
@@ -638,6 +639,7 @@ declare module "three" {
   let exteriorCityRoot = null;
   // Sky, weather and time of day (WebGL). Null until the sky is built, and on WebGPU.
   let arenaWeather: ArenaWeather | null = null;
+  let slowGlass: SlowGlass | null = null; // the splinters that hang in the air in slow time
 
   // ── Sky + Image-Based Lighting (IBL) ────────────────────────────────────────
   // Asset-pipeline foundation. A procedurally generated equirectangular daytime sky
@@ -716,6 +718,8 @@ declare module "three" {
         lowEnd: lowEndMode,
         onLight: ([r, g, b], day) => { particleFX?.setAmbient(r, g, b); strikeFX?.setDaylight(day); },
       });
+      slowGlass = createSlowGlass(THREE, window.RoomBreachEnvironment.atmo, lowEndMode ? 160 : 460);
+      scene.add(slowGlass.mesh);
       if (!lowEndMode) loadStreetLight(THREE, window.RoomBreachEnvironment.atmo).then((light) => arenaWeather?.setStreet(light));
       return;
     }
@@ -25629,12 +25633,14 @@ async function spawnEnemies(wave, options: any = {}) {
     } else if (slowTime.update(dt)) sfxSlowTime(false);
     updateTimePack(dt);
     if (arenaPass) {
-      arenaPass.slow.strength = slowTime.strength;
-      arenaPass.slow.reach = slowTime.reach;
+      arenaPass.slow.on = slowTime.showing;
+      arenaPass.slow.since = slowTime.since; arenaPass.slow.after = slowTime.active ? -1 : slowTime.after; arenaPass.slow.left = slowTime.left;
       arenaPass.slow.centre.set(yaw.position.x, yaw.position.y - PLAYER_H * .4, yaw.position.z);
     }
+    slowGlass?.update(slowTime, yaw.position.x, yaw.position.y - PLAYER_H, yaw.position.z, (window as any).__rbWeather?.night ?? 0);
     // Without that pass (weak devices, or the setting off) the grade alone drains the colour.
     if (cinematicPass) cinematicPass.uniforms.uDrain.value = arenaPass?.enabled ? 0 : slowTime.strength;
+    document.body.classList.toggle("slow-held", slowTime.active && !composer); // no passes at all: the page does it
   }
 
   const animationLabMode = new URLSearchParams(window.location.search).has("animationLab");

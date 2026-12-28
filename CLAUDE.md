@@ -70,6 +70,7 @@ Room breach fps11/
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── perks.ts / perk_screen.ts          ← The perks the statue sells, and the screen that sells them
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
+│   │   ├── slow_glass.ts                       ← Splinters of glass hanging in the air in slow time
 │   │   ├── time_gesture.ts                     ← Plays the reach to that device, animated in Blender
 │   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
@@ -413,8 +414,13 @@ Earned the hard way on the flamethrower:
   clearing wave 4, so it works from wave 5 (`slowUnlocked`). In co-op one use slows the arena for everyone.
   - `animate()` gives **`worldDt`** to everything that belongs to the arena and `dt` to the player. New arena things
     (enemies, projectiles, warnings, weather) must take `worldDt`, and timers read `slowTime.clock`, not wall time.
-  - The picture is uniforms in passes that already run: `ArenaPost` sends a line front out from the player and drains the
-    colour behind it (`uDrain` in the grade when ArenaPost is off). The player keeps full colour. No lights, no recompiles.
+  - **The picture breaks like glass** (beta players wanted something much better than the scanline: never a line or grid crossing the map again).
+    The living picture shatters outward from the player, pieces fly past the eye, and behind them stands the world with its time stopped, silver like
+    a photograph. A few pieces stay in the corners; at the end they all come back, close up and bring the colour. It is `look()` / `stopped()` in the
+    last pass of `arena_post.ts`, on times from `slowTime.since` / `after`; uniforms only, no lights, no recompiles, no old frames.
+    The player is never broken and keeps full colour. Keep the middle of the screen clear while it holds, and keep warnings, cores and gunfire coloured.
+    `modules/slow_glass.ts` hangs real splinters in the air (one draw, hidden when idle). Without ArenaPost `uDrain` in the grade does it, without
+    a composer the class `slow-held` in `menu_halo.css`. Look with `mapPhoto.slow(.3)`, `slow(2.5)`, `slow(6, .15)` (seconds since start, since end), `slow()` off.
   - `audio.setTime(rate, glide)` slows the arena's voices and the score, never the player's own sounds. Test: `npm run test:slow-time`; in-game `__rbTest.slowTime()`.
   - The device on the player's back (`modules/time_pack.ts`, fitted by `fitReceiverPack` over the receiver from
     `yard-kit.glb`) is the gauge: dark until wave 5, ten bars when charged, draining over the 5 s, dead, restart, then
