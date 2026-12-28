@@ -51,7 +51,7 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
     pw_afterimageFeint: 0, pw_nullField: 0, thunder_far: 2,
     pw_beamCharge: 0, pw_beamFire: 0, pw_beamLoop: 0,
     pw_strikeMark: 0, pw_skyStrike: 3, pw_blinkArrive: 0, pw_empBlast: 0, null_lock: 0, null_hum: 0, null_release: 0, slow_in: 0, slow_out: 0, pack_lever: 0, pack_dead: 0, pack_wake: 0, pack_full: 0, energy_shot: 3,
-    perk_buy: 0, pack_upgrade: 0, box_open: 0, box_tick: 3, box_reveal: 0, pickup: 0, denied: 0,
+    perk_buy: 0, pack_upgrade: 0, box_open: 0, box_tick: 3, box_reveal: 0, box_teddy: 0, pickup: 0, denied: 0,
     power_down: 0, power_up: 0, lamp_flicker: 3, breaker: 0,
     amb_interior: 0, amb_exterior: 0, amb_day: 0, amb_night: 0, amb_wind: 0, amb_rain: 0, amb_rain_roof: 0, amb_dust: 0, amb_blackout: 0,
     site_crane: 3, site_tube: 4, site_tarp: 3, site_chain: 2, site_drip: 4, site_grit: 3,

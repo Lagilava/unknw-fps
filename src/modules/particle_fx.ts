@@ -254,6 +254,17 @@ const PRESETS: Record<string, Preset> = {
   }),
 };
 
+/** The Pack-a-Punch press and the mystery box (their "pressRing" is sparks off the collar, not a ring). */
+Object.assign(PRESETS, {
+  pressSpark: P({ layer: "add", shape: 1, count: 13, speed: [2.5, 7.5], spread: .7, life: [.22, .6], size: [.34, .07], color: [0xfff0c0, 0xff5a12], gravity: 13, drag: 1.4, hard: 2.4, bounce: .38, rise: .25, jitter: .06 }),
+  pressFlash: P({ layer: "add", count: 1, speed: [0, .1], life: [.06, .09], size: [.62, .2], color: [0xffe6b4, 0xff8a30], alpha: .75, gravity: 0, hard: 1.2, jitter: 0 }),
+  pressDust: P({ layer: "alpha", shape: 4, count: 3, speed: [.5, 1.6], spread: 1, life: [.5, 1.1], size: [.14, .6], color: [0x9c948a, 0x6e675d], alpha: .3, gravity: -.1, drag: 3, hard: .9, attack: .1, rise: .2, occlusion: 1 }),
+  pressSteam: P({ layer: "alpha", shape: 14, count: 2, speed: [.35, .9], spread: .5, life: [.55, 1.1], size: [.12, .55], color: [0xe4e2de, 0xc9c8c6], alpha: .2, gravity: -.9, drag: 1.6, hard: .8, attack: .2, jitter: .05, occlusion: 1 }),
+  boxGlint: P({ layer: "add", shape: 1, count: 12, speed: [1.6, 4.2], spread: 1, life: [.25, .6], size: [.24, .05], color: [0xeaffff, 0x4fb8e8], gravity: 4, drag: 2.6, hard: 2.2, jitter: .12 }),
+  boxStar: P({ layer: "add", count: 7, speed: [.4, 1.3], spread: 1, life: [.5, 1.2], size: [.05, .012], color: [0xffffff, 0x7fd6ff], gravity: -.4, drag: 1.8, hard: 2, jitter: .3 }),
+  boxFluff: P({ layer: "alpha", shape: 4, count: 16, speed: [.8, 2.4], spread: 1, life: [.7, 1.5], size: [.05, .075], color: [0xe8dcc4, 0xcbbb9c], alpha: .85, gravity: 1.7, drag: 3, hard: 1.4, attack: .04, jitter: .1, rise: .6, occlusion: 1 }),
+});
+
 /**
  * Composite effects — what gameplay code names. Each entry is a list of
  * [presetName, countMultiplier] layered into one burst.
@@ -270,6 +281,10 @@ const EFFECTS: Record<string, Array<[string, number]>> = {
   // Metal enemy (angel) death: shower of sparks + shrapnel + a puff of smoke and
   // hot embers — the mechanical equivalent of enemyDeath, no gore.
   enemyDeathMetal: [["shieldCore", 1], ["shieldRing", 1], ["deathArc", 1], ["shieldSpark", 1.4], ["spark", 0.7], ["debris", 0.7], ["plasmaVapor", 1]],
+  pressBlow: [["pressFlash", 1], ["pressSpark", 1], ["ember", .8], ["pressDust", .7]],
+  pressRing: [["pressSpark", 1.2], ["pressDust", 1.2]],
+  pressArc: [["shieldArc", .8]],
+  boxPick: [["boxGlint", 1], ["boxStar", 1]],
   energyImpact: [["energyCore", 1], ["energy", 1], ["dust", 0.6]],
   explosion: [["flash", 2], ["spark", 2], ["smoke", 1.4], ["ember", 1.2], ["debris", 1.2]],
 };

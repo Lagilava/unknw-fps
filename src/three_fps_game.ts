@@ -114,6 +114,9 @@ import { limitWeaponElevation } from "./modules/weapon_pose_limits";
 import { composeArmedLocomotion } from "./modules/weapon_locomotion";
 import { createTimePack, type TimePack } from "./modules/time_pack";
 import { createTimeGesture, GESTURE_SECONDS, GESTURE_STRIKE } from "./modules/time_gesture";
+import { createHandWork, WORK_STAND, workSeconds, type HandWork, type Work } from "./modules/hand_work";
+import { BOX, boxShow, isRare, lidByHand, PRESS, pressMotion } from "./modules/workbench";
+import { ease } from "./modules/body_rig";
 import { createWeaponHandFitter, WEAPON_HAND_FITS, supportContact, RELOAD_PITCH_RELIEF } from "./modules/weapon_hand_fit";
 import { gunSlot, perkFlag } from "./modules/hud_icons";
 import { allPerksOwned, canBuyPerk, LIVE_WIRE, OVERTIME_RECHARGE, PERKS, perkCost, perkLevel, perkValue, SECOND_WIND, wavePay, type OwnedPerks, type PerkId } from "./modules/perks";
@@ -1743,18 +1746,16 @@ declare module "three" {
   const perkMachineState: any = { station: null, active: false, prompt: "", pulseMats: null };
   // Mystery box (CoD-zombies style): glowing chest inside the building, against the
   // south face of the core pillar north of the spawn. KeyE via tryInteract, costs XP; a random
-  // weapon rises from the box over ~3 s (emissive/additive shimmer only — NO real
-  // lights), then the player receives it. ~10% teddy-bear dud refunds half.
+  // weapon rises from the box (times in modules/workbench.ts; emissive/additive shimmer only — NO real
+  // lights), then the player takes it. ~10% teddy-bear dud refunds half.
   const MYSTERY_BOX_COST = 475;
   // On a cell boundary, so enemies walking the cell centres either side still fit past.
   const MYSTERY_BOX_POS = { x: 0, z: 4.95 };
   const MYSTERY_BOX_TEDDY_CHANCE = 0.10;
-  const MYSTERY_BOX_RISE_SECONDS = 2.2;
-  const MYSTERY_BOX_HOLD_SECONDS = 0.7;
   const mysteryBoxState: any = {
     station: null, lid: null, active: false, prompt: "",
     rolling: false, rollT: 0, resultGun: null, teddy: false, visualOnly: false,
-    displayRig: null, displayCache: new Map(), teddyMesh: null,
+    displayRig: null, displayCache: new Map(), teddyMesh: null, paw: null, helmet: null, show: [], shown: null, shownAt: 0, given: false,
     shimmer: null, glowMats: [], lidAngle: 0, lidVel: 0,
     beam: null, motes: [], qMark: null, flashPulse: 0,
   };
@@ -2850,7 +2851,7 @@ declare module "three" {
     const reticleX = crosshair.recoilX.toFixed(2);
     const reticleY = crosshair.recoilY.toFixed(2);
     crosshair.root.style.transform = `translate(calc(-50% + ${reticleX}px), calc(-50% + ${reticleY}px)) scale(${crosshair.spread.toFixed(3)})`;
-    const hidden = game.state !== "playing" || viewState.lookBack > 0.08;
+    const hidden = game.state !== "playing" || viewState.lookBack > 0.08 || benchView > 0.05;
     // Sniper hides the reticle once scoped (it has its own zoomed view to aim with).
     crosshair.root.style.opacity = hidden || viewState.ads > 0.55 ? "0" : "1";
   }
@@ -6062,7 +6063,7 @@ function createLightningEffect() {
     if (thirdPerson.root) thirdPerson.root.visible = bodyVisible && !(unifiedFp && UNIFIED_FP_DEBUG_HIDE_BODY) && !cutscene.introPlayerHidden;
     // The operator arrives unarmed: the pistol is on the floor for them to pick up.
     const arrivingUnarmed = cutscene.introMode && (thirdPerson.cutsceneAction === "fallenIdle" || (cutscene.phaseT >= INTRO_T_C2 && cutscene.phaseT < INTRO_T_GRAB));
-    if (thirdPerson.weapon?.gun) thirdPerson.weapon.gun.visible = tpWeaponVisible && !cutscene.introPlayerHidden && !arrivingUnarmed;
+    if (thirdPerson.weapon?.gun) thirdPerson.weapon.gun.visible = tpWeaponVisible && !cutscene.introPlayerHidden && !arrivingUnarmed && !benchHidesGun();
     // The magnified optic must not be occluded by the local operator's head or gun.
     if (currentGun === GUNS.SNIPER && viewState.ads > (sightsView() ? 0.9 : 0.7)) {
       if (thirdPerson.root) thirdPerson.root.visible = false;
@@ -6588,6 +6589,130 @@ function createLightningEffect() {
     timeGesture.arm(slowGesture, slowArm, thirdPerson.model);
   }
 
+  // ── At the press and at the box ─────────────────────────────────────────────
+  // The player walks up, works with both hands (animated in Blender, modules/hand_work.ts plays it) and the camera stands
+  // aside to watch. What was bought is theirs from the first second, so any new key press ends it at once and loses nothing.
+  let handWork: HandWork | null = null;
+  let bench: any = null;            // what is being done; `t` runs from below zero (walking up) to `seconds`
+  let benchView = 0, benchJolt = 0; // how far the camera has gone there; the last blow still in it
+  const benchShot: any = { eye: new THREE.Vector3(), look: new THREE.Vector3(), slide: new THREE.Vector3(), fov: 46 };
+  const benchEye = new THREE.Vector3(), benchLook = new THREE.Vector3(), benchQuat = new THREE.Quaternion(), benchLive = new THREE.Quaternion();
+  const benchAt = new THREE.Vector3(), benchTurn = new THREE.Quaternion(), benchSize = new THREE.Vector3(), benchMat = new THREE.Matrix4();
+  const benchBusy = () => !!bench && bench.leaving < 0;
+  const BENCH_GO = ["KeyW", "KeyA", "KeyS", "KeyD", "Space", "KeyC", "KeyQ", "KeyR"];
+  function benchPresses() {
+    const down = BENCH_GO.filter(k => keys.has(k));
+    if (mouse.down) down.push("fire");
+    if (mouse.aiming) down.push("aim");
+    if (touchInput.move.active) down.push("move");
+    return down;
+  }
+
+  /** Walks the player up to `station` and starts. False if they cannot stand there now: then it happens without their hands. */
+  function startBench(work: Work, station) {
+    if (!handWork || !thirdPerson.ready || bench || !player.grounded || player.jumpOffset > .02 || player.hp <= 0 || player.pvpDead || cutscene.active || moves.kind || pendingWeaponSwitch) return false;
+    const c = station.position, p = yaw.position, side = work === "box" ? 1 : Math.sign(p.z - c.z) || 1;
+    const x = c.x, z = c.z + side * WORK_STAND[work];
+    if (physicsBlocksAt(x, z, player.radius, PLAYER_H * .5) || propBlocksAt(x, z, player.radius)) return false;
+    const dx = p.x - x, dz = p.z - z, far = Math.hypot(dx, dz), round = (p.z - c.z) * side < WORK_STAND[work] - .1; // from beside it: round the corner first
+    const bend = round ? { x: c.x + Math.sign(dx || 1) * Math.max(Math.abs(dx), 1.5), z: z + side * .15 } : { x: (p.x + x) / 2, z: (p.z + z) / 2 };
+    const walk = clamp(far / 3.1, .16, .95), home = side > 0 ? 0 : Math.PI;
+    const turn = Math.atan2(Math.sin(home - yaw.rotation.y), Math.cos(home - yaw.rotation.y));
+    if (gunState.reloadTimer > 0) { gunState.reloadTimer = 0; gunState.isAutoReloading = false; stopReloadSound(); thirdPerson.reloadTimer = 0; if (thirdPerson.reloadClip) thirdPerson.reloadClip.visible = false; }
+    mouse.aiming = false; thirdPerson.inspecting = false; moves.stand();
+    bench = { work, side, t: -walk, walk, seconds: workSeconds(work), weight: 0, leaving: -1, clip: 0, from: 0, mix: 1, held: new Set(benchPresses()), heard: 0,
+      x0: p.x, z0: p.z, bend, x, z, yaw0: yaw.rotation.y, turn, tilt0: pitch.rotation.x, fly: null, dud: false };
+    // From the player's right, over the hands and into the work; from the left if something stands there.
+    const [ex, ey, ez, lx, ly, lz, fov] = work === "pack" ? [2.05, 1.62, 1.75, .02, 1.36, .66, 49] : [1.95, 1.78, 1.62, -.06, 1.17, .46, 45];
+    benchShot.fov = fov;
+    for (const hand of [1, -1]) {
+      benchShot.eye.set(c.x + side * hand * ex, ey, c.z + side * ez); benchShot.look.set(c.x + side * hand * lx, ly, c.z + side * lz);
+      benchShot.slide.set(-side * hand * .16, -.05, -side * .1);
+      let clear = true;
+      for (let k = .3; k <= 1.05 && clear; k += .15) { benchEye.lerpVectors(benchShot.look, benchShot.eye, k); clear = !physicsBlocksAt(benchEye.x, benchEye.z, .2, 1.5) && (k < .5 || !propBlocksAt(benchEye.x, benchEye.z, .15, 1.3, 1.9)); }
+      if (clear) break;
+    }
+    return true;
+  }
+  function leaveBench() {
+    if (!benchBusy()) return;
+    bench.leaving = 0;
+    if (bench.work === "box" && mysteryBoxState.rolling && !mysteryBoxState.visualOnly) finishMysteryBoxRoll();
+    if (bench.fly) bench.fly = null;
+    if (packState.run?.mine) finishPackMark();
+  }
+  function endBench() { bench = null; }
+
+  function updateBench(dt) {
+    benchJolt = Math.max(0, benchJolt - dt * 3.2);
+    if (bench && (player.hp <= 0 || player.pvpDead || cutscene.active || game.state === "menu" || game.state === "gameover")) { leaveBench(); endBench(); benchView = 0; }
+    const watch = benchBusy() && bench.t < bench.seconds - .42;
+    benchView = clamp(benchView + dt * (watch ? 1 / .5 : -1 / (bench?.leaving >= 0 ? .3 : .5)), 0, 1);
+    if (!bench) return;
+    const b = bench; b.t += dt;
+    if (b.leaving >= 0) { b.leaving += dt; b.weight = Math.min(b.weight, 1 - ease(b.leaving / .24)); if (b.leaving >= .24) endBench(); return; }
+    // Keys that were down when it began count only once they have been let go.
+    const down = benchPresses();
+    if (down.some(k => !b.held.has(k))) { leaveBench(); return; }
+    b.held = new Set(down);
+    b.clip = Math.max(0, b.t);
+    if (b.dud) {
+      // Nothing to take: the hand goes back over the shoulder for the old gun, the way it went there.
+      const k = b.t - BOX.pick - .62; b.clip = Math.min(b.clip, BOX.pick - .04);
+      if (k > 0) { b.from = BOX.pick; b.clip = Math.max(0, BOX.back - k * .95); b.mix = ease(k / .25); }
+    }
+    b.weight = ease((b.t + .1) / .24) * (b.dud ? ease((b.seconds - b.t) / .14) : 1);
+    if (b.t >= b.seconds) endBench();
+  }
+  /** Walking up to it: the feet follow the ground covered, as always. */
+  function walkToBench(dt) {
+    const b = bench, k = ease(clamp((b.t + b.walk) / b.walk, 0, 1)), q = 1 - k;
+    const x = q * q * b.x0 + 2 * q * k * b.bend.x + k * k * b.x, z = q * q * b.z0 + 2 * q * k * b.bend.z + k * k * b.z;
+    player.velX = (x - yaw.position.x) / Math.max(dt, .001); player.velZ = (z - yaw.position.z) / Math.max(dt, .001);
+    if (Math.hypot(player.velX, player.velZ) < .02) player.velX = player.velZ = 0;
+    yaw.position.x = x; yaw.position.z = z;
+    yaw.rotation.y = b.yaw0 + b.turn * k; pitch.rotation.x = b.tilt0 + (-.06 - b.tilt0) * k;
+  }
+  /** Is the player's gun somewhere it cannot be seen: inside the press, or on the back? */
+  function benchHidesGun() {
+    if (!benchBusy() || bench.weight < .6) return false;
+    if (bench.work === "pack") return bench.t > .92 && bench.t < PRESS.open + .03;
+    return bench.dud || bench.t < BOX.take - .6 ? bench.clip > .54 : !bench.fly;
+  }
+  /** The hands, last of all; and the gun from the box, on its way into them. */
+  function applyBenchHands() {
+    const b = bench, gun = thirdPerson.weapon?.gun;
+    if (!b || !handWork || !gun) return;
+    handWork.apply(b.work, b.clip, b.weight, gun, b.from, b.mix);
+    if (b.work === "box" && b.clip > .4 && b.clip < .6 && b.leaving < 0 && !b.fly) {
+      // Let go of behind the shoulder, it slides down between the pack and the back.
+      const k = ease((b.clip - .4) / .14); gun.position.x -= .1 * k; gun.position.y -= .42 * k; gun.position.z -= .24 * k; gun.updateMatrixWorld(true);
+    }
+    if (b.fly && b.leaving < 0) {
+      const k = 1 - ease((b.t - b.fly.t) / Math.max(.05, BOX.take - b.fly.t));
+      if (k > 0) {
+        benchMat.copy(gun.parent.matrixWorld).invert().multiply(b.fly.mat).decompose(benchAt, benchTurn, benchSize);
+        gun.position.lerp(benchAt, k); gun.quaternion.slerp(benchTurn, k); gun.updateMatrixWorld(true);
+      }
+    }
+    const cue = (at, name, volume, rate = 1) => { if (b.leaving < 0 && b.heard < at && b.t >= at) { b.heard = at; audio.play(name, { volume, rate }); } };
+    if (b.work === "pack") { cue(.12, "gear", .4); cue(.44, "rl_magin_rifle", .55, .8); cue(1.95, "rl_magout_rifle", .5, .85); cue(2.34, "cloth", .4); cue(2.6, "rl_boltdrop_rifle", .35, .9); }
+    else { cue(.2, "cloth", .5); cue(.42, "gear", .4); if (!b.dud) { cue(BOX.take, "rl_boltdrop_rifle", .4, .95); cue(BOX.take + .15, "gear", .4); } }
+  }
+  /** After the player's own camera has been worked out: over to the side of the work, closing in slowly, and back. */
+  function aimBenchCamera() {
+    if (benchView <= .001 || cutscene.active || game.state === "menu") return;
+    const v = ease(benchView), t = bench ? Math.max(0, bench.t) : 3, fov = camera.fov;
+    camera.updateWorldMatrix(true, false); camera.getWorldPosition(benchEye); camera.getWorldQuaternion(benchLive);
+    benchLook.copy(benchShot.eye).addScaledVector(benchShot.slide, Math.min(t, 3)); benchEye.lerp(benchLook, v);
+    const jolt = benchJolt * benchJolt * .05 * cameraMotionScale * v;
+    benchEye.y -= jolt * .5;
+    cutsceneLookQuat(benchLook, benchShot.look, benchQuat);
+    benchQuat.multiply(stormJolt.setFromEuler(stormEuler.set(jolt * Math.sin(t * 71), jolt * .6 * Math.sin(t * 53 + 1), jolt * Math.sin(t * 47 + 2))));
+    benchLive.slerp(benchQuat, v);
+    applyCutsceneWorldPose(benchEye, benchLive, fov + (benchShot.fov - fov) * v);
+  }
+
   const PACK_SOUNDS = { light: ["pack_wake", .55], dead: ["pack_dead", .5], wake: ["pack_wake", .4], full: ["pack_full", .5] } as const;
   /** The gauge on the player's back; every frame, in the player's own time. */
   function updateTimePack(dt) {
@@ -6646,6 +6771,7 @@ function createLightningEffect() {
     thirdPerson.aimBones  = findArmBones(model);
     thirdPerson.turning = createTurnInPlace(THREE, root, model);
     thirdPerson.moveBody = createMoveBody(THREE, root, model);
+    handWork = createHandWork(THREE, root, model);
     thirdPerson.face = createFace(model);
     thirdPerson.vestMotion = createVestMotion(model, thirdPerson.aimBones);
     fitReceiverPack(model, yardKit);
@@ -6841,7 +6967,8 @@ function createLightningEffect() {
 
   function clearThirdPersonAimOffsets() {
     if (thirdPerson.headHeld) { const [neck, neckWas, head, headWas] = thirdPerson.headHeld; neck.quaternion.copy(neckWas); head.quaternion.copy(headWas); thirdPerson.headHeld = null; }
-    thirdPerson.moveBody?.restoreRoll(); // laid on last, so it comes off first
+    handWork?.restore(); // laid on last, so it comes off first
+    thirdPerson.moveBody?.restoreRoll();
     if (!thirdPerson.aimOffsets?.length) { thirdPerson.moveBody?.restoreLegs(); thirdPerson.turning?.restore(); return; }
     // Undo in REVERSE application order. Offsets are applied with premultiply, so
     // a bone that got A then B this frame holds B·A·clip; its inverse is
@@ -7620,7 +7747,7 @@ function createLightningEffect() {
       return;
     }
     // Pack-a-Punch bank amount — used by both pose paths and the glow flare below.
-    const tpPackBump = weaponAnim.packAnim > 0 ? Math.sin((1 - weaponAnim.packAnim) * Math.PI) : 0;
+    const tpPackBump = weaponAnim.packAnim > 0 && !bench ? Math.sin((1 - weaponAnim.packAnim) * Math.PI) : 0;
     // Inspect flourish: a quick raise-and-spin the player can trigger any time they
     // aren't reloading/switching/aiming/moving (see tryInspect). env ramps in over
     // the first 18%, holds, ramps back out over the last 18% so it never pops in
@@ -8306,6 +8433,7 @@ function createLightningEffect() {
     applySlowGestureArm();
     thirdPerson.vestMotion?.(dt,yaw.rotation.y);
     if (canMove) thirdPerson.moveBody?.roll(moves, yaw.rotation.y, thirdPerson.weapon?.gun, thirdPerson.reloadTimer <= 0);
+    if (canMove) applyBenchHands();
     turnActingHead();
     if(authoredSkin)thirdPerson.skinDiagnostic=compareSolvedSkin(authoredSkin);
   }
@@ -12403,9 +12531,9 @@ async function spawnEnemies(wave, options: any = {}) {
   function sfxDenied() { audio.play("denied", { volume: .6 }); }
   function sfxPerkPurchase(tier = 0) { audio.play("perk_buy", { volume: .85, rate: 1 + tier * .06, jitter: 0 }); }
   function sfxPackUpgrade(level = 1) {
-    audio.play("pack_upgrade", { volume: .9, rate: 1 + (level - 1) * .04, jitter: 0, priority: 1 });
-    audio.duck(["music"], .5, 1.2, .8);
-    vey.say("pack", { first: level > 1 ? undefined : 2, after: .9 });
+    audio.play("pack_upgrade", { volume: .9, jitter: 0, priority: 1 }); // at its own speed: the press falls on its two hammer blows
+    audio.duck(["music"], .5, 1.6, .8);
+    vey.say("pack", { first: level > 1 ? undefined : 2, after: 2 });
   }
 
   // ── Enemies ────────────────────────────────────────────────────────────────
@@ -14539,8 +14667,17 @@ async function spawnEnemies(wave, options: any = {}) {
     const trimMat  = new THREE.MeshStandardMaterial({ color: 0xffd700, emissive: 0xcc7700, emissiveIntensity: 1.2, roughness: 0.26, metalness: 0.52 });
     const accentMat = new THREE.MeshStandardMaterial({ color: 0xff88ff, emissive: 0xbb00dd, emissiveIntensity: 2.0, roughness: 0.20, metalness: 0.10 });
 
+    // The hollow the gun goes into glows as the iron heats: a plate at the back of each mouth.
+    const heatMat = new THREE.MeshBasicMaterial({ color: 0xff7a24, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+    const heat = new THREE.Mesh(new THREE.PlaneGeometry(.96, .27), heatMat); heat.position.set(0, 1.03, .418); heat.userData.isDecor = true;
+    const heatBack = heat.clone(); heatBack.position.z *= -1; heatBack.rotation.y = Math.PI;
+    heat.visible = heatBack.visible = !!press; root.add(heat, heatBack);
+    root.userData.heat = heatMat;
+
     if (press) {
       root.add(press);
+      const head = press.getObjectByName("Crosshead"), shutter = press.getObjectByName("Shutter");
+      if (head && shutter) root.userData.moving = { head, shutter, headY: head.position.y, shutterY: shutter.position.y };
     } else {
       // Stepped base platform
       const baseLow  = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.18, 1.55), baseMat);
@@ -14637,9 +14774,9 @@ async function spawnEnemies(wave, options: any = {}) {
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.11, 0.05), haloMat);
-      tooth.position.set(Math.cos(a) * 0.64, 2.18, Math.sin(a) * 0.64);
+      tooth.position.set(Math.cos(a) * 0.64, Math.sin(a) * 0.64, 0); tooth.rotation.x = Math.PI * 0.5;
       tooth.userData.isDecor = true;
-      root.add(tooth);
+      halo.add(tooth);
     }
 
     // Rising energy motes — soft sprites streaming up out of the core.
@@ -14684,9 +14821,10 @@ async function spawnEnemies(wave, options: any = {}) {
     root.userData.coreInner    = coreInner;
     root.userData.halo         = halo;
     root.userData.motes        = motes;
-    // Batch the halo teeth and any fallback housing parts.
+    // Batch any fallback housing parts, and the halo with its teeth.
     // The spinning rings and the bobbing halo move, so they stay separate meshes.
     mergeStaticChildren(root, new Set([ring1, ring2, ring3, halo]));
+    mergeStaticChildren(halo);
 
     root.traverse(obj => {
       if (obj.isMesh && !obj.userData.isDecor) {
@@ -14983,12 +15121,65 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  /** Sets the press going. `t` below zero waits for the player to walk up; without hands it starts at the lever. */
+  function runPress(level, options: any = {}) {
+    packState.run = { t: options.t ?? PRESS.sound, level, side: options.side ?? 1, remote: !!options.remote, gun: options.gun ?? null, blow: 0, sounded: false, marked: false, steam: 0, mine: !options.remote };
+  }
+  /** The gun comes out engraved: the cut glows from end to end and cools. */
+  function finishPackMark() {
+    const run = packState.run;
+    if (!run || run.marked || run.remote) return;
+    run.marked = true;
+    if (!run.gun) return; // the flamethrower carries no engraving
+    applyGunPackVisual(firstPersonWeaponCache.get(run.gun), gunUpgradeLevels[run.gun]);
+    applyGunPackVisual(thirdPersonWeaponCache.get(run.gun), gunUpgradeLevels[run.gun]);
+    if (run.gun === currentGun) { weaponAnim.packAnim = 1; weaponAnim.packAnimTotal = 1.1; }
+  }
+  /** One blow of the press. It hits harder with every level the gun already has. */
+  function pressBlow(run, last) {
+    const c = packState.station.position, power = 1 + Math.min(run.level, 7) * .16, z = c.z + run.side * .56;
+    const near = clamp01(1 - (Math.hypot(yaw.position.x - c.x, yaw.position.z - c.z) - 2) / 14);
+    for (const x of last ? [-.36, 0, .36] : [-.2, .2]) particleFX?.emit("pressBlow", { x: c.x + x, y: 1.05, z }, { x: x * .8, y: .25, z: run.side }, { intensity: (last ? .9 : .55) * power });
+    if (last) particleFX?.emit("pressRing", { x: c.x, y: 1.86, z: c.z }, { x: 0, y: .5, z: run.side }, { intensity: power });
+    if (last && run.level >= 4) for (const x of [-1, 1]) particleFX?.emit("pressArc", { x: c.x + x * .62, y: 1.5 + Math.random() * .3, z: c.z + run.side * .5 }, { x, y: .3, z: run.side }, { intensity: 1 });
+    cameraFX.shake = Math.min(1, cameraFX.shake + (last ? .3 : .16) * power * near);
+    if (bench) benchJolt = Math.min(1.4, (last ? .85 : .55) * power);
+    if (run.remote) return;
+    if (last) audio.play("land_metal", { volume: .5, rate: .7 });
+    if (run.level >= 3) audio.play("crane_land", { volume: (last ? .22 : .1) * Math.min(3, run.level - 2), rate: 1.25 });
+    if (last && run.level >= 5) audio.play("energy_shot", { volume: .35, rate: .7 });
+  }
+  function updatePress(dt) {
+    const run = packState.run, root = packState.station, parts = root.userData.moving, heatMat = root.userData.heat;
+    if (!run) { heatMat.opacity = 0; return; }
+    run.t += dt;
+    if (!run.sounded && run.t >= PRESS.sound) {
+      run.sounded = true;
+      if (run.remote) audio.play("pack_upgrade", { at: { x: root.position.x, y: 1.2, z: root.position.z }, volume: .8, jitter: 0 });
+      else sfxPackUpgrade(run.level);
+    }
+    const { head, shutter, heat } = pressMotion(run.t, run.level);
+    if (parts) { parts.head.position.y = parts.headY + head; parts.shutter.position.y = parts.shutterY - .32 * shutter; }
+    heatMat.opacity = heat * .95;
+    heatMat.color.setHex(0xff6a1c).lerp(pressWhite, Math.max(0, heat - .6) * 1.1);
+    PRESS.blows.forEach((at, i) => { if (run.blow === i && run.t >= at) { run.blow = i + 1; pressBlow(run, i === PRESS.blows.length - 1); } });
+    if (run.t >= PRESS.out - .04) finishPackMark();
+    // Steam out of the mouth, and off the gun while it cools.
+    if (run.t > PRESS.open && run.t < 2.7 && (run.steam -= dt) <= 0) {
+      run.steam = .07;
+      particleFX?.emit("pressSteam", { x: root.position.x + (Math.random() - .5) * .7, y: 1.1, z: root.position.z + run.side * .56 }, { x: 0, y: .6, z: run.side }, { intensity: 1 - (run.t - PRESS.open) * .8 });
+    }
+    if (run.t > PRESS.seconds) packState.run = null;
+  }
+  const pressWhite = new THREE.Color(0xffe2b0), pressGlow = new THREE.Color(0xff8a3a);
+
   function updatePackStation(dt) {
     if (!packState.station) return;
+    updatePress(dt);
     const level = gunUpgradeLevels[currentGun] || 0;
     const cost = getPackCost(currentGun);
     const dist = Math.hypot(yaw.position.x - packState.station.position.x, yaw.position.z - packState.station.position.z);
-    packState.active = dist < 2.75 && game.state === "playing";
+    packState.active = dist < 2.75 && game.state === "playing" && !benchBusy();
     packState.prompt = packState.active
       ? flameEquipped()
         ? flameLevel >= MAX_FLAME_LEVEL
@@ -15005,19 +15196,23 @@ async function spawnEnemies(wave, options: any = {}) {
     const remotePackActive = net?.active && gameMode === "coop" && [...remotePlayers.values()].some(a => a.runtime?.packActive);
     // Blackout waves: treat the machine as visually active so its rings run hot —
     // a glowing beacon in the dark (emissive only, no lights).
-    const visualActive = packState.active || remotePackActive || darkWaveActive;
+    const visualActive = packState.active || remotePackActive || darkWaveActive || !!packState.run;
+    // The rings ride on the crosshead, spin up as it winds and are knocked still by the blow.
+    const run = packState.run, lift = run ? pressMotion(run.t, run.level) : null, wind = lift ? Math.max(0, lift.head) * 14 : 0, rise = lift ? lift.head * .8 : 0;
     const now = performance.now();
     const ringPulse = 0.5 + Math.sin(now * 0.0048) * 0.5;
     // Blackout polish: the beacon BREATHES in the dark (slow throb) instead of
     // sitting at a constant hot value — reads alive from across the plaza.
     const bgThrob = darkWaveActive ? 1.25 + Math.sin(now * 0.0026) * 0.35 : 1;
     if (packState.station.userData.ring) {
-      packState.station.userData.ring.rotation.z += dt * (visualActive ? 2.35 : 1.35);
+      packState.station.userData.ring.rotation.z += dt * (visualActive ? 2.35 : 1.35) * (1 + wind);
+      packState.station.userData.ring.position.y = 1.95 + rise;
       packState.station.userData.ring.scale.setScalar(1 + ringPulse * (visualActive ? 0.06 : 0.025));
       if (packState.station.userData.ring.material) packState.station.userData.ring.material.emissiveIntensity = (visualActive ? 3.8 + ringPulse * 1.2 : 2.4 + ringPulse * 0.45) * bgThrob;
     }
     if (packState.station.userData.ring2) {
-      packState.station.userData.ring2.rotation.z -= dt * (visualActive ? 1.65 : 0.9);
+      packState.station.userData.ring2.rotation.z -= dt * (visualActive ? 1.65 : 0.9) * (1 + wind);
+      packState.station.userData.ring2.position.y = 1.72 + rise * .7;
       packState.station.userData.ring2.scale.setScalar(1 + (1 - ringPulse) * (visualActive ? 0.05 : 0.018));
       if (packState.station.userData.ring2.material) packState.station.userData.ring2.material.emissiveIntensity = (visualActive ? 1.8 + ringPulse * 0.8 : 1.05 + ringPulse * 0.3) * bgThrob;
     }
@@ -15033,7 +15228,10 @@ async function spawnEnemies(wave, options: any = {}) {
         : 0.030 + Math.sin(now * 0.0018) * 0.012;
     }
     if (packState.station.userData.stationLight) {
-      packState.station.userData.stationLight.intensity = (visualActive ? 3.6 : 1.9) + Math.sin(now * 0.0042) * 0.6;
+      const light = packState.station.userData.stationLight, heat = lift?.heat ?? 0;
+      light.intensity = (visualActive ? 3.6 : 1.9) + Math.sin(now * 0.0042) * 0.6 + heat * 5;
+      light.color.setHex(0xb84dff).lerp(pressGlow, Math.min(1, heat * 1.6));
+      if (run) light.position.set(0, 1.65 - .5 * Math.min(1, heat * 2), run.side * .8 * Math.min(1, heat * 2)); else light.position.set(0, 1.65, 0);
     }
     // Pulsing energy core
     const core = packState.station.userData.energyCore;
@@ -15051,8 +15249,8 @@ async function spawnEnemies(wave, options: any = {}) {
     // Floating gold rune-halo — bob + counter-spin
     const halo = packState.station.userData.halo;
     if (halo) {
-      halo.position.y = 2.18 + Math.sin(now * 0.0021) * 0.06;
-      halo.rotation.z += dt * (visualActive ? 0.9 : 0.45);
+      halo.position.y = 2.18 + Math.sin(now * 0.0021) * 0.06 + rise * 1.2;
+      halo.rotation.z += dt * (visualActive ? 0.9 : 0.45) * (1 + wind);
       if (halo.material) halo.material.emissiveIntensity = visualActive ? 3.4 + ringPulse * 1.0 : 2.4 + ringPulse * 0.4;
     }
     // Rising energy motes — stream upward through the core and loop
@@ -15074,11 +15272,25 @@ async function spawnEnemies(wave, options: any = {}) {
       }
     }
     const pulse = 0.82 + Math.sin(now * 0.006) * 0.18;
-    packState.station.scale.setScalar(visualActive ? 1.03 + pulse * 0.025 : 1);
+    packState.station.scale.setScalar(visualActive && !run && !bench ? 1.03 + pulse * 0.025 : 1); // it holds still for the hands
   }
 
   // ── Mystery box (exterior weapon source) ────────────────────────────────────
   let yardKit: import("three").Group | null = null;
+  let teddyAsset: import("three").Group | null = null; // the dud (src/scripts/build-teddy.py)
+  /** A soft round glow, or a soft standing shaft of light. */
+  function paintGlow(shaft: boolean) {
+    const n = 64, art = document.createElement("canvas"); art.width = art.height = n;
+    const g = art.getContext("2d"), data = g.createImageData(n, n);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const u = (x + .5) / n * 2 - 1, v = (y + .5) / n, up = 1 - v, r = Math.hypot(u, v * 2 - 1);
+      // The shaft is narrow at the box and opens and dies away upwards.
+      const wide = .34 + .5 * up, a = shaft ? Math.exp(-u * u / (wide * wide * .42)) * (1 - up) ** 1.3 * Math.min(1, up * 14) * Math.max(0, 1 - Math.abs(u)) ** .5 : Math.max(0, 1 - r) ** 2.2;
+      data.data.set([255, 255, 255, Math.round(255 * a)], (y * n + x) * 4);
+    }
+    g.putImageData(data, 0, 0);
+    return new THREE.CanvasTexture(art);
+  }
 
   function createMysteryBox() {
     if (mysteryBoxState.station) return;
@@ -15097,9 +15309,18 @@ async function spawnEnemies(wave, options: any = {}) {
     const mesh = (w, h, d, mat) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
 
     // Glowing arcane seam around the lid line.
-    const seam = mesh(1.8, 0.05, 1.04, glowMat);
-    seam.position.y = 0.79;
-    root.add(seam);
+    for (const z of [-1, 1]) { const bar = mesh(1.8, 0.05, .05, glowMat); bar.position.set(0, .79, z * .495); root.add(bar); }
+    for (const x of [-1, 1]) { const bar = mesh(.05, 0.05, .94, glowMat); bar.position.set(x * .875, .79, 0); root.add(bar); }
+    // Open, it is a hollow box with light welling up from the bottom.
+    const wellMat = new THREE.MeshBasicMaterial({ color: 0x3fb4d8, vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide, fog: false });
+    const wellShape = new THREE.BoxGeometry(1.56, .3, .8), corner = wellShape.attributes.position, shade = new Float32Array(corner.count * 3);
+    for (let i = 0; i < corner.count; i++) shade.fill(corner.getY(i) < 0 && Math.abs(wellShape.attributes.normal.getY(i)) < .5 ? 1 : 0, i * 3, i * 3 + 3);
+    wellShape.setAttribute("color", new THREE.BufferAttribute(shade, 3));
+    const well = new THREE.Mesh(wellShape, wellMat); well.position.y = .625;
+    const poolMat = new THREE.MeshBasicMaterial({ map: paintGlow(false), color: 0x8fe6ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(1.5, .76), poolMat); pool.rotation.x = -Math.PI / 2; pool.position.y = .482;
+    root.add(well, pool);
+    mysteryBoxState.inside = [wellMat, poolMat];
     const qMark = new THREE.Group();
     qMark.position.set(0, 0.42, 0.52);
     root.add(qMark);
@@ -15166,32 +15387,29 @@ async function spawnEnemies(wave, options: any = {}) {
       const lidGlow = mesh(0.34, 0.04, 1.06, glowMat); lidGlow.position.set(0, 0.25, 0.51); lid.add(lidGlow);
     }
 
-    // ── Light beam: a wide additive cone that erupts from the open chest during a
-    // roll (MeshBasicMaterial additive — a glowing mesh, NOT a real light). ──
-    const beamMat = new THREE.MeshBasicMaterial({ color: 0x8cecff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
-    const beam = new THREE.Mesh(new THREE.ConeGeometry(0.62, 2.6, 20, 1, true), beamMat);
-    beam.position.set(0, 2.0, 0); // wide end up
+    // ── Light beam: a soft shaft that stands in the open chest during a roll (additive, NOT a real light).
+    // Keep it thin: it stands behind the guns and must never burn them out. ──
+    const beamMat = new THREE.MeshBasicMaterial({ map: paintGlow(true), color: 0x8cecff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+    const beam = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 2.3), beamMat); // turned to the camera every frame
+    beam.position.set(0, 1.85, -.05);
     beam.renderOrder = 3;
     beam.frustumCulled = false;
     root.add(beam);
     mysteryBoxState.beam = beam;
 
-    // Shimmer: single additive sprite above the box (reuses the muzzle-flash sprite
-    // pipeline — additive, depthWrite off, definitely not a light).
-    const shimmer = createMuzzleFlash(0xaef2ff, 2.4);
-    shimmer.position.set(0, 1.5, 0);
-    shimmer.material.opacity = 0;
-    shimmer.visible = true;
+    // Shimmer and motes: soft additive dots (not lights).
+    const dot = paintGlow(false);
+    const glowDot = (color, size) => { const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })); sprite.scale.setScalar(size); sprite.frustumCulled = false; return sprite; };
+    const shimmer = glowDot(0xaef2ff, 1.5);
+    shimmer.position.set(0, 1.5, -.15);
     root.add(shimmer);
     mysteryBoxState.shimmer = shimmer;
 
     // Floating glow motes: a few small additive sprites that idle-orbit the chest and
-    // stream upward along the beam while rolling. Same sprite pipeline as the shimmer.
+    // stream upward along the beam while rolling.
     mysteryBoxState.motes = [];
     for (let i = 0; i < 7; i++) {
-      const mote = createMuzzleFlash(0xbdf3ff, 0.5);
-      mote.material.opacity = 0;
-      mote.visible = true;
+      const mote = glowDot(0xbdf3ff, .07 + Math.random() * .05);
       mote.userData = {
         phase: Math.random() * Math.PI * 2,
         radius: 0.55 + Math.random() * 0.5,
@@ -15203,14 +15421,16 @@ async function spawnEnemies(wave, options: any = {}) {
       mysteryBoxState.motes.push(mote);
     }
 
-    // Teddy-bear dud: simple brown box-bear, hidden until rolled.
+    // Teddy-bear dud, hidden until rolled. It waves, and its helmet jumps when it pops up.
     const bear = new THREE.Group();
-    const furMat = new THREE.MeshStandardMaterial({ color: 0x7a4f2a, roughness: 0.9, metalness: 0.02 });
-    const bodyB = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.34, 0.2), furMat); bodyB.position.y = 0.17; bear.add(bodyB);
-    const headB = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.18), furMat); headB.position.y = 0.44; bear.add(headB);
-    for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.06), furMat); ear.position.set(0.09 * s, 0.57, 0); bear.add(ear);
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.2, 0.08), furMat); arm.position.set(0.19 * s, 0.2, 0); bear.add(arm);
+    const bodyB = teddyAsset?.getObjectByName("Bear"), pawB = teddyAsset?.getObjectByName("Paw"), hatB = teddyAsset?.getObjectByName("Helmet");
+    if (bodyB && pawB && hatB) {
+      bear.add(bodyB, pawB, hatB);
+      pawB.position.set(.13, .27, 0); hatB.position.set(0, .52, .005); hatB.rotation.z = .12;
+      mysteryBoxState.paw = pawB; mysteryBoxState.helmet = hatB;
+    } else {
+      const furMat = new THREE.MeshStandardMaterial({ color: 0x7a4f2a, roughness: 0.9 });
+      for (const [r, y] of [[.16, .17], [.13, .43]]) { const part = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), furMat); part.position.y = y; bear.add(part); }
     }
     bear.visible = false;
     root.add(bear);
@@ -15238,7 +15458,6 @@ async function spawnEnemies(wave, options: any = {}) {
     let rig = mysteryBoxState.displayCache.get(gunType);
     if (!rig) {
       rig = createWeaponViewModel(gunType, mysteryBoxState.station);
-      rig.gun.scale.setScalar(0.55);
       rig.gun.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; } });
       rig.flash.visible = false;
       rig.gun.visible = false;
@@ -15248,10 +15467,9 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function hideMysteryBoxDisplays() {
-    for (const rig of mysteryBoxState.displayCache.values()) { rig.gun.visible = false; rig.gun.rotation.z = 0; }
+    for (const rig of mysteryBoxState.displayCache.values()) rig.gun.visible = false;
     if (mysteryBoxState.teddyMesh) mysteryBoxState.teddyMesh.visible = false;
-    if (mysteryBoxState.shimmer) mysteryBoxState.shimmer.material.opacity = 0;
-    if (mysteryBoxState.beam) mysteryBoxState.beam.material.opacity = 0;
+    mysteryBoxState.shown = null;
   }
 
   function resetMysteryBox() {
@@ -15260,24 +15478,45 @@ async function spawnEnemies(wave, options: any = {}) {
     mysteryBoxState.resultGun = null;
     mysteryBoxState.teddy = false;
     mysteryBoxState.visualOnly = false;
+    mysteryBoxState.given = false;
     mysteryBoxState.prompt = "";
     hideMysteryBoxDisplays();
   }
 
-  function startMysteryBoxRoll(resultGun, teddy, visualOnly) {
-    mysteryBoxState.rolling = true;
-    mysteryBoxState.rollT = 0;
-    mysteryBoxState._seated = false;
-    mysteryBoxState.flashPulse = 0;
-    mysteryBoxState.resultGun = resultGun;
-    mysteryBoxState.teddy = teddy;
-    mysteryBoxState.visualOnly = !!visualOnly;
+  /** `t` below zero waits for the player to walk up; without their hands the lid goes up by itself. */
+  function startMysteryBoxRoll(resultGun, teddy, visualOnly, t = BOX.heave - .1) {
+    const s = mysteryBoxState;
+    s.rolling = true;
+    s.rollT = t;
+    s.byHand = t < 0;
+    s.end = !s.byHand ? BOX.take + (teddy ? .8 : 0) : bench.seconds - (teddy ? .1 : .3);
+    s.flashPulse = 0;
+    s.resultGun = resultGun;
+    s.teddy = teddy;
+    s.visualOnly = !!visualOnly;
+    s.given = s.locked = s.opened = false;
     hideMysteryBoxDisplays();
-    // Slot-machine reveal: DON'T show the prize yet — the rise cycles through
-    // random weapons (updateMysteryBox), and the real result locks in near the top.
-    mysteryBoxState.cycleGun = null;
-    mysteryBoxState.cycleTimer = 0;
-    mysteryBoxState.locked = false;
+    // The prize stays hidden: others come up first (boxShow), quick, then slower, and the real one slams in.
+    s.show = boxShow(Object.values(GUNS) as GunType[], teddy ? null : resultGun, Math.random);
+    s.next = 0;
+    // Weapon models arrive on their own time, so the display sizes are worked out as it opens.
+    for (const g of Object.values(GUNS)) fitMysteryBoxDisplay(g);
+  }
+
+  const boxBounds = new THREE.Box3(), boxPart = new THREE.Box3(), boxInverse = new THREE.Matrix4(), boxAt = new THREE.Vector3(), boxMiddle = new THREE.Vector3(), boxTurn = new THREE.Quaternion(), boxTurn2 = new THREE.Quaternion();
+  /** A gun over the box is as long as it is in the hands, and turns about its middle. */
+  function fitMysteryBoxDisplay(gunType) {
+    const gun = getMysteryBoxDisplayRig(gunType).gun;
+    gun.updateMatrixWorld(true); boxInverse.copy(gun.matrixWorld).invert(); boxBounds.makeEmpty();
+    gun.traverse(o => {
+      if (!o.isMesh || !o.geometry) return;
+      for (let up = o; up && up !== gun; up = up.parent) if (!up.visible) return;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      boxBounds.union(boxPart.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld).applyMatrix4(boxInverse));
+    });
+    if (boxBounds.isEmpty()) return;
+    gun.userData.boxMiddle = boxBounds.getCenter(new THREE.Vector3());
+    gun.userData.boxScale = (WEAPON_HAND_FITS[gunType]?.length || .5) / Math.max(.1, boxBounds.max.x - boxBounds.min.x);
   }
 
   function tryMysteryBox() {
@@ -15295,25 +15534,22 @@ async function spawnEnemies(wave, options: any = {}) {
     const unowned = Object.values(GUNS).filter(g => !ownsWeapon(g));
     const pool = unowned.length ? unowned : Object.values(GUNS).filter(g => g !== currentGun);
     const resultGun = pool[Math.floor(Math.random() * pool.length)];
-    startMysteryBoxRoll(resultGun, teddy, false);
-    audio.play("box_open", { volume: 0.8 });
-    audio.play("box_reveal", { volume: 0.7, delay: 0.25 });
-    cameraFX.shake = Math.min(1, cameraFX.shake + 0.25);
+    const hands = startBench("box", mysteryBoxState.station);
+    if (hands && teddy) { bench.dud = true; bench.seconds = BOX.pick + 1.45; }
+    startMysteryBoxRoll(resultGun, teddy, false, hands ? bench.t : undefined);
     if (net?.active) broadcastVisualFx("mysteryBox", { gun: teddy ? "teddy" : resultGun });
     updateHUD(0);
   }
 
-  function finishMysteryBoxRoll() {
-    const { teddy, resultGun, visualOnly } = mysteryBoxState;
-    mysteryBoxState.rolling = false;
-    mysteryBoxState.rollT = 0;
-    hideMysteryBoxDisplays();
-    if (visualOnly) return; // remote player's roll — FX only
+  /** Hands over what the box picked; once. */
+  function giveMysteryBoxPrize() {
+    const s = mysteryBoxState, { teddy, resultGun } = s;
+    if (s.given || s.visualOnly) return;
+    s.given = true;
     if (teddy) {
       const refund = Math.floor(MYSTERY_BOX_COST / 2);
       player.xp += refund;
       addKillFeed(`TEDDY BEAR! REFUNDED ${refund} XP`);
-      audio.play("denied", { volume: 0.7, rate: 0.7 });
     } else if (resultGun && GUN_SPECS[resultGun]) {
       const st = allGuns[resultGun];
       if (st) {
@@ -15324,39 +15560,126 @@ async function spawnEnemies(wave, options: any = {}) {
       grantWeapon(resultGun); // acquire it for the rest of the run
       updateWeaponSlots();
       if (resultGun !== currentGun) switchGun(resultGun, { fromBox: true });
+      if (benchBusy()) { thirdPerson.equip = 0; weaponAnim.switchBlend = 0; } // it comes out of the air into the hands, not up from the hip
       addKillFeed(`MYSTERY BOX: ${GUN_SPECS[resultGun].name.toUpperCase()}${wasNew ? " — NEW" : " — AMMO REFILL"}`);
-      audio.play("pickup", { volume: 0.7 });
+      audio.play("pickup", { volume: 0.7, delay: benchBusy() ? .2 : 0 });
     }
     updateHUD(0);
   }
 
-  const MYSTERY_BOX_TOTAL = MYSTERY_BOX_RISE_SECONDS + MYSTERY_BOX_HOLD_SECONDS;
+  function finishMysteryBoxRoll() {
+    giveMysteryBoxPrize();
+    mysteryBoxState.rolling = false;
+    mysteryBoxState.rollT = 0;
+    hideMysteryBoxDisplays();
+  }
+
+  /** What is over the box right now, and where: it rises, each gun flips in, and the last one slams. */
+  function placeMysteryBoxDisplay(dt) {
+    const s = mysteryBoxState, t = s.rollT, age = t - s.shownAt, station = s.station;
+    if (!s.shown) return;
+    const rise = ease((t - BOX.first) / 1.1), hang = Math.sin(t * 2.4) * .012;
+    if (s.shown === "teddy") {
+      // Up like a jack-in-the-box; it waves; then it sinks back in.
+      const k = Math.min(1, age / .16), spring = 1 + Math.exp(-age * 4.2) * Math.sin(age * 17) * .32, leave = ease((t - (s.end - .3)) / .3);
+      s.teddyMesh.position.set(0, .47 + (.42 * k * spring) * (1 - leave), -.14);
+      s.teddyMesh.scale.set(1.25 / Math.sqrt(Math.max(.5, spring)), 1.25 * Math.max(.6, spring), 1.25 / Math.sqrt(Math.max(.5, spring)));
+      s.teddyMesh.rotation.set(0, .16 * Math.sin(age * 5), .09 * Math.sin(age * 9) * Math.exp(-age));
+      if (s.paw) s.paw.rotation.z = -.25 + .42 * Math.sin(Math.max(0, age - .3) * 13) * Math.min(1, Math.max(0, age - .3) * 5);
+      if (s.helmet) { const up = Math.max(0, 1.5 * age - 6.2 * age * age), back = age > .242 ? Math.max(0, .05 * Math.sin((age - .242) * 22) * Math.exp(-(age - .242) * 9)) : 0; s.helmet.position.y = .52 + up + back; s.helmet.rotation.z = .12 + up * 2.2; }
+      return;
+    }
+    const gun = getMysteryBoxDisplayRig(s.shown).gun, size = gun.userData.boxScale || .4;
+    if (!gun.userData.boxMiddle) return;
+    // Side on to the camera, muzzle to the wall; a new one swings in the way a card is dealt.
+    const flip = s.locked ? 1 + Math.exp(-age * 9) * .28 : 1, swing = s.locked ? Math.exp(-age * 8) * Math.cos(age * 20) * .22 : -1.15 * (1 - ease(age / .13));
+    const nervous = !s.locked && t > BOX.near + .25 ? (t - BOX.near - .25) * .05 : 0; // it nearly stays: then it starts to shake
+    boxTurn.setFromAxisAngle(boxAt.set(0, 1, 0), Math.PI / 2 + .5 + swing + nervous * Math.sin(t * 95)).multiply(boxTurn2.setFromAxisAngle(boxAt.set(1, 0, 0), (1 - rise) * .7 + nervous * 2 * Math.sin(t * 81)));
+    boxTurn.multiply(boxTurn2.setFromAxisAngle(boxAt.set(0, 0, 1), .12));
+    gun.quaternion.copy(boxTurn); gun.scale.setScalar(size * flip);
+    boxMiddle.copy(gun.userData.boxMiddle).multiplyScalar(size * flip).applyQuaternion(boxTurn);
+    gun.position.set(0, .72 + .68 * rise + hang + (s.locked ? -.05 * Math.exp(-age * 10) : 0), .16).sub(boxMiddle);
+  }
+
+  function showInMysteryBox(what, t) {
+    const s = mysteryBoxState;
+    hideMysteryBoxDisplays();
+    s.shown = what; s.shownAt = t;
+    if (what === "teddy") s.teddyMesh.visible = true; else getMysteryBoxDisplayRig(what).gun.visible = true;
+  }
+
+  function lockMysteryBox() {
+    const s = mysteryBoxState, c = s.station.position, rare = !s.teddy && isRare(s.resultGun), up = { x: 0, y: 1, z: .25 };
+    const near = clamp01(1 - (Math.hypot(yaw.position.x - c.x, yaw.position.z - c.z) - 2) / 12), at = s.visualOnly ? { at: { x: c.x, y: 1.3, z: c.z } } : {};
+    s.locked = true;
+    showInMysteryBox(s.teddy ? "teddy" : s.resultGun, BOX.pick);
+    s.rare = rare;
+    if (s.teddy) {
+      audio.play("box_teddy", { volume: .8, ...at }); audio.play("denied", { volume: .45, rate: .7, delay: .55, ...at });
+      particleFX?.emit("boxFluff", { x: c.x, y: 1.15, z: c.z + .1 }, up, { intensity: 1 });
+      s.flashPulse = .25;
+    } else {
+      audio.play("box_reveal", { volume: rare ? .95 : .75, ...at });
+      if (rare) { audio.play("perk_buy", { volume: .55, rate: 1.12, delay: .08, ...at }); audio.duck(["music"], .55, .9, .6); }
+      particleFX?.emit("boxPick", { x: c.x, y: 1.4, z: c.z + .15 }, up, { intensity: rare ? 2.6 : 1, color: rare ? 0xffd27a : 0xbdf3ff });
+      s.flashPulse = rare ? 1.3 : .8;
+    }
+    cameraFX.shake = Math.min(1, cameraFX.shake + (rare ? .34 : .18) * near);
+    if (bench) benchJolt = rare ? 1.1 : s.teddy ? .9 : .7;
+  }
+
   function updateMysteryBox(dt) {
     const s = mysteryBoxState;
     if (!s.station) return;
     const dist = Math.hypot(yaw.position.x - s.station.position.x, yaw.position.z - s.station.position.z);
     // Short reach: the clock note hangs on the same wall, 3 m to the left.
-    s.active = dist < 2.6 && game.state === "playing" && !s.rolling;
-    s.prompt = s.rolling && !s.visualOnly
-      ? "MYSTERY BOX ROLLING…"
-      : s.active
-        ? player.xp >= MYSTERY_BOX_COST
-          ? `PRESS E: MYSTERY BOX — RANDOM WEAPON (${MYSTERY_BOX_COST} XP)`
-          : `MYSTERY BOX NEEDS ${MYSTERY_BOX_COST - player.xp} XP`
-        : "";
+    s.active = dist < 2.6 && game.state === "playing" && !s.rolling && !benchBusy();
+    s.prompt = s.active
+      ? player.xp >= MYSTERY_BOX_COST
+        ? `PRESS E: MYSTERY BOX — RANDOM WEAPON (${MYSTERY_BOX_COST} XP)`
+        : `MYSTERY BOX NEEDS ${MYSTERY_BOX_COST - player.xp} XP`
+      : "";
 
     const now = performance.now();
-    const riseT = s.rolling ? clamp01(s.rollT / MYSTERY_BOX_RISE_SECONDS) : 0;
+    if (s.rolling) s.rollT += dt;
+    const t = s.rollT, open = s.rolling && t >= BOX.flung - (s.byHand ? 0 : .3);
 
-    // Lid swing — a spring (not a lerp) so it flings open with a little overshoot
-    // bounce and clacks shut, reading as a real hinged mechanism.
-    const lidTarget = s.rolling ? -2.0 : 0;
-    s.lidVel += ((lidTarget - s.lidAngle) * 95 - s.lidVel * 14) * dt;
-    s.lidAngle += s.lidVel * dt;
+    // The lid goes with the hands that lift it; from there it is thrown open on a spring, bounces, and later clacks shut.
+    if (s.rolling && !open && s.byHand) { const by = -lidByHand(t); s.lidVel = by < s.lidAngle - 1e-4 ? (by - s.lidAngle) / Math.max(dt, .001) : 0; s.lidAngle = by; }
+    else {
+      const lidTarget = open ? -2.0 : 0;
+      s.lidVel += ((lidTarget - s.lidAngle) * 95 - s.lidVel * 14) * dt;
+      s.lidAngle += s.lidVel * dt;
+      if (s.lidAngle > 0) { s.lidAngle = 0; s.lidVel *= -.25; }
+    }
     if (s.lid) s.lid.rotation.x = s.lidAngle;
 
-    // Seat-flash: a bright pop when the prize finishes rising (decays over ~0.5s).
-    s.flashPulse = Math.max(0, s.flashPulse - dt * 2.2);
+    if (s.rolling) {
+      const at = s.visualOnly ? { at: { x: s.station.position.x, y: 1, z: s.station.position.z } } : {};
+      if (!s.opened && t >= BOX.heave) { s.opened = true; audio.play("box_open", { volume: .8, ...at }); if (!s.visualOnly) cameraFX.shake = Math.min(1, cameraFX.shake + .15); }
+      if (!s.locked) {
+        while (s.next < s.show.length && t >= s.show[s.next].at) {
+          const { at: when, gun } = s.show[s.next++];
+          showInMysteryBox(gun, when);
+          s.flashPulse = Math.max(s.flashPulse, .14);
+          audio.play("box_tick", { volume: .4, rate: 1.35 - .5 * ease((when - BOX.first) / (BOX.near - BOX.first)), ...at });
+        }
+        if (t >= BOX.pick) lockMysteryBox();
+      }
+      placeMysteryBoxDisplay(dt);
+      // Into the hands: the real gun starts where this one hangs.
+      if (s.locked && !s.given && !s.teddy && s.byHand && benchBusy() && t >= BOX.take - .25) {
+        const gun = getMysteryBoxDisplayRig(s.resultGun).gun; gun.updateMatrixWorld(true);
+        const mat = gun.matrixWorld.clone();
+        giveMysteryBoxPrize(); hideMysteryBoxDisplays();
+        bench.fly = { t, mat };
+      }
+      if (s.teddy && !s.given && t >= BOX.pick + .7) giveMysteryBoxPrize();
+      if (t >= s.end) finishMysteryBoxRoll();
+    }
+
+    // Seat-flash: a bright pop when the prize lands (decays over ~0.5s).
+    s.flashPulse = Math.max(0, s.flashPulse - dt * 2.4);
 
     // Glow pulse on trim + "?" (emissiveIntensity only — uniform update, no relink).
     const nearPulse = dist < 16 ? 0.55 + Math.sin(now * 0.004) * 0.45 : 0.22;
@@ -15364,100 +15687,49 @@ async function spawnEnemies(wave, options: any = {}) {
     const bgMul = darkWaveActive ? 2.4 : 1;
     const glowBase = ((s.rolling ? 3.0 : 1.4) * nearPulse + 0.6) * bgMul + s.flashPulse * 3.0;
     for (const m of s.glowMats) m.emissiveIntensity = glowBase;
-    if (s.qMark) {
-      // The "?" breathes on its own faster rhythm and spins-glows during a roll.
-      s.qMark.rotation.z = s.rolling ? Math.sin(now * 0.006) * 0.12 : 0;
-    }
+    if (s.qMark) s.qMark.rotation.z = s.rolling ? Math.sin(now * 0.006) * 0.12 : 0;
 
-    // Beam of light: dark idle, erupts and pulses while rolling, flares on seat.
+    // The shaft of light: none when idle, gold for something rare, quick to go when the gun is taken.
+    const lit = open && !s.given && !(s.teddy && s.locked), gold = s.rolling && s.locked && s.rare;
     if (s.beam) {
-      const beamTarget = s.rolling ? (0.28 + Math.sin(now * 0.012) * 0.12 + Math.sin(riseT * Math.PI) * 0.35) : 0;
-      const bo = beamTarget + s.flashPulse * 0.6;
-      s.beam.material.opacity += (bo - s.beam.material.opacity) * Math.min(1, dt * 6);
-      s.beam.rotation.y = now * 0.0009;
-      const bs = 0.85 + Math.sin(now * 0.01) * 0.12 + s.flashPulse * 0.5;
-      s.beam.scale.set(bs, 1, bs);
+      const want = lit ? .42 + .05 * Math.sin(t * 7) + s.flashPulse * .3 + (gold ? .2 : 0) : 0;
+      s.beam.material.opacity += (want - s.beam.material.opacity) * Math.min(1, dt * 9);
+      s.beam.visible = s.beam.material.opacity > .003;
+      s.beam.material.color.setHex(gold ? 0xffc25a : 0x8cecff);
+      camera.getWorldPosition(boxAt); s.beam.rotation.y = Math.atan2(boxAt.x - s.station.position.x, boxAt.z - s.station.position.z);
+      s.beam.scale.set(1 + s.flashPulse * .35, 1, 1);
     }
 
-    // Floating motes: idle-orbit by proximity; stream upward along the beam while rolling.
-    if (s.motes) {
-      for (const mote of s.motes) {
-        const u = mote.userData;
-        u.phase += dt * u.speed * (s.rolling ? 2.4 : 1);
-        const orbit = u.radius * (s.rolling ? 0.5 : 1);
-        mote.position.x = Math.cos(u.phase) * orbit;
-        mote.position.z = Math.sin(u.phase) * orbit;
-        if (s.rolling) {
-          // Rise and recycle: a continuous fountain up the beam.
-          u.rise = (u.rise + dt * (0.5 + u.speed * 0.3)) % 1;
-          mote.position.y = 0.7 + u.rise * 2.4;
-          mote.material.opacity = Math.sin(u.rise * Math.PI) * 0.8;
-        } else {
-          const near = clamp01(1 - dist / 18);
-          mote.position.y = u.yBase + Math.sin(now * 0.001 + u.phase) * 0.18;
-          const target = (s.active ? 0.3 : 0.12) * near;
-          mote.material.opacity += (target - mote.material.opacity) * Math.min(1, dt * 3);
-        }
-      }
-    }
+    const [wellMat, poolMat] = s.inside, inside = clamp01(-s.lidAngle * 1.6) * (s.given ? .5 : 1);
+    wellMat.opacity = inside * (.5 + s.flashPulse * .4); poolMat.opacity = inside * (.75 + s.flashPulse * .3);
+    wellMat.color.setHex(gold ? 0xd08a2c : 0x3fb4d8); poolMat.color.setHex(gold ? 0xffc868 : 0x8fe6ff);
 
-    if (!s.rolling) {
-      // Idle beacon: fade the existing shimmer sprite in by proximity so the box
-      // reads as interactive from range, not just mid-roll.
-      if (s.shimmer) {
-        const near = clamp01(1 - dist / 20);
-        const target = s.active ? near * (0.35 + Math.sin(now * 0.005) * 0.12) : near * 0.16;
-        s.shimmer.position.y = 1.2 + Math.sin(now * 0.0012) * 0.08;
-        s.shimmer.material.opacity += (target - s.shimmer.material.opacity) * Math.min(1, dt * 4);
+    // Floating motes: idle-orbit by proximity; stream upward along the beam while it is open.
+    for (const mote of s.motes) {
+      const u = mote.userData;
+      u.phase += dt * u.speed * (open ? 2.4 : 1);
+      const orbit = u.radius * (open ? 0.5 : 1);
+      mote.position.x = Math.cos(u.phase) * orbit;
+      mote.position.z = Math.sin(u.phase) * orbit;
+      if (lit) {
+        u.rise = (u.rise + dt * (0.5 + u.speed * 0.3)) % 1;
+        mote.position.y = 0.7 + u.rise * 1.9;
+        mote.material.opacity = Math.sin(u.rise * Math.PI) * 0.8;
+        mote.material.color.setHex(gold ? 0xffd98a : 0xbdf3ff);
+      } else {
+        const near = clamp01(1 - dist / 18);
+        mote.position.y = u.yBase + Math.sin(now * 0.001 + u.phase) * 0.18;
+        const target = (s.active ? 0.5 : 0.25) * near;
+        mote.material.opacity += (target - mote.material.opacity) * Math.min(1, dt * 3);
       }
-      return;
-    }
-    s.rollT += dt;
-    const eased = 1 - Math.pow(1 - riseT, 3);
-    // Slot-machine cycling: while rising, flick through random weapons with a
-    // cadence that starts frantic and slows as the reveal approaches; the REAL
-    // prize (or teddy) only locks in near the top with a flash pop.
-    const LOCK_T = 0.74;
-    if (riseT < LOCK_T && !s.locked) {
-      s.cycleTimer -= dt;
-      if (s.cycleTimer <= 0) {
-        s.cycleTimer = 0.07 + riseT * 0.4; // decelerating tick
-        const opts = Object.values(GUNS).filter(g => g !== s.cycleGun);
-        const pick = opts[Math.floor(Math.random() * opts.length)];
-        if (s.cycleGun) { const old = s.displayCache.get(s.cycleGun); if (old) old.gun.visible = false; }
-        const rig = getMysteryBoxDisplayRig(pick);
-        rig.gun.visible = true;
-        s.cycleGun = pick;
-        s.flashPulse = Math.max(s.flashPulse, 0.16); // glint per slot tick
-        audio.play("box_tick", { volume: 0.35, rate: 1 + riseT * 0.4 });
-      }
-    } else if (!s.locked) {
-      s.locked = true;
-      if (s.cycleGun) { const old = s.displayCache.get(s.cycleGun); if (old) old.gun.visible = false; }
-      if (s.teddy) { if (s.teddyMesh) s.teddyMesh.visible = true; }
-      else { getMysteryBoxDisplayRig(s.resultGun).gun.visible = true; }
-      s.flashPulse = Math.max(s.flashPulse, 0.6); // lock-in pop
-      audio.play("pickup", { volume: 0.5 });
-    }
-    const display = !s.locked
-      ? (s.cycleGun ? s.displayCache.get(s.cycleGun)?.gun : null)
-      : (s.teddy ? s.teddyMesh : s.displayCache.get(s.resultGun)?.gun);
-    if (display) {
-      // Rise out of the chest with a slowing spin, then a gentle settle bob at the top.
-      const settle = riseT >= 1 ? Math.sin((s.rollT - MYSTERY_BOX_RISE_SECONDS) * 6) * 0.03 : 0;
-      display.position.set(0, 0.55 + eased * 1.15 + settle, 0);
-      // Frantic spin while cycling; once the prize locks it slows to a calm,
-      // dignified display rotation (the "here it is" beat).
-      display.rotation.y = s.locked ? now * 0.0009 : now * 0.002 * (2.0 - riseT * 1.4);
-      display.rotation.z = (1 - eased) * 0.5; // straightens as it rises
     }
     if (s.shimmer) {
-      s.shimmer.position.y = 0.9 + eased * 1.05;
-      s.shimmer.material.opacity = Math.sin(riseT * Math.PI) * 0.9 + s.flashPulse * 0.8;
+      // Idle: a faint glow by proximity, so the box reads from a distance. Open: a flash behind what comes up.
+      const near = clamp01(1 - dist / 20), target = open ? s.flashPulse * .5 : near * (s.active ? .16 + Math.sin(now * .005) * .05 : .1);
+      s.shimmer.position.y = open ? 1.4 : 1.15 + Math.sin(now * 0.0012) * 0.08;
+      s.shimmer.material.color.setHex(gold ? 0xffcf7a : 0xaef2ff);
+      s.shimmer.material.opacity += (target - s.shimmer.material.opacity) * Math.min(1, dt * (open ? 20 : 4));
     }
-    // Fire the seat-flash once, as the rise completes.
-    if (riseT >= 1 && !s._seated) { s._seated = true; s.flashPulse = 1; }
-    if (s.rollT >= MYSTERY_BOX_TOTAL) finishMysteryBoxRoll();
   }
 
   function updatePerkMachine(dt) {
@@ -15603,10 +15875,16 @@ async function spawnEnemies(wave, options: any = {}) {
     player.xp -= cost;
     flameLevel++;
     if (keptFlame.owned) keptFlame.fuel = 1; // a fresh tank, as a gun upgrade refills ammo
-    sfxPackUpgrade(flameLevel + 1);
-    cameraFX.shake = Math.min(1, cameraFX.shake + 0.72);
+    startPress(flameLevel, null);
     addKillFeed(`FLAMETHROWER UPGRADED MK${flameLevel + 1}`);
     updateHUD(0);
+  }
+
+  /** The upgrade is paid for and counts already; this is the show of it. */
+  function startPress(level, gun) {
+    finishPackMark(); // the last one, if it was cut short
+    const side = Math.sign(yaw.position.z - packState.station.position.z) || 1;
+    runPress(level, startBench("pack", packState.station) ? { t: bench.t, side, gun } : { side, gun });
   }
 
   function tryPackUpgrade() {
@@ -15630,19 +15908,7 @@ async function spawnEnemies(wave, options: any = {}) {
     gunState = allGuns[currentGun];
     weaponAnim.animSpec = getWeaponAnimSpec(currentGun);
     const nextLevel = gunUpgradeLevels[currentGun] + 1;
-    // spawnPackUpgradeEffect early-returns (world VFX removed by request) so the
-    // charge-up/discharge SFX must be triggered directly from the interaction.
-    sfxPackUpgrade(nextLevel);
-    spawnPackUpgradeEffect(currentGun, nextLevel, { sourceId: myNetId });
-    // The engraving on the equipped weapon + the upgrade animation.
-    applyGunPackVisual(weapon, gunUpgradeLevels[currentGun]);
-    applyGunPackVisual(thirdPerson.weapon, gunUpgradeLevels[currentGun]); // mirror onto the TP gun
-    weaponAnim.packAnim = 1.0;        // drives the spin + energy flash this frame onward
-    weaponAnim.packAnimTotal = 0.85;  // seconds
-    weaponAnim.switchBlend = 1.0;
-    weaponAnim.kick = Math.max(weaponAnim.kick, 3.5);
-    weaponAnim.recoilRoll = Math.max(weaponAnim.recoilRoll || 0, 2.2);
-    cameraFX.shake = Math.min(1, cameraFX.shake + 0.72);
+    startPress(level + 1, currentGun); // the engraving goes on while the gun is inside (finishPackMark)
     if (net?.active) {
       broadcastVisualFx("pack", { gun: currentGun, level: nextLevel });
     }
@@ -16323,6 +16589,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function tryInteract() {
+    if (benchBusy()) return;
     if (packState.active) { tryPackUpgrade(); return; }
     if (perkMachineState.active) { openPerkScreen(); return; }
     if (mysteryBoxState.active) { tryMysteryBox(); return; }
@@ -16438,6 +16705,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // death fade so a restart never starts black.
     clearCarAlarm();
     resetThings();
+    endBench(); benchView = 0; packState.run = null;
     resetMysteryBox(); // idempotent with restart — cancel any in-flight roll
     resetDeathFade();
     mouse.down = false;
@@ -21447,6 +21715,11 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function updateMovement(dt) {
+    if (benchBusy()) {
+      moves.stand(); moves.update(dt, false, true); walkToBench(dt);
+      player.impactVelX = player.impactVelZ = 0;
+      return { f: 0, s: 0, sprinting: false, jumping: false };
+    }
     if (player.pvpDead || cutscene.active || stormWatched()) {
       moves.stand(); moves.update(dt, false, true);
       hud.sprintInd?.classList.remove("active");
@@ -24542,7 +24815,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function applyCoopPackFx(msg, sourceId) {
     const gun = msg.gun || GUNS.RIFLE;
     const level = Math.max(1, Math.round(msg.level || 1));
-    spawnPackUpgradeEffect(gun, level, { sourceId, remote: true });
+    if (packState.station && !packState.run) runPress(level - 1, { remote: true });
     const name = GUN_SPECS[gun]?.name || "WEAPON";
     addKillFeed(`${name.toUpperCase()} PACKED MK${level}`);
   }
@@ -26292,7 +26565,8 @@ async function spawnEnemies(wave, options: any = {}) {
           const _pf0 = performance.now();
           updateWeaponSwitch(dt);
           updatePerkEffects(worldDt);
-          if (mouse.down && gunState.fireCooldown <= 0 && !stormWatched() && !(cutscene.active && cutscene.phase < 2)) fireGun();
+          updateBench(dt);
+          if (mouse.down && gunState.fireCooldown <= 0 && !stormWatched() && !benchBusy() && !(cutscene.active && cutscene.phase < 2)) fireGun();
           const moveState = updateMovement(dt);
           const _pfm = performance.now(); frameProfileAccum.movement += _pfm - _pf0;
           // Skeleton/mixer + HUD are visual only: on a slow frame's catch-up steps run them
@@ -26386,7 +26660,11 @@ async function spawnEnemies(wave, options: any = {}) {
         } else {
           updateTracers(dt);
           updateDamageNumbers(dt);
-          if (game.state === "transition") updateParticles(dt); // or fire and sparks hang mid-air between waves
+          if (game.state === "transition") {
+            updateParticles(dt); // or fire and sparks hang mid-air between waves
+            if (bench) { updateBench(dt); if (benchBusy()) walkToBench(dt); }
+            updatePackStation(dt); updateMysteryBox(dt);
+          } else if (game.state !== "paused") updateBench(dt);
           updateThirdPersonCharacter(dt, thirdPerson.lastMove);
           updateCameraFX(dt);
           updateMenuBackdropCamera(dt);
@@ -26401,6 +26679,7 @@ async function spawnEnemies(wave, options: any = {}) {
         const _st0 = performance.now();
         updateCutsceneCamera(dt);
         updateIntroCutscene(dt);
+        aimBenchCamera();
         aimStormCamera();
 
         if (exteriorCityRoot) exteriorCityRoot.visible = true;
@@ -28626,6 +28905,11 @@ async function spawnEnemies(wave, options: any = {}) {
   async function bootGame() {
     try {
       const droneMotion = loadDroneMotion();
+      const teddyLoad = createGLTFLoader().loadAsync("../assets/world/teddy.glb").then(({ scene: found }) => {
+        window.RoomBreachEnvironment.dressProps(THREE, found);
+        found.traverse((o: any) => { if (o.isMesh && /Fur/.test(o.material.name)) { o.material.roughness = 1; o.material.vertexColors = true; } });
+        return found;
+      }).catch(error => { console.warn("Using fallback teddy", error); return null; });
       const kitAsset = createGLTFLoader().loadAsync("../assets/world/yard-kit.glb")
         .then(asset => window.RoomBreachEnvironment.dressProps(THREE, asset.scene))
         .catch(error => { console.warn("Using fallback yard props", error); return null; });
@@ -28750,6 +29034,7 @@ async function spawnEnemies(wave, options: any = {}) {
       buildFireSkyDome();
       createPackStation(await pressAsset);
       buildCutscenePropShadow();
+      teddyAsset = await teddyLoad;
       yardKit = await kitAsset;
       await droneMotion;
       createMysteryBox();

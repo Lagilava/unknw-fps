@@ -48,6 +48,7 @@ compressed-gas-leak-sfx, 100-cc0-sfx (water), 100-cc0-metal-and-wood-sfx (splint
 - **Intro cutscene** (`bank/cine_grid`, `cine_air`, `cine_rez`, `cine_hover`, `cine_teleport`): synthesised in `build-sfx.py`,
   with the landing taken from `land_concrete_1.ogg`.
 - **Car alarm** (`bank/car_alarm.ogg`): synthesised in `build-sfx.py`, no recordings.
+- **Teddy bear in the mystery box** (`bank/box_teddy.ogg`): synthesised in `build-teddy-sound.py`, no recordings.
 - **Hydrant** (`bank/hydrant_*.ogg`): the water is synthesised in `build-things.py`.
 - **Slow time** (`bank/slow_*.ogg`, `pack_*.ogg`): synthesised in `build-sfx.py`, no recordings.
 - **Room reverbs** (`bank/ir_*.ogg`): simulated with pyroomacoustics.

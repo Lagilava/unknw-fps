@@ -58,6 +58,7 @@ Room breach fps11/
 │   │   ├── city_shade.ts                       ← The distant towers' shadows on each other
 │   │   ├── weapon_sights.ts                    ← Real sights on the guns: eye points, opened lenses, arms-only body
 │   │   ├── weapon_ads.ts                       ← Reticles and the sniper scope
+│   │   ├── workbench.ts / hand_work.ts        ← Pack-a-Punch and mystery box: the clock, and the player's hands at them
 │   │   ├── recoil_feel.ts                      ← How each gun climbs and comes back
 │   │   ├── street_light.ts                     ← Loads the street's baked light volumes
 │   │   ├── upscale.ts                         ← Smart upscaling: FSR 1 passes, GPU timer, resolution picker
@@ -401,6 +402,17 @@ Earned the hard way on the flamethrower:
   Warden = Judgment Lance / Rolling Barrage / knockback Bulwark; Seraph = Blink Strike
   (phase-out → flank arrival) / Afterimage Feint; Cherub = Sanctuary Collapse (shrinking
   safe ring) / Null Field EMP (disables sprint+reload via `player.nullLockTimer`).
+- **Using the Pack-a-Punch and the mystery box** (asked for: both "lack luster"; "from an animation standpoint what could make it way better?"). The player walks up, feeds the
+  gun to the press with both hands and grabs it back, or throws the lid up and takes the gun out of the air, while the camera stands aside. About 2.8 s and 4 s.
+  - `modules/workbench.ts` is the one clock (press, shutter, lid, the guns that come up), without three.js. The press falls on the two hammer blows of `pack_upgrade`: that sound
+    plays at its own speed, never pitched. `npm run test:bench` checks it against `build-sfx.py` and the animation script.
+  - The hands are animated in Blender on recordings of people: `src/scripts/animate-hand-work.py` (`check`, `film`, `bake`; needs the pose from `export-player-hold.cjs`) into
+    `modules/hand_work_clip.ts`, played by `modules/hand_work.ts`. Never pose them in code. Move the mouth, box or standing place and it must be baked again.
+  - In the game: `startBench` / `updateBench` / `applyBenchHands` / `aimBenchCamera`. What was bought counts at once, so any NEW key press (moving, jumping, firing, aiming) ends it
+    at once and loses nothing; keys already held do not. If the player cannot stand there, the machine does it alone. Co-op teammates see the machine and the box work.
+  - `runPress` / `pressBlow`: every level winds higher and hits harder. The box: `boxShow` slows down and nearly gives a rare one; rare guns (`isRare`) come up in gold.
+    The dud is `teddy.glb` (`build-teddy.py`, then `pack-weapons.mjs`), squeak by `build-teddy-sound.py`. The press's moving parts are `Shutter` and `Crosshead` in `yard-press.glb`.
+  - The old ring and shockwave burst was removed on request: do not bring it back. The light in the box must never burn out the guns.
 - **Mystery box** sits inside at (0, 4.95), on the core pillar north of the spawn, with a
   screen waypoint while the player can afford it (`updateBoxWaypoint`).
 - **Exterior interactables** (Pack-a-Punch prompt pattern; unified through
