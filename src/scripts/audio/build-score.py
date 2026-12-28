@@ -44,7 +44,7 @@ CUTS = {
     # The later blackouts (modules/blackouts.ts): "in" is where the pulse starts, "out" where the wave does.
     "blackout_20": {"note": 7.8, "in": 10.8, "out": 13.4, "end": 14.8},
     "blackout_30": {"note": 7.6, "pilot": 12.0, "fire": 12.35, "out": 14.7, "end": 16.1},
-    "blackout_40": {"note": 3.5, "cut": 5.75, "ring": 7.9, "shut": 10.4, "in": 12.25, "out": 15.2, "end": 16.6},
+    "blackout_40": {"note": 3.5, "cut": 5.75, "ring": 5.9, "shut": 8.4, "in": 10.25, "out": 13.2, "end": 14.6},
     "blackout_50": {"stars": 8.6, "in": 11.2, "out": 13.0, "end": 14.4},
 }
 

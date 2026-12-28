@@ -5,7 +5,7 @@ import type { GraphicsLevel } from "./graphics_level";
 
 /** Seconds each film covers from the start of its cutscene. A cutscene cut differently since then is drawn live. */
 export const FILM_SECONDS: Record<string, number> = {
-  cue_intro: 22.8, cue_blackout: 16.1, cue_blackout_20: 13.4, cue_blackout_20_kept: 13.4, cue_blackout_30: 14.7, cue_blackout_40: 15.2, cue_blackout_50: 13,
+  cue_intro: 22.8, cue_blackout: 16.1, cue_blackout_20: 13.4, cue_blackout_20_kept: 13.4, cue_blackout_30: 14.7, cue_blackout_40: 13.2, cue_blackout_50: 13,
 };
 export type FilmSize = 2160 | 1080 | 720;
 /** 4K is AV1, half the size of H.264 at that quality; every chip that can really play 4K can play it. */
