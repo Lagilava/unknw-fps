@@ -43,6 +43,7 @@ Room breach fps11/
 │   │   ├── sound_bank.ts                       ← What sounds exist: takes, buses, per-gun voices
 │   │   ├── vey.ts / vey_lines.ts              ← The host talking while you play: when he speaks, and every line
 │   │   ├── audio_engine.ts                     ← `audio`: Web Audio graph, 3D voices, rooms, ducking
+│   │   ├── footfalls.ts                       ← When the player's feet land, read off the running clips
 │   │   ├── hud_icons.ts                       ← HUD heart, perk flags and gun rack 
 │   │   ├── relay_glitch.ts                    ← The HUD tearing apart while you stand in the relay
 │   │   ├── ferry_ui.ts                        ← Shared UI drawings: ship's bow, boat, ten-wave punch card
@@ -1126,6 +1127,9 @@ Rules:
   `updateEnemySounds` / `updateDroneSounds` read the enemy's own state (wind-up, phase-out, channel,
   barrage, lift), so add new ability sounds there, not at the host-only attack code. Strikes on the
   ground are the exception (`sfxStrikeMark`, `sfxSkyStrike`; guests get them in `applyCoopFx`).
+- **The player's steps are played off the legs** (reported: "the running sfx don't match the player's legs, especially with the perk"):
+  `modules/footfalls.ts` measures where each foot lands in every clip and `updateFootsteps` plays the step as it does, crouching too. Never
+  count distance. The speed perk also quickens the legs' top speed a little (`tpMaxRate`). Test: `npm run test:footsteps`.
 - Puddles: `RoomBreachEnvironment.wetnessAt(x, z)` reads the floor map; over .4 is the `water` surface.
 - **Bullet impacts**: `getImpactSurface` (surface_impacts.ts) says what was hit, `sfxImpact` plays that
   material's `hit_<surface>` with the travel delay that lifts it out from under the gunshot, plus an
