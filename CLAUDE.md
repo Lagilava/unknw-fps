@@ -925,6 +925,9 @@ model finishes loading (~3 s) — it's absent very early in a session.
   step round one at a time, and the hips follow. The hip turn is taken out again up the spine, so the gun never moves. It is laid on
   after the mixer and must come off before it (`restore`, called in `clearThirdPersonAimOffsets`). Numbers are in `TURN`; test with
   `npm run test:turning`. Film it with `reviewAnimation("player", "idle", { seconds: 2, count: 18, turn: 2.6, look: [[0, 0], [.8, 1.6]] })`.
+- **Every base-layer clip needs a hips position track** (reported: strafing sank the player through the floor). The composed strafe and
+  backpedal clips had none, so when the mixer let go of the pelvis it put back a height saved earlier, often a crouch's. Ground any new
+  composed clip with `groundClip`; `__rbAnim(true)` shows `hipsTrack` per clip.
 - Diagnose with `window.__rbAnim()` (live stack, weights, rates, gait table) and
   `window.__rbAnim(true)` (per-clip foot clearance; every clip should read ~0).
   Zombies: `userData.zombieAnim._diag()`, `window.__rbZombieGround`.

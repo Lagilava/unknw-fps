@@ -6458,7 +6458,10 @@ function createLightningEffect() {
         const upper=prefix==='pistol'?source.pistolRun:source.idle;
         if(!upper)continue;
         const name=prefix+suffix;
-        const clip=composeArmedLocomotion(lower,makeInPlaceClipForModel(upper,model),isUpperBodyTrack,name,prefix==='pistol');
+        let clip=composeArmedLocomotion(lower,makeInPlaceClipForModel(upper,model),isUpperBodyTrack,name,prefix==='pistol');
+        // Every base clip must drive the pelvis. The mixer only hands a bone it stops driving back to a value it
+        // saved earlier, which could be a crouch's: strafing then left the body sunk through the floor.
+        if(groundRig) clip=groundClip(THREE,clip,raw,groundRig);
         thirdPerson.actions[name]=thirdPerson.mixer.clipAction(clip);
         const legs=new THREE.AnimationClip(name+'_reloadLegs',clip.duration,clip.tracks.filter(isLegTrack));
         if(legs.tracks.length)reloadLegActions[name]=thirdPerson.mixer.clipAction(legs);
