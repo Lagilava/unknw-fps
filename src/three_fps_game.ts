@@ -76,7 +76,7 @@ import { defineArmourFX, emitPlateHit } from "./modules/armor_fx.js";
 import { FINISHES } from "./modules/drone_finish.js";
 import { createVestMotion } from "./modules/vest_motion.js";
 import { createTurnInPlace } from "./modules/turn_in_place.js";
-import { createMoveBody, createMoves, MOVES } from "./modules/body_moves.js";
+import { createMoveBody, createMoves, CROUCH_STEPS, MOVES } from "./modules/body_moves.js";
 import { createStormWarden, loadDroneMotion, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
 import { createTronSpawn } from "./modules/tron_spawn.js";
 import { createSiteCrew } from "./modules/site_crew.js";
@@ -88,6 +88,7 @@ import { createFace, stillFace } from "./modules/face";
 import { actingAt } from "./modules/player_acting";
 import { createBodyRig } from "./modules/body_rig";
 import { createBlendLayer, measureGait } from "./modules/anim_blend";
+import { createFootfalls, footPoints, measureFootfalls } from "./modules/footfalls";
 import { groundClip, measureFootRest } from "./modules/anim_grounding";
 import { inPlaceClip, trackNode } from "./modules/anim_inplace";
 import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS } from "./modules/zombie_assets.js";
@@ -1817,8 +1818,7 @@ declare module "three" {
   // The player's ability on G. Declared early for the same reason. See "Slow time" further down.
   const slowTime = createSlowTime();
   let hostCoopPaused = false;
-  let footstepDistance = 0;
-  let footstepSide = false;
+  const footfalls = createFootfalls();
   function betaNotice(id: string, text: string, duration = 0) {
     let el = document.getElementById(id);
     if (!el) {
@@ -6177,10 +6177,11 @@ function createLightningEffect() {
   // scramble (6.5 was the old cap and a pistol sprint sat right on it). A clip is
   // never sped up beyond this cadence (a loop is two steps); beyond it the
   // selector below switches to a longer-stride clip instead.
+  // The speed perk earns a slightly quicker one, still that of a real sprinter (4.8 at most), so it shows in the legs.
   const TP_MAX_STEPS_PER_SEC = 4.2;
   function tpMaxRate(name) {
     const dur = thirdPerson.actions[name]?.getClip().duration || 1;
-    return clamp((TP_MAX_STEPS_PER_SEC * dur) / 2, 1, 3);
+    return clamp((TP_MAX_STEPS_PER_SEC * Math.min(1.15, player.perkSpeedMul || 1) * dur) / 2, 1, 3);
   }
 
   // Foot slide (m/s) left over when `name` plays as close to `speed` as its rate
@@ -6289,6 +6290,9 @@ function createLightningEffect() {
     if (!best) return; // standing: keep the last phase; the bob amplitude is ~0 anyway
     const d = best.getClip().duration || 1;
     thirdPerson.strideCycle = ((best.time / d - thirdPerson.clipInfo[bestName].contactPhase) * Math.sign(best.timeScale) % 1 + 1) % 1;
+    thirdPerson.strideName = bestName;
+    thirdPerson.stridePhase = best.time / d;
+    thirdPerson.strideRate = best.timeScale / d; // loops a second, below zero in reverse
   }
 
   const reloadLegActions: Record<string, any> = {};
@@ -6667,6 +6671,8 @@ function createLightningEffect() {
     thirdPerson.root.updateMatrixWorld(true);
     const rootY = thirdPerson.root.position.y;
     thirdPerson.footRestY = Math.min(b.leftFoot.getWorldPosition(wp).y, b.rightFoot.getWorldPosition(wp).y) - rootY;
+    const toe = foot => foot.children.find(o => o.isBone);
+    const feet = [b.leftFoot, b.rightFoot].map(foot => footPoints(THREE, thirdPerson.root, foot, toe(foot)));
     const saved = [];
     model.traverse(o => { if (o.isBone) saved.push([o, o.position.clone(), o.quaternion.clone()]); });
     const scratch = new THREE.AnimationMixer(model);
@@ -6674,7 +6680,8 @@ function createLightningEffect() {
       const action = thirdPerson.actions[name];
       if (!action) continue;
       const gait = measureGait(THREE, scratch, action.getClip(), thirdPerson.root, b.leftFoot, b.rightFoot);
-      thirdPerson.clipInfo[name] = { ...(thirdPerson.clipInfo[name] || {}), ...gait };
+      const landings = gait.nativeDir && measureFootfalls(THREE, scratch, action.getClip(), thirdPerson.root, feet, gait.nativeDir);
+      thirdPerson.clipInfo[name] = { ...(thirdPerson.clipInfo[name] || {}), ...gait, footfalls: landings };
     }
     scratch.stopAllAction();
     scratch.uncacheRoot(model);
@@ -8262,6 +8269,7 @@ function createLightningEffect() {
     }
     const canMove = player.hp > 0 && !player.pvpDead && !thirdPerson.cutsceneAction && !animationLabMode;
     if (canMove) thirdPerson.moveBody?.legs(dt, moves, yaw.rotation.y, player.velX || 0, player.velZ || 0, GUN_SPECS[currentGun]?.gripStyle === "oneHand", thirdPerson.reloadTimer > 0);
+    updateFootsteps(groundSpeed, !!moveState?.sprinting, canMove && player.grounded && !moves.kind);
     // Aim lean: the torso follows the aim from the waist up, by the clone's 0.18.
     // The hips and legs stay exactly as the clip left them, so the feet stay planted.
     applyWorldPitchToBone(thirdPerson.aimBones?.spine, -limitWeaponElevation(pitch.rotation.x) * 0.18);
@@ -12330,15 +12338,25 @@ async function spawnEnemies(wave, options: any = {}) {
     if (player.jumpOffset > .15) return "wood";
     return inPuddle(yaw.position.x, yaw.position.z) ? "water" : "concrete";
   }
-  function sfxStep(sprinting, left) {
+  function sfxStep(sprinting, left, weight = 1) {
     const surface = stepSurface(), gait = sprinting ? "run" : "walk";
     const pan = left ? -.12 : .12;
-    const volume = (sprinting ? .5 : .34) * (surface === "water" ? 1.3 : 1);
+    const volume = (sprinting ? .5 : .34) * (surface === "water" ? 1.3 : 1) * weight;
     audio.play(`step_${surface}_${gait}`, { volume, pan, jitter: .05, room: indoors * .18 });
     // Rain leaves a film on everything that is not under a deck.
     if (surface === "concrete" && ambience.rain > .4 && !sheltered(yaw.position.x, yaw.position.z)) audio.play(`step_water_${gait}`, { volume: volume * .45 * ambience.rain, pan, jitter: .08 });
     else if (surface === "concrete" && indoors > .5) audio.play(`step_dirt_${gait}`, { volume: sprinting ? .16 : .11, pan, jitter: .08 });
     if (Math.random() < (sprinting ? .5 : .2)) audio.play("gear", { volume: sprinting ? .22 : .12, priority: .2 });
+  }
+  /** Plays a step as each foot comes down, read off the legs once they are posed. Never time steps by distance: the legs
+   *  have a stride of their own per clip and a top speed. */
+  function updateFootsteps(speed, sprinting, walking) {
+    const crouched = thirdPerson.moveBody?.weight > .5;
+    const falls = crouched ? CROUCH_STEPS : thirdPerson.strideLive ? thirdPerson.clipInfo[thirdPerson.strideName]?.footfalls : null;
+    if (!walking || !falls || speed < .4 || cutscene.active || game.state !== "playing") { footfalls.reset(); return; }
+    const crawl = crouched ? thirdPerson.moveBody.stride : null;
+    const foot = crawl ? footfalls.update(crawl.phase, falls, crawl.back) : footfalls.update(thirdPerson.stridePhase, falls, thirdPerson.strideRate < 0);
+    if (foot) sfxStep(sprinting, foot === "left", crouched ? .55 : 1);
   }
   /** A foot set down again while turning on the spot: a scuff, well under a stride. */
   function sfxTurnStep(strength) {
@@ -20883,7 +20901,6 @@ async function spawnEnemies(wave, options: any = {}) {
       player.velZ = 0;
       return { f: 0, s: 0, sprinting: false, jumping: false };
     }
-    const audioStartX = yaw.position.x, audioStartZ = yaw.position.z;
     let f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0);
     let s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0);
     // A latched sprint ends when the player stops.
@@ -20994,14 +21011,6 @@ async function spawnEnemies(wave, options: any = {}) {
     yaw.position.x = Math.max(WORLD_BOUND_X_MIN, Math.min(WORLD_BOUND_X_MAX, yaw.position.x));
     yaw.position.z = Math.max(WORLD_BOUND_Z_MIN, Math.min(WORLD_BOUND_Z_MAX, yaw.position.z));
 
-    if (player.grounded && !moves.kind) {
-      footstepDistance += Math.hypot(yaw.position.x - audioStartX, yaw.position.z - audioStartZ);
-      const stride = sprinting ? 1.7 : 1.25;
-      if (footstepDistance >= stride) {
-        footstepDistance %= stride; footstepSide = !footstepSide;
-        sfxStep(sprinting, footstepSide);
-      }
-    } else footstepDistance = 0;
     player.jumpCooldown = Math.max(0, player.jumpCooldown - dt);
     // Surface the player rests on: top of a prop they're above (crate/barrier), else ground.
     const groundOffset = propTopAt(yaw.position.x, yaw.position.z, r);
@@ -22521,7 +22530,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
       // Free-running phase pulled gently toward the animation's stride, so a clip
       // change (which jumps strideCycle) cannot jolt the view.
-      cameraFX.bobPhase += dt * groundSpeed / (2 * (sprinting ? 1.7 : 1.25));
+      cameraFX.bobPhase += dt * (thirdPerson.strideLive ? Math.abs(thirdPerson.strideRate) : groundSpeed / (2 * (sprinting ? 1.7 : 1.25)));
       const stride = thirdPerson.strideCycle;
       if (groundSpeed > 0.4 && Number.isFinite(stride)) {
         const off = ((stride - cameraFX.bobPhase) % 1 + 1.5) % 1 - 0.5;

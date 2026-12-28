@@ -77,6 +77,8 @@ const LIE = .85, DEEP = .6, SQUARE = .75, HOLD = { out: .13, up: .03, pistols: .
 const TWIST = .75, SWING = .45, CHEST = .15, SIDE = 1.53;
 /** How high a foot's joints stand off the floor, in metres. Lower than this the foot is in the ground. */
 const ANKLE = .1, TOE = .015;
+/** Where in the crouched walk each foot lands (footfalls.ts), read off its clip: the end of the foot's swing. */
+export const CROUCH_STEPS = { left: .85, right: .36, leftBack: .66, rightBack: .15 };
 const ARMS = ["LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder", "RightArm", "RightForeArm", "RightHand"];
 
 export function createMoveBody(THREE: typeof import("three"), root: any, model: any) {
@@ -94,7 +96,7 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
   const UP = new THREE.Vector3(0, 1, 0), RIGHT = new THREE.Vector3(1, 0, 0), v = vec(), hint = vec();
   const gun0 = new THREE.Matrix4(), gun1 = new THREE.Matrix4(), m = new THREE.Matrix4(), carry = new THREE.Matrix4(), handL = new THREE.Matrix4(), handR = new THREE.Matrix4();
   const gunAt = vec(), e = new THREE.Euler(.9, -.1, 0, "YXZ"), GRIP = new THREE.Vector3(-.09, -.13, .27), gp = vec(), gq = quat(), was = [vec(), vec()], wasQ = [quat(), quat()], mid = vec(), side = vec(), gs = vec(), tq = quat(), tp = vec();
-  let legsOn = false, rollOn = false, heldGun: any = null, low = 0, slid = 0, walk = 0, phase = 0, facing = 0, started = false, lift = 0, height = 0, way = 0, across = 0, fell = 0, swapped = false;
+  let legsOn = false, rollOn = false, heldGun: any = null, low = 0, slid = 0, walk = 0, phase = 0, backwards = false, facing = 0, started = false, lift = 0, height = 0, way = 0, across = 0, fell = 0, swapped = false;
 
   const read = (row: number[]) => { for (let i = 0; i < pose.length; i++) pose[i].fromArray(row, i * 4); height = row[HIPS]; };
   const mix = (row: number[], k: number) => { if (k <= 0) return; for (let i = 0; i < pose.length; i++) pose[i].slerp(q.fromArray(row, i * 4), k); height += (row[HIPS] - height) * k; };
@@ -140,6 +142,8 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
 
   return {
     get weight() { return low; },
+    /** How far through the crouched walk's loop the legs are, and whether they walk it in reverse. */
+    get stride() { return { phase, back: backwards }; },
     /** Takes the roll off again: first of all, because it went on last. */
     restoreRoll() {
       if (!rollOn) return;
@@ -183,6 +187,7 @@ export function createMoveBody(THREE: typeof import("three"), root: any, model: 
         const moving = speed > .25, back = moving && (Math.abs(going) > 1.9 || going > 1.2 && wrap(facing - yaw) < 1);
         const off = wrap(yaw - facing), stepping = !moving && Math.abs(off) > .12 && (Math.abs(off) > .6 || walk > .3);
         const goal = moving ? yaw + (back ? wrap(going + Math.PI) : going) : stepping ? yaw : facing;
+        backwards = back;
         facing += wrap(goal - facing) * (1 - Math.exp(-(moving ? 12 : 6) * dt));
         walk = follow(walk, moving || stepping ? 1 : 0, moving ? 14 : 9, dt);
         phase = (((phase + (moving ? speed * (back ? -1 : 1) : stepping ? 1.1 : 0) * dt / CROUCH_STRIDE) % 1) + 1) % 1;
