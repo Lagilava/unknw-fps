@@ -3,8 +3,8 @@
 //
 // This file is only the clock and the rules, with no three.js in it. The frame loop multiplies
 // its step by `scale` for the world and keeps the plain step for the player. The picture
-// (a front running out over the ground, colour draining behind it) is in arena_post.ts and
-// reads `reach` and `strength`.
+// (it breaks like glass, with the stopped world behind it) is in arena_post.ts, and the splinters that
+// hang in the air are in slow_glass.ts.
 
 /** Clearing this wave unlocks it, so it works from the next one on. */
 export const SLOW_AFTER_WAVE = 4;
@@ -13,10 +13,8 @@ export const SLOW_SCALE = 0.16;
 export const SLOW_RECHARGE_SECONDS = 30;
 /** Each kill takes this much off the recharge. */
 export const SLOW_KILL_REFUND = 2;
-/** The front is past everything you can see at this distance (metres). */
-export const SLOW_REACH = 180;
-
-const EASE_IN = 0.16, EASE_OUT = 0.45, FRONT_OUT = 1.1;
+const EASE_IN = 0.16, EASE_OUT = 0.45;
+const SETTLED = 2; // `after` stops counting here
 const smooth = (k: number) => { k = Math.max(0, Math.min(1, k)); return k * k * (3 - 2 * k); };
 
 export type SlowTime = ReturnType<typeof createSlowTime>;
@@ -24,7 +22,7 @@ export type SlowTime = ReturnType<typeof createSlowTime>;
 export function createSlowTime() {
   let left = 0;       // seconds of slow time still to run
   let since = 0;      // seconds since it began
-  let after = EASE_OUT; // seconds since it ended
+  let after = SETTLED; // seconds since it ended
   let from = 1;       // the scale it ended at, so an early end eases from where it was
   let mine = false;   // this player pressed the button, not a teammate
   let recharge = 0, clock = 0;
@@ -57,13 +55,13 @@ export function createSlowTime() {
     get scale() { return scaleNow(); },
     /** The world's own seconds. Use it instead of performance.now() for anything an enemy does. */
     get clock() { return clock; },
+    /** Seconds since it began, and since it ended. */
+    get since() { return since; },
+    get after() { return after; },
     /** 0..1: how strongly the picture shows it. */
     get strength() { return left > 0 ? smooth(since / EASE_IN) : 1 - smooth(after / EASE_OUT); },
-    /** Metres from the player to the front. Slow at first so you see it leave, then it is gone. */
-    get reach() {
-      if (left > 0) { const k = Math.min(1, since / FRONT_OUT); return SLOW_REACH * k * k; }
-      const k = 1 - Math.min(1, after / EASE_OUT); return SLOW_REACH * k * k;
-    },
+    /** Something of it is still to be seen: the glass closing up after it has ended. */
+    get showing() { return left > 0 || (since > 0 && after < .5); },
 
     /** Starts it if it is charged. `free`: a teammate did it, so it costs this player nothing and lasts `seconds`, as theirs does. */
     start(free = false, seconds = lasts) {
@@ -81,7 +79,7 @@ export function createSlowTime() {
         finish();
         return true;
       }
-      after = Math.min(EASE_OUT, after + dt);
+      after = Math.min(SETTLED, after + dt);
       recharge = Math.max(0, recharge - dt);
       return false;
     },
@@ -89,6 +87,6 @@ export function createSlowTime() {
     stop() { if (left > 0) finish(); },
     onKill() { recharge = Math.max(0, recharge - SLOW_KILL_REFUND); },
     refill() { recharge = 0; },
-    reset() { left = 0; since = 0; after = EASE_OUT; from = 1; recharge = 0; },
+    reset() { left = 0; since = 0; after = SETTLED; from = 1; recharge = 0; },
   };
 }
