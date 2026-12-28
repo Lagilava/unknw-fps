@@ -24,6 +24,12 @@ test("a clock 60 times a second is caught up with", () => {
   for (let i = 0; i < 600; i++) { game += 1 / 60; film += follow(film, game).rate / 60; }
   assert.ok(Math.abs(game - film) < .05, `${game - film} s behind`);
 });
+test("a run and the F9 list play the same film for a wave, and wait for it", () => {
+  const game = fs.readFileSync(path.join(__dirname, "../three_fps_game.ts"), "utf8");
+  for (const name of ["watchCutscene", "startWaveAfter"]) assert.match(game.slice(game.indexOf(`async function ${name}(`)).slice(0, 3000), /films\.ready\(.*blackoutFor\((game\.)?wave\)\.film\?\.cue/, name);
+  assert.match(game, /films\.start\(cue, /);
+  for (const name of Object.keys(FILM_SECONDS)) for (const size of [720, 1080, 2160]) assert.ok(fs.existsSync(path.join(__dirname, `../../assets/films/${name}-${size}.mp4`)), `${name}-${size}`);
+});
 test("the films are as long as their cutscenes", () => {
   const films = fs.readFileSync(path.join(__dirname, "../modules/blackouts.ts"), "utf8");
   for (const [, wave, seconds] of films.matchAll(/cue: "cue_blackout_(\d+)".*?\bout: ([\d.]+)/g)) assert.equal(FILM_SECONDS[`cue_blackout_${wave}`], Number(seconds));

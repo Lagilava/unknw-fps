@@ -12775,7 +12775,7 @@ async function spawnEnemies(wave, options: any = {}) {
     fightLevel = fighting ? fightIntensity(danger) : 0;
     audio.music.update(cutscene.active ? .3 : fightLevel);
     const nextDark = Math.ceil(Math.max(1, game.wave) / 10) * 10;
-    if (!inMenu && game.wave % 10 === 9) void films.prepare(filmName(blackoutFor(nextDark).film?.cue ?? "cue_blackout"));
+    if (!inMenu && game.wave % 10 >= 7) void films.prepare(blackoutFor(nextDark).film?.cue ?? "cue_blackout");
     void audio.music.preloadBlackout(game.wave % 10 >= 7 || (game.wave > 0 && game.wave % 10 === 0), blackoutFor(nextDark).film?.cue ?? "cue_blackout");
   }
   /** How hard the fight is right now, 0..1: who is close, how late the wave, how much is left of you. */
@@ -17061,7 +17061,7 @@ async function spawnEnemies(wave, options: any = {}) {
     pendingEnemyDeaths.length = 0;
     clearDeathVisuals();
   };
-  async function watchCutscene(wave, onStart = () => {}, kept = false) {
+  async function watchCutscene(wave, onStart = () => {}) {
     if (game.state !== "menu" || game.transitioning || cutscene.active) return;
     const introWasPlayed = introPlayedThisSession;
     watchingCutscene = true;
@@ -17072,16 +17072,16 @@ async function spawnEnemies(wave, options: any = {}) {
       await waitFrame();
       resetPlayer({ setStartTime: false });
       emptyArena();
-      keptFlame.owned = kept;
+      keptFlame.owned = false;
       game.wave = wave;
       if (wave > 1) void audio.music.preloadBlackout(true, blackoutFor(wave).film?.cue ?? "cue_blackout");
       applyWaveLighting(Math.max(1, wave - 1), false);
       arenaWeather?.setWave(Math.max(1, wave - 1), true);
-      const film = films.prepare(filmName(wave === 1 ? "cue_intro" : blackoutFor(wave).film?.cue ?? "cue_blackout"));
+      const film = films.ready(wave === 1 ? "cue_intro" : blackoutFor(wave).film?.cue ?? "cue_blackout");
       await spawnEnemies(wave, { smooth: true, minDistance: 18, preferVisible: wave === 1 });
       ensureAllLiveEnemiesVisible();
       if (wave === 1) placeWaveOneWardensNearPlayer();
-      await Promise.race([film, sleep(6000)]);
+      await film;
       game.state = "playing";
       syncGameplayBodyClass();
       const started = wave === 1 ? startIntroCutscene(true) : startBlackoutCutscene(true);
@@ -18771,14 +18771,15 @@ async function spawnEnemies(wave, options: any = {}) {
     updateHUD(0);
     await new Promise(resolve => setTimeout(resolve, 220));
     await waitFrame();
+    // The same recorded film as on the F9 list, whatever way the player got here: a loaded game or a jump had no time to fetch it.
+    const film = deferDark ? films.ready(blackoutFor(game.wave).film?.cue ?? "cue_blackout") : null;
     await spawnEnemies(game.wave, { smooth: true, minDistance: 20 });
     ensureAllLiveEnemiesVisible();
     // Blackout wave: the fire sky (applyWaveLighting above) + enemies now
     // exist — run the local-only intro cutscene. Non-blocking: gameplay state
     // flips to "playing" below; the cutscene freezes input/AI via its flag.
-    if (game.wave % 10 === 0) {
-      if (!startBlackoutCutscene() && deferDark) applyWaveLighting(game.wave, true);
-    }
+    if (film && !await Promise.race([film, sleep(120)])) { showTransitionCover(); await film; }
+    if (game.wave % 10 === 0 && !startBlackoutCutscene() && deferDark) { hideTransitionCover(); applyWaveLighting(game.wave, true); }
     // A blackout has already been announced, and its cutscene carries its own score.
     if (!cutscene.active) { veyOpens(game.wave); audio.music.stinger("sting_wave"); }
     game.waveStartTime = performance.now();
@@ -19280,15 +19281,14 @@ async function spawnEnemies(wave, options: any = {}) {
   // Cutscene sound: one scored cue (timed to the cut list, see scripts/audio/build-score.py)
   // plus spot effects. Both follow the picture's clock, so a slow machine stays in sync.
   type CutsceneSpot = [at: number, sound: string, volume: number, pan?: number, rate?: number];
-  // The same cutscenes as recorded videos (modules/recorded_films.ts). Whoever kept the flamethrower is not handed another.
+  // The same cutscenes as recorded videos (modules/recorded_films.ts).
   const films = createRecordedFilms(canvas as HTMLCanvasElement, deviceProfile);
-  const filmName = (cue: string) => cue === "cue_blackout_20" && keptFlame.owned ? `${cue}_kept` : cue;
   const cutsceneSound = { cue: "", spots: [] as CutsceneSpot[], next: 0 };
   function startCutsceneSound(cue: string, spots: CutsceneSpot[]) {
     cutsceneSound.cue = cue;
     cutsceneSound.spots = spots.sort((a, b) => a[0] - b[0]);
     cutsceneSound.next = 0;
-    films.start(filmName(cue), cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB, cinematicState.enabled);
+    films.start(cue, cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB, cinematicState.enabled);
   }
   function updateCutsceneSound(t: number) {
     films.at(t);
@@ -19608,7 +19608,7 @@ async function spawnEnemies(wave, options: any = {}) {
       cutscene.flashSpot.set(yaw.position.x - sin * value[0] + cos * value[1], 0, yaw.position.z - cos * value[0] - sin * value[1]);
     }
     else if (what === "unveil") { cutscene.unveilFrom = at; cutscene.unveilFor = value; }
-    else if (what === "lower") { if (!keptFlame.owned) { cutscene.lowerFrom = at; hangFlamethrower(value); } }
+    else if (what === "lower") { cutscene.lowerFrom = at; hangFlamethrower(value); }
     else if (what === "pilot") {
       cutscene.pilotFrom = at; cutscene.pilotReach = value;
       if (!cutscene.prop) { cutscene.armed = true; syncIncineratorModel(); }
@@ -19943,6 +19943,8 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   let cutsceneSkipTimer: ReturnType<typeof setTimeout> | null = null;
+  // The last shots of a wave run on into its cutscene: a finger still on the trigger or a key is not somebody asking to skip.
+  const cutsceneStillFighting = () => !cutscene.introMode && cutscene.t < 2;
   function requestCutsceneSkip() {
     if (!cutscene.active) return;
     endCutsceneSound(true);
@@ -19957,7 +19959,7 @@ async function spawnEnemies(wave, options: any = {}) {
   window.addEventListener("keydown", e => {
     if (!cutscene.active || storyPrologue) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    if (!e.repeat && cutsceneSkipTimer === null) {
+    if (!e.repeat && cutsceneSkipTimer === null && !cutsceneStillFighting()) {
       cutsceneSkipTimer = setTimeout(() => { cutsceneSkipTimer = null; requestCutsceneSkip(); }, 550);
     }
   }, true);
@@ -19966,7 +19968,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (cutscene.active && !storyPrologue) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   window.addEventListener("mousedown", e => {
-    if (cutscene.active && !storyPrologue) { e.preventDefault(); e.stopImmediatePropagation(); requestCutsceneSkip(); }
+    if (cutscene.active && !storyPrologue) { e.preventDefault(); e.stopImmediatePropagation(); if (!cutsceneStillFighting()) requestCutsceneSkip(); }
   }, true);
 
   // Centroid + spread of live enemies (host: enemies[]; coop guest: proxies).
@@ -26638,7 +26640,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Step the blackout cutscene by fixed 1/30 s frames (headless runs at ~1 fps, so waiting real time to review a shot takes minutes).
       advanceCutscene: (seconds: number) => { for (let k = 0, n = Math.round(seconds * 30); k < n && cutscene.active && !cutscene.introMode; k++) updateCutsceneCamera(1 / 30); return { t: cutscene.t, phase: cutscene.phase, phaseT: cutscene.phaseT, active: cutscene.active }; },
       /** Films a later blackout: jumps to its wave, starts it, and steps the picture by hand (with the loop paused). */
-      filmBlackout: (wave: number, kept = false) => { game.state = "playing"; game.wave = wave; keptFlame.owned = kept; cancelCutscene(); return startBlackoutCutscene(true); },
+      filmBlackout: (wave: number) => { game.state = "playing"; game.wave = wave; keptFlame.owned = false; cancelCutscene(); return startBlackoutCutscene(true); },
       watchCutscene, recordedFilm: () => films.state(), cutsceneSounds: () => ({ cue: cutsceneSound.cue, spots: cutsceneSound.spots }),
       filmStep: (seconds: number, fps = 30) => {
         for (let k = 0, n = Math.round(seconds * fps), dt = 1 / fps; k < n && cutscene.active; k++) {
@@ -26649,9 +26651,9 @@ async function spawnEnemies(wave, options: any = {}) {
         return { t: cutscene.phaseT, phase: cutscene.phase, dark: darkWaveActive, ahead: cutscene.ahead, behind: cutscene.behind };
       },
       /** For record-films.cjs: sets a cutscene up as the F9 list does and holds it at its first moment, for filmStep to run. */
-      filmFromStart: (wave: number, kept = false) => new Promise<void>(ready => {
+      filmFromStart: (wave: number) => new Promise<void>(ready => {
         films.off = true;
-        void watchCutscene(wave, () => { animationReviewPaused = true; if (cinematicPass) cinematicPass.uniforms.uGrain.value = 0; ready(); }, kept);
+        void watchCutscene(wave, () => { animationReviewPaused = true; if (cinematicPass) cinematicPass.uniforms.uGrain.value = 0; ready(); });
       }),
       /** One frame of a recording: on by `seconds`, drawn, and the canvas to read in the same task. Nothing once it is over. */
       filmDraw: (seconds: number) => {
@@ -27447,7 +27449,7 @@ async function spawnEnemies(wave, options: any = {}) {
   });
 
   window.addEventListener("mousemove", e => {
-    if (!mouse.locked || game.state !== "playing") return;
+    if (!mouse.locked || game.state !== "playing" || (cutscene.active && !cutscene.introMode && cutscene.phase < 2)) return;
     // Browsers sometimes report one huge jump (on lock, or a raw-input glitch), which
     // whips the view round. A real flick builds up over several events.
     const jump = Math.hypot(e.movementX, e.movementY);

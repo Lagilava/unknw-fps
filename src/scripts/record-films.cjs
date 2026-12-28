@@ -13,7 +13,7 @@ const FPS = 30, PORT = 8017, ffmpeg = process.env.FFMPEG || "ffmpeg", windows = 
 const built = buildSync({ entryPoints: [path.join(__dirname, "../modules/recorded_films.ts")], bundle: true, write: false, format: "cjs", platform: "node" });
 const mod = { exports: {} }; new Function("module", "exports", built.outputFiles[0].text)(mod, mod.exports);
 const SECONDS = mod.exports.FILM_SECONDS, names = args[0] && args[0] !== "all" ? args[0].split(",") : Object.keys(SECONDS);
-const scene = (name) => ({ wave: name === "cue_intro" ? 1 : Number(name.match(/\d+/)?.[0] ?? 10), kept: name.endsWith("_kept") });
+const scene = (name) => name === "cue_intro" ? 1 : Number(name.match(/\d+/)?.[0] ?? 10);
 
 const COLOUR = ["-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"];
 // 4K in AV1, which every chip that plays 4K well can play; the others in H.264, which everything plays. The 4K copy has 10 bits
@@ -34,9 +34,8 @@ async function record(browser, name) {
   });
   await page.goto(`http://127.0.0.1:${PORT}/src/first_person_shooter_room_game%20(1).html?test=1&record`, { timeout: 0 }); // the first cold load can pass 30 s; the wait below bounds it
   await page.waitForFunction(() => document.body.dataset.rbReady === "1", null, { timeout: 600000 });
-  const { wave, kept } = scene(name);
-  await page.evaluate(async ([wave, kept]) => {
-    await window.__rbTest.filmFromStart(wave, kept);
+  await page.evaluate(async wave => {
+    await window.__rbTest.filmFromStart(wave);
     const from = performance.now(); let film = 0; // what flickers by the wall clock follows the film instead
     performance.now = () => from + film * 1000;
     window.__nextFrame = async seconds => {
@@ -46,7 +45,7 @@ async function record(browser, name) {
       const blob = await new Promise(done => canvas.toBlob(done, "image/jpeg", .97));
       return await new Promise(done => { const read = new FileReader(); read.onload = () => done(read.result.split(",")[1]); read.readAsDataURL(blob); });
     };
-  }, [wave, kept]);
+  }, scene(name));
 
   const master = path.join(os.tmpdir(), `${name}-master.mkv`), frames = Math.ceil((limit || SECONDS[name]) * FPS) + 3; // a few spare, or the last cut shows an empty frame
   const encoder = spawn(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", String(FPS), "-i", "-",
