@@ -164,32 +164,86 @@ const JOIN = /* glsl */`
   varying vec2 vUv;
   uniform sampler2D tColor, tRefl, tOcc, tShaft;
   uniform vec3 uGlow;
-  // Slow time: where the player stands and how far the front has got, how far in we are, the arena's line colour.
+  // Slow time. The living picture is a pane of glass, the glass Juno stands behind. It breaks outward from the player, the
+  // pieces fly past the eye, and behind them is the world with its time stopped. Some stay in the frame until it runs again,
+  // and then the rest come back, close up and bring the colour with them. Nothing here crosses the map: it is all on the lens.
   uniform sampler2D tDepth;
   uniform mat4 uInvProj, uCam;
-  uniform vec4 uFront;
-  uniform float uHeld;
-  uniform vec3 uLine;
-  vec3 slowTime(vec3 c) {
-    float d = textureLod(tDepth, vUv, 0.).r;
-    vec4 v = uInvProj * vec4(vec3(vUv, d) * 2. - 1., 1.);
-    vec3 w = (uCam * vec4(v.xyz / v.w, 1.)).xyz;
-    bool sky = d >= .999999;
-    float away = sky ? 170. : min(distance(w, uFront.xyz), 170.), behind = uFront.w - away;
-    // Colour drains from everything but the player, who is still in their own time. What gives off
-    // coloured light keeps it: cores, warnings on the ground and gunfire have to be readable.
-    float held = smoothstep(0., 3., behind) * smoothstep(1.15, 1.9, away) * uHeld;
-    float l = dot(c, vec3(.2126, .7152, .0722)), hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
-    float lit = smoothstep(.5, .8, (hi - lo) / max(hi, 1e-4)) * smoothstep(.2, .8, hi);
-    c = mix(c, l * vec3(.74, .93, .90), held * (.88 - .75 * lit));
-    // The front: the grid shows through for a moment as it passes, the way it draws a body in.
-    if (!sky && behind > -1. && away > 1.) {
-      vec3 cell = w * .5 + .19, wide = max(fwidth(cell), vec3(1e-4));
-      vec3 ink = (1. - min(abs(fract(cell) - .5) / wide, 1.)) * (1. - smoothstep(.12, .4, wide));
-      float line = max(ink.x, max(ink.y, ink.z));
-      c += uLine * uHeld * (line * 1.1 * exp(-max(behind, 0.) / (2. + away * .12)) * step(0., behind) + .22 * exp(-abs(behind) * 2.5));
+  uniform vec4 uBody;   // where the player stands; w: 1 while slow time is anywhere on screen
+  uniform vec4 uBreak;  // seconds since it began, since it ended (or -1), seconds left, width over height
+  uniform vec2 uStruck; // where the player is on the screen, which is where the glass is struck
+  uniform vec3 uAir;    // the sky's light, for the cut edges
+  const float SEAL = .32;
+  float h11(float n) { n = fract(n * .1031 + .117); n *= n + 33.33; n *= n + n; return fract(n); }
+  float away(vec2 uv) { float d = textureLod(tDepth, uv, 0.).r; vec4 v = uInvProj * vec4(vec3(uv, d) * 2. - 1., 1.); return distance((uCam * vec4(v.xyz / v.w, 1.)).xyz, uBody.xyz); }
+  vec2 onto(vec2 p) { return uStruck + p / vec2(uBreak.w, 1.); }
+  // The piece at p (screen heights from the blow): cracks run out from it and chords join them, as glass goes; then odd
+  // corners are cut off. mid: the middle of the piece, edge: how far to its nearest edge, lean: which way that edge faces.
+  float piece(vec2 p, out vec2 mid, out float edge, out vec2 lean) {
+    const float N = 13.; float a = atan(p.y, p.x) / 6.2831853 * N + N, i = floor(a);
+    #define RAY(k) ((k) + .62 * (h11(mod(k, N) + 3.) - .5))
+    if (a < RAY(i)) i -= 1.; else if (a > RAY(i + 1.)) i += 1.;
+    float a0 = RAY(i) / N * 6.2831853, a1 = RAY(i + 1.) / N * 6.2831853, am = (a0 + a1) * .5, own = h11(mod(i, N) + 41.);
+    vec2 dir = vec2(cos(am), sin(am)), s0 = vec2(-sin(a0), cos(a0)), s1 = vec2(sin(a1), -cos(a1));
+    float x = max(dot(p, dir), 1e-3), k = max(floor(log2(x / .09) * 1.35 + own), -1.);
+    float x0 = k < 0. ? 0. : .09 * exp2((k - own) / 1.35), x1 = .09 * exp2((k + 1. - own) / 1.35);
+    float e0 = dot(p, s0), e1 = dot(p, s1), r0 = x - x0, r1 = x1 - x;
+    edge = e0; lean = -s0;
+    if (e1 < edge) { edge = e1; lean = -s1; }
+    if (k >= 0. && r0 < edge) { edge = r0; lean = -dir; }
+    if (r1 < edge) { edge = r1; lean = dir; }
+    mid = dir * (x0 + x1) * .5; float id = h11(mod(i, N) * 7. + k * 31. + 5.), wide = min(x1 - x0, x * .48);
+    for (int j = 0; j < 4; j++) {
+      if (wide < .07 || (id < .22 && wide < .16)) break;
+      float t = id * 43.; vec2 n = vec2(cos(t), sin(t)); float c = dot(p - mid, n) - (id - .5) * wide * .3, side = c < 0. ? -1. : 1.;
+      if (abs(c) < edge) { edge = abs(c); lean = -n * side; }
+      mid += n * side * wide * .24; id = h11(id * 977. + side * 13. + 60.); wide *= .55;
     }
-    return c;
+    return id;
+  }
+  bool stays(vec2 mid, float id) { vec2 o = abs(onto(mid) - .5); return max(o.x, o.y) > .455 && id < .62; }
+  struct Look { vec2 at; float glass, light, cut; };
+  /** What this pixel shows: glass 1 = a piece of the living picture, 0 = the stopped world behind it. */
+  Look look() {
+    Look o = Look(vUv, 0., 0., 0.);
+    if (away(vUv) < 1.6) { o.glass = 1.; return o; }                      // the player, in their own time
+    vec2 p = (vUv - uStruck) * vec2(uBreak.w, 1.), mid, lean; float edge, id = piece(p, mid, edge, lean);
+    bool closing = uBreak.y >= 0.;
+    float t = closing ? max(SEAL - uBreak.y, 0.) : max(uBreak.x - .07 - length(p) * .035, 0.);
+    float cracked = closing ? 1. - smoothstep(SEAL, .5, uBreak.y) : step(length(p) * .55, uBreak.x * 9.);
+    vec2 from = p, tilt = vec2(h11(id * 71.) - .5, h11(id * 133.) - .5); float gone = 0.;
+    if (t > 0. && stays(mid, id)) {
+      // Left in the frame. It shakes when time is about to run again.
+      float shake = smoothstep(.9, 0., uBreak.z) * (closing ? t / SEAL : 1.) * sin(uBreak.x * 70. + id * 40.) * .004, in_ = min(t * 8., 1.);
+      from = mid + (p - mid) * (1. + .10 * in_ * id) + tilt * (.05 * in_ + shake); edge -= .006 * in_ * (1. + id);
+      if (edge < 0.) return o;
+    } else if (t > .55) return o; // long gone
+    else if (t > 0.) {
+      // Flying past the eye: together they spread, each of them turns and shrinks, so gaps open between them.
+      float spread = 1. + 1.1 * t + 8. * t * t; vec2 q = p / spread; id = piece(q, mid, edge, lean);
+      if (stays(mid, id)) return o;
+      float size = 1. - .62 * smoothstep(0., .5, t), turn = (h11(id * 271.) - .5) * 7. * t, c = cos(turn), s = sin(turn);
+      vec2 d = (q - mid) / size; d = vec2(c * d.x - s * d.y, s * d.x + c * d.y); d.x /= max(cos(t * 5. * (h11(id * 19.) + .2)), .15);
+      vec2 m2; if (abs(piece(mid + d, m2, edge, lean) - id) > 1e-4) return o;
+      tilt = vec2(h11(id * 71.) - .5, h11(id * 133.) - .5);
+      from = mid + d + tilt * min(t * 1.2, .22); gone = smoothstep(.34, .55, t);
+    } else from += tilt * .012 * cracked;
+    float bevel = (1. - smoothstep(.001, .0065, edge)) * cracked, line = (1. - smoothstep(.0004, .0019, edge)) * cracked;
+    from += lean * bevel * .035;                                           // the ground edge bends what is behind it
+    o.at = clamp(onto(from), vec2(.001), vec2(.999));
+    if (away(o.at) < 1.6) { if (t > 0.) return Look(vUv, 0., 0., 0.); o.at = vUv; } // never a second player in the glass
+    o.glass = 1. - gone;
+    float facing = dot(lean, vec2(-.5, .866));
+    o.light = tilt.x * min(t * 5., 1.) * 1.1 + bevel * facing * .5; o.cut = line * (.25 + .75 * max(facing, 0.));
+    return o;
+  }
+  /** The world with its time stopped: a photograph of it. Silver, cold in the shade, a breath of warmth where the sun is. */
+  vec3 stopped(vec3 c) {
+    float l = dot(c, vec3(.2126, .7152, .0722)), hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
+    float lit = smoothstep(.68, .92, (hi - lo) / max(hi, 1e-4)) * smoothstep(.22, .8, hi); // cores, warnings and gunfire keep their colour
+    vec3 still = l * mix(vec3(.78, .94, 1.16), vec3(1.06, 1., .91), smoothstep(.03, .42, l)) * mix(.84, 1.06, smoothstep(.02, .4, l));
+    vec2 m = vUv - .5;
+    return mix(c, still * (1. - .4 * smoothstep(.1, .6, dot(m, m))), .9 - .85 * lit);
   }
   // The dark the drones bring (wave 40's opening, modules/blackouts.ts): a wall of black smoke that rolls over the site,
   // or closes in round one spot. Marched through, so it has a face, a height and light inside it.
@@ -245,17 +299,21 @@ const JOIN = /* glsl */`
     return mix(c, c * through + lit, uDarkState.x);
   }
   void main() {
-    vec4 c = texture2D(tColor, vUv);
+    Look seen = Look(vUv, 1., 0., 0.);
+    if (uBody.w > 0.) seen = look();
+    vec2 at = seen.at;
+    vec4 c = texture2D(tColor, at);
+    if (seen.light != 0.) { vec2 split = normalize(at - vUv + 1e-5) * .0016; c.r = texture2D(tColor, at - split).r; c.b = texture2D(tColor, at + split).b; } // glass bends blue more than red
     if (any(isnan(c)) || any(isinf(c))) c = vec4(0., 0., 0., 1.); // bloom would spread one bad pixel over the frame
-    float occ = textureLod(tOcc, vUv, 0.).r;
-    vec4 re = textureLod(tRefl, vUv, 0.);
+    float occ = textureLod(tOcc, at, 0.).r;
+    vec4 re = textureLod(tRefl, at, 0.);
     // Light sources are not darkened by what stands near them.
     float l = dot(c.rgb, vec3(.2126, .7152, .0722));
     c.rgb *= mix(mix(vec3(occ), vec3(pow(occ, .8), occ, pow(occ, .92)), .3), vec3(1.), smoothstep(1.2, 2.6, l));
     c.rgb = c.rgb * (1. - re.a * .75) + re.rgb;
     c.rgb += uGlow * texture2D(tShaft, vUv).r;
     if (uDarkState.x > 0.) c.rgb = theDark(c.rgb);
-    if (uHeld > 0.) c.rgb = slowTime(c.rgb);
+    if (uBody.w > 0.) c.rgb = mix(stopped(c.rgb), c.rgb * (1. + seen.light) + uAir * seen.cut * .8, seen.glass);
     gl_FragColor = c;
   }`;
 
@@ -284,14 +342,14 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
     uniforms: { tRefl: { value: half.textures[0] }, tOcc: { value: half.textures[1] }, uHalf: { value: new THREE.Vector2(4, 4) } } });
   const join = new THREE.ShaderMaterial({ ...base, fragmentShader: JOIN, defines: { DARK_TAPS: high ? 26 : 16 },
     uniforms: { tColor: tex(), tRefl: { value: smooth.textures[0] }, tOcc: { value: smooth.textures[1] }, tShaft: tex(), uGlow: { value: new THREE.Color() },
-      tDepth: tex(), uInvProj: mat4(), uCam: mat4(), uFront: { value: new THREE.Vector4() }, uHeld: { value: 0 }, uLine: { value: new THREE.Color() },
+      tDepth: tex(), uInvProj: mat4(), uCam: mat4(), uBody: { value: new THREE.Vector4() }, uStruck: { value: new THREE.Vector2() }, uBreak: { value: new THREE.Vector4() }, uAir: { value: new THREE.Color() },
       uDark: { value: new THREE.Vector4() }, uDarkState: { value: new THREE.Vector4() }, uDarkDay: { value: new THREE.Color() }, uCoreFall: { value: 1 }, uCores: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) } } });
-  const sun = new THREE.Vector3(), forward = new THREE.Vector3();
+  const sun = new THREE.Vector3(), struck = new THREE.Vector3(), forward = new THREE.Vector3();
 
   class ArenaPost extends Pass {
     quad = new FullScreenQuad(gather);
     /** Slow time, written every frame by the game (see slow_time.ts). */
-    slow = { strength: 0, reach: 0, centre: new THREE.Vector3() };
+    slow = { on: false, centre: new THREE.Vector3(), since: 0, after: -1, left: 0 };
     /** The dark a film brings on (blackouts.ts), written by the game while one plays. `amount` 0 is off. */
     dark = { amount: 0, ring: false, x: 0, z: 0, reach: 0, height: 40, shadow: 20, coreFall: 1, time: 0, day: join.uniforms.uDarkDay.value as ThreeTypes.Color, cores: join.uniforms.uCores.value as ThreeTypes.Vector4[] };
     setSize(w: number, h: number) {
@@ -328,18 +386,22 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
       j.uGlow.value.setRGB(0, 0, 0);
       if (strength > 0 && source.glow()) j.uGlow.value.copy(source.glow()!);
       const slow = this.slow;
-      j.uHeld.value = slow.strength;
+      j.uBody.value.w = slow.on ? 1 : 0;
       j.tDepth.value = readBuffer.depthTexture;
       const dark = this.dark;
       j.uDark.value.set(dark.x, dark.z, dark.reach, dark.ring ? 1 : 0); j.uDarkState.value.set(dark.amount, dark.height, dark.time, dark.shadow); j.uCoreFall.value = dark.coreFall;
-      if (slow.strength > 0 || dark.amount > 0) {
+      if (slow.on || dark.amount > 0) {
         j.uInvProj.value.copy(cam.projectionMatrixInverse); j.uCam.value.copy(cam.matrixWorld);
-        j.uFront.value.set(slow.centre.x, slow.centre.y, slow.centre.z, slow.reach);
-        const line = atmo.lines.value;
-        j.uLine.value.setRGB(line.x, line.y, line.z);
+        j.uBody.value.set(slow.centre.x, slow.centre.y, slow.centre.z, slow.on ? 1 : 0);
+        j.uBreak.value.set(slow.since, slow.after, slow.left, size.x / size.y);
+        struck.copy(slow.centre).applyMatrix4(cam.matrixWorldInverse);
+        if (struck.z < -.3) { struck.applyMatrix4(cam.projectionMatrix); j.uStruck.value.set(struck.x, struck.y).multiplyScalar(.5).addScalar(.5).clampScalar(.12, .88); }
+        else j.uStruck.value.set(.5, .4); // the eye is at the sights
+        const air = atmo.air.mid.value;
+        j.uAir.value.setRGB(air.x, air.y, air.z);
       }
       draw(join, this.renderToScreen ? null : writeBuffer);
     }
   }
-  return new ArenaPost();
+ return new ArenaPost();
 }

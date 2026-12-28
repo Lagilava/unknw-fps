@@ -83,11 +83,20 @@ const views={
  'Gantry':[[4,1.9,190],[-3,6.5,217]],
  'SetBack':[[69,1.9,192],[66,5,172]],
 };
+// Slow time in this weather: mapPhoto.slow(1.2) is 1.2 s after it began, slow(6, .2) is .2 s after it ended, slow() is off.
+const {createSlowGlass}=await import('./modules/slow_glass.ts'),{createSlowTime,SLOW_SECONDS}=await import('./modules/slow_time.ts');
+const glass=createSlowGlass(THREE,env.atmo,460);scene.add(glass.mesh);
+function slow(since=0,after=-1){
+ const t=createSlowTime(),step=1/120;if(since){t.start();glass.update(t,0,0,0,0);const end=after<0?Math.min(since,SLOW_SECONDS-.01):SLOW_SECONDS+after;for(let k=0;k<end;k+=step)t.update(step);}
+ const ahead=new THREE.Vector3(-.75,0,-1.9).applyQuaternion(camera.quaternion).add(camera.position),night=window.__rbWeather?.night??0;
+ Object.assign(arena.slow,{on:t.showing,since:t.since,after:t.active?-1:t.after,left:t.left});arena.slow.centre.copy(ahead).setY(camera.position.y-1);
+ glass.update(t,ahead.x,camera.position.y-1.8,ahead.z,night);draw();
+}
 function view(name){const v=views[name]||views.Street;camera.position.fromArray(v[0]);camera.lookAt(...v[1]);camera.updateMatrixWorld();draw();document.title='UNKNW — '+name;}
 for(const name of Object.keys(views)){const b=document.createElement('button');b.textContent=name;b.onclick=()=>view(name);document.getElementById('views').append(b);}
 document.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='h')document.body.classList.toggle('clean');});
 addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();});
-window.mapPhoto={things,thingProps,shadows,depthFirst,street,scene,camera,renderer,view,views,wave,weather,composer,arena,look,draw,meter,metering};
+window.mapPhoto={things,thingProps,shadows,depthFirst,street,scene,camera,renderer,view,views,wave,weather,composer,arena,look,draw,slow,meter,metering};
 wave(Number(new URLSearchParams(location.search).get('wave')??1));
 view(new URLSearchParams(location.search).get('view')||'Street');
 if(!new URLSearchParams(location.search).has('still'))renderer.setAnimationLoop(()=>{weather.update(1/60,camera.position,camera);composer.render();});

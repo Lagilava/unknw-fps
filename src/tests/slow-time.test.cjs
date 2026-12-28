@@ -27,7 +27,7 @@ test("it lasts its real seconds, ends once and eases back, at any frame rate", (
     run(slow, .5, fps);
     assert.equal(slow.scale, 1);
     assert.equal(slow.strength, 0);
-    assert.equal(slow.reach, 0);
+    assert.ok(!slow.showing);
   }
 });
 

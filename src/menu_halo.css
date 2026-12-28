@@ -656,3 +656,7 @@ kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; 
 .sp-list button > span:last-child { align-self: center; min-width: 0; padding: 8px 14px; }
 .sp-list small { display: block; margin-bottom: 5px; font: 600 clamp(13px, 1.7vh, 16px)/1.1 var(--grot); }
 .sp-list strong { display: block; font: 700 clamp(16px, 2.3vh, 23px)/1.15 var(--slab); }
+
+/* Slow time where the graphics level has no passes to draw it with (three_fps_game.ts, updateSlowTime). */
+#gameCanvas { transition: filter .18s linear; }
+body.slow-held #gameCanvas { filter: saturate(.28) contrast(1.05) !important; }
