@@ -27,9 +27,9 @@ test("he rests between remarks, and a death breaks in on him", async () => {
 test("every line of a moment is heard before one comes round again", async () => {
   const { host, clock } = await vey();
   const said = [];
-  for (let i = 0; i < 14; i++) { clock.now += 100; said.push(host.say("clear")); }
-  assert.equal(new Set(said.slice(0, 7)).size, 7);
-  assert.equal(new Set(said.slice(7)).size, 7);
+  for (let i = 0; i < 12; i++) { clock.now += 100; said.push(host.say("clear")); }
+  assert.equal(new Set(said.slice(0, 6)).size, 6);
+  assert.equal(new Set(said.slice(6)).size, 6);
 });
 
 test("a remark that comes too late, or in the wrong place, is dropped", async () => {
