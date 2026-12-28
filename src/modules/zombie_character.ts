@@ -4,11 +4,13 @@
 // createZombieCharacter(...) returns { root, update(dt, enemyRef), playOnce, setDead, dispose }, the same contract
 // as storm_warden.ts, and update reads the live enemy directly.
 //
-// Clips (idle, walk, run, scream, crawl, runCrawl, dying, death) carry the gait and cross-fade. Weight, aiming,
-// the blows themselves and the reaction to every hit are solved on top of them in zombie_body.ts.
+// Its first clips (idle, walk, run, scream, crawl, runCrawl, dying, death) are Mixamo's. Its own runs, walks, blows, leap
+// and ways of getting up are animated in Blender (zombie_motion.ts), and each zombie is dealt a strain that says which of
+// them are its own. Weight, aiming and the reaction to every hit are solved on top in zombie_body.ts.
 
 import { createBlendLayer, measureGait } from "./anim_blend";
 import { createZombieBody } from "./zombie_body";
+import { dealStrain, STRAINS, type ZombieMoves } from "./zombie_motion";
 
 // Measured clip ground speeds, shared by every zombie built from the same clip set.
 const gaitCache = new WeakMap<object, Record<string, Record<string, number>>>();
@@ -69,6 +71,19 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     action.enabled = true;
     actions[name] = action;
   }
+  // The Blender moves are fitted to a body only when it first makes them: there are many, and each zombie uses a few.
+  const moves: ZombieMoves = options.moves || {};
+  const has = (name: string) => !!(actions[name] || moves[name]);
+  function ready(name: string) {
+    if (actions[name] || !moves[name]) return actions[name];
+    const a = mixer.clipAction(moves[name].clip);
+    a.loop = moves[name].loop ? THREE.LoopRepeat : THREE.LoopOnce; a.clampWhenFinished = !moves[name].loop; a.enabled = true;
+    return actions[name] = a;
+  }
+  let strain = STRAINS[0], lastBlow = "";
+  function setStrain(i: number) { strain = STRAINS[i] || STRAINS[0]; }
+  const part = (role: "chase" | "prowl" | "idle", stock: string) => has(strain[role]) ? strain[role] : stock;
+  const pick = (from: string[]) => from[Math.floor(Math.random() * from.length)];
   const body = createZombieBody(THREE, root, model);
   const home = model.position.clone();
   const gaitPhase = Math.random() * Math.PI * 2;   // random clip start, so footfalls never line up in a crowd
@@ -82,7 +97,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   let elapsed = 0;
   let dead = false;
   let prevAggroed = false;
-  let prevAttacking = false;
+  let blowName = "", striking = 0;
   let prevHitFlash = 0;
   let hitSerial = 0, lastSpeed = 0, accel = 0;
   // The fall: how fast the body was travelling when it died, and how hard the last shot hit.
@@ -93,17 +108,18 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
 
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const damp = (from, to, rate, dt) => from + (to - from) * (1 - Math.exp(-rate * dt));
-  const LOCO_STATES = new Set(["idle", "walk", "run", "crawl", "runCrawl"]);
+  const LOCO_STATES = new Set(["idle", "walk", "run", "crawl", "runCrawl", ...Object.keys(moves).filter(n => moves[n].loop)]);
+  const STILL = new Set(["idle", ...STRAINS.map(s => s.idle)]);
   // Weight-normalised base layer (see anim_blend.ts): fadeIn/fadeOut restarted the
   // incoming clip at weight 0, so a quick walk↔run↔idle flip dipped the total
   // below 1 and the T-pose binding bled into the shamble.
   const base = createBlendLayer(THREE);
   function fadeTo(name, fade = 0.22) {
-    const action = actions[name] || actions.idle;
+    const action = ready(name) || actions.idle;
     if (!action || name === activeName) return;
     const loop = LOCO_STATES.has(name) && action.loop === THREE.LoopRepeat;
     let fromLoop = false;
-    for (const [a] of base.entries()) if (a !== action && a.loop === THREE.LoopRepeat && a !== actions.idle) fromLoop = true;
+    for (const [a] of base.entries()) if (a !== action && a.loop === THREE.LoopRepeat && !STILL.has(a.getClip().name)) fromLoop = true;
     // Walk→run keeps the stride phase; a fresh start uses this zombie's own gait
     // phase so a crowd doesn't march in lockstep.
     const startAt = loop && !fromLoop && base.weightOf(action) <= 0
@@ -140,12 +156,14 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     gaitCache.set(clips, { ...(gaitCache.get(clips) || {}), [cacheKey]: nativeSpeed });
   }
 
+  for (const [name, m] of Object.entries(moves)) if (m.loop) nativeSpeed[name] = m.speed * scale;
+
   // Play a one-shot state (scream/death) and lock state selection until it ends.
   // Alive one-shots cap the lock at 1.1s: the intimidation scream must be a snappy
   // beat, and a long/misauthored clip must never leave the zombie planted forever
   // (the AI brain holds the mover while this lock is up).
   function playOnce(name, fade = 0.16) {
-    if (!actions[name]) return;
+    if (!ready(name)) return;
     fadeTo(name, fade);
     const dur = actions[name].getClip().duration;
     if (name === "scream") {
@@ -155,7 +173,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
       onceLockUntil = elapsed + 1.1;
       return;
     }
-    const lock = Math.min(dur, 1.1);
+    const lock = moves[name] ? dur : Math.min(dur, 1.1);
     actions[name].timeScale = dur / Math.max(0.1, lock);
     onceLockUntil = elapsed + lock;
   }
@@ -166,7 +184,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
       onceLockUntil = 0;
       elapsed = 0;
       prevAggroed = false;
-      prevAttacking = false;
+      blowName = ""; striking = 0; setStrain(dealStrain());
       mixer.stopAllAction();
       base.clear();
       activeName = null;
@@ -186,12 +204,15 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     // goes to its knees and pitches forward.
     const blow = feel(enemyRef);
     const thrown = blow ? blow.z < .1 && (enemyRef.hitHigh || blow.power > 1.2 || Math.random() < .45) : Math.random() < .5;
-    const name = (thrown ? actions.death : actions.dying) ? (thrown ? "death" : "dying") : actions.death ? "death" : "dying";
-    if (!actions[name]) return;
-    fadeTo(name, 0.2);
+    let name = (thrown ? actions.death : actions.dying) ? (thrown ? "death" : "dying") : actions.death ? "death" : "dying";
+    // Running, the legs can also simply go from under it.
+    if (has("swept") && (enemyRef?.visualSpeed || 0) > 2 && !strain.low && (blow && blow.atY < .85 || Math.random() < .3)) name = "swept";
+    if (!ready(name)) return;
+    const activeWasLow = activeName === "scuttle";
+    fadeTo(name, strain.low ? .3 : .2);
     // Straight into the fall: both clips begin by standing there.
-    actions[name].time = Math.min(.24, actions[name].getClip().duration * .1);
-    actions[name].timeScale = DEATH_SPEED;
+    actions[name].time = strain.low && activeWasLow ? actions[name].getClip().duration * .42 : Math.min(.24, actions[name].getClip().duration * .1);   // already down on all fours: only the end of it
+    actions[name].timeScale = name === "swept" ? 1 : DEATH_SPEED;
     onceLockUntil = Infinity;
     // It keeps going the way it was going, and the shot pushes.
     const run = Math.min(4.5, enemyRef?.visualSpeed || 0) * (name === "dying" ? .62 : .3), push = blow ? blow.power * .9 : 0;
@@ -216,7 +237,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
 
     const alive       = enemyRef ? enemyRef.alive !== false : true;
     const visualSpeed = enemyRef?.visualSpeed || 0;
-    const isAttacking = enemyRef ? enemyRef.meleeWindUp >= 0 || (!!enemyRef.isAttacking && !!enemyRef.isProxy) : false;
+    const strike      = enemyRef?.strike;            // { name, time }: the game keeps the clock, so the blow lands with the damage
     const aggroed     = !!enemyRef?.aggroed;
     const crawling    = !!enemyRef?.crawling;
 
@@ -249,8 +270,10 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     // ── Up off the ground, once, when it joins a wave ──────────────────────
     if (enemyRef?.enters) {
       enemyRef.enters = false;
-      const name = actions.dying && (Math.random() < .6 || !actions.death) ? "dying" : "death";
-      if (actions[name]) {
+      const own = pick(strain.rises);
+      const name = has(own) && Math.random() < .8 ? own : actions.dying && (Math.random() < .6 || !actions.death) ? "dying" : "death";
+      if (moves[name]) { fadeTo(name, 0); activeAction.timeScale = 1; risen = true; body.cue("rise"); onceLockUntil = elapsed + moves[name].seconds; }
+      else if (actions[name]) {
         fadeTo(name, 0); rising = actions[name]; riseTime = 0; risen = true;
         body.cue("rise"); rising.timeScale = 0; onceLockUntil = elapsed + RISE_SECONDS;
       }
@@ -264,23 +287,31 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
 
     // ── Scream on first aggro (full-body one-shot; the AI brain reads the
     // exposed lock below and holds position, so the plant reads as intended) ──
-    if (!rising) {
-      if (aggroed && !prevAggroed && actions.scream && !(risen && Math.random() < .5)) { playOnce("scream", 0.18); body.cue("scream"); }
+    if (elapsed >= onceLockUntil) {
+      if (aggroed && !prevAggroed && !strike && !(risen && Math.random() < .5)) {
+        const call = has(strain.chase) && strain.chase !== "run" || moves.roar ? pick(strain.notice) : "scream";
+        if (call && has(call)) { playOnce(call, .18); body.cue("scream"); }
+      }
       prevAggroed = aggroed;
     }
     // Expose the full-body lock so updateZombieCombatState can stop the mover
     // while the scream (or any full-body one-shot) plays — no more scream-slide.
     if (enemyRef) enemyRef.zombieAnimLocked = elapsed < onceLockUntil;
 
-    // ── Blows: one per melee wind-up, landing exactly when the game says so ──
-    if (isAttacking && !prevAttacking && !crawling) {
-      const wanted = body.nameToBlow(enemyRef.attackVariant || "");
-      body.strike(wanted >= 0 ? wanted : undefined);
+    // ── Blows ───────────────────────────────────────────────────────────────
+    const swinging = strike && !crawling && ready(strike.name) ? strike.name : "";
+    if (swinging) {
+      if (blowName !== swinging || strike.time < .02 && activeAction.time > .1) {
+        activeName = ""; onceLockUntil = Math.min(onceLockUntil, elapsed);
+        fadeTo(swinging, .12); body.cue(swinging === "pounce" ? "leap" : "swing");
+      }
+      actions[swinging].time = Math.min(strike.time, actions[swinging].getClip().duration); actions[swinging].timeScale = 0;
     }
-    prevAttacking = isAttacking;
+    blowName = swinging;
+    striking = damp(striking, swinging ? 1 : 0, 14, dt);
 
     // ── Locomotion state (only when not locked in a one-shot) ───────────────
-    if (elapsed >= onceLockUntil) {
+    if (elapsed >= onceLockUntil && !swinging) {
       let want;
       // The AI brain drives an explicit walk/run/idle state so the creature can commit
       // to a sprint-charge or a heavy shamble regardless of the instantaneous speed
@@ -296,10 +327,13 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
       else want = "idle";
       // The shamble loop only covers ~0.5 m/s; a zombie prowling or staggering faster
       // than it can step would skate, so it jogs (slowly) on the run loop instead.
-      if (want === "walk" && actions.run && nativeSpeed.walk && nativeSpeed.run
-        && visualSpeed > nativeSpeed.walk * (activeName === "run" ? 1.6 : 2.0)) want = "run";
-      if (!actions[want]) want = "idle";
-      fadeTo(want, 0.18);
+      const prowl = nativeSpeed[part("prowl", "walk")];
+      if (want === "walk" && actions.run && prowl && visualSpeed > prowl * (activeName === part("chase", "run") ? 1.8 : 2.2)) want = "run";
+      if (want === "idle") want = part("idle", "idle");
+      else if (want === "walk") want = part("prowl", "walk");
+      else if (want === "run") want = part("chase", "run");
+      if (!has(want)) want = "idle";
+      fadeTo(want, .22);
     }
 
     // Scale animation playback speed to match actual movement speed.
@@ -308,7 +342,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
       // Match stride to travel (no foot-sliding) then apply this zombie's personal
       // cadence jitter so identical-speed shamblers still differ. Idle keeps a tiny
       // breathing jitter rather than a dead-constant loop.
-      activeAction.timeScale = activeName === "idle" ? speedJitter
+      activeAction.timeScale = STILL.has(activeName) ? speedJitter
         : clamp(visualSpeed / Math.max(0.001, baseSpeed), 0, 2.6); // past this the legs blur; accept some skate instead
     }
 
@@ -318,7 +352,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
 
     // Where in the stride it is: the hips and shoulders work to the feet, not to a clock.
     const cycle = activeAction?.getClip().duration || 1;
-    if (activeAction && activeName !== "idle" && LOCO_STATES.has(activeName)) gaitClock = activeAction.time / cycle * Math.PI * 2;
+    if (activeAction && !STILL.has(activeName) && LOCO_STATES.has(activeName)) gaitClock = activeAction.time / cycle * Math.PI * 2;
     else gaitClock += dt * 1.4 * speedJitter;
     accel = damp(accel, dt > 0 ? (visualSpeed - lastSpeed) / dt : 0, 9, dt);
     lastSpeed = visualSpeed;
@@ -331,7 +365,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     }
     body.update(dt, {
       distance, bearing, targetHeight: 1.5, hunting: aggroed, speed: visualSpeed, accel, turn: enemyRef?.visualTurn || 0,
-      cooldown: enemyRef?.attackCooldown || 0, stride: clamp(visualSpeed / 4, 0, 1), crawling, busy: elapsed < onceLockUntil,
+      stride: clamp(visualSpeed / 4, 0, 1), crawling: crawling || activeName === "scuttle" || swinging === "pounce", busy: elapsed < onceLockUntil, striking,
       wounds: enemyRef?.maxHp > 0 ? clamp(1 - (enemyRef.hp / enemyRef.maxHp) / .45, 0, 1) : 0,
     }, gaitClock);
   }
@@ -346,14 +380,24 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     skeletons.forEach(s => s.dispose());
   }
 
+  /** A blow for the game to time: its name and when it lands. Never the same twice running. Null without the Blender moves. */
+  function chooseBlow(leap = false) {
+    const from = leap ? ["pounce"] : strain.blows.filter(n => n !== lastBlow && moves[n]), name = pick(from), m = moves[name];
+    if (!m) return null;
+    lastBlow = name;
+    return { name, time: 0, hits: m.hits, seconds: m.seconds, landed: 0 };
+  }
+
   // initial pose
+  setStrain(dealStrain());
   if (actions.idle) fadeTo("idle", 0);
 
   return {
-    perform: body.perform,
+    perform: body.perform, chooseBlow, setStrain,
+    get strain() { return strain; }, get prowlSpeed() { return nativeSpeed[part("prowl", "walk")]; }, get strainIndex() { return STRAINS.indexOf(strain); },
     root, model, mixer, actions, update, playOnce, setDead, dispose,
     visualSize, scale,
     // diagnostics hook
-    _diag: () => ({ activeName, dead, body: body._diag(), elapsed, onceLockUntil, nativeSpeed, stack: base.describe() }),
+    _diag: () => ({ activeName, strain: strain.name, dead, body: body._diag(), elapsed, onceLockUntil, nativeSpeed, stack: base.describe() }),
   };
 }
