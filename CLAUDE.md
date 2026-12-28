@@ -227,7 +227,7 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     The slow close-up of one drone gliding in the smoke was cut on request: do not put it back.
   - Spots are [ahead, right, height] from the player, who is turned to the freest ground first. The wave's own drones act in it; everyone
     else waits below ground, because hiding them could change the light count. Props are in `modules/blackout_props.ts`, built at boot.
-  - Film one by hand: `pauseForAnimationReview()`, `__rbTest.filmBlackout(40, true)`, `filmStep(seconds)`, `filmFrame()`. Report 8 cores
+  - Film one by hand: `pauseForAnimationReview()`, `__rbTest.filmBlackout(40)`, `filmStep(seconds)`, `filmFrame()`. Report 8 cores
     to the page, or the low tier swaps the drones for simple ones.
 - **There is no flashlight** (player, cutscene or remote): it was removed on request. The
   blackout's only fill is the exterior hemisphere (`applyWaveLighting`, 2.4); raise that if a
@@ -1078,7 +1078,10 @@ Plain Web Audio, no library. Five files, each with one job:
 
 **The game's cutscenes play as recorded films** (`modules/recorded_films.ts`, `assets/films/`; asked for: "recorded in 4k so it doesn't chew
 performance"). Only the picture is recorded: sound, bars and fades run live on top, the cutscene code still runs underneath undrawn, and the last
-shot into the wave is live. 4K, 1080p or 720p by graphics level and screen; a missing or late film is simply drawn live.
+shot into the wave is live. 4K, 1080p or 720p by graphics level and screen; a missing film is simply drawn live.
+- **A run plays exactly what the F9 list plays** (reported: wave 20 did not). One film per wave for everybody, whatever they carry. Every way into a
+  blackout (played, loaded, jumped to) goes through `films.ready`, which waits and takes the small copy if the big one is late. Clicks and keys in the
+  first two seconds are the end of the fight, not a skip (`cutsceneStillFighting`).
 - Changed a cutscene, or the map, weather or characters in one? Record it again: `node src/scripts/record-films.cjs cue_blackout_40` (needs a real
   graphics chip and ffmpeg). Its length also stands in `FILM_SECONDS`. Test: `npm run test:films`. The story scenes are not recorded.
 

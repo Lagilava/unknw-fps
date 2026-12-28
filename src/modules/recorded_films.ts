@@ -5,7 +5,7 @@ import type { GraphicsLevel } from "./graphics_level";
 
 /** Seconds each film covers from the start of its cutscene. A cutscene cut differently since then is drawn live. */
 export const FILM_SECONDS: Record<string, number> = {
-  cue_intro: 22.8, cue_blackout: 16.1, cue_blackout_20: 13.4, cue_blackout_20_kept: 13.4, cue_blackout_30: 14.7, cue_blackout_40: 13.2, cue_blackout_50: 13,
+  cue_intro: 22.8, cue_blackout: 16.1, cue_blackout_20: 13.4, cue_blackout_30: 14.7, cue_blackout_40: 13.2, cue_blackout_50: 13,
 };
 export type FilmSize = 2160 | 1080 | 720;
 /** 4K is AV1, half the size of H.264 at that quality; every chip that can really play 4K can play it. */
@@ -48,6 +48,7 @@ export function follow(film: number, game: number): { rate: number; seek: boolea
 export function createRecordedFilms(canvas: HTMLCanvasElement, device: { level: GraphicsLevel; mobile: boolean }) {
   let video: HTMLVideoElement | null = null, size: Promise<FilmSize> | null = null;
   let held = "", url = "", loading: { name: string; done: Promise<boolean>; stop: AbortController } | null = null;
+  let failedAt = -1e9;
   let playing = false, clock = 0, seen = -1, seenAt = 0, lateSince = 0;
 
   const pickSize = () => size ??= plays4k().then(can => filmSize({ ...device, plays4k: can,
@@ -63,30 +64,48 @@ export function createRecordedFilms(canvas: HTMLCanvasElement, device: { level: 
   }
 
   /** Downloads a film ahead of time, whole, so that it cannot stall half way. Only one is kept. */
-  function prepare(name: string): Promise<boolean> {
+  function prepare(name: string, small = false): Promise<boolean> {
     if (api.off || !(name in FILM_SECONDS)) return Promise.resolve(false);
     if (held === name) return Promise.resolve(true);
-    if (loading?.name === name) return loading.done;
-    if (playing) return Promise.resolve(false);
+    if (loading?.name === name && !small) return loading.done;
+    if (playing || (!small && performance.now() - failedAt < 5000)) return Promise.resolve(false); // the game asks every frame
     loading?.stop.abort();
     const stopper = new AbortController();
     const done = (async () => {
       try {
-        const answer = await fetch(`../assets/films/${name}-${await pickSize()}.mp4`, { signal: stopper.signal });
-        if (!answer.ok) return false;
+        const answer = await fetch(`../assets/films/${name}-${small ? 720 : await pickSize()}.mp4`, { signal: stopper.signal });
+        if (!answer.ok) throw new Error(`${answer.status}`);
         const data = await answer.blob();
         if (stopper.signal.aborted || playing) return false;
         if (url) URL.revokeObjectURL(url);
-        url = URL.createObjectURL(data.type.startsWith("video/") ? data : new Blob([data], { type: "video/mp4" })); held = name;
+        url = URL.createObjectURL(data.type.startsWith("video/") ? data : new Blob([data], { type: "video/mp4" })); held = "";
         const v = screenVideo();
         v.src = url; v.load();
         await new Promise((shown, broken) => { v.addEventListener("loadeddata", shown, { once: true }); v.addEventListener("error", broken, { once: true }); });
+        if (stopper.signal.aborted) return false;
+        held = name;
         return true;
-      } catch (_) { return false; }
+      } catch (_) {
+        if (!stopper.signal.aborted) { failedAt = performance.now(); loading = null; } // so that it can be asked for again
+        return false;
+      }
     })();
     loading = { name, done, stop: stopper };
     return done;
   }
+  /** Waits for a film whose cutscene is about to begin. Too slow: the small copy, because drawn live from wherever the player
+   *  stands the cutscene is not quite the same one. */
+  async function ready(name: string, patience = 6000) {
+    const wait = (ms: number) => new Promise<boolean>(done => setTimeout(done, ms, false));
+    if (!await Promise.race([prepare(name), wait(patience)]) && !api.off && name in FILM_SECONDS) await Promise.race([prepare(name, true), wait(patience * 2)]);
+    if (held !== name || !video) return false;
+    // A video that has lain still for a wave is put to sleep by the browser: wake it now, not during the first shot.
+    const v = video;
+    await Promise.race([v.play().then(() => new Promise(back => { v.pause(); v.addEventListener("seeked", back, { once: true }); v.currentTime = 0; })).catch(() => {}), new Promise(done => setTimeout(done, 1500))]);
+    return true;
+  }
+  /** Pausing a video that has only just been told to play is no failure. */
+  const play = (v: HTMLVideoElement) => { v.play().catch(error => { if (error?.name !== "AbortError") stop(); }); };
 
   /** The cutscene begins. `seconds` is how long its recorded part lasts as the game would draw it now. */
   function start(name: string, seconds: number, cinematic = false) {
@@ -95,7 +114,7 @@ export function createRecordedFilms(canvas: HTMLCanvasElement, device: { level: 
     const own = canvas.style.filter; // the player's own contrast and colour
     video.style.filter = cinematic && name === "cue_intro" ? `${cinematicFilter()} ${own === "none" ? "" : own}` : own;
     video.currentTime = 0; video.playbackRate = 1; video.hidden = false;
-    video.play().catch(() => stop());
+    play(video);
     return true;
   }
   /** The live picture is drawn this frame; the film goes once it is on screen. */
@@ -108,7 +127,7 @@ export function createRecordedFilms(canvas: HTMLCanvasElement, device: { level: 
   function covers(now: number) {
     if (!playing || !video) return false;
     if (clock >= FILM_SECONDS[held]) { stop(); return false; }
-    if (clock !== seen) { seen = clock; seenAt = now; if (video.paused) video.play().catch(() => stop()); }
+    if (clock !== seen) { seen = clock; seenAt = now; if (video.paused) play(video); }
     else if (now - seenAt > 200) { video.pause(); return true; } // the game is paused
     const { rate, seek } = follow(video.currentTime, clock);
     if (video.playbackRate !== rate) video.playbackRate = rate;
@@ -120,6 +139,6 @@ export function createRecordedFilms(canvas: HTMLCanvasElement, device: { level: 
     }
     return true;
   }
-  const api = { off: false, prepare, start, stop, covers, at: (t: number) => { clock = t; }, state: () => ({ held, playing, clock, film: video?.currentTime ?? 0, height: video?.videoHeight ?? 0 }) };
+  const api = { off: false, prepare, ready, start, stop, covers, at: (t: number) => { clock = t; }, state: () => ({ held, playing, clock, film: video?.currentTime ?? 0, height: video?.videoHeight ?? 0 }) };
   return api;
 }
