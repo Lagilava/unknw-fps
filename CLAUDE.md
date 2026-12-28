@@ -1123,9 +1123,12 @@ Rules:
     threatens outright. He may lie about Juno but nothing he says before week 44 may give her death away, and he never says you may stop.
   - `modules/vey.ts` decides: `vey.say(moment)` is asked at each moment and mostly answers nothing (`MANNERS`, `QUIET`). One remark at a time, no queue, a deck
     per moment so lines do not repeat. Settings → Audio → Lucan Vey. The death screen prints the line he just said.
-  - His files load when wanted (`onDemand`, `audio.fetch`). **One man**: a voice described in words comes out as a slightly
-    different man on every recording (players heard it), so every line is spoken by a copy of one chosen recording, `vey.wav` + `vey.json`, kept with the takes in
-    `/mnt/project-files/audio/vey-takes/one-voice`. New line: copy those two to a folder, `act-vey.py act <dir> 2 1 <moment>`, then `check-vey.py score` and `build`. Test: `npm run test:sound`.
+  - **He talks, he does not announce** (asked for: "stiff and robotic", "no proper human timing of speech", "some lines are just non sensical"). Whole spoken
+    sentences with a turn in them, never a row of two-word ones, and each line must make sense to somebody who hears only that one. Every line has its own acting
+    direction in `DIRECTION` (`act-vey.py`): what he wants and in what mood, as you would tell an actor.
+  - His files load when wanted (`onDemand`, `audio.fetch`). **One man**: every line is spoken in the voice of one recording, `vey.wav`, kept with the takes in
+    `/mnt/project-files/audio/vey-takes/acted`. It is him telling a story to friends: his lines copy its manner too, and a newsreader's sample made all of them stiff.
+    New line: write it and its direction, copy `vey.wav` to a folder, `act-vey.py <dir> 3 1 <moment>`, then `check-vey.py score` and `build`. Test: `npm run test:sound`.
 - Keep spells (`playSpell`) restrained: they repeat and carry long tails.
 - **Enemy voices and bodies** are built by `build-enemies.py` from CC0 recordings (ids in CREDITS.md). Moves drive the
   sound: a body pushes what it just did onto `mesh.userData.cues` (leap, swing, reel, notice, enter, a habit's name) and
