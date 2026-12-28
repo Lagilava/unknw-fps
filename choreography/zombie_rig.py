@@ -188,6 +188,9 @@ def reach(p, a, b, c, target, hint=None, amount=1.):
     along = (u*u - l*l + d*d) / (2*d); knee = A + v * along + unit(side) * np.sqrt(max(0, u*u - along*along))
     p.D[a] = arc(p.D[a] @ OFF[b], knee - A) @ p.D[a]; p.D[b] = arc(p.D[b] @ OFF[c], A + v * d - knee) @ p.D[b]
 def leg(p, side, target): reach(p, side + "UpLeg", side + "Leg", side + "Foot", target, (p.at(side + "Leg") - (p.at(side + "UpLeg") + p.at(side + "Foot")) / 2) + p.D["Hips"] @ Z * .06)
+def arm(p, side, target, hint=None, amount=1.):
+    """The hand to a place, and the wrist as it was: it turns with the forearm."""
+    f, h = side + "ForeArm", side + "Hand"; wrist = p.D[f].T @ p.D[h]; reach(p, side + "Arm", f, h, target, hint, amount); p.D[h] = p.D[f] @ wrist
 
 # ── keys ──
 def curve(keys, t, period=None):
@@ -235,13 +238,13 @@ class Move:
             p.D.update(keep)
         if c["limpR"].any() or c["limpL"].any(): s.hang(c, keys.get("wind", 1.))
         for x in ("Right", "Left"):
-            for i, p in enumerate(s.poses): away = c["away" + x[0]][i]; reach(p, x + "Arm", x + "ForeArm", x + "Hand", p.at(x + "Hand") + p.D["Spine2"] @ Z * away, amount=float(away != 0))
+            for i, p in enumerate(s.poses): away = c["away" + x[0]][i]; arm(p, x, p.at(x + "Hand") + p.D["Spine2"] @ Z * away, amount=float(away != 0))
             k = keys.get("hand" + x[0])
             if not k: continue
             t = np.arange(n) / FPS; v = [curve([(q[0], q[j]) for q in k], t, s.seconds if s.loop else None) for j in range(1, 5)]
             for i, p in enumerate(s.poses):
                 e = keys.get("elbow" + x[0]) or (-.8 if x == "Right" else .8, -.5, -.45)
-                reach(p, x + "Arm", x + "ForeArm", x + "Hand", np.array([v[0][i] + p.p[0], v[1][i], v[2][i] + p.p[2]]), np.array(e, float), v[3][i])
+                arm(p, x, np.array([v[0][i] + p.p[0], v[1][i], v[2][i] + p.p[2]]), np.array(e, float), v[3][i])
         s.ground(keys.get("floor", True))
     def hang(s, c, wind):
         """Dead arms: two weights on two strings, dragged through the air by the body."""

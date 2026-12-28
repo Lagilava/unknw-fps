@@ -9648,6 +9648,10 @@ function createLightningEffect() {
       audio.play("swing", { at: chestOf(enemy), volume: .8, rate: leap ? .7 : .85, near: 4, priority: .8 }); // the audible telegraph
     }
     s.time += dt;
+    if (s.landed && s.swung !== s.landed && s.time >= s.hits[s.landed] - .1) { // every claw after the first is heard coming too
+      s.swung = s.landed;
+      audio.play("swing", { at: chestOf(enemy), volume: .65, rate: .95 + Math.random() * .2, near: 4, priority: .7 });
+    }
     let vx = 0, vz = 0;
     if (s.leap) {
       // Where it will land is settled as its feet leave the ground, so a step aside beats it.

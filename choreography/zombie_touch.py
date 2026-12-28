@@ -37,7 +37,7 @@ class Skin:
         body = np.isin(main, ["Hips", "Spine", "Spine1", "Spine2", "Neck", "Head", "LeftUpLeg", "RightUpLeg"])
         s.used, t = np.unique(tri[body[tri].all(1)], return_inverse=True); s.tri = t.reshape(-1, 3); s.arm = {}
         for side in ("Left", "Right"):
-            e, h = R.P0[side + "ForeArm"], R.P0[side + "Hand"]; far = np.abs(v[:, 0]) > abs(e[0]) + .3 * abs(h[0] - e[0])
+            e, h = R.P0[side + "ForeArm"], R.P0[side + "Hand"]; far = np.abs(v[:, 0]) > abs(e[0]) + .1 * abs(h[0] - e[0])
             i = np.flatnonzero(np.isin(main, [side + "ForeArm", side + "Hand"]) & far); s.arm[side] = i[::max(1, len(i) // points)]
         s.measure()
     def measure(s, step=.02):
@@ -84,7 +84,7 @@ def clear(move, skin, rounds=60):
             pad = way[np.arange(-1, n + 1) % n] if move.loop else way[np.clip(np.arange(-1, n + 1), 0, n - 1)]; way = pad[:-2] * .25 + pad[1:-1] * .5 + pad[2:] * .25
             move.poses = [p.copy() for p in held]; look = [i for i in range(n) if np.linalg.norm(way[i]) > .002]
             for i in look:
-                p = move.poses[i]; R.reach(p, a, f, h, p.at(h) + way[i], p.at(f) - p.at(a) + way[i] * .6)
+                p = move.poses[i]; R.arm(p, side, p.at(h) + way[i], p.at(f) - p.at(a) + way[i] * 1.5)
     return move.poses
 
 

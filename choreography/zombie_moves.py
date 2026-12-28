@@ -17,7 +17,9 @@ def build(folder, only=None):
     def act(name, rec, seconds, warp, hits=(), face=None, drift=0., mirror=False, travel=1., **keys):
         add(name, lambda: Move(name, take(R(rec), seconds, warp, face, drift, mirror, travel), hits=hits, **keys))
     def both(name, *a, **k):                                                                        # recorded once, thrown with either hand
-        act(name, *a, **k); other = {x: v for x, v in k.items() if x not in ("handR", "handL")}
+        act(name, *a, **k); other = {x: v for x, v in k.items() if x not in ("handR", "handL", "awayR", "awayL")}
+        for x, y in (("awayR", "awayL"), ("awayL", "awayR")):
+            if x in k: other[y] = k[x]
         for x, y in (("handR", "handL"), ("handL", "handR")):
             if x in k: other[y] = [(t, -a, b, c, w) for t, a, b, c, w in k[x]]
         for x in ("twist", "side", "turn", "tilt"):
@@ -54,14 +56,25 @@ def build(folder, only=None):
     # ── blows ──
     both("rake", "54_02", 1.05, [(0, 8.42), (.3, 8.78), (.44, 8.98), (.62, 9.2), (1.05, 9.5)], hits=[.42], face=8.98, **thrown(.42, 1.05), handR=onto(.42, -.12), jaw=[(0, .2), (.36, .8), (.7, .3)], claw=.15)
     act("rakeTwo", "54_02", 1.3, [(0, 12.95), (.3, 13.25), (.45, 13.42), (.74, 13.62), (.86, 13.74), (1.3, 14.)], hits=[.43, .84], face=13.45, **thrown(.43, 1.3, lift=34), handR=onto(.43, -.12), handL=onto(.84, .1, 1.45), jaw=[(0, .2), (.4, .8), (.6, .4), (.8, .9), (1.2, .3)], claw=.15)
-    both("chop", "120_02", 1.1, [(0, 1.7), (.34, 1.98), (.5, 2.2), (.64, 2.36), (1.1, 2.62)], hits=[.47], face=2.15, **thrown(.47, 1.1, lift=34), handL=onto(.47, .08, 1.42), jaw=[(0, .3), (.4, .9), (.8, .2)], claw=.2)
+    both("chop", "120_02", 1.1, [(0, 1.7), (.34, 1.98), (.5, 2.2), (.64, 2.36), (1.1, 2.62)], hits=[.47], face=2.15, **thrown(.47, 1.1, lift=34), handL=onto(.47, .08, 1.42), jaw=[(0, .3), (.4, .9), (.8, .2)], claw=.2, awayR=[(0, 0), (.4, .1), (.75, .1), (1.1, 0)])
     both("hammer", "120_02", 1.35, [(0, 5.2), (.36, 5.66), (.52, 5.92), (.74, 6.3), (.9, 6.5), (1.35, 6.75)], hits=[.7], face=6.1, **thrown(.7, 1.35, lift=34, far=.3), handR=onto(.7, -.1, 1.45), handL=onto(.7, .14, 1.4, w=.6), jaw=[(0, .2), (.4, 1), (.8, .3)], claw=.3)
     both("backhand", "54_02", .95, [(0, 18.88), (.26, 19.05), (.4, 19.22), (.56, 19.4), (.95, 19.62)], hits=[.38], face=19.2, **thrown(.38, .95, lift=30), handL=onto(.38, -.1, 1.42), jaw=[(0, .2), (.3, .7), (.7, .2)], claw=.2)
     act("thrash", "zombie attack", 1.35, [(0, .2), (.34, .5), (.62, .78), (.86, 1.04), (1.35, 1.6)], hits=[.4, .86], face=.0, **thrown(.4, 1.35, lift=4), handL=onto(.4, .1, 1.45, w=.7), handR=onto(.86, -.1, 1.45, w=.7), jaw=[(0, .3), (.4, .8), (.6, .4), (.9, .9), (1.3, .2)], claw=.15)
-    # The hand that comes back for the next blow goes round in front of the chest: the recording is of somebody slimmer.
-    act("frenzy", "28_15", 1.5, [(0, 16.5), (.26, 16.85), (.5, 17.2), (.75, 17.55), (1., 17.9), (1.5, 18.4)], hits=[.32, .68, 1.04], face=17.2, gaze=1, nod=6, hipZ=[(0, 0), (.3, .16), (1., .24), (1.5, 0)], bend=[(0, 0), (.3, 16), (1.1, 18), (1.5, 0)],
-        handL=[(0, -.22, 1.38, .36, 1), (.13, -.19, 1.52, .42, 1), (.22, -.14, 1.54, .52, .7), (.32, -.05, 1.3, .64, 0), (1.05, .4, 1.05, .58, 0), (1.14, .02, .97, .47, 1), (1.24, -.2, 1.28, .4, 1), (1.34, -.24, 1.5, .4, 1), (1.5, -.22, 1.55, .4, 1)],
-        handR=[(.5, -.42, 1.1, .58, 0), (.6, -.16, .99, .47, 1), (.7, -.01, 1.18, .46, 1), (.78, -.08, 1.26, .5, 1), (.9, -.3, 1.12, .48, 0)], jaw=.7, claw=.1)
+    # Five claws in a second, left, right, left, right, left, thrown with the whole body: a gorilla's windmills at twice the speed. The hand
+    # comes down on you over the top and goes back round the outside; the feet stamp forward under it and the head never holds still.
+    H = (.32, .54, .75, .96, 1.18)
+    def claws(m, mine, rest):
+        k = [(0, *rest, .3)]
+        for h in mine: k += [(h - .11, m * .42, 1.93, .06, .75), (h - .045, m * .28, 1.8, .62, .9), (h, m * .12, 1.42, .9, .95), (h + .05, -m * .04, 1.05, .7, .95), (h + .1, m * .22, .86, .58, .85), (h + .15, m * .56, .92, .34, .8), (h + .2, m * .58, 1.12, -.04, .7)]
+        return k + [(1.5, *rest, .9)]
+    pulse = lambda low, high, *end: [(0, 0), (.16, -9)] + [x for h in H for x in ((h - .07, low), (h + .05, high))] + [*end]
+    sway = lambda a: [(0, 0), (.16, a * .7)] + [(h + .03, -a if i % 2 == 0 else a) for i, h in enumerate(H)] + [(1.5, 0)]
+    act("frenzy", "28_15", 1.5, [(0, 6.42), (.32, 6.86), (.54, 7.54), (.75, 8.2), (.84, 8.72), (.96, 9.24), (1.18, 9.45), (1.5, 9.62)], hits=H, face=7.3, gaze=.9,
+        handL=claws(1, H[::2], (.46, 1.55, -.3)), handR=claws(-1, H[1::2], (-.4, 1.25, .3)), elbowL=(1, -.2, 0), elbowR=(-1, -.2, 0), bend=pulse(6, 26, (1.5, 0)), twist=sway(17), side=sway(-9),
+        hipZ=[(0, 0), (.16, -.1), (.34, .14), (.56, .2), (.77, .26), (.98, .3), (1.2, .32), (1.5, 0)], hipY=[(0, 0), (.16, .02)] + [x for h in H for x in ((h - .08, -.01), (h + .05, -.09))] + [(1.5, 0)],
+        footRz=[(0, 0), (.16, 0), (.34, .26), (.76, .26), (.96, .4), (1.24, .4), (1.45, 0)], footRy=[(0, 0), (.16, 0), (.25, .13), (.34, 0), (.76, 0), (.86, .11), (.96, 0), (1.24, 0), (1.35, .08), (1.45, 0)],
+        footLz=[(0, 0), (.37, 0), (.55, .28), (1.02, .28), (1.18, .34), (1.28, .34), (1.5, 0)], footLy=[(0, 0), (.37, 0), (.46, .13), (.55, 0), (1.02, 0), (1.1, .1), (1.18, 0), (1.28, 0), (1.39, .08), (1.5, 0)],
+        nod=shudder(.2, 1.15, 10, 8.), turn=shudder(.2, 1.15, 13, 6.5, 1.), tilt=sway(16), jaw=[(0, .3), (.2, 1), (.44, .5), (.56, 1), (.67, .5), (.78, 1), (.9, .5), (1.2, 1), (1.5, .4)], claw=.12)
     act("latch", "zombie neck bite", 1.9, [(0, .2), (.42, .8), (.6, 1.1), (1.3, 2.4), (1.6, 3.2), (1.9, 3.6)], hits=[.5, 1.2], face=0., jaw=[(0, .3), (.4, 1), (.55, .1), (.9, .7), (1.2, 0), (1.6, .6)], nod=shudder(.62, .75, 11, 6.), turn=shudder(.62, .75, 13, 5., 1.), travel=.45, hipZ=[(0, 0), (.5, .12), (1.3, .12), (1.9, 0)], claw=.6)
     act("pounce", "13_11", 1.35, [(0, 1.35), (.3, 1.78), (.42, 1.95), (.78, 2.3), (.92, 2.5), (1.35, 2.9)], hits=[.76], face=1.8, floor=None, gaze=1, nod=[(0, 4), (.5, -4), (.8, 8), (1.35, 4)],
         hipPitch=[(0, 0), (.3, 14), (.5, 40), (.72, 34), (.9, 16), (1.35, 0)], bend=[(0, 10), (.3, 24), (.6, 10), (.9, 34), (1.35, 14)], hipY=[(0, 0), (.3, -.1), (.5, -.05), (.76, -.12), (.92, -.36), (1.35, -.04)],
