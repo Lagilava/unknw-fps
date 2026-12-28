@@ -129,14 +129,19 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     rain, night, light lines); `atmoGLSL` / `useAtmo` add them to a material.
   - **Rain** (`modules/rain.ts`): at boot the finished map is drawn once from above into a height map (`captureRoofs`), and
     everything asks it where the sky is open. Streaks, distant curtains, splashes, roof run-off and thrown water are five instanced draws.
-    Rain was twice called fake: judge it on filmed frames 1/60 s apart, not one still. Drops are a pixel wide, long and faint, few are bright; far rain is
-    fine lines in gust-driven sheets (never fat dashes); splashes stay dim or they read as snow; drops brighten only in a lamp's cone (`lit`).
+    Called fake four times, until it was drawn after real footage (stock clips of downpours) instead of from an idea of rain. Look at footage before changing it. What it shows:
+    falling drops are barely there (faint, soft, only against something dark; at night only by a lamp or in lightning, `uFaint`); heavy rain shows on the GROUND,
+    a dark mirror covered in small pale marks gone in a tenth of a second, most of them flat flecks, some a soft irregular tuft 3 to 5 cm high, never a neat crown.
+    Judge it on filmed frames 1/60 s apart, not one still. Splashes are pulled 1% towards the eye, or `layerSurface` paving covers them.
     **Every drop belongs to the world, never to the view** ("it looks like it's following the player's view"): nothing may be placed, turned
     or slanted by where the camera looks or how it moves. The rain's travel is `uDrift`, added up per frame, never speed × clock.
     Film it while the camera turns and walks, not only standing still.
-    - **On bodies** ("a part of it is because of how it hits the player"): `modules/wet_bodies.ts` keeps a few hundred points on the skinned
-      surface and bursts drops only on those the rain can reach, then lets water drip off low edges. The balls of `listRainBodies` only keep rain
-      off what is under a body; never burst drops on them again. Drops fly on in the world and are short-lived: a runner must not trail a cloud.
+    - **On bodies** ("the way it hits the player, actual rain does not do that"): nothing visibly bursts on a person. Cloth goes dark, only smooth hard things carry beads,
+      and a rare speck jumps off the hat, the pack or the gun (`burst` in `modules/wet_bodies.ts`). Never bring back sparks or tufts. Water drips off low edges.
+      The balls of `listRainBodies` only keep rain off what is under a body.
+    - **Wet ground**: pools widen while it rains, the film between them mirrors too, smeared upright (SMOOTH in `arena_post.ts`). Rings only where water stands, up to a
+      forearm across and running through one another. `atmo.siteSky` is shared with ArenaPost: never replace the object, only its value, or the whole site stops mirroring.
+      Dust, chalk and paint lying on the slab carry `RB_LAID`, so they soak through.
     - **Underfoot** (asked for: walking and sliding must move the water): `RoomBreachEnvironment.waterAt(x, z, open)` says how much film and pool lies
       there, `modules/water_wake.ts` is a small wave simulation (4 cm dots, 10 m round the player, asleep when nothing moves) that the ground and the
       ArenaPost reflections read through `atmo.wake`. Feet, slides, rolls, landings, falling bodies and bullets `press` it; `wipe` pushes the film aside.

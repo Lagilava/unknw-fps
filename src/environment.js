@@ -349,13 +349,15 @@
   const RB_RAIN_GLSL = `
     vec2 rbRipples(vec2 p) {
       vec2 g = vec2(0.);
-      for (int i = 0; i < 2; i++) {
-        // A drop's ring is a hand wide at most and gone in half a second; bigger ones look stamped on.
-        vec2 q = p * (i == 0 ? 4.9 : 7.3) + float(i) * 13.7, c = floor(q), f = fract(q) - .5;
-        float h = rbHash12(c), t = rbState.z * (1.7 + h) + h * 9., k = fract(t);
-        f -= (vec2(rbHash12(c + floor(t)), rbHash12(c.yx + floor(t) + 3.)) - .5) * .5;
-        float d = length(f), r = d - k * .42;
-        g += f / max(d, .01) * sin(r * 46.) * smoothstep(.09, 0., abs(r)) * (1. - k) * (1. - k) * 1.3 * step(d, .5);
+      for (int i = 0; i < 5; i++) {
+        // As in footage: rings open to a forearm across, three or four crests deep, run through one another and are gone in a second.
+        float z = i < 2 ? 2.3 + .5 * float(i) : 2.9 + 1.2 * float(i);
+        vec2 q = p * z + float(i) * 13.7, c = floor(q), f = fract(q) - .5;
+        float h = rbHash12(c), t = rbState.z * (i < 2 ? 1. + .5 * h : 1.7 + h) + h * 9., n = floor(t), k = t - n;
+        f -= (vec2(rbHash12(c + n), rbHash12(c.yx + n + 3.)) - .5) * .3;
+        float d = length(f), r = d - k * .4, w = r + .055;
+        float m = rbHash12(c.yx * 1.7 + n + 7.), far = .16 + .26 * m; r = d - k * far; w = r + .05;
+        g += f / max(d, .01) * sin(r * (92. - 34. * k)) * exp(-w * w * (520. - 260. * k)) * (1. - k) * (1. - k) * smoothstep(0., .08, k) * (.5 + 2.1 * m * m) * (.72 + .28 * (f.x * f.x - f.y * f.y) / max(d * d, 1e-4) * (h > .5 ? 1. : -1.)) * step(d, .5);
       }
       return g;
     }
@@ -407,12 +409,12 @@
   // it loads. It dims only the sky's light, never the sun's, so the ground under
   // the deck goes cool and dark while sun patches on it stay bright.
   const siteLamp = { value: 1 }; // festoon lamps: 1 = on, 0 = the power is out
-  const siteSky = { value: null }, siteSkyOrigin = { value: null }, siteSkySize = { value: null };
+  // The very holder ArenaPost was given: it once got a new one here, and the site's wet ground never mirrored anything.
+  const siteSky = atmo.siteSky, siteSkyOrigin = { value: null }, siteSkySize = { value: null };
   function useSiteSky(THREE) {
     if (siteSky.value) return;
     siteSky.value = new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
     siteSky.value.needsUpdate = true;
-    atmo.siteSky = siteSky;
     for (const slot of [atmo.street.sky, atmo.street.lamp, atmo.street.sun]) {
       if (slot.value) continue;
       slot.value = new THREE.Data3DTexture(new Uint8Array(8), 1, 1, 2); slot.value.needsUpdate = true;
@@ -575,12 +577,15 @@
     }
     vec2 rwRings(vec2 p) {
       vec2 g = vec2(0.);
-      for (int i = 0; i < 2; i++) {
-        vec2 q = p * (i == 0 ? 5.3 : 7.9) + float(i) * 13.7, c = floor(q), f = fract(q) - .5;
-        float h = rwHash(c), t = rbFall.z * (1.7 + h) + h * 9., k = fract(t);
-        f -= (vec2(rwHash(c + floor(t)), rwHash(c.yx + floor(t) + 3.)) - .5) * .5;
-        float d = length(f), r = d - k * .42;
-        g += f / max(d, .01) * sin(r * 46.) * smoothstep(.09, 0., abs(r)) * (1. - k) * (1. - k) * 1.3 * step(d, .5);
+      for (int i = 0; i < 5; i++) {
+        // As in footage: rings open to a forearm across, three or four crests deep, run through one another and are gone in a second.
+        float z = i < 2 ? 2.3 + .5 * float(i) : 2.9 + 1.2 * float(i);
+        vec2 q = p * z + float(i) * 13.7, c = floor(q), f = fract(q) - .5;
+        float h = rwHash(c), t = rbFall.z * (i < 2 ? 1. + .5 * h : 1.7 + h) + h * 9., n = floor(t), k = t - n;
+        f -= (vec2(rwHash(c + n), rwHash(c.yx + n + 3.)) - .5) * .3;
+        float d = length(f), r = d - k * .4, w = r + .055;
+        float m = rwHash(c.yx * 1.7 + n + 7.), far = .16 + .26 * m; r = d - k * far; w = r + .05;
+        g += f / max(d, .01) * sin(r * (92. - 34. * k)) * exp(-w * w * (520. - 260. * k)) * (1. - k) * (1. - k) * smoothstep(0., .08, k) * (.5 + 2.1 * m * m) * (.72 + .28 * (f.x * f.x - f.y * f.y) / max(d * d, 1e-4) * (h > .5 ? 1. : -1.)) * step(d, .5);
       }
       return g;
     }
@@ -604,19 +609,25 @@
       ${kind === "body" ? `
         // Whoever is out in this is soaked, and stays soaked for a while under a roof.
         float rwWet = rbFall.x * (.55 + .45 * max(rwUp, rwOpen * .5 + .5 * rwSide));
-        diffuseColor.rgb *= 1. - .46 * rwWet * (1. - metalnessFactor * .7) * (.75 + .25 * rwNoise(vRbSkin.xy * 9.));
-        roughnessFactor = mix(roughnessFactor, min(roughnessFactor, .3), rwWet * .8);
+        // Cloth drinks it: it goes dark and a little smooth, deepest where it lies open to the sky. Only what is hard and smooth carries beads.
+        float rwHard = max(1. - smoothstep(.4, .6, roughnessFactor), metalnessFactor);
+        diffuseColor.rgb *= 1. - mix(.52, .3, rwHard) * rwWet * (.7 + .3 * rwNoise(vRbSkin.xy * 9.));
+        roughnessFactor = mix(roughnessFactor, min(roughnessFactor, mix(.44, .22, rwHard)), rwWet * .85);
         float rwNear = rwWet * (1. - smoothstep(4., 9., rwFar));
         if (rwNear > .01) {
           vec2 rwAt = rwUp > .5 ? vRbSkin.xz : vec2(vRbSkin.x + vRbSkin.z, vRbSkin.y);
           vec3 rwB = rwBeads(rwAt * 62.), rwR = rwRuns(rwAt * 1.6, 15.) * rwSide * (.35 + .65 * rwOpen * rbFall.y);
+          rwB *= rwHard; rwR *= .25 + .75 * rwHard;
           float rwM = max(rwB.z, rwR.z) * rwNear;
           rwPush = (rwAcross * (rwB.x + rwR.x) + vec3(0., rwB.y, 0.)) * .62 * rwNear;
-          roughnessFactor = mix(roughnessFactor, .06, rwM); diffuseColor.rgb *= 1. + .5 * rwM * (1. - metalnessFactor);
+          roughnessFactor = mix(roughnessFactor, .06, rwM); 
         }` : `
         float rwWet = rbFall.x * rwOpen * step(-.4, rwN.y);
-        ${kind === "coat" ? "" : `diffuseColor.rgb *= 1. - ${kind === "own" ? ".12" : ".3"} * rwWet * (1. - metalnessFactor * .6);
-        roughnessFactor = mix(roughnessFactor, min(roughnessFactor, mix(.36, .2, rwUp)), rwWet * .75);`}
+        #ifdef RB_LAID
+          diffuseColor.a *= 1. - .62 * rwWet * rwUp; // dust and chalk soak through and the wet slab shows
+        #endif
+        ${kind === "coat" ? "" : `diffuseColor.rgb *= 1. - ${kind === "own" ? ".12" : "mix(.3, .52, rwUp)"} * rwWet * (1. - metalnessFactor * .6);
+        roughnessFactor = mix(roughnessFactor, min(roughnessFactor, mix(.36, .17, rwUp)), rwWet * mix(.75, .92, rwUp));`}
         float rwNear = rwWet * (1. - smoothstep(${kind === "coat" ? "7., 14." : "14., 26."}, rwFar));
         if (rwNear > .01) {
           vec2 rwWall = vec2(abs(rwN.x) > abs(rwN.z) ? vRbRain.z * -sign(rwN.x) : vRbRain.x * sign(rwN.z), vRbRain.y);
@@ -633,10 +644,11 @@
           ` : ""}
           if (rwUp > .01) {
             // Standing water gathers in the hollows; the rest is a film that every drop breaks.
-            float rwPool = ${kind === "coat" ? ".25" : "smoothstep(.5, .66, rwNoise(vRbRain.xz * .27 + 3.) * .65 + .35 * rwNoise(vRbRain.xz * .9)) * step(vRbRain.y, .3)"};
+            float rwPool = ${kind === "coat" ? ".25" : "smoothstep(.5 - .09 * rbFall.y, .66 - .07 * rbFall.y, rwNoise(vRbRain.xz * .27 + 3.) * .65 + .35 * rwNoise(vRbRain.xz * .9)) * step(vRbRain.y, .3)"};
             normal = normalize(mix(normal, nonPerturbedNormal, rwPool * rwNear * rwUp));
             roughnessFactor = mix(roughnessFactor, .07, rwPool * rwNear * rwUp);
-            vec2 rwRing = rwRings(vRbRain.xz) * rbFall.y * rwUp * rwNear * (1. - smoothstep(4., 11., rwFar)) * (.17 + .25 * rwPool);
+            vec2 rwRing = vec2(0.); float rwRingK = rbFall.y * rwUp * rwNear * rwPool * (1. - smoothstep(4., 11., rwFar));
+            if (rwRingK > .004) rwRing = rwRings(vRbRain.xz) * rwRingK * .32;
             rwPush += vec3(rwRing.x, 0., rwRing.y);
             ${kind !== "world" ? "" : `if (vRbRain.y < .3) {
               vec3 rwWk = rbWakeAt(vRbRain.xz); float rwOff = rwWk.z * (1. - rwPool) * rwNear * rwUp;
@@ -1127,12 +1139,12 @@
           // Weather: damp everywhere the sky reaches, standing water in the hollows. The same
           // sums are in arena_post.ts, which draws the reflections.
           float rbOpen = smoothstep(.12, .45, texture2D(rbSky, (vRbWorld.xz - rbSkyOrigin) / rbSkySize).r);
-          float rbPool = smoothstep(.5, .66, rbBroad.g) * smoothstep(.1, .6, rbState.x);
+          float rbPool = smoothstep(.5 - .09 * rbState.y, .66 - .07 * rbState.y, rbBroad.g) * smoothstep(.1, .6, rbState.x);
           float rbDamp = rbState.x * rbOpen;
           vec3 rbWk = rbWakeAt(vRbWorld.xz);
           rbWk.z *= 1. - max(rbWet, rbPool); // a puddle closes behind you, a film is wiped off
           rbDamp *= 1. - .55 * rbWk.z;
-          diffuseColor.rgb *= 1. - .42 * rbDamp;
+          diffuseColor.rgb *= 1. - (.42 + .2 * rbState.y) * rbDamp;
           rbWet = max(rbWet, rbPool * rbDamp);
           diffuseColor.rgb *= (.84 + .32 * rbBroad.b) * (.95 + .1 * rbNoise(vRbWorld.xz * 2.7));
           // Two sizes of grain, traded by a broad mask: float marks, pits, stones and hairlines.
@@ -1143,14 +1155,15 @@
         `).replace("#include <roughnessmap_fragment>", `
           #include <roughnessmap_fragment>
           roughnessFactor = clamp(roughnessFactor - rbBare * .2 - rbGr.r * .5, .5, 1.);
-          roughnessFactor = mix(mix(roughnessFactor, .42, rbDamp * .8), .07, rbWet);
+          roughnessFactor = mix(mix(roughnessFactor, .42 - .2 * rbState.y, rbDamp * (.8 + .12 * rbState.y)), .07, rbWet);
         `).replace("#include <normal_fragment_maps>", `
           #include <normal_fragment_maps>
           normal = normalize(normal + rbGrainBump(rbGr * (.5 + rbBare) + rbGr2 * .5, vec3(0., 1., 0.), 1.1));
           normal = normalize(mix(normal, nonPerturbedNormal, rbWet));
           normal = normalize(normal + mat3(viewMatrix) * vec3(rbWk.x, 0., rbWk.y) * (.3 * rbDamp + .9 * rbWet));
           if (rbState.y > .01) {
-            vec2 rbRip = rbRipples(vRbWorld.xz) * rbState.y * rbOpen * (.03 + .27 * rbWet) * smoothstep(18., 5., length(vViewPosition));
+            vec2 rbRip = vec2(0.); float rbRipK = rbState.y * rbOpen * rbWet * smoothstep(18., 5., length(vViewPosition));
+            if (rbRipK > .004) rbRip = rbRipples(vRbWorld.xz) * rbRipK * .3; // only where water stands
             normal = normalize(normal + mat3(viewMatrix) * vec3(rbRip.x, 0., rbRip.y));
           }
         `).replace("#include <emissivemap_fragment>", `
@@ -2096,7 +2109,7 @@
       const top = latticeAt(c, d) * (1 - u) + latticeAt(c + 1, d) * u, low = latticeAt(c, d + 1) * (1 - u) + latticeAt(c + 1, d + 1) * u;
       s += a * (top + (low - top) * v); a *= .5; px = px * 2.03 + 17.1; pz = pz * 2.03 + 9.7;
     }
-    const k = Math.min(1, Math.max(0, (s / .875 - .5) / .16)), film = soaked * open;
+    const rain = atmo.state.value.y, k = Math.min(1, Math.max(0, (s / .875 - .5 + .09 * rain) / (.16 + .02 * rain))), film = soaked * open;
     return { film, pool: Math.max(k * k * (3 - 2 * k) * Math.min(1, soaked * 1.6) * film, standing > .4 ? standing : 0) };
   }
 
@@ -2357,8 +2370,13 @@
       }
     });
     cell(DECAL.spill, () => {
-      irregular(128, 128, 70, .5, "rgba(160,156,146,.6)");
-      for (let k = 0; k < 14; k++) { const a = rng() * 6.283, d = 80 + rng() * 40; irregular(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 4 + rng() * 12, .4, "rgba(160,156,146,.55)"); }
+      // Cement dust tipped out and trodden about: soft clumps, thick in the middle, no outline.
+      for (let k = 0; k < 170; k++) {
+        const a = rng() * 6.283, d = Math.pow(rng(), .8) * 92 * (.72 + .28 * Math.sin(a * 3 + 1.1)), rad = 4 + rng() * (26 - d * .2), x = 128 + Math.cos(a) * d, y = 128 + Math.sin(a) * d;
+        const g = c.createRadialGradient(x, y, 0, x, y, rad), v = 142 + Math.floor(rng() * 26);
+        g.addColorStop(0, `rgba(${v},${v - 4},${v - 13},.17)`); g.addColorStop(1, `rgba(${v},${v - 4},${v - 13},0)`);
+        c.fillStyle = g; c.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+      }
     });
     cell(DECAL.survey, () => {
       spray(BLUE, 6); c.beginPath(); c.arc(128, 128, 40, 0, 6.283); c.stroke();
@@ -2466,6 +2484,7 @@
       map: buildDecalAtlas(THREE, renderer), transparent: true, depthWrite: false, roughness: .9, metalness: 0,
       envMapIntensity: .25, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -18,
     });
+    mat.defines = { ...mat.defines, RB_LAID: "" };
     mat.name = "Construction / site marks";
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = "Construction / site marks";
@@ -2653,6 +2672,7 @@
     for(let i=0;i<170;i++) {sc.fillStyle="rgba(223,209,178,.24)";sc.fillRect(20+rng()*88,20+rng()*88,1+rng()*2,1);}
     const spillTex=new THREE.CanvasTexture(spillCanvas);spillTex.colorSpace=THREE.SRGBColorSpace;
     const spillMat=new THREE.MeshStandardMaterial({map:spillTex,transparent:true,depthWrite:false,roughness:1,polygonOffset:true,polygonOffsetFactor:-1});
+    spillMat.defines={...spillMat.defines,RB_LAID:""};
     const spills=wallPositions.filter((p,i)=>i%9===0).map(p=>({x:p.x+CELL*.65,z:p.z}));
     const spillGeo=new THREE.PlaneGeometry(4.5,3);spillGeo.rotateX(-Math.PI/2);
     instanceBoxes(spillGeo,spillMat,spills,.012).name="Construction / mortar dust";

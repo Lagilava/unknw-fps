@@ -39,6 +39,20 @@ const GATHER = /* glsl */`
   // own centre: otherwise depth and place disagree and flat walls get stripes.
   vec2 texel(vec2 uv) { return (floor(uv * uSize + .01) + .5) / uSize; }
   vec3 posAt(vec2 uv) { uv = texel(uv); return viewAt(uv, dep(uv)); }
+vec2 rings(vec2 p) {
+    vec2 g = vec2(0.);
+    for (int i = 0; i < 5; i++) {
+      // As in footage: rings open to a forearm across, three or four crests deep, run through one another and are gone in a second.
+      float z = i < 2 ? 2.3 + .5 * float(i) : 2.9 + 1.2 * float(i);
+      vec2 q = p * z + float(i) * 13.7, c = floor(q), f = fract(q) - .5;
+      float h = h12(c), t = uState.z * (i < 2 ? 1. + .5 * h : 1.7 + h) + h * 9., n = floor(t), k = t - n;
+      f -= (vec2(h12(c + n), h12(c.yx + n + 3.)) - .5) * .3;
+      float d = length(f), r = d - k * .4, w = r + .055;
+      float m = h12(c.yx * 1.7 + n + 7.), far = .16 + .26 * m; r = d - k * far; w = r + .05;
+        g += f / max(d, .01) * sin(r * (92. - 34. * k)) * exp(-w * w * (520. - 260. * k)) * (1. - k) * (1. - k) * smoothstep(0., .08, k) * (.5 + 2.1 * m * m) * (.72 + .28 * (f.x * f.x - f.y * f.y) / max(d * d, 1e-4) * (h > .5 ? 1. : -1.)) * step(d, .5);
+    }
+    return g;
+  }
   void main() {
     oRefl = vec4(0.); oOcc = vec4(1., 1e4, 0., 1.);
     vec2 here = texel(vUv);
@@ -78,8 +92,8 @@ const GATHER = /* glsl */`
     float open = slab ? smoothstep(.12, .45, textureLod(tSky, s, 0.).r) : 1.;
     float puddle = slab ? textureLod(tSite, s, 0.).a : 0.;
     if (max(uState.x * open, puddle) < .05) return; // dry, whatever the pattern says
-    float pool = smoothstep(.5, .66, fbm(W.xz * .13 + 3.));
-    float wet = max(uState.x * open * (.3 + .7 * pool), puddle);
+    float pool = smoothstep(.5 - .09 * uState.y, .66 - .07 * uState.y, fbm(W.xz * .13 + 3.));
+    float wet = max(uState.x * open * mix(.3 + .35 * uState.y, 1., pool), puddle);
     if (wet < .05) return;
     vec2 wk = (W.xz - uWake.xy) * uWake.z, lean = vec2(0.);
     if (uWake.w > .5 && min(wk.x, wk.y) > .01 && max(wk.x, wk.y) < .99) {
@@ -88,8 +102,10 @@ const GATHER = /* glsl */`
       wet *= 1. - .7 * c.b * (1. - max(pool * open, puddle)); // the film is wiped off there
     }
     vec3 V = normalize(W - uCam[3].xyz);
-    float rough = .035 * (1. - pool * open);
-    vec3 n = normalize(vec3((ns(W.xz * 5. + uState.z * .5 * uState.y) - .5) * (rough + .03 * uState.y), 1., (ns(W.zx * 5. + 9.) - .5) * (rough + .03 * uState.y)));
+    // Rain keeps a film on everything flat. It mirrors too, but every pit in it draws the picture out towards the eye: SMOOTH does that.
+    float film = 1. - max(pool * open, puddle), rough = .035 * film * (1. - .8 * uState.y);
+    vec3 n = normalize(vec3((ns(W.xz * 9. + uState.z * 3. * uState.y) - .5) * (rough + .012 * uState.y), 1., (ns(W.zx * 5. + 9.) - .5) * (rough + .012 * uState.y)));
+    if (uState.y > .01 && film < .9 && z < 16.) lean += rings(W.xz) * uState.y * (1. - film) * .22 * smoothstep(16., 6., z);
     n = normalize(n + vec3(lean.x, 0., lean.y));
     vec3 D = reflect(V, n);
     D.y = abs(D.y);
@@ -114,6 +130,7 @@ const GATHER = /* glsl */`
       } else at = vec2(-1.);
       step_ = t * SSR_GROWTH; t += step_;
     }
+    oOcc.b = .28 + .72 * film;
     if (at.x < 0.) return;
     float fres = .10 + .9 * pow(1. - clamp(dot(-V, n), 0., 1.), 4.);
     vec2 e = smoothstep(vec2(0.), vec2(.09), at) * smoothstep(vec2(0.), vec2(.09), 1. - at);
@@ -147,17 +164,25 @@ const SMOOTH = /* glsl */`
   uniform sampler2D tRefl, tOcc;
   uniform vec2 uHalf;
   void main() {
-    vec2 o0 = textureLod(tOcc, vUv, 0.).rg;
-    float occ = o0.r, w = 1.;
+    vec3 o0 = textureLod(tOcc, vUv, 0.).rgb;
+    float occ = o0.r, w = 1., wr = 1.;
     vec4 re = textureLod(tRefl, vUv, 0.);
     for (int i = 0; i < 8; i++) {
       float a = float(i) * .7854; vec2 q = vUv + vec2(cos(a), sin(a)) * (mod(float(i), 2.) < .5 ? 1.2 : 2.3) / uHalf;
       vec2 s = textureLod(tOcc, q, 0.).rg;
       float k = exp(-abs(s.g - o0.g) * 9. / (1. + o0.g * .12));
       occ += s.r * k; w += k;
-      re += textureLod(tRefl, q, 0.);
     }
-    oRefl = re / 9.; oOcc = vec4(occ / w, o0.g, 0., 1.);
+    // A wet floor smears what it mirrors up and down, never sideways; standing water hardly at all. Near ground smears more.
+    if (o0.b > 0.) {
+      float far = o0.b * uHalf.y * .085 / (1. + o0.g * .07), start = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5;
+      for (int i = -6; i <= 6; i++) {
+        float t = (float(i) + start) / 6.; vec2 q = vUv + vec2((abs(t) * 2. - 1.) * 1.3 * float(i % 2), t * far) / uHalf;
+        float k = exp(-t * t * 2.2) * step(.001, textureLod(tOcc, q, 0.).b);
+        re += textureLod(tRefl, q, 0.) * k; wr += k;
+      }
+    }
+    oRefl = re / wr; oOcc = vec4(occ / w, o0.g, 0., 1.);
   }`;
 
 const JOIN = /* glsl */`

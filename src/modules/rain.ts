@@ -30,7 +30,7 @@ const COMMON = /* glsl */`
   #define FLOODS ${FLOODS}
   attribute vec4 seed;
   uniform vec3 uEye, uVel, uDrift, uTint, uLamp; // uDrift: how far the air has carried and dropped the rain so far
-  uniform float uTime, uAmount, uPixel;
+  uniform float uTime, uAmount, uPixel, uFaint;
   uniform highp sampler2D uTop;
   uniform vec4 uBox;
   varying vec2 vP; varying float vA; varying vec3 vC;
@@ -65,27 +65,29 @@ const COMMON = /* glsl */`
     return uTint + uLamp / (1.2 + dot(d, d) * .35) * smoothstep(-.6, .8, d.y);
   }`;
 
-// One drop, smeared over the 1/22 s the eye holds it: long, a pixel wide, and mostly clear water. A few heavy
-// ones catch the light; the rest are only seen together. Slanted by the wind alone. Close ones are truly bigger
-// than far ones, which is what gives the rain depth when you move through it.
+// One drop, smeared over the 1/60 s a frame lasts, so in the next frame it starts where it ended: longer strokes are
+// seen two or three times over and hang there like scratches. All of them fall the same way; only the wind slants them.
+// A drop is a wide-angle lens: seen against the sky it is bright, seen from above it holds the dark ground and is
+// nearly gone. Each one is faint and there are a great many. Close to the eye they are out of focus.
 const STREAK = /* glsl */`${COMMON}
   void main() {
-    float heavy = pow(fract(seed.w * 37.3), 7.);
-    vec3 box = vec3(28., 11., 28.), own = vec3(.72 + .56 * seed.y, .82 + .3 * seed.w, .72 + .56 * seed.y), mid = uEye + vec3(0., 2.5, 0.);
+    float heavy = pow(fract(seed.w * 37.3), 5.);
+    vec3 box = vec3(22., 10., 22.), own = vec3(.95 + .1 * seed.y, .8 + .22 * heavy + .1 * seed.w, .95 + .1 * seed.y), mid = uEye + vec3(0., 2.2, 0.);
     vec3 p = mod(seed.xyz * box + uDrift * own - mid + box * .5, box) - box * .5 + mid;
-    vec3 smear = uVel * own * (.036 + .018 * fract(seed.w * 7.9)), to = p - uEye;
+    vec3 smear = uVel * own * (.017 + .006 * fract(seed.w * 7.9)), to = p - uEye;
     float dist = length(to), len = length(smear);
     vec3 a = smear / len, side = normalize(cross(a, to));
-    float thin = .0013 + .0015 * heavy, wide = max(thin, dist * uPixel);
+    float thin = .0011 + .0017 * heavy, blur = .0034 * smoothstep(2.8, .9, dist), wide = max(length(vec2(thin, blur)), dist * uPixel);
     vP = position.xy;
-    vA = step(fract(seed.w * 91.7), uAmount) * step(topAt(p.xz) + len * .5, p.y) * smoothstep(.7, 1.7, dist) * (1. - smoothstep(9.5, 13.5, dist))
-      * (1. - smoothstep(5.5, 7.8, to.y)) * (.13 + .42 * heavy) * min(1., thin / wide * 4.);
+    vA = step(fract(seed.w * 91.7), uAmount) * step(topAt(p.xz) + len * .5, p.y) * smoothstep(.9, 1.7, dist) * (1. - smoothstep(7.5, 10.8, dist))
+      * (1. - smoothstep(5., 7.2, to.y)) * (.09 + .22 * heavy) * min(1., thin / wide * 3.4) * mix(.22, 1., smoothstep(-.5, .06, to.y / dist));
     if (vA > .002) vA *= missed(p);
     vC = vA > .002 ? lit(p) : uTint;
-    p += a * position.y * len + side * position.x * wide * 2.7;
+    vA *= mix(uFaint, 1., clamp((vC.r - uTint.r) * 2.5, 0., 1.)); // at night rain is only there where a lamp finds it
+    p += a * position.y * len + side * position.x * wide * 2.4;
     gl_Position = vA > .002 ? projectionMatrix * viewMatrix * vec4(p, 1.) : vec4(2., 2., 2., 1.);
   }`;
-const STREAK_INK = `void main() { float x = 1. - abs(vP.x) * 2., y = 1. - abs(vP.y) * 2.; gl_FragColor = vec4(vC, x * x * (3. - 2. * x) * smoothstep(0., .75, y) * vA);`;
+const STREAK_INK = `void main() { float x = 1. - abs(vP.x) * 2., y = 1. - abs(vP.y) * 2.; gl_FragColor = vec4(vC, x * x * (3. - 2. * x) * smoothstep(0., .55, y) * vA);`;
 
 // Further off no single drop can be seen. What shows is sheets: fine falling lines, thick where a gust drives
 // the rain together and nearly gone between gusts. Lines finer than a pixel melt into an even haze.
@@ -94,16 +96,16 @@ const VEIL = /* glsl */`${COMMON}
   float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
     return mix(mix(h21(i).x, h21(i + vec2(1., 0.)).x, f.x), mix(h21(i + vec2(0., 1.)).x, h21(i + vec2(1.)).x, f.x), f.y); }
   void main() {
-    vec3 box = vec3(84., 22., 84.), own = vec3(.8 + .4 * seed.y, .94 + .12 * seed.w, .8 + .4 * seed.y);
+    vec3 box = vec3(84., 22., 84.), own = vec3(.95 + .1 * seed.y, .94 + .12 * seed.w, .95 + .1 * seed.y);
     vec3 p = mod(seed.xyz * box + uDrift * own - uEye + box * .5, box) - box * .5 + uEye;
     vec3 to = p - uEye; float dist = length(to);
     // Each sheet hangs at its own angle and keeps it as you walk round it; one seen edge on is not drawn.
     float turn = seed.w * 311.; vec3 a = normalize(uVel * own), face = vec3(cos(turn), 0., sin(turn)), side = normalize(cross(a, face));
     vP = position.xy + .5; vS = seed.w * 61. + seed.x * 17.;
     float gust = smoothstep(.3, .75, n2(p.xz * .07 - uDrift.xz * .05) * .7 + .3 * n2(p.xz * .23 - uDrift.xz * .12));
-    vA = uAmount * (.22 + 1.1 * gust) * step(topAt(p.xz), p.y) * smoothstep(9., 24., dist) * (1. - smoothstep(30., 41., dist)) * smoothstep(.15, .6, abs(dot(face, to)) / dist)
-      * (1. - smoothstep(.3, .6, abs(to.y) / dist)); // from below a sheet is a feather hanging in the sky: only the drops show there
-    vC = vA > .002 ? lit(p) : uTint;
+    vA = uAmount * (.22 + 1.1 * gust) * step(topAt(p.xz), p.y) * smoothstep(10., 21., dist) * (1. - smoothstep(30., 41., dist)) * smoothstep(.15, .6, abs(dot(face, to)) / dist)
+      * (1. - smoothstep(.2, .45, abs(to.y) / dist)); // from below a sheet is a feather hanging in the sky: only the drops show there
+    vC = vA > .002 ? lit(p) : uTint; vA *= .4 + .35 * uFaint;
     p += a * position.y * 5. + side * position.x * 3.;
     gl_Position = vA > .002 ? projectionMatrix * viewMatrix * vec4(p, 1.) : vec4(2., 2., 2., 1.);
   }`;
@@ -115,56 +117,54 @@ const VEIL_INK = `varying float vS; uniform float uTime;
     return mix(.17, x * x * smoothstep(0., .3, y) * smoothstep(.9, .5, y) * r2 * r2 * 2.6, smoothstep(1.1, .45, fwidth(u)));
   }
   void main() {
-    float a = lines(vP.x * 104., vP.y * 3.1, vS) + lines(vP.x * 71. + 7., vP.y * 2.3 + uTime * .5, vS + 19.);
+    float a = lines(vP.x * 210., vP.y * 13., vS) + lines(vP.x * 149. + 7., vP.y * 9. + uTime * .5, vS + 19.);
     vec2 e = smoothstep(vec2(0.), vec2(.5, .45), vP) * smoothstep(vec2(0.), vec2(.5, .45), 1. - vP); // no edge anywhere, or it shows as a patch
-    gl_FragColor = vec4(vC, a * e.x * e.y * vA * .21);`;
+    gl_FragColor = vec4(vC, a * e.x * e.y * vA * .24);`;
 
-// Four instances share one hit: a burst of spray and three beads thrown out of it on real arcs.
+// Where drops land. Drawn after footage of real downpours: this, not the drops in the air, is what heavy rain looks like.
+// The whole ground is alive with small pale marks out to where the haze takes it: most are flat flecks, the light on a
+// ring as it opens, and between them stand crowns a few centimetres high. Each is over within a tenth of a second.
 const SPLASH = /* glsl */`${COMMON}
   varying float vKind; varying float vSeed;
   void main() {
-    int part = gl_InstanceID % 4; float id = float(gl_InstanceID / 4);
-    float life = uTime * (3.6 + 1.6 * h11(id + .3)) + h11(id * 1.7) * 9., k = fract(life), n = floor(life);
-    vec2 r = h21(vec2(id, n)), r2 = h21(vec2(n + 7.7, id)), r3 = h21(vec2(id + float(part) * 31.1, n + 3.3));
-    float t = k / (3.6 + 1.6 * h11(id + .3)), ang = r3.x * 6.2832;
-    vec3 out_ = vec3(cos(ang), 0., sin(ang)), p;
-    // A fixed spot on the ground for the whole splash. Two patches: a dense one close by and a wide thin one.
-    float size = h11(id * 3.9) < .5 ? 12. : 26.;
-    vec2 off = mod(r * size - uEye.xz + size * .5, size) - size * .5;
-    p.xz = uEye.xz + off; float edge = 1. - smoothstep(.7, 1., max(abs(off.x), abs(off.y)) / size * 2.);
-    p.y = topAt(p.xz) + .012;
-    float dist = distance(p, uEye), wide;
-    vC = lit(p); vP = position.xy * 2.; vKind = part == 0 ? 1. : 0.; vSeed = r2.x * 57. + id;
-    vA = step(r2.y, uAmount) * edge * (1. - smoothstep(5., 13., dist)) * smoothstep(.4, 1., dist) * step(p.y, uEye.y + 3.);
-    if (vA > .004) vA *= missed(p);
-    vec4 mv;
-    if (part == 0) {
-      float s = (.024 + .03 * r2.x * r2.x) * (.45 + 1.1 * sqrt(k));
-      mv = viewMatrix * vec4(p + vec3(0., s * .55, 0.), 1.);
-      mv.xy += position.xy * max(vec2(s * 2.5, s * 1.3), dist * uPixel * 1.6);
-      vA *= (1. - k) * (1. - k) * .4;
+    float id = float(gl_InstanceID), pace = 5.5 + 3. * h11(id + .3), life = uTime * pace + h11(id * 1.7) * 9., k = fract(life), n = floor(life);
+    vec2 r = h21(vec2(id, n)), r2 = h21(vec2(n + 7.7, id)); float kind = h11(id * 5.3), share = h11(id * 3.9), big = .45 + .85 * r2.x * r2.x * r2.x;
+    // A fixed spot on the ground for the whole splash. Three patches, thinner the wider: far ones close up by themselves.
+    float size = share < .32 ? 11. : share < .64 ? 24. : 50.;
+    vec2 off = mod(r * size - uEye.xz + size * .5, size) - size * .5; vec3 p;
+    p.xz = uEye.xz + off; float edge = 1. - smoothstep(.72, 1., max(abs(off.x), abs(off.y)) / size * 2.);
+    p.y = topAt(p.xz) + .006;
+    vec3 to = p - uEye; float dist = length(to), t = min(1., k * 1.6), px = dist * uPixel;
+    vP = position.xy * 2.; vSeed = r2.x * 57. + id; vKind = kind < .3 ? 1. : 0.;
+    vA = step(r2.y, uAmount) * edge * smoothstep(.5, 1.2, dist) * step(p.y, uEye.y + 3.) * step(k, .625);
+    if (vA > .004 && dist < 14.) vA *= missed(p);
+    vC = vA > .004 ? lit(p) : uTint; vA *= .75 + .25 * uFaint;
+    vec4 mv; vec2 s;
+    if (vKind > .5) {
+      s = vec2(.03 + .034 * sqrt(t), .02 + .05 * sin(min(t * 2.2, 2.2))) * big;
+      mv = viewMatrix * vec4(p + vec3(0., s.y * .5, 0.), 1.);
+      vA *= (1. - t * t) * (.4 + .34 * h11(id + n * .37)) * mix(.55, 1., smoothstep(1.5, 5., dist));
     } else {
-      vec3 v = (out_ * (.3 + .7 * r3.y) + vec3(0., .5 + 1.3 * r3.x * r2.x, 0.));
-      p += v * t - vec3(0., 4.9 * t * t, 0.);
-      vec3 sp = v - vec3(0., 9.8 * t, 0.);
-      mv = viewMatrix * vec4(p, 1.);
-      vec2 dir = (viewMatrix * vec4(sp, 0.)).xy; float sl = length(dir); dir = sl > 1e-3 ? dir / sl : vec2(0., 1.);
-      wide = max(.0036, dist * uPixel * 1.1);
-      mv.xy += dir * position.y * (wide + sl * .02) + vec2(-dir.y, dir.x) * position.x * wide;
-      vA *= min(1., .005 / wide) * (1. - k * k) * step(r3.y, .75) * .55;
+      s = vec2(.014 + .04 * t) * big; s.y *= max(.12, abs(to.y) / dist) * .5; mv = viewMatrix * vec4(p, 1.);
+      vA *= (1. - t) * .6;
     }
+    vec2 seen = max(s, px * vec2(1.5, 1.2)); vA *= sqrt(min(1., s.x * s.y / (seen.x * seen.y)));
+    mv.xyz *= .988; // paving is drawn a hair nearer than it lies (layerSurface) and used to cover every splash on it
+    mv.xy += position.xy * seen;
     gl_Position = vA > .004 ? projectionMatrix * mv : vec4(2., 2., 2., 1.);
   }`;
 const SPLASH_INK = `varying float vKind; varying float vSeed;
   float hh(float p) { p = fract(p * .1031); p *= p + 33.33; p *= p + p; return fract(p); }
-  float hn(float x, float s) { float i = floor(x), f = x - i; f = f * f * (3. - 2. * f); return mix(hh(i + s), hh(i + 1. + s), f); }
-  // Water thrown up from one point: thin and see-through, streaked along its way, torn into drops at the rim.
-  // Few clean blades read as grass, so there are many, soft and uneven.
+  // Water thrown up, from the side: a low soft foot, one to three wisps leaning any way, and loose drops over them. Never
+  // the same twice and never a neat crown: that read as a stamp.
   float spray(vec2 q, float s) {
-    float r = length(q * vec2(.92, 1.)), g = atan(q.x, q.y + .1), reach = .3 + .7 * hn(g * 2.6 + 9., s) * (.55 + .45 * hn(g * 7.1 + 20., s + 5.));
-    float body = smoothstep(reach, reach * .25, r) * (.3 + .7 * hn(g * 17. + 40., s + 11.));
-    float torn = hh(floor(g * 15. + 60.) + floor(r * 13. + hh(floor(g * 15. + 60.) + s) * 3.) * 37. + s); // single drops past the rim
-    return (body * (1. - .5 * r) + .5 * step(.8, torn) * smoothstep(1., .55, r) * smoothstep(reach * .5, reach, r)) * smoothstep(0., .07, q.y);
+    float a = exp(-(q.x * q.x * 7. + q.y * q.y * 22.)) * .7;
+    for (int i = 0; i < 3; i++) {
+      float f = float(i), u = hh(s + f * 5.7), v = hh(s + f * 9.1), lean = (u - .5) * 1.7, tall = .2 + .55 * v, w = .13 + .1 * hh(s + f * 3.3);
+      float x = (q.x - lean * (.12 + q.y * q.y * .8 + q.y * .35)) / w; a += exp(-x * x) * smoothstep(tall, tall * .1, q.y) * .55 * step(.35, hh(s + f * 11.7));
+      vec2 o = (q - vec2(lean * .7, .35 + .5 * hh(s + f * 13.1))) * vec2(10., 8.); a += exp(-dot(o, o)) * .6 * v;
+    }
+    return min(a, 1.) * smoothstep(1., .7, abs(q.x)) * smoothstep(0., .1, q.y) * smoothstep(1., .85, q.y);
   }
   void main() {
     float d = dot(vP, vP), a = max(0., 1. - d);
@@ -185,16 +185,16 @@ const DRIP = /* glsl */`${COMMON}
     vA = step(seed.w, .25 + uAmount) * (1. - smoothstep(24., 34., dist));
     vec4 mv;
     if (t < drop) {
-      p.y -= 4.9 * t * t;
-      float wide = max(.006, dist * uPixel * 1.05), len = max(wide, 9.8 * t * .024);
+      p.y -= 4.9 * t * t; p.xz += uVel.xz * t * t * .22;
+      float wide = max(.0036, dist * uPixel), len = max(wide, 9.8 * t * .016);
       mv = viewMatrix * vec4(p, 1.);
       vec4 b = viewMatrix * vec4(p + vec3(0., len, 0.), 1.);
       mv = mix(mv, b, position.y + .5); mv.x += position.x * wide;
-      vA *= min(1., .011 / wide) * .85;
+      vA *= min(1., .006 / wide) * .6;
     } else {
-      float k = min(1., (t - drop) / .13), s = .05 + .07 * k;
+      float k = min(1., (t - drop) / .13), s = .016 + .03 * k;
       p.y = edge.w + .015 + s * .4;
-      mv = viewMatrix * vec4(p, 1.); mv.xy += position.xy * vec2(s * 2., s * 1.4);
+      mv = viewMatrix * vec4(p, 1.); mv.xyz *= .988; mv.xy += position.xy * vec2(s * 2., s * 1.4);
       vKind = 1.; vA *= (1. - k) * .6;
     }
     vC = lit(p) * 1.15;
@@ -217,7 +217,7 @@ const THROW = /* glsl */`${COMMON}
       dist = distance(p, uEye); vKind = 0.; vA *= step(what.z, p.y) * (1. - k * k * k);
       mv = viewMatrix * vec4(p, 1.); vec2 dir = (viewMatrix * vec4(v - uPace, 0.)).xy; float sl = length(dir); dir = sl > 1e-3 ? dir / sl : vec2(0., 1.);
       wide = max(go.w, dist * uPixel);
-      mv.xy += dir * position.y * (wide * 1.2 + min(sl, 4.) * .016) + vec2(-dir.y, dir.x) * position.x * wide * 1.25;
+      mv.xy += dir * position.y * (wide * 1.2 + min(sl, 5.) * .009) + vec2(-dir.y, dir.x) * position.x * wide * 1.25;
       vA *= min(1., go.w * 1.8 / wide) * .75;
     } else {
       bool mist = what.y > 1.5; float s = go.w * (.4 + .95 * sqrt(clamp(k, 0., 1.)));
@@ -226,7 +226,7 @@ const THROW = /* glsl */`${COMMON}
       vec2 up = (viewMatrix * vec4(normalize(v + vec3(0., mist ? 1. : .35 * length(v) + .02, 0.)), 0.)).xy; up = normalize(up + vec2(0., 1e-3));
       mv = viewMatrix * vec4(p, 1.); wide = max(s, dist * uPixel * 2.);
       mv.xy += up * (position.y + (mist ? 0. : .4)) * wide * (mist ? 2. : 1.7) + vec2(-up.y, up.x) * position.x * wide * 2.;
-      vA *= mist ? .13 * (1. - k) * min(1., k * 6.) : .6 * (1. - k) * (1. - k * .5) * min(1., s / (dist * uPixel * 2.));
+      vA *= mist ? (go.w < .03 ? .3 : .13) * (1. - k) * min(1., k * 6.) : .6 * (1. - k) * (1. - k * .5) * min(1., s / (dist * uPixel * 2.));
     }
     vA *= smoothstep(.25, .6, dist) * (1. - smoothstep(16., 24., dist));
     vC = vA > .003 ? lit(p) : uTint;
@@ -249,7 +249,7 @@ export function createRain(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, re
   const shared: any = {
     uFloodAt: { value: floodAt }, uFloodWay: { value: floodWay },
     uEye: { value: new THREE.Vector3() }, uVel: { value: new THREE.Vector3(2, -FALL, 1) }, uDrift: { value: new THREE.Vector3() },
-    uTint: { value: new THREE.Color() }, uLamp: { value: new THREE.Vector3() }, uTime: { value: 0 }, uPixel: { value: .0012 },
+    uTint: { value: new THREE.Color() }, uLamp: { value: new THREE.Vector3() }, uTime: { value: 0 }, uPixel: { value: .0012 }, uFaint: { value: 1 },
     uTop: { value: top.texture }, uBox: { value: new THREE.Vector4(box.x, box.y, box.z, box.w) }, uBodies: { value: bodies }, uBodyCount: { value: 0 }, uPace: { value: new THREE.Vector3() },
   };
   const seeds = (count: number) => {
@@ -269,9 +269,9 @@ export function createRain(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, re
   };
   const falling = { value: 0 }, soaked = { value: 0 };
   const DRIPS = lite ? 500 : 2600;
-  const streaks = layer("rain", lite ? 3400 : 36000, STREAK, STREAK_INK, falling, 6);
+  const streaks = layer("rain", lite ? 4200 : 64000, STREAK, STREAK_INK, falling, 6);
   const veils = layer("rain curtains", lite ? 220 : 1000, VEIL, VEIL_INK, falling, 6);
-  const splashes = layer("splashes", lite ? 1400 : 8000, SPLASH, SPLASH_INK, falling, 5);
+  const splashes = layer("splashes", lite ? 2200 : 26000, SPLASH, SPLASH_INK, falling, 5);
   const drips = layer("run-off", DRIPS, DRIP, SPLASH_INK, soaked, 5);
   const edges = new THREE.InstancedBufferAttribute(new Float32Array(DRIPS * 4), 4);
   drips.geometry.setAttribute("edge", edges);
@@ -361,7 +361,7 @@ export function createRain(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, re
       const found: number[][] = [];
       for (let y = 4; y < H - 4; y++) for (let x = 4; x < W - 4; x++) {
         const here = h(x, y);
-        if (here < 2 || here > 13) continue;
+        if (here < 2 || here > 7) continue; // from a crane it is only rain again by the time it lands
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
           const under = h(x + dx * 2, y + dy * 2);
           if (here - under < 1.4 || Math.abs(h(x + dx, y + dy) - under) > .5 || Math.abs(h(x - dx * 3, y - dy * 3) - here) > .5) continue;
@@ -399,6 +399,7 @@ export function createRain(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, re
       shared.uVel.value.set(1 + wind * 3.4, -FALL, .5 + wind * 2);
       if (drips.visible) shared.uDrift.value.addScaledVector(shared.uVel.value, dt); else shared.uDrift.value.set(0, 0, 0);
       if (camera) shared.uPixel.value = 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(400, Math.min(1440, renderer.domElement.height)); // at 4K a drop one pixel wide would be gone
+      shared.uFaint.value = Math.min(1, 1 - .6 * night + flash); // lightning shows all of it
       const bright = 1 + flash * 5;
       shared.uTint.value.copy(tint).multiplyScalar(bright);
       const lamp = Math.max(0, night - .3) * 9; shared.uLamp.value.set(lamp, lamp * .72, lamp * .42);

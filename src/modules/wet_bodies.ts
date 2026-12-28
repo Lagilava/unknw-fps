@@ -86,15 +86,13 @@ export function createWetBodies(THREE: typeof ThreeTypes, to: Splashes) {
     } else n.fromBufferAttribute(g, s.vertex);
     return n.transformDirection(s.mesh.matrixWorld);
   }
-  /** One drop bursts on the body. The spray keeps most of the speed of what it hit. */
+  /** One drop bursts on the body. In footage of people out in heavy rain nothing is seen to burst: cloth and hair drink it and go
+   *  dark (that is the wet shader's work). Only a hard hat, the pack and the gun throw back a speck, a finger's width at most. */
   function burst(x: number, y: number, z: number, hard: number, body: WetBody) {
-    const s = any(.6, 1.3) * (.55 + .45 * hard), kx = body.vx * .8, kz = body.vz * .8;
-    to.drop(x + n.x * .004, y + n.y * .004, z + n.z * .004, n.x * .25 + kx, n.y * .25, n.z * .25 + kz, .03 * s, any(.08, .15), TUFT, -9);
-    for (let i = hard > .5 ? 4 : Math.random() < .6 ? 2 : 1; i--;) {
-      const g = any(0, 6.283), f = any(.25, .95) * s, up = any(.35, 1.25) * s;
-      to.drop(x, y, z, n.x * up + Math.cos(g) * f + kx, n.y * up + .25, n.z * up + Math.sin(g) * f + kz, any(.0013, .0026), any(.14, .32), BEAD, body.floor);
-    }
-    if (Math.random() < .12 + .2 * hard) to.drop(x, y + .015, z, kx, .2, kz, .055, .26, MIST, -9);
+    if (Math.random() > (hard > .5 ? .55 : .07)) return;
+    const s = any(.6, 1.25), kx = body.vx * .92, kz = body.vz * .92, g = any(0, 6.283), f = any(.06, .35) * s, up = any(.2, .6) * s;
+    to.drop(x, y, z, n.x * up + Math.cos(g) * f + kx, n.y * up + .12, n.z * up + Math.sin(g) * f + kz, any(.0004, .0009), any(.06, .13), BEAD, body.floor);
+    if (hard > .5 && Math.random() < .3) to.drop(x + n.x * .004, y + n.y * .004, z + n.z * .004, n.x * .15 + kx, n.y * .15 + .05, n.z * .15 + kz, any(.006, .012), any(.05, .09), MIST, -9);
   }
   /** Water thrown out all round: a foot, a body landing. `size` 1 is a runner's foot in a puddle. */
   function ring(x: number, z: number, floor: number, size: number, vx: number, vz: number, water: Water) {
@@ -178,7 +176,7 @@ export function createWetBodies(THREE: typeof ThreeTypes, to: Splashes) {
         tread(k, body, dt); plough(k, body, dt);
         if (soaked < .03) continue;
         const share = body.own ? 1 : .35;
-        let due = rain * 760 * share * dt; due = Math.floor(due) + (Math.random() < due % 1 ? 1 : 0);
+        let due = rain * 800 * share * dt; due = Math.floor(due) + (Math.random() < due % 1 ? 1 : 0);
         const r = body.root.matrixWorld.elements, ox = r[12], oz = r[14];
         if (due > 0 && body.own) {
           // Seen from where the rain comes from: the highest point in each little square is the one it reaches.
@@ -200,7 +198,7 @@ export function createWetBodies(THREE: typeof ThreeTypes, to: Splashes) {
             facing(s, v); if (n.y < .05 || to.topAt(x, z) > y + .25) continue;
             burst(x, y, z, s.hard, body);
           }
-          if (body.gun) for (let i = rain * 70 * Math.min(1, body.gun[0].distanceTo(body.gun[1])) * dt; i > Math.random(); i--) { // the gun is long and hard and always in the open
+          if (body.gun) for (let i = rain * 110 * Math.min(1, body.gun[0].distanceTo(body.gun[1])) * dt; i > Math.random(); i--) { // the gun is long and hard and always in the open
             const [from, tip] = body.gun, t = Math.random(), x = from.x + (tip.x - from.x) * t, y = from.y + (tip.y - from.y) * t + .025, z = from.z + (tip.z - from.z) * t;
             if (to.topAt(x, z) <= y + .25) { n.set(0, 1, 0); burst(x, y, z, 1, body); }
           }
@@ -215,7 +213,7 @@ export function createWetBodies(THREE: typeof ThreeTypes, to: Splashes) {
         for (; k.drip > 1; k.drip--) {
           const s = k.edges[Math.floor(Math.random() * k.edges.length)]; if (!s?.mesh.visible) continue;
           place(s.mesh, s.vertex, v);
-          if (v.y > body.floor + .12) to.drop(v.x, v.y - .01, v.z, body.vx * .9, -.1, body.vz * .9, any(.0016, .0026), .75, BEAD, body.floor);
+          if (v.y > body.floor + .12) to.drop(v.x, v.y - .01, v.z, body.vx * .9, -.1, body.vz * .9, any(.0011, .0017), .75, BEAD, body.floor);
         }
       }
     },
