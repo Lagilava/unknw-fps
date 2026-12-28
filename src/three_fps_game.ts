@@ -15,7 +15,8 @@ import { installPictureBudget, leaveWebGL, pictureShows, takeWholeScreen } from 
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
-import { createMapObjects, shockChain, SOAK, BALL, CRANE, GAS, GENERATOR, HYDRANT, VENDING, type Thing, type ThingEvent } from "./modules/map_objects";
+import { STORM, createBolts, linkBodies, type Bolts } from "./modules/grid_storm";
+import { RAIN_ENOUGH, createMapObjects, shockChain, SOAK, BALL, CRANE, GAS, GENERATOR, HYDRANT, VENDING, type Thing, type ThingEvent } from "./modules/map_objects";
 import { createMapObjectProps, createThingEffects, type MapObjectProps, type ThingEffects } from "./modules/map_object_props";
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { BLACK, blackoutFor, flashAt, LATER_FILMS, WAKE } from "./modules/blackouts";
@@ -2188,10 +2189,18 @@ declare module "three" {
   let composer = null;
   let cinematicRenderPass = null;
   let cinematicPass = null;
+  // The look the grade pass shows right now. Cinematic Mode has one for every weather, so it moves while the sky changes.
+  // All of this stands above the passes: they ask for the look while they are being built.
+  const RECORDING = new URLSearchParams(window.location.search).has("record");
+  // Out of a blackout the grade opens up slowly, as eyes do. (Into one it is a cut: the power goes.)
+  const DAWN_SECONDS = 3;
+  let lookDark = false, dawnFrom: any = null, dawn = 1;
+  let lookNow = STANDARD_LOOK, lookEye = "", lookFilm: any = null;
   // The camera meters the picture in play only. Cutscenes keep the exposure they were lit and filmed for, blackouts and the
   // menu theirs, and play starts from there, so the last shot of a cutscene runs into the wave without a jump.
   let exposurePass: any = null, guessedStops = 0;
-  const meterFree = () => (game.state === "playing" || game.state === "transition") && !darkWaveActive && !cutscene.active && !menuBackdropActive();
+  let storm: any = null; // the main switch has been thrown (updateStorm)
+  const meterFree = () => (game.state === "playing" || game.state === "transition") && !darkWaveActive && !cutscene.active && !menuBackdropActive() && !storm;
   const meterState = () => ({ key: arenaWeather?.meter() ?? -3, sun: arenaWeather?.sunLevel() ?? 99, free: arenaWeather && meterFree() ? 1 : 0, cut: cutscene.active || menuBackdropActive() });
   /** The lower graphics levels have no picture to meter: there the camera only opens up under a deck by day. */
   function guessExposure(dt: number) {
@@ -2353,12 +2362,6 @@ declare module "three" {
     if (upscalePass) upscalePass.uniforms.uGrain.value = late ? grain : 0;
   }
 
-  // The look the grade pass shows right now. Cinematic Mode has one for every weather, so it moves while the sky changes.
-  const RECORDING = new URLSearchParams(window.location.search).has("record");
-  let lookNow = STANDARD_LOOK, lookEye = "", lookFilm: any = null;
-  // Out of a blackout the grade opens up slowly, as eyes do. (Into one it is a cut: the power goes.)
-  const DAWN_SECONDS = 3;
-  let lookDark = false, dawnFrom: any = null, dawn = 1;
   function activeLook() { return lookNow; }
   function showLook() {
     const { film, eye } = window.RoomBreachEnvironment.atmo;
@@ -2403,7 +2406,7 @@ declare module "three" {
   }
 
   function getBaseExposure() {
-    return baseToneMappingExposure * activeLook().exposure * (darkWaveActive ? 1.12 : 1);
+    return baseToneMappingExposure * activeLook().exposure * (darkWaveActive ? 1.12 : storm ? stormDusk() : 1);
   }
 
   // ── Halo-style menu backdrop camera ───────────────────────────────────────
@@ -15809,6 +15812,7 @@ async function spawnEnemies(wave, options: any = {}) {
   async function createThings() {
     try {
       thingProps = await createMapObjectProps(THREE, scene, mapObjects, GLTFLoader, wallMeshes);
+      if (rendererBackend !== "webgpu") { gridBolts = createBolts(THREE); scene.add(gridBolts.mesh); }
       if (particleFX) thingFX = createThingEffects({ particles: particleFX, strike: strikeFX, weather: () => arenaWeather, wake: () => waterWake, burn: (at, up, power) => flameJetFX?.stick(at, up, power) });
     } catch (e) { console.warn("things to use:", e); }
   }
@@ -15893,6 +15897,8 @@ async function spawnEnemies(wave, options: any = {}) {
       shockAround(thing);
     } else if (event.type === "calm") {
       audio.play("breaker", { at: pointAt(x, 1, z), volume: .5, near: 7 });
+    } else if (event.type === "thrown") {
+      startStorm(thing);
     } else if (event.type === "burst") {
       voice("hydrant_burst", { volume: .8 });
       thingVoices.set(thing.id, voice("hydrant_loop", { volume: .7, loop: true }));
@@ -15932,7 +15938,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   /** Set one off, here and on everybody else's screen. */
   function useThing(thing: Thing) {
-    if (!mapObjects.trigger(thing.id, myNetId)) return;
+    if (!mapObjects.trigger(thing.id, myNetId, raining())) return;
     broadcastVisualFx("mapThing", { i: thing.id });
   }
   function kickThing(ball: Thing, vx: number, vy: number, vz: number) {
@@ -15945,7 +15951,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function applyCoopThing(msg, sourceId) {
     const thing = mapObjects.things[finiteNumber(msg.i, -1)];
     if (!thing) return;
-    if (thing.kind !== "ball") { mapObjects.trigger(thing.id, sourceId); return; }
+    if (thing.kind !== "ball") { mapObjects.trigger(thing.id, sourceId, true, true); return; }
     const speed = (v, most) => clamp(finiteNumber(v, 0), -most, most);
     thing.by = sourceId;
     thing.x = clampNetPosition(msg.x); thing.y = clamp(finiteNumber(msg.y, .2), 0, 12); thing.z = clampNetPosition(msg.z);
@@ -15972,10 +15978,17 @@ async function spawnEnemies(wave, options: any = {}) {
     const thing = game.state === "playing" ? mapObjects.near(yaw.position.x, yaw.position.z) : null;
     if (!thing || !thingProps) return "";
     if (thing.kind === "vending") return thing.stock <= 0 ? "SOLD OUT UNTIL THE NEXT WAVE" : player.hp >= player.maxHp ? "COLD DRINKS: YOUR HEALTH IS FULL" : `PRESS E: COLD DRINK, +${VENDING.heal} HEALTH (${VENDING.cost} XP)`;
+    if (storm) return "";
+    if (thing.kind === "switch" && thing.state === "ready") {
+      const chain = gridChain();
+      return chain.live ? "PRESS E: THROW THE MAIN SWITCH" : chain.running < chain.generators ? `MAIN SWITCH: ${chain.running} OF ${chain.generators} GENERATORS RUNNING` : "MAIN SWITCH: THE GROUND IS TOO DRY";
+    }
     const wait = mapObjects.wait(thing);
-    if (wait) return `${{ crane: "CRANE", generator: "GENERATOR", hydrant: "WATER" }[thing.kind as string]} READY AGAIN IN ${wait}s`;
+    if (wait && thing.done) return thing.kind === "generator" ? "THE GENERATOR IS RUNNING" : "THE WATER IS RUNNING";
+    if (wait) return `${{ crane: "CRANE", generator: "GENERATOR", hydrant: "WATER", switch: "MAIN SWITCH" }[thing.kind as string]} READY AGAIN IN ${wait}s`;
     if (thing.state !== "ready") return "";
-    return { crane: "PRESS E: DROP THE CRANE'S LOAD", generator: "PRESS E: OVERLOAD THE GENERATOR (SOAKED ENEMIES TAKE FAR MORE)", hydrant: "PRESS E: LET THE WATER OUT (IT SOAKS ENEMIES, THEN SHOCK THEM)" }[thing.kind as string] ?? "";
+    return { crane: "PRESS E: DROP THE CRANE'S LOAD", 
+      generator: thing.done ? "PRESS E: OVERLOAD THE GENERATOR" : "PRESS E: START THE GENERATOR", hydrant: thing.done ? "PRESS E: FULL PRESSURE AGAIN" : "PRESS E: OPEN THE WATER" }[thing.kind as string] ?? "";
   }
   /** E, next to one. True if there was one. */
   function tryThing() {
@@ -15991,7 +16004,8 @@ async function spawnEnemies(wave, options: any = {}) {
       updateHUD(0);
       return true;
     }
-    if (thing.state !== "ready") return false;
+    if (thing.state !== "ready" || storm) return false;
+    if (thing.kind === "switch" && !gridChain().live) { sfxDenied(); return true; }
     useThing(thing);
     return true;
   }
@@ -16027,6 +16041,7 @@ async function spawnEnemies(wave, options: any = {}) {
       thingProps.mark(c.x, c.y + (enemy.angelModel ? 1.1 : .88), c.z, enemy.soaked, camera);
       thingFX?.drip(c.x, c.y, c.z, enemy.angelModel ? .55 : .3, dt);
     }
+    updateGrid(dt);
   }
   /** Nobody stands inside the load while it lies there: it eases you out to the nearer side. */
   function standClear(dt: number) {
@@ -16061,7 +16076,243 @@ async function spawnEnemies(wave, options: any = {}) {
       if (!net?.active && speed < 1 && d < .5) mapObjects.kick(ball, dx / Math.max(.1, d) * 3, 1, dz / Math.max(.1, d) * 3);
     }
   }
+
+  // ── The main switch (modules/grid_storm.ts) ─────────────────────────────────
+  // Three generators, water on the ground (every hydrant, or rain), then the switch: lightning through every enemy on the map.
+  // Nothing explains it: the first generator puts up a blue waypoint, and each stop leads to the next.
+  let gridBolts: Bolts | null = null, gridStop: Thing | null = null, gridWaypoint: ReturnType<typeof createBoxWaypoint> | null = null;
+  const machineVoices = new Map<number, Voice | null>();
+  const GRID_CRANE = { x: 0, z: 2, tip: 35 }, GRID_BLUE = "#5fb9f5";
+  const stormA = new THREE.Vector3(), stormB = new THREE.Vector3(), stormC = new THREE.Vector3(), stormEye = new THREE.Vector3(), stormLook = new THREE.Vector3(), stormQuat = new THREE.Quaternion(), stormJolt = new THREE.Quaternion(), stormEuler = new THREE.Euler();
+  const raining = () => ((window as any).__rbWeather?.rain ?? 0) > RAIN_ENOUGH;
+  const gridChain = () => mapObjects.chain(raining(), yaw.position.x, yaw.position.z);
+
+  /** Every frame: what has been started runs on, and the way to the next stop. */
+  function updateGrid(dt: number) {
+    const chain = gridChain();
+    thingProps!.showChain(chain.wet, storm && storm.t < STORM.ended ? 1 : 0);
+    arenaWeather?.flood(chain.open / chain.hydrants);
+    for (const thing of mapObjects.things) {
+      if (thing.kind !== "generator" && thing.kind !== "hydrant") continue;
+      const far = Math.hypot(thing.x - yaw.position.x, thing.z - yaw.position.z), runs = thing.done && thing.state !== "on";
+      if (runs && far < 38) {
+        if (thing.kind === "generator") thingFX?.exhaust(thing.x, thing.y, thing.z, dt);
+        else if (far < 26) thingFX?.seep(thing.x, thing.y, thing.z, dt);
+        if (!machineVoices.has(thing.id)) machineVoices.set(thing.id, audio.play(thing.kind === "generator" ? "generator_run" : "hydrant_loop",
+          { at: pointAt(thing.x, thing.y + .8, thing.z), volume: thing.kind === "generator" ? .6 : .2, near: 5, loop: true, priority: .3 }));
+      } else if (machineVoices.has(thing.id) && (!runs || far > 44)) { machineVoices.get(thing.id)?.stop(.5); machineVoices.delete(thing.id); }
+    }
+    // Keep to the stop you were sent to, or the marker would jump about between two that are equally far.
+    if (!chain.next || gridStop?.kind !== chain.next.kind || gridStop.done) gridStop = chain.next;
+    if (gameMode === "pvp") gridStop = null;
+    const show = gridStop && !storm && game.state === "playing" && !cutscene.active && player.hp > 0;
+    if (!show) { if (gridWaypoint) gridWaypoint.root.style.display = "none"; }
+    else {
+      if (!gridWaypoint) {
+        gridWaypoint = createBoxWaypoint();
+        gridWaypoint.root.id = "grid-waypoint";
+        gridWaypoint.root.style.setProperty("--mark", GRID_BLUE);
+        gridWaypoint.buoy.innerHTML = '<path d="M17 1L4 21H13L9 37L26 15H16L21 1Z"/>';
+      }
+      const metres = Math.round(Math.hypot(gridStop!.x - yaw.position.x, gridStop!.z - yaw.position.z));
+      const name = gridStop!.kind === "generator" ? `Generator ${chain.running + 1} of ${chain.generators}` : gridStop!.kind === "hydrant" ? `Water ${chain.open + 1} of ${chain.hydrants}` : "Main switch";
+      drawWaypoint(gridWaypoint.root, gridWaypoint, gridStop!.x, gridStop!.y + (gridStop!.kind === "switch" ? 2.9 : 2), gridStop!.z, `${name}, ${metres} m`);
+    }
+    if (storm) updateStorm(dt);
+  }
+
+  function startStorm(thing: Thing) {
+    if (slowTime.active) { slowTime.stop(); sfxSlowTime(false); }
+    const bodies = enemies.filter(e => e.alive && e.mesh), links = linkBodies(bodies.map(e => e.mesh.position), GRID_CRANE);
+    // Alone, the camera leaves you for it. With others about, everybody keeps their own eyes.
+    const view = !net?.active && gameMode !== "pvp";
+    storm = { t: 0, by: thing.by, thing, view, tick: 0, flash: 0, dead: 0, spark: 0, close: stormCloseUps(bodies),
+      bodies: bodies.map((enemy, i) => ({ enemy, ...links[i], at3: getEnemyHitCenter(enemy, new THREE.Vector3()), hit: false, over: false, seed: i * 17 + 3 })) };
+    if (view) { mouse.down = mouse.aiming = false; vey.hush(); }
+    audio.play("switch_throw", { at: pointAt(thing.x, 1.2, thing.z), volume: 1, near: 10, priority: 1, jitter: 0 });
+    storm.voice = audio.play("grid_storm", { volume: 1, priority: 1, jitter: 0 });
+    audio.duck(["music"], .25, STORM.ended, 2.5);
+    thingFX?.spark(thing.x, 1.35, thing.z + .1, 40);
+  }
+
+  /** Two places near the thick of it with a clear view: [eye angle, distance, whom it looks at]. */
+  function stormCloseUps(bodies: any[]) {
+    const out: any[] = [];
+    const crowd = e => bodies.filter(o => Math.hypot(o.mesh.position.x - e.mesh.position.x, o.mesh.position.z - e.mesh.position.z) < 8).length;
+    for (const enemy of [...bodies].sort((a, b) => crowd(b) - crowd(a))) {
+      const { x, z } = enemy.mesh.position;
+      if (out.some(o => Math.hypot(o.x - x, o.z - z) < 10)) continue;
+      let best: any = null;
+      for (let i = 0; i < 16; i++) for (const far of enemy.angelModel ? [11, 8.5] : [7, 5]) {
+        const a = i / 16 * Math.PI * 2, ex = x + Math.sin(a) * far, ez = z + Math.cos(a) * far;
+        if (physicsBlocksAt(ex, ez, .5, 1) || propBlocksAt(ex, ez, .5, .3, 3) || !enemySees(ex, ez, x, z)) continue;
+        // Nobody else may stand in front of the lens.
+        if (bodies.some(o => {
+          if (o === enemy) return false;
+          const ox = o.mesh.position.x - ex, oz = o.mesh.position.z - ez, ahead = clamp((ox * (x - ex) + oz * (z - ez)) / far / far, 0, .6), room = o.angelModel ? 3.4 : 1.7;
+          return Math.hypot(ox - (x - ex) * ahead, oz - (z - ez) * ahead) < room;
+        })) continue;
+        // Best with the crane behind them, where the bolts come from.
+        const toCrane = Math.atan2(x - GRID_CRANE.x, z - GRID_CRANE.z), score = Math.cos(a - toCrane) + far * .12;
+        if (!best || score > best.score) best = { score, a, far, x, z, enemy };
+      }
+      if (best) out.push(best);
+      if (out.length === 2) break;
+    }
+    return out;
+  }
+
+  function updateStorm(dt: number) {
+    renderer.toneMappingExposure = getBaseExposure();
+    const s = storm, was = s.t, t = (s.t += dt), pass = (at: number) => was < at && t >= at, host = !isCoopGuest() && gameMode !== "pvp";
+    const beat = Math.floor(t * 24), flick = (n: number) => { const v = Math.sin((beat + n) * 91.7) * 4371.3; return v - Math.floor(v); };
+    const { thing } = s;
+    if (s.view && pass(STORM.run)) setCutsceneDomActive(true);
+    const bolts = gridBolts;
+    bolts?.begin();
+    // In the box: it spits as long as the current runs through it.
+    if (t < STORM.ended && bolts) for (let i = 0; i < 3; i++) if (flick(i) > .35) {
+      stormA.set(thing.x - .36 + i * .36, 1.42, thing.z + .06); stormB.set(thing.x + (flick(i + 9) - .5) * 1.6, .7 + flick(i + 4) * 1.5, thing.z + .3 + flick(i + 5) * .5);
+      bolts.bolt(stormA, stormB, .012, .8, { seed: beat * 7 + i, wild: .16, parts: 8 });
+    }
+    // From the generators, along the wet ground, to the foot of the crane.
+    if (t > STORM.run && t < STORM.end + .3) {
+      const k = Math.min(1, ((t - STORM.run) / (STORM.strike - .1 - STORM.run)) ** 1.4);
+      for (const [i, g] of mapObjects.things.filter(o => o.kind === "generator").entries()) {
+        const dx = GRID_CRANE.x - g.x, dz = GRID_CRANE.z - g.z, tail = k < 1 ? Math.max(0, k - .4) : 0;
+        stormA.set(g.x + dx * tail, .5, g.z + dz * tail); stormB.set(g.x + dx * k, .2, g.z + dz * k);
+        for (let line = 0; line < 3; line++) if (k < 1 || flick(line + i * 3) > .5) bolts?.forked(stormA, stormB, line ? .035 : .08, line ? .7 : 1.2, line ? 2 : 5, { seed: beat * 5 + i * 11 + line, wild: .035 + line * .02, parts: 34, lift: 1 });
+        if (k < 1) thingFX?.spark(stormB.x, .15, stormB.z, dt > 0 ? 3 : 0, 1.2);
+      }
+    }
+    // The crane is struck, and struck again at the end.
+    const since = t < STORM.end - .3 ? t - STORM.strike + .3 : t - STORM.end + .3;
+    lightning?.strike(since > 0 ? since : -1);
+    if (t > STORM.strike) lightning?.run(Math.min(1.24, (t - STORM.strike) * 2.2 % 1.25), t < STORM.strike + .25 ? 0 : (t - STORM.strike - .25) * 1.3 % 1.5, t);
+    for (const at of [STORM.strike, STORM.end]) if (pass(at)) {
+      arenaWeather?.strike(Math.atan2(-48, -26), 1);
+      cameraFX.shake = 1; cameraFX.damageShake = Math.min(1, cameraFX.damageShake + .7); s.flash = 1;
+      strikeFX?.shell(GRID_CRANE.x, 0, GRID_CRANE.z, 26, 0xa8d4ff, .7, 0, .35);
+      thingFX?.spark(GRID_CRANE.x, GRID_CRANE.tip, GRID_CRANE.z, 60, 2.4);
+      impactFx(GRID_CRANE.x, .06, GRID_CRANE.z + 5, 0x9cd0ff, 5);
+    }
+    s.flash = Math.max(0, s.flash - dt * 3);
+
+    // From body to body. Everybody it has reached stands and shakes in it.
+    const holding = t > STORM.hush && t < STORM.end; // the breath before the last blow
+    for (const [i, b] of s.bodies.entries()) {
+      const { enemy } = b;
+      if (enemy.alive && enemy.mesh) getEnemyHitCenter(enemy, b.at3);
+      const here = b.at3;
+      if (t < b.at) continue;
+      if (!b.hit) {
+        b.hit = true;
+        thingFX?.crackle(here.x, here.y, here.z); thingFX?.spark(here.x, here.y, here.z, 14);
+        impactFx(here.x, .06, here.z, 0x9cd0ff, 2.2);
+        audio.play("armor_fault", { at: pointAt(here.x, here.y, here.z), volume: .9, near: 12, gap: .05, priority: .7, carry: true });
+      }
+      if (!b.over && enemy.alive) {
+        // Held where it is, its body thrown about.
+        if (host) { enemy.stability ||= newStability(bodyKind(enemy.typeName), Math.random()); if (!b.held) { b.held = true; staggerEnemy(enemy); } enemy.stability.staggered = Math.max(enemy.stability.staggered, .3); enemy.attackCooldown = Math.max(enemy.attackCooldown || 0, .5); }
+        enemy.hitStagger = 1; enemy.hitFlash = Math.max(enemy.hitFlash || 0, holding ? .15 : .35 + .5 * flick(i));
+        if (!holding && (b.jerk = (b.jerk || 0) - dt) <= 0) {
+          b.jerk = .16 + Math.random() * .12;
+          const a = Math.random() * 6.283;
+          Object.assign(enemy, { hitSerial: (enemy.hitSerial || 0) + 1, hitDirX: Math.sin(a), hitDirZ: Math.cos(a), hitPower: 1.1, hitHigh: Math.random() < .5, hitX: 0, hitY: 1 + Math.random() * .6, hitZ: 0 });
+        }
+      }
+      if (!b.over && bolts) {
+        const from = b.from < 0 ? stormA.set(GRID_CRANE.x, GRID_CRANE.tip, GRID_CRANE.z) : stormA.copy(s.bodies[b.from].at3), far = from.distanceTo(here), high = b.from < 0;
+        const grown = Math.min(1, (t - b.at) / .09), dim = holding ? .12 : 1;
+        for (let line = 0; line < (high ? 2 : 3); line++) if (line === 0 || flick(i * 3 + line) > .4)
+          bolts.forked(from, here, (high ? .09 : .045) / (1 + line), (high ? 1.3 : 1.15) * dim * (.6 + .5 * flick(i + line)), line ? 0 : high ? 6 : 2, { seed: beat * 3 + b.seed + line * 7, wild: high ? .05 : .1, lift: high ? 0 : .3, parts: high ? 30 : 16, grown });
+        // Over its own body, and down into the ground.
+        const near = here.distanceToSquared(camera.getWorldPosition(stormC)) < 34 * 34, bulk = clamp((enemy.mesh.userData.healthOffset?.y ?? 2) / 2, .8, 1.9);
+        const limbs = near ? getBurnLimbs(enemy.mesh) : [], q = beat * 13 + i * 29;
+        // Somewhere on its bones, a hand's breadth out towards the camera, or the armour would hide it.
+        const onBody = (to: any, k: number) => {
+          if (limbs.length) limbs[Math.floor(flick(k + i * 41) * limbs.length)].to.getWorldPosition(to); else to.set(here.x + (flick(k) - .5) * bulk, here.y + (flick(k + 1) - .5) * 1.6 * bulk, here.z + (flick(k + 2) - .5) * bulk);
+          stormEuler.set(stormC.x - to.x, 0, stormC.z - to.z); const d = Math.hypot(stormEuler.x, stormEuler.z) || 1;
+          to.x += stormEuler.x / d * .3 * bulk; to.z += stormEuler.z / d * .3 * bulk; return to;
+        };
+        for (let n = 0; n < (near ? bulk > 1.3 ? 13 : 8 : 2); n++) {
+          if (flick(i * 5 + n) < .25) continue;
+          onBody(stormA, n * 7);
+          if (n % 4) onBody(stormB, n * 7 + 3); else stormB.set(here.x + (flick(n + i) - .5) * 4 * bulk, .05, here.z + (flick(n + i + 5) - .5) * 4 * bulk);
+          bolts.bolt(stormA, stormB, .012 * bulk, 1.15 * dim, { seed: q + n * 3, wild: .2, parts: 9 });
+        }
+        if (near && !holding && Math.random() < dt * 9) thingFX?.spark(here.x, here.y, here.z, 5, .7);
+      }
+      // The sky comes down on each of them.
+      if (t >= b.end) {
+        const k = t - b.end, gain = Math.max(Math.exp(-k * 9), k < .3 ? .55 * +(flick(i) > .45) : 0);
+        if (gain > .03) { stormA.set(here.x + 9 * Math.sin(b.seed), 62, here.z + 9 * Math.cos(b.seed * 1.7)); bolts?.forked(stormA, stormB.set(here.x, .1, here.z), .16, 1.7 * gain, 6, { seed: b.seed + Math.floor(k * 14) * 5, wild: .05, parts: 32 }); }
+        if (!b.over) {
+          b.over = true;
+          thingFX?.finish(here.x, here.y, here.z);
+          impactFx(here.x, .06, here.z, 0xb4dcff, 3.4);
+          s.flash = Math.max(s.flash, .5);
+          if (host && enemy.alive && thingHurt(enemy, enemy.hp + 1, thing.x, thing.z, s.by, false)) s.dead++;
+        }
+      }
+    }
+    bolts?.end();
+    if (t < STORM.seconds) return;
+    if (host && s.dead && (!s.by || s.by === myNetId)) addKillFeed(`${s.dead} WITH ONE SWITCH`);
+    endStorm();
+    mapObjects.spend();
+    if (game.totalEnemies > 0 && game.killed >= game.totalEnemies) setTimeout(() => nextWave(), 520);
+  }
+  /** Whatever it borrowed goes back. */
+  function endStorm() {
+    if (!storm) return;
+    if (storm.view) { setCutsceneDomActive(false); gunFlash.intensity = 0; gunFlash.distance = GUN_FLASH_DISTANCE; }
+    storm = null;
+    lightning?.off(); gridBolts?.begin(); gridBolts?.end();
+  }
+  /** Next to the lightning the day looks dark, as it would to any camera. */
+  const stormDusk = () => 1 - .6 * THREE.MathUtils.smoothstep(storm.t, STORM.run, STORM.strike) * (1 - THREE.MathUtils.smoothstep(storm.t, STORM.ended, STORM.seconds));
+  /** Has the camera left the player? Then nothing can touch them and nothing they press counts. */
+  const stormWatched = () => !!storm?.view && storm.t < STORM.home;
+
+  /** After the player's own camera has been worked out: over the site, into the thick of it twice, and out again for the end. */
+  function aimStormCamera() {
+    if (!stormWatched() || storm.t < STORM.run || game.state === "menu") return;
+    const s = storm, t = s.t, near = s.close;
+    let fov = 50, shake = .15 + s.flash;
+    const wide = (from: number) => {
+      // Behind the fight, looking back over all of it at the crane.
+      let x = 0, z = 0; for (const b of s.bodies) { x += b.at3.x; z += b.at3.z; }
+      const n = Math.max(1, s.bodies.length); x /= n; z /= n;
+      const dx = x - GRID_CRANE.x, dz = z - GRID_CRANE.z, d = Math.hypot(dx, dz), ux = d > 6 ? dx / d : .3, uz = d > 6 ? dz / d : .95, k = t - from;
+      stormEye.set(x + ux * (38 - k * 3), 19 + k * 2.2, z + uz * (38 - k * 3));
+      if (stormEye.z > 125) stormEye.x = clamp(stormEye.x, -26, 26);
+      stormLook.set(x * .5 + GRID_CRANE.x * .5, 9, z * .5 + GRID_CRANE.z * .5); fov = 58;
+    };
+    const mid = near.length > 1 ? 3.05 : STORM.hush;
+    if (t < STORM.web + .1) {
+      const k = (t - STORM.run) / (STORM.web - STORM.run);
+      stormEye.set(20 - 5 * k, 15 + 5 * k, 60 - 6 * k); stormLook.set(1, 8 + 8 * k, 4); fov = 56;
+    } else if (t < STORM.end - .12 && near.length) {
+      const shot = t < mid ? near[0] : near[1] ?? near[0], k = t - (t < mid ? STORM.web : mid), a = shot.a + .16 * k, far = shot.far - .55 * k;
+      const at = s.bodies.find(b => b.enemy === shot.enemy).at3;
+      stormEye.set(shot.x + Math.sin(a) * far, 1.25 + .12 * k, shot.z + Math.cos(a) * far); stormLook.set(at.x, at.y + (shot.enemy.angelModel ? .1 : .45), at.z); fov = 52;
+      // The one light there is hangs among them.
+      gunFlashMuzzleTmp.set((at.x * 2 + stormEye.x) / 3, 2.6, (at.z * 2 + stormEye.z) / 3);
+      placeCutsceneGlow(0x9cc4ff, (t > STORM.hush ? 3 : 26) * (.45 + .55 * Math.random())); gunFlash.distance = 13;
+    } else { wide(STORM.end - .12); gunFlash.intensity = 0; }
+    cutsceneLookQuat(stormEye, stormLook, stormQuat);
+    const jolt = shake * shake * .035 * cameraMotionScale;
+    stormQuat.multiply(stormJolt.setFromEuler(stormEuler.set(jolt * Math.sin(t * 61), jolt * Math.sin(t * 53 + 1), jolt * .6 * Math.sin(t * 47 + 2))));
+    applyCutsceneWorldPose(stormEye, stormQuat, fov);
+  }
+
   function resetThings() {
+    endStorm();
+    for (const voice of machineVoices.values()) voice?.stop(.1);
+    machineVoices.clear();
+    gridStop = null; if (gridWaypoint) gridWaypoint.root.style.display = "none";
+    arenaWeather?.flood(0);
     for (const voice of thingVoices.values()) voice?.stop(.1);
     thingVoices.clear();
     if (craneRing) { fadeTelegraphRing(craneRing); craneRing = null; }
@@ -16090,7 +16341,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function damagePlayer(amount, options: any = {}) {
     if (amount <= 0) return false;
     if (player.pvpDead) return false;
-    if (cutscene.active) return false; // invulnerable during blackout cutscene
+    if (cutscene.active || stormWatched()) return false; // invulnerable while the camera is elsewhere
     if (blackoutGodMode() || moves.safe) return false;
     if ((player.waveInvulnerabilityTimer || 0) > 0) return false;
     player.unlimitedSprint = true;
@@ -16459,7 +16710,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     const objective = activeRelay();
     updateRelayWaypoint(visible && !cutscene.active && player.hp > 0 ? objective : null);
-    if (!objective || game.state !== "playing" || cutscene.active || player.hp <= 0) return;
+    if (!objective || game.state !== "playing" || cutscene.active || stormWatched() || player.hp <= 0) return;
     const inside = Math.hypot(yaw.position.x - objective.x, yaw.position.z - objective.z) <= RELAY_RADIUS;
     if (inside && !objective.playerInside) {
       objective.playerInside = true;
@@ -18598,6 +18849,7 @@ async function spawnEnemies(wave, options: any = {}) {
       kills: player.totalKills, shots: player.shotsFired, hits: player.shotsHit, seconds: runSeconds(),
       gun: currentGun, guns,
       flame: { owned: keptFlame.owned, out: keptFlame.out, level: flameLevel },
+      running: mapObjects.kept(),
       x: yaw.position.x, z: yaw.position.z, yaw: yaw.rotation.y,
     };
   }
@@ -18643,6 +18895,7 @@ async function spawnEnemies(wave, options: any = {}) {
       }
     }
     if (GUN_SPECS[save.gun] && ownsWeapon(save.gun)) switchGun(save.gun, { fromBox: true });
+    mapObjects.restore(save.running || []);
     keptFlame.owned = save.flame.owned;
     keptFlame.out = save.flame.owned && save.flame.out;
     keptFlame.fuel = keptFlame.owned ? 1 : 0;
@@ -18710,7 +18963,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   async function nextWave() {
     if (isCoopGuest()) return; // host drives wave progression in co-op
-    if (game.state !== "playing" || game.waveSpawning || game.transitioning) return;
+    if (game.state !== "playing" || game.waveSpawning || game.transitioning || storm) return; // the storm asks again when it is over
     // Stale setTimeout from a previous wave: totalEnemies is 0 (not yet set) or not all
     // enemies have been accounted for yet — bail out to avoid wiping a freshly spawned wave.
     const objective = activeRelay();
@@ -21194,7 +21447,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function updateMovement(dt) {
-    if (player.pvpDead || cutscene.active) {
+    if (player.pvpDead || cutscene.active || stormWatched()) {
       moves.stand(); moves.update(dt, false, true);
       hud.sprintInd?.classList.remove("active");
       // Drop carried momentum: it would otherwise resume (or keep the locomotion
@@ -23485,6 +23738,22 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!pvpLayoutOnly && carAlarmState.ringing && nowSec < carAlarmState.ringUntil) {
       const { sx, sy } = projectBlip(carAlarmState.ringing.x, carAlarmState.ringing.z);
       mark("#f5bc1e", () => ctx.arc(sx, sy, 5 + 2 * Math.sin(now * 0.02), 0, Math.PI * 2));
+    }
+    // ── The way to the main switch: a blue bolt for the next stop, small blue dots for the others like it ──
+    if (!pvpLayoutOnly && gridStop && !storm) {
+      for (const thing of mapObjects.things) if (thing !== gridStop && thing.kind === gridStop.kind && !thing.done) {
+        const p = projectBlip(thing.x, thing.z);
+        if (!p.clamped) mark(GRID_BLUE, () => ctx.arc(p.sx, p.sy, 4, 0, Math.PI * 2));
+      }
+      const { sx, sy, clamped } = projectBlip(gridStop.x, gridStop.z);
+      ctx.save(); ctx.translate(sx, sy);
+      if (clamped) { ctx.rotate(Math.atan2(sy - cy, sx - cx) + Math.PI * 0.5); mark(GRID_BLUE, () => { ctx.moveTo(0, -12); ctx.lineTo(10, 7); ctx.lineTo(0, 3); ctx.lineTo(-10, 7); }); }
+      else {
+        mark(GRID_BLUE, () => { ctx.moveTo(2, -13); ctx.lineTo(-8, 3); ctx.lineTo(-2, 3); ctx.lineTo(-4, 13); ctx.lineTo(8, -3); ctx.lineTo(1, -3); ctx.lineTo(5, -13); });
+        ctx.globalAlpha = 0.5 + 0.5 * Math.sin(now * 0.006); ctx.strokeStyle = GRID_BLUE; ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.restore();
     }
     // Active sound lure — expanding ring ping
     if (!pvpLayoutOnly && soundLure.until > nowSec) {
@@ -25907,7 +26176,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function useSlowTime() {
     surrender.idle = 0;
-    if (!slowUnlocked() || game.state !== "playing" || cutscene.active || player.pvpDead || hostCoopPaused) return;
+    if (!slowUnlocked() || storm || game.state !== "playing" || cutscene.active || player.pvpDead || hostCoopPaused) return;
     if (slowTime.active || slowPending > 0) return;
     if (!slowTime.ready) { audio.play("denied", { volume: .5, bus: "ui", gap: .4 }); return; }
     slowCoached = true;
@@ -26023,7 +26292,7 @@ async function spawnEnemies(wave, options: any = {}) {
           const _pf0 = performance.now();
           updateWeaponSwitch(dt);
           updatePerkEffects(worldDt);
-          if (mouse.down && gunState.fireCooldown <= 0 && !(cutscene.active && cutscene.phase < 2)) fireGun();
+          if (mouse.down && gunState.fireCooldown <= 0 && !stormWatched() && !(cutscene.active && cutscene.phase < 2)) fireGun();
           const moveState = updateMovement(dt);
           const _pfm = performance.now(); frameProfileAccum.movement += _pfm - _pf0;
           // Skeleton/mixer + HUD are visual only: on a slow frame's catch-up steps run them
@@ -26132,6 +26401,7 @@ async function spawnEnemies(wave, options: any = {}) {
         const _st0 = performance.now();
         updateCutsceneCamera(dt);
         updateIntroCutscene(dt);
+        aimStormCamera();
 
         if (exteriorCityRoot) exteriorCityRoot.visible = true;
 
@@ -26578,9 +26848,11 @@ async function spawnEnemies(wave, options: any = {}) {
           flushPendingEnemyDeaths(1); updatePerkEffects(dt); updateThings(dt); updateBurningEnemies(dt); flameJetFX?.updateResidue(dt); updateArenaWeather(dt);
           updateLightningEffects(dt); updateTelegraphRings(dt);
           if (isCoopGuest()) updateCoopProxies(dt, dt); else updateEnemies(dt);
-          updateParticles(dt); updateDamageNumbers(dt); processEnemyRemovals(1, dt); updateTracers(dt); updateCameraFX(dt);
+          updateParticles(dt); updateDamageNumbers(dt); processEnemyRemovals(1, dt); updateTracers(dt); updateCameraFX(dt); aimStormCamera();
         }
       },
+      /** The way to the main switch, and the storm: how far it is, and (off) everything started at once. */
+      grid: (start = false) => { if (start) for (const t of mapObjects.things) if (t.kind === "generator" || t.kind === "hydrant") t.done = true; const { next, ...chain } = gridChain(); return { ...chain, next: next && { id: next.id, kind: next.kind }, storm: storm?.t ?? null, bolts: gridBolts?.points ?? 0 }; },
       /** One real hit from the camera on a named part of enemy `index`: head, torso, leftArm, pelvis... */
       strikeEnemy: (index: number, weapon: ImpactWeapon, part = "torso", damage = 50, { share = 1, aside = 0, up = 0 } = {}) => {
         const enemy = enemies.filter(e => e.alive)[index];
@@ -27471,7 +27743,7 @@ async function spawnEnemies(wave, options: any = {}) {
   });
 
   window.addEventListener("mousemove", e => {
-    if (!mouse.locked || game.state !== "playing" || (cutscene.active && !cutscene.introMode && cutscene.phase < 2)) return;
+    if (!mouse.locked || game.state !== "playing" || stormWatched() || (cutscene.active && !cutscene.introMode && cutscene.phase < 2)) return;
     // Browsers sometimes report one huge jump (on lock, or a raw-input glitch), which
     // whips the view round. A real flick builds up over several events.
     const jump = Math.hypot(e.movementX, e.movementY);

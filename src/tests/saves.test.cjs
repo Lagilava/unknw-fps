@@ -22,6 +22,7 @@ const bundle = file => {
 const saves = bundle("src/modules/save_game.ts");
 const { GUNS, GUN_SPECS } = bundle("src/modules/gun_config.ts");
 const perks = bundle("src/modules/perks.ts");
+const { createMapObjects } = bundle("src/modules/map_objects.ts");
 const { blackoutFor } = bundle("src/modules/blackouts.ts");
 
 const save = (over = {}) => saves.readable({ run: "a", at: 1000, cleared: 5, kills: 40, seconds: 300, gun: "rifle", ...over });
@@ -93,10 +94,11 @@ assert.deepEqual(lifted.map(([name]) => name).sort(), [...WANTED].sort());
 
 function newGame({ blocked = false, online = false } = {}) {
   const code = ts.transpileModule(lifted.map(([, text]) => text).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return new Function("GUNS", "GUN_SPECS", "saves", "perks", "blocked", "online", `
+  return new Function("GUNS", "GUN_SPECS", "saves", "perks", "blocked", "online", "createMapObjects", `
     const { perkLevel, perkValue, OVERTIME_RECHARGE } = perks, PLAYER_BASE = { maxHp: 100 }, slowTime = { tune(...a) { this.tuned = a; } }, weaponAnim = {}, getWeaponAnimSpec = () => ({});
     const { autosave } = saves, PLAYER_H = 1.65, feed = [];
     let runId = "", checkpoint = null, setAside = false, counted, junoHeard = 0, flameLevel = 0, currentGun = "pistol";
+    const mapObjects = createMapObjects({ solid: () => false, on() {} }), storm = null;
     const net = { active: online }, surrender = {}, ai = {}, keptFlame = { owned: false, out: false, fuel: 0 };
     const game = { wave: 1, score: 0, startTime: performance.now(), idleMs: 0 };
     const player = { xp: 0, hp: 100, maxHp: 100, perks: {}, perkDamageMul: 1, perkDamageResist: 0, perkSpeedMul: 1, perkRegen: 0, perkHandsMul: 1, totalKills: 0, shotsFired: 0, shotsHit: 0, ownedWeapons: new Set(["pistol"]) };
@@ -108,10 +110,10 @@ function newGame({ blocked = false, online = false } = {}) {
     const applyGunPackVisual = () => {}, syncIncineratorModel = () => {}, updatePerkHud = () => {}, updateWeaponSlots = () => {}, updateScoreHud = () => {};
     ${code}
     newRun();
-    return { game, player, allGuns, gunUpgradeLevels, keptFlame, yaw, feed, keepRun, captureRun, restoreRun, applyGunUpgradeStats, usePerks, slowTime,
+    return { mapObjects, game, player, allGuns, gunUpgradeLevels, keptFlame, yaw, feed, keepRun, captureRun, restoreRun, applyGunUpgradeStats, usePerks, slowTime,
       set(o) { if (o.gun) currentGun = o.gun; if (o.flameLevel) flameLevel = o.flameLevel; if (o.heard) junoHeard = o.heard; },
       get state() { return { currentGun, flameLevel, junoHeard, runId, checkpoint, counted }; } };
-  `)(GUNS, GUN_SPECS, saves, perks, blocked, online);
+  `)(GUNS, GUN_SPECS, saves, perks, blocked, online, createMapObjects);
 }
 
 function playedGame(options) {
@@ -122,6 +124,7 @@ function playedGame(options) {
   g.gunUpgradeLevels.rifle = 4; g.applyGunUpgradeStats("rifle", true);
   g.allGuns.rifle.mag -= 3; g.allGuns.lmg.ammo = 11;
   Object.assign(g.keptFlame, { owned: true, out: false, fuel: .2 });
+  g.mapObjects.things.find(t => t.kind === "generator").done = true;
   g.set({ gun: "rifle", flameLevel: 2, heard: 11 });
   Object.assign(g.game, { wave: 12, score: 54321, startTime: performance.now() - 900000 });
   g.yaw.position.set(-8, 1.65, 60); g.yaw.rotation.y = 1.2;
@@ -180,7 +183,7 @@ function director(over = {}) {
     enemies: [], player: {}, allGuns: {}, prefs: { storyToasts: true }, net: null, gameMode: "coop", bootComplete: true, darkWaveActive: false,
     junoHeard: 0, checkpoint: null, setAside: false, cutscene: { active: false }, mouse: {}, keys: new Set(),
     juno: { LAST_WEEK: 52, messageFor: wave => wave === 4 ? "juno_4" : null, visit: async (_, id) => { log.push(id); }, expect() {}, speaking: () => false },
-    activeRelay: () => null, isCoopGuest: () => false, isCoopHost: () => false, devVal: (_a, _b, value) => value, latestSave: saves.latestSave, blackoutFor, intro: {}, liveEnemies: [],
+    storm: null, activeRelay: () => null, isCoopGuest: () => false, isCoopHost: () => false, devVal: (_a, _b, value) => value, latestSave: saves.latestSave, blackoutFor, intro: {}, liveEnemies: [],
     finishYear: async () => { log.push("the end"); }, startBlackoutCutscene: () => { scope.cutscene.active = true; return true; },
     keepRun: cleared => log.push(`save ${cleared}, heard ${scope.junoHeard}`),
     resetPlayer: () => { scope.checkpoint = null; scope.setAside = false; log.push("reset"); },

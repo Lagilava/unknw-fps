@@ -3,7 +3,7 @@
 // done to it. It knows no three.js, so the test runs it in Node. map_object_props.ts draws it; the game carries out what `on` reports.
 // Co-op: whoever sets a thing off tells the others, everybody plays it, and only the host hurts enemies with it.
 
-export type ThingKind = "gas" | "crane" | "generator" | "hydrant" | "vending" | "ball";
+export type ThingKind = "gas" | "crane" | "generator" | "hydrant" | "vending" | "ball" | "switch";
 export interface Thing {
   id: number; kind: ThingKind;
   /** Its model is ours. The rest already stand on the map: the site's generators, the street's hydrants. */
@@ -18,6 +18,8 @@ export interface Thing {
   /** Who set it off. */
   by: string | null;
   stock: number;
+  /** Generators and hydrants: it has been started and stays on until somebody throws the main switch. */
+  done: boolean;
   vx: number; vy: number; vz: number;
   /** A ball that was just kicked hard hits once per kick. */
   live: number;
@@ -28,6 +30,7 @@ export type ThingEvent =
   | { type: "drop" | "land" | "winch"; thing: Thing }
   | { type: "overload" | "arc" | "calm"; thing: Thing }
   | { type: "burst" | "shut"; thing: Thing }
+  | { type: "thrown"; thing: Thing }
   | { type: "bounce"; thing: Thing; speed: number };
 
 export const GAS = { reach: 6.2, playerReach: 4.6, damage: 170, share: .45, playerDamage: 42, chain: 7 };
@@ -36,11 +39,15 @@ export const GENERATOR = { reach: 7.5, seconds: 6, every: .5, targets: 3, damage
 export const HYDRANT = { reach: 5.2, seconds: 10, push: 6.4, rest: 26 };
 /** Wet through: how long it lasts, how many times harder a shock hits, and how far it jumps from one wet body to the next. */
 export const SOAK = { seconds: 14, shock: 3.5, jump: 5.5, most: 7 };
+/** The main switch, once every generator runs and the ground is wet. grid_storm.ts is what happens then. */
+export const SWITCH = { rest: 20 };
+/** Weather that wets the ground by itself (0 to 1). */
+export const RAIN_ENOUGH = .3;
 export const VENDING = { cost: 80, heal: 50, stock: 3 };
 export const BALL = { radius: .15, gravity: 9.8, bounce: .62, hard: 9, damage: 45, share: .08 };
 
 const S = Math.PI / 2;
-/** [kind, x, y, z, turn, own model]. Water and electricity belong together: every generator has a hydrant or a standpipe close by. Trolleys stand against something, so nobody's way through is narrower than it was. */
+/** [kind, x, y, z, turn, own model]. Water and electricity belong together: every generator has a standpipe close by. Trolleys stand against something, so nobody's way through is narrower than it was. */
 const PLACES: Array<[ThingKind, number, number, number, number, true?]> = [
   // The building site, north to south.
   ["gas", -12.6, 0, -18.6, -S], ["gas", 12.6, 0, -15.6, S], ["gas", -25.3, 0, -6, S], ["gas", 25.3, 0, -9, -S],
@@ -50,16 +57,17 @@ const PLACES: Array<[ThingKind, number, number, number, number, true?]> = [
   ["hydrant", -36, 0, -31.2, 0, true], ["hydrant", 46.4, 0, 43, -S, true], ["hydrant", 39.2, 0, 109.2, 0, true],
   ["vending", 18, 0, 44.42, 0], ["vending", -24.42, 0, 64, -S],
   ["ball", 5.6, .15, 33.2, 0],
+  // In front of the crane, so whoever throws it looks straight at where the lightning will strike.
+  ["switch", 0, 0, 13.6, 0, true],
   // The street.
   ["gas", -1.75, 0, 137, S], ["gas", 33.6, .12, 150.6, -S], ["gas", -33.6, .12, 184, S], ["gas", 12.75, 0, 204, -S],
   ["hydrant", -33.3, .12, 158, 0], ["hydrant", 33.3, .12, 158, 0], ["hydrant", -33.3, .12, 196, 0], ["hydrant", 33.3, .12, 196, 0],
-  ["generator", -38.6, .12, 162.4, 0, true], ["generator", 38.4, .12, 194.3, 0, true],
   ["vending", -43.48, .12, 148.3, S], ["vending", 43.48, .12, 180, -S],
   ["ball", 9.5, .21, 182, 0],
 ];
 /** Half width, height and half depth of what a bullet can set off. */
 const SHOOTABLE: Partial<Record<ThingKind, [number, number, number]>> = { gas: [.36, 1.55, .36], hydrant: [.24, .95, .24], ball: [.2, .2, .2] };
-const NEAR: Record<ThingKind, number> = { gas: 0, crane: 2, generator: 2.7, hydrant: 1.9, vending: 1.9, ball: 0 };
+const NEAR: Record<ThingKind, number> = { gas: 0, crane: 2, generator: 2.7, hydrant: 1.9, vending: 1.9, ball: 0, switch: 2.3 };
 
 export interface ThingWorld {
   on(event: ThingEvent): void;
@@ -88,15 +96,27 @@ export function shockChain<T extends { x: number; z: number; wet: boolean }>(at:
 
 export function createMapObjects(world: ThingWorld) {
   const make = ([kind, x, y, z, ry, own]: typeof PLACES[number], id: number): Thing => ({
-    id, kind, own: !!own, x, y, z, ry, state: "ready", t: 0, fuse: -1, by: null, stock: VENDING.stock, vx: 0, vy: 0, vz: 0, live: 0, spinX: 0, spinZ: 0 });
+    id, kind, own: !!own, x, y, z, ry, state: "ready", t: 0, fuse: -1, by: null, stock: VENDING.stock, done: false, vx: 0, vy: 0, vz: 0, live: 0, spinX: 0, spinZ: 0 });
   const things = PLACES.map(make), of = (kind: ThingKind) => things.filter(t => t.kind === kind);
-  const gas = of("gas"), balls = of("ball");
+  const gas = of("gas"), balls = of("ball"), generators = of("generator"), hydrants = of("hydrant"), main = of("switch")[0];
   const go = (thing: Thing, state: Thing["state"]) => { thing.state = state; thing.t = 0; };
   const floorAt = (x: number, z: number) => z > 122 && Math.abs(x) > 32 ? .12 : 0;
 
-  /** Set a thing off. False if it is already running, resting or used up. */
-  function trigger(id: number, by: string | null) {
+  /** How far the way to the main switch has come, and where it goes on from here. */
+  function chain(raining: boolean, x = 0, z = 0) {
+    const nearest = (list: Thing[]) => list.filter(t => !t.done).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0] ?? null;
+    const running = generators.filter(t => t.done).length, open = hydrants.filter(t => t.done).length;
+    const wet = raining || open === hydrants.length, live = running === generators.length && wet && main.state === "ready";
+    // It leads you on from the first generator, never before. Rain does the hydrants' work.
+    const next = !running || main.state !== "ready" ? null : nearest(generators) ?? (wet ? main : nearest(hydrants));
+    return { running, generators: generators.length, open, hydrants: hydrants.length, wet, live, next };
+  }
+
+  /** Set a thing off. False if it is already running, resting or used up. `sure`: another player already did, so no asking. */
+  function trigger(id: number, by: string | null, raining = false, sure = false) {
     const thing = things[id];
+    if (sure && (thing?.kind === "generator" || thing?.kind === "hydrant")) thing.done = true;
+    if (thing?.kind === "switch" && !sure && !chain(raining).live) return false;
     if (!thing || thing.state !== "ready" || thing.kind === "vending" || thing.kind === "ball") return false;
     thing.by = by; thing.fuse = -1;
     if (thing.kind === "gas") {
@@ -109,6 +129,11 @@ export function createMapObjects(world: ThingWorld) {
       }
       return true;
     }
+    if (thing.kind === "switch") {
+      go(thing, "on"); world.on({ type: "thrown", thing });
+      return true;
+    }
+    thing.done = true;
     go(thing, "on");
     world.on({ type: thing.kind === "crane" ? "drop" : thing.kind === "generator" ? "overload" : "burst", thing });
     return true;
@@ -141,11 +166,23 @@ export function createMapObjects(world: ThingWorld) {
   const knock = (thing: Thing, speed: number) => { if (speed > 1.4) world.on({ type: "bounce", thing, speed }); };
 
   return {
-    things, trigger,
+    things, trigger, chain,
+
+    /** The storm is over: everything is dead, and it can all be started again after a rest. */
+    spend() {
+      go(main, "rest");
+      for (const thing of [...generators, ...hydrants]) {
+        if (thing.state === "on") world.on({ type: thing.kind === "generator" ? "calm" : "shut", thing });
+        thing.done = false; go(thing, "rest");
+      }
+    },
+    /** What has been started, for a saved game, and put back from one. */
+    kept: () => things.filter(t => t.done).map(t => t.id),
+    restore(ids: number[]) { for (const t of [...generators, ...hydrants]) t.done = ids.includes(t.id); },
 
     /** Seconds the player may still have to wait, or 0. */
     wait(thing: Thing) {
-      const rest = { crane: CRANE.rest, generator: GENERATOR.rest, hydrant: HYDRANT.rest }[thing.kind as string] ?? 0;
+      const rest = { crane: CRANE.rest, generator: GENERATOR.rest, hydrant: HYDRANT.rest, switch: SWITCH.rest }[thing.kind as string] ?? 0;
       return thing.state === "rest" ? Math.ceil(rest - thing.t) : 0;
     },
 

@@ -73,3 +73,38 @@ while len(taps) < 6:
 for i in range(3):
     one(f"ball_kick_{i + 1}", mix((sweep(210 - i * 12, 78, .28, .055), 3), (loud(pitch(taps[i], -3), -13), 0), (loud(clip(369981, 4.4, 4.6), -18), -5)), -14)
     one(f"ball_bounce_{i + 1}", mix((sweep(260 + i * 14, 120, .22, .045), 0), (loud(taps[3 + i], -14), 0)), -17)
+
+# A generator left running, once round: the same machine at its working speed.
+steady = bend(run, (0, 1), (5.4, 1))
+hum = sum(np.sin(2 * np.pi * 50 * k * np.arange(len(steady)) / SR + k) / k for k in (1, 2, 4))
+w = loop(mix((loud(steady, -16), 0), (lp(np.stack([hum, hum], 1).astype(np.float32) * .1, 700), -4)), 4.4, .9)
+save(OUT / "generator_run.ogg", limit(w * db(-20 - loudness(w, 3.0)), -2), 1, 4)
+
+# The main switch: copper into copper, the cabinet rings, and the arc that jumps as it closes.
+jaws = [loud(clip(n), -12) for n in (369981, 349266)]
+arc = [load(OUT / f"armor_fault_{i}.ogg") for i in (1, 2, 3, 4)]
+one("switch_throw", mix((sweep(130, 42, .5, .12), 0), (loud(clip(369981, 4.4, 5.6), -11), 0, .02), (pitch(jaws[1], -4), -5, .0), (pitch(loud(clip(369981, 4.4, 5.6), -12), -7), -4, .05), (loud(arc[1], -14), 0, .05), (loud(arc[3], -16), 0, .16)), -11)
+
+# The storm, cut to STORM in modules/grid_storm.ts: 0.3 the current runs in, 1.5 the crane is struck, 1.95 it goes from body to body,
+# 4.1 it holds its breath, 4.5 everything comes down, 5.05 the last one falls.
+N = 9.0; t = np.arange(int(N * SR)) / SR
+thunder = [load(OUT / f"thunder_near_{i}.ogg") for i in (1, 2, 3)]
+def mains(seconds, hz, seed):       # a hard electric buzz that never sits still
+    k = np.arange(int(seconds * SR)) / SR; wob = 1 + .5 * lp(noise(seconds, seed, .3), 9)[:, 0] * 6
+    b = np.sign(np.sin(2 * np.pi * hz * k)) * np.clip(np.abs(noise(seconds, seed + 1, .2)[:, 0]) * 3.2, 0, 1) * np.clip(wob, .2, 2)
+    return bp(np.stack([b, np.roll(b, 190)], 1).astype(np.float32), 90, 5200)
+def rattle(a, b, every, seed, gain):      # many arcs, thrown about
+    r = np.random.default_rng(seed); out, at = [], a
+    while at < b:
+        x = pitch(loud(arc[r.integers(4)], -16), r.uniform(-5, 6)); p = r.uniform(.25, 1); x = x * np.array([p, 1.25 - p], np.float32) * 1.3
+        out.append((x, gain + r.uniform(-7, 0), at)); at += every * r.uniform(.5, 1.5)
+    return out
+rush = loud(mains(1.25, 100, 70), -17) * env(1.25, (0, 0), (.15, .35), (1.15, 1), (1.25, 0))
+web = loud(mains(2.2, 100, 80), -15) * env(2.2, (0, 1), (.3, .7), (2.1, 1), (2.2, 0))
+deep = loud(mains(2.2, 50, 90), -17) * env(2.2, (0, .4), (1, .8), (2.12, 1), (2.2, 0))
+last = [(pitch(thunder[i % 3], -4 + i * 2), -4 - i, 4.5 + .14 * i) for i in range(4)]
+body = mix((np.zeros((int(N * SR), 2), np.float32), 0), (rush, 0, .3), *rattle(.35, 1.45, .13, 1, -3),
+           (thunder[0], 1, 1.5), (sweep(95, 26, 1.8, .5), 2, 1.5), (pitch(thunder[2], -6), -3, 1.52),
+           (web, 0, 1.95), (deep, 0, 1.95), *rattle(1.95, 4.08, .07, 2, -2),
+           *last, (sweep(80, 22, 2.6, .8), 4, 4.5), *rattle(4.5, 5.3, .05, 3, -1), *rattle(5.4, 7, .3, 4, -12))
+one("grid_storm", body[:int(N * SR)] * env(N, (0, 1), (7, 1), (N, 0)), -9)

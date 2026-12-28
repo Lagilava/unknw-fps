@@ -4,8 +4,9 @@ const assert = require("node:assert/strict");
 const { loadModule, loadWorld } = require("./helpers/enemy-sim.cjs");
 
 const { createMapObjects, shockChain, SOAK, BALL, CRANE, GAS, GENERATOR, HYDRANT, VENDING } = loadModule("modules/map_objects.ts");
+const { STORM, linkBodies } = loadModule("modules/grid_storm.ts");
 const { createEnemyNav } = loadModule("modules/enemy_nav.ts");
-const SIZE = { gas: [.34, .31], crane: [.3, .25], vending: [.5, .38], generator: [1.25, .56], hydrant: [.25, .2] };
+const SIZE = { gas: [.34, .31], crane: [.3, .25], vending: [.5, .38], generator: [1.25, .56], hydrant: [.25, .2], switch: [.82, .32] };
 
 function arena(solid = () => false) {
   const events = [], objects = createMapObjects({ solid, on: e => events.push({ type: e.type, id: e.thing.id }) });
@@ -19,7 +20,7 @@ test("every one stands on open ground, inside and outside, and shuts nobody's wa
     || list.some(c => (c.minY ?? 0) < 1.9 && c.maxY > .04 && x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ);
   const added = [];
   for (const thing of objects.things) {
-    if (!SIZE[thing.kind] || (!thing.own && /generator|hydrant/.test(thing.kind))) continue;
+    if (!SIZE[thing.kind] || (!thing.own && /generator|hydrant|switch/.test(thing.kind))) continue;
     const [w, d] = Math.abs(Math.sin(thing.ry)) > .7 ? [...SIZE[thing.kind]].reverse() : SIZE[thing.kind];
     for (const [ax, az] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]])
       assert.ok(!solid(thing.x + ax * w, thing.z + az * d, .02, props), `${thing.kind} ${thing.id} at ${thing.x}, ${thing.z} is inside something`);
@@ -106,6 +107,44 @@ test("a shock finds the wet ones first and jumps on from wet to wet, never to th
   assert.deepEqual([...chain.map(s => s.from?.name ?? null)], [null, null, null, "w1", "w2"]);
   assert.equal(shockChain(at, Array.from({ length: 20 }, (_, i) => body(i, i * .5, true))).length, SOAK.most);
   assert.equal(shockChain(at, [wet[3]]).length, 0);
+});
+
+test("three generators, then the water, then the switch: each stop leads to the next", () => {
+  const { events, objects, all } = arena(), gens = all("generator"), water = all("hydrant"), [main] = all("switch");
+  assert.equal(gens.length, 3);
+  assert.equal(objects.chain(false).next, null, "nothing points the way before the first generator");
+  assert.ok(!objects.trigger(main.id, "me"), "a dead switch does nothing");
+  objects.trigger(gens[0].id, "me");
+  assert.equal(objects.chain(false, gens[2].x, gens[2].z).next, gens[2], "the nearest one that is not running");
+  objects.trigger(gens[1].id, "me"); objects.trigger(gens[2].id, "me");
+  assert.equal(objects.chain(false).next.kind, "hydrant");
+  assert.equal(objects.chain(true).next, main, "rain does the water's work");
+  assert.ok(!objects.trigger(main.id, "me", false), "dry ground carries nothing");
+  objects.refill();
+  assert.equal(objects.chain(false).running, 3, "a new wave does not undo it");
+  for (const h of water) objects.trigger(h.id, "me");
+  assert.ok(objects.chain(false).live);
+  const saved = objects.kept(), other = arena().objects;
+  other.restore(saved);
+  assert.ok(other.chain(false).live, "a saved game keeps it");
+  assert.ok(objects.trigger(main.id, "me"));
+  assert.equal(events.at(-1).type, "thrown");
+  objects.spend();
+  const after = objects.chain(true);
+  assert.deepEqual([after.running, after.open, after.next], [0, 0, null]);
+  assert.ok([...gens, ...water, main].every(t => t.state === "rest"));
+});
+
+test("the storm reaches everybody on the map, however many and wherever, and is over in time", () => {
+  for (const count of [0, 1, 2, 9, 60]) {
+    const bodies = Array.from({ length: count }, (_, i) => ({ x: Math.sin(i * 12.9) * 60, z: 90 + Math.cos(i * 4.1) * 120 }));
+    const links = linkBodies(bodies, { x: 0, z: 2 });
+    assert.equal(links.length, count);
+    for (const [i, link] of links.entries()) {
+      assert.ok(link && link.at >= STORM.web && link.at <= STORM.linked + 1e-6 && link.end >= STORM.end && link.end <= STORM.ended + 1e-6);
+      if (link.from >= 0) assert.ok(link.from !== i && links[link.from].at < link.at, "lit by one that is already lit");
+    }
+  }
 });
 
 test("a machine holds three drinks a wave", () => {

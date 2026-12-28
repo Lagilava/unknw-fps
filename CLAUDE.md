@@ -71,6 +71,7 @@ Room breach fps11/
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── perks.ts / perk_screen.ts          ← The perks the statue sells, and the screen that sells them
 │   │   ├── map_objects.ts / map_object_props.ts ← Gas bottles, crane, generators, hydrants, drinks, footballs: rules, and looks
+│   │   ├── grid_storm.ts                      ← The main switch's lightning: its times, who it reaches, and the bolts
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
 │   │   ├── slow_glass.ts                       ← Splinters of glass hanging in the air in slow time
 │   │   ├── time_gesture.ts                     ← Plays the reach to that device, animated in Blender
@@ -410,6 +411,13 @@ Earned the hard way on the flamethrower:
   - **Water and electricity work together** (asked for). A hydrant or site standpipe soaks whoever it reaches for `SOAK.seconds` (`enemy.soaked`, on hosts and guests alike);
     `shockChain` hits soaked bodies first, 3.5 times as hard, and jumps on from wet to wet. A drop over the head (`mark`, one instanced draw) says who is soaked: drips alone
     could not be seen. Every generator needs water within its reach, and the test checks it. `own` in `PLACES`: the model is ours and does not already stand on the map.
+  - **The main switch** (asked for: "go to all three generators, either on all the hydrants or wait for the rain ... then go to a switch and turn it on
+    and have all the enemies be electrocuted"). Three generators (exactly three, all on the site), then every hydrant or rain (`RAIN_ENOUGH`), then the switch in front of the
+    crane: `chain()` in `map_objects.ts`. **Nothing explains it** (asked for): starting the first generator puts up a blue waypoint and a blue bolt on the map, and each stop leads to the
+    next. What is started keeps running over waves and in saves (`done`, `SavedRun.running`); the storm uses it all up (`spend`).
+    - The storm is `startStorm` / `updateStorm` / `aimStormCamera`, on the times in `STORM` (`modules/grid_storm.ts`, which also links the bodies and draws all bolts in one draw).
+      `grid_storm` in `build-things.py` is cut to the same times. It kills everybody. Alone, the camera leaves the player, who cannot be hurt meanwhile (`stormWatched`); in co-op it does not.
+      The day is darkened by exposure (`stormDusk`), never by lights. `nextWave` waits for it. Test hook: `__rbTest.grid(true)` starts everything, then `setOff(switch id)` and `stepCombat`.
   - Models: `src/scripts/build-map-objects.py`, then `pack-weapons.mjs`. Sounds: `src/scripts/audio/build-things.py`. No lights: blasts borrow the strike's.
   - In co-op the host decides what is hurt; guests ask with the `mapThing` effect message. A new place must pass `npm run test:things` (walls, routes, spawns).
   - Look: `mapPhoto.things` in `map_photo.html`; in game `__rbTest.things()`, `setOff(i)`, `photographSpot(from, to, fov)`.

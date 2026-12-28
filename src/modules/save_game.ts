@@ -26,6 +26,8 @@ export interface SavedRun {
   kills: number; shots: number; hits: number; seconds: number;
   gun: string; guns: Record<string, SavedGun>;
   flame: { owned: boolean; out: boolean; level: number };
+  /** Generators and hydrants left running (map_objects.ts). */
+  running: number[];
   x: number; z: number; yaw: number;
 }
 
@@ -51,6 +53,7 @@ export function readable(raw: unknown): SavedRun | null {
     kills: whole(s.kills), shots: whole(s.shots), hits: whole(s.hits), seconds: num(s.seconds),
     gun: String(s.gun || ""), guns,
     flame: { owned: flame.owned === true, out: flame.out === true, level: whole(flame.level, 0, 99) },
+    running: Array.isArray(s.running) ? s.running.filter((id: unknown) => Number.isInteger(id)).slice(0, 40) : [],
     x: num(s.x, -1e4, 1e4), z: num(s.z, -1e4, 1e4), yaw: num(s.yaw, -1e4, 1e4),
   };
 }

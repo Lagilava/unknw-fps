@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The things on the map a player can use: the welder's gas bottles (whole, and after they have gone off), the vending machine,
-the crane's control post, the football, a standpipe for the site and the site's generator once more for the street.
+the crane's control post, the football, a standpipe for the site and the main switch.
 
   python3 src/scripts/build-map-objects.py && node src/scripts/pack-weapons.mjs assets/world/map-objects.glb
 
@@ -9,7 +9,6 @@ import sys, math
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from prop_forge import *
-import site_plant
 ROOT = Path(__file__).resolve().parents[2]
 GALV, STEEL, DARK, RUBBER, BRASS = 0x8f9699, 0x5d6163, 0x26282a, 0x19191a, 0x9a7b44
 YELLOW, RED, CREAM, HULL = 0xc98f1e, 0x9c2f22, 0xd8cba6, 0x1f4a42
@@ -117,6 +116,48 @@ def standpipe():
     f.tube([(.185, .52, 0), (.26, .50, .02), (.33, .30, .10), (.32, .08, .30), *pts], .017, 0xb08a2a, "Rubber", 8)
     return f
 
+COPPER, SLATE, CERAMIC, TIMBER = 0xa8633a, 0x33393b, 0x5b2f1f, 0x7d5a34
+
+def switch():
+    """The main switch: a steel cabinet on a footing, a slate panel with copper bars and jaws, a lamp for each generator and one
+    for the water, and three cables off the porcelain on its roof, along the ground to the crane."""
+    f = Forge(57, light=True); z = .26
+    f.box((0, .09, 0), (1.9, .18, .86), 0x8b8a84, r=.02, seg=2)
+    for x in (-.78, .78): f.box((x, 1.12, -.02), (.1, 1.9, .5), HULL, r=.012)
+    f.box((0, 1.12, -.2), (1.5, 1.9, .1), HULL, r=.012); f.box((0, .3, -.02), (1.5, .26, .5), HULL, r=.012); f.box((0, 2.1, .0), (1.72, .1, .62), HULL, r=.02, seg=2)
+    f.box((0, 1.1, -.12), (1.44, 1.34, .05), SLATE, r=.006); f.bolts(4, .85, 0, .018, .02, at=(0, 1.1, -.095), axis="z", phase=.8)
+    for s in (-1, 1):       # louvred cheeks and lifting eyes
+        for k in range(8): f.box((s * .835, .66 + k * .1, -.02), (.012, .05, .34), DARK, r=0, rz=s * .3)
+        f.lathe([(.05, -.012), (.06, 0), (.05, .012)], STEEL, "Alloy", 14, (s * .7, 2.2, -.12), "x")
+    for s in (-1, 0, 1):    # a bar down to each jaw, the jaw, and the hinge below that the blade turns in
+        x = s * .36
+        f.box((x, 1.58, -.075), (.075, .3, .022), COPPER, "Alloy", .003); f.box((x, .74, -.075), (.075, .26, .022), COPPER, "Alloy", .003)
+        for k in (-1, 1): f.box((x + k * .026, 1.41, -.005), (.012, .13, .13), COPPER, "Alloy", .003, rz=k * .06); f.box((x + k * .026, .9, -.005), (.012, .12, .13), COPPER, "Alloy", .003)
+        f.lathe([(.03, -.05), (.03, .05)], STEEL, "Alloy", 10, (x, .9, .02), "x")
+        for y in (1.68, 1.5, .68): f.lathe([(.018, 0), (.018, .012), (.01, .014)], BRASS, "Alloy", 6, (x, y, -.063), "z")
+        # porcelain on the roof: ribbed, with the cable's shoe on top
+        f.lathe([(.07, 0), (.07, .03), (.045, .04), (.085, .07), (.045, .09), (.08, .12), (.045, .14), (.07, .17), (.04, .19), (.03, .24)], CERAMIC, seg=18, at=(x, 2.15, -.05)); f.lathe([(.034, 0), (.034, .05), (.02, .06)], COPPER, "Alloy", 12, (x, 2.38, -.05))
+        f.tube([(x, 2.42, -.05), (x, 2.5, -.2), (x * 1.15, 2.3, -.5), (x * 1.3, 1.2, -.72), (x * 1.35, .25, -.86), (x * 1.5, .05, -1.3), (x * 1.9, .045, -2.6), (x * 1.2 + .15 * math.sin(s * 3 + 1), .045, -4.6), (x * 1.6, .045, -6.6), (x * 1.4, .045, -8.9)], .034, RUBBER, "Rubber", 9, smooth=4)
+    for k in range(4):      # the lamps' bezels; the glass itself is lit in the game
+        x = -.54 + k * .36; f.lathe([(.075, 0), (.078, .012), (.062, .03), (.055, .03), (.052, .012)], STEEL, "Alloy", 18, (x, 1.86, -.095), "z")
+        f.box((x, 1.755, -.09), (.12, .05, .006), CREAM, r=0)
+        if k < 3: f.text(str(k + 1), (x, 1.755, -.0865), .04, DARK, deep=.001)
+        else:
+            f.lathe([(.011, 0), (.011, .001)], 0x2b6f9e, seg=12, at=(x, 1.75, -.0865), axis="z"); f.plate([(-.0095, 0), (.0095, 0), (0, .022)], .001, 0x2b6f9e, r=0, at=(x, 1.755, -.0862))
+    f.box((0, 2.0, z + .02), (1.5, .17, .02), CREAM, r=.004); f.text("MAIN SWITCH", (0, 2.0, z + .0315), .11, RED, deep=.002)
+    with f.at((0, .3, z - .03)):
+        f.box((0, 0, 0), (1.5, .2, .012), YELLOW, r=0)
+        for i in range(8): f.plate([(-.72 + i * .19, -.1), (-.63 + i * .19, -.1), (-.56 + i * .19, .1), (-.65 + i * .19, .1)], .003, DARK, r=0, at=(0, 0, .007))
+    return f
+
+def switch_lever():
+    """Three copper blades on one bar, standing up from their hinge: this is the switch closed."""
+    f = Forge(58, light=True)
+    for s in (-1, 0, 1): f.box((s * .36, .27, 0), (.03, .6, .06), COPPER, "Alloy", .004); f.box((s * .36, .47, .045), (.05, .07, .05), DARK, r=.004)
+    f.tube([(-.42, .47, .075), (.42, .47, .075)], .022, DARK)
+    for s in (-1, 1): f.tube([(s * .12, .47, .075), (s * .12, .47, .2), (s * .12, .5, .25)], .014, STEEL, "Alloy", smooth=2)
+    f.lathe([(.026, -.17), (.034, -.15), (.031, 0), (.034, .15), (.026, .17)], RED, seg=16, at=(0, .5, .25), axis="x"); return f
+
 def ball(R=.15):
     """A football: twelve dark pentagons, twenty pale hexagons, stitched in."""
     f = Forge(55); g = (1 + 5 ** .5) / 2; ico = [Vector(p).normalized() for a in (-1, 1) for b in (-g, g) for p in ((0, a, b), (a, b, 0), (b, 0, a))]
@@ -134,7 +175,7 @@ def ball(R=.15):
         f.take(bm, col, "Rubber", sharp=60, jitter=.03, face=tuple(n))
     return f
 
-props = dict(GasCart=gas_cart(), GasCartBurnt=gas_cart_burnt(), Vending=vending(), CranePost=crane_post(), Standpipe=standpipe(), Genset=site_plant.generator("yellow"), Ball=ball())
+props = dict(GasCart=gas_cart(), GasCartBurnt=gas_cart_burnt(), Vending=vending(), CranePost=crane_post(), Standpipe=standpipe(), Switch=switch(), SwitchLever=switch_lever(), Ball=ball())
 for n, f in props.items():
     if n == "Ball": continue
     lit = [p[3].copy() for p in f.parts]; f.shade(rays=40)

@@ -13,6 +13,8 @@ const LOAD = [
   { mesh: /paint solid/, x: [6, 10], y: [13, 14], z: [25, 28.5] },
 ];
 const ROPE_TOP = 13.7;
+/** The main switch open: its blades hang out towards whoever comes to close it. */
+const LEVER_OPEN = 1.95;
 
 /** One mesh per model and material, unpacked to plain metres. */
 async function loadKit(THREE: Three, GLTFLoader: any) {
@@ -90,7 +92,7 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
   (scene.userData.nightGlow ||= []).push([lit, .4, 1.15]);
 
   const shape = (piece: string, part = "Painted") => join(THREE, kit[piece][part]);
-  const whole = shape("GasCart"), burnt = shape("GasCartBurnt"), post = shape("CranePost"), machine = shape("Vending"), front = shape("Vending", "Lit"), football = shape("Ball"), genset = shape("Genset"), standpipe = shape("Standpipe");
+  const whole = shape("GasCart"), burnt = shape("GasCartBurnt"), post = shape("CranePost"), machine = shape("Vending"), front = shape("Vending", "Lit"), football = shape("Ball"), standpipe = shape("Standpipe"), board = shape("Switch"), blades = shape("SwitchLever");
   const add = (geometry: ThreeTypes.BufferGeometry, material: ThreeTypes.Material, thing: Thing, name: string, still = true) => {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = `Thing / ${name}`; mesh.position.set(thing.x, thing.y, thing.z); mesh.rotation.y = thing.ry;
@@ -105,13 +107,18 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
     const turned = Math.abs(Math.sin(thing.ry)) > .7, [a, b] = turned ? [d, w] : [w, d];
     scene.userData.propColliders.push({ minX: thing.x - a / 2, maxX: thing.x + a / 2, minZ: thing.z - b / 2, maxZ: thing.z + b / 2, minY: 0, maxY: h });
   };
+  let lever: ThreeTypes.Mesh | null = null;
   const carts = new Map<Thing, ThreeTypes.Mesh>(), balls = new Map<Thing, ThreeTypes.Mesh>();
   for (const thing of objects.things) {
     if (thing.kind === "gas") { carts.set(thing, add(whole, painted, thing, "gas bottles", false)); block(thing, .68, .62, 1.3); }
     if (thing.kind === "crane") { add(post, painted, thing, "crane control"); block(thing, .6, .5, 1.7); }
     if (thing.kind === "vending") { add(machine, painted, thing, "drinks"); add(front, lit, thing, "drinks front"); block(thing, 1, .76, 1.96); }
-    if (thing.kind === "generator" && thing.own) { add(genset, painted, thing, "generator"); block(thing, 2.5, 1.12, 1.4); }
     if (thing.kind === "hydrant" && thing.own) { add(standpipe, painted, thing, "standpipe"); block(thing, .5, .4, 1.2); }
+    if (thing.kind === "switch") {
+      add(board, painted, thing, "main switch"); block(thing, 1.9, .86, 2.4);
+      lever = add(blades, painted, thing, "main switch lever", false);
+      lever.position.y += .9; lever.position.z += .02; lever.rotation.x = LEVER_OPEN;
+    }
     if (thing.kind === "ball") balls.set(thing, add(football, leather, thing, "football", false));
   }
   const load = cutLoose(THREE, scene);
@@ -136,13 +143,39 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
     new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, fog: false, name: "Things / soaked mark" }), 24);
   marks.name = "Soaked marks"; marks.count = 0; marks.frustumCulled = false; marks.renderOrder = 6; marks.userData.noInstancing = true;
   const turn = new THREE.Quaternion(), markAt = new THREE.Matrix4(), markSize = new THREE.Vector3(), markPlace = new THREE.Vector3();
-  scene.add(group, load, marks);
+  // The lamps that say how far it has come: one per generator and one for the water on the main switch, and one on each generator.
+  const generators = objects.things.filter(t => t.kind === "generator"), main = objects.things.find(t => t.kind === "switch")!;
+  const bulb = new THREE.SphereGeometry(1, 12, 8);
+  const lamps = new THREE.InstancedMesh(bulb, new THREE.MeshBasicMaterial({ name: "Things / lamps" }), 4 + generators.length);
+  lamps.name = "Switch lamps"; lamps.userData.noInstancing = true; lamps.frustumCulled = false;
+  const lampAt = new THREE.Matrix4(), OFF = new THREE.Color(0x10181c), ON = new THREE.Color(.35, 1.5, 2.6), HOT = new THREE.Color(3, 3.4, 4);
+  for (let i = 0; i < 4; i++) lamps.setMatrixAt(i, lampAt.makeScale(.05, .05, .03).setPosition(main.x - .54 + i * .36, main.y + 1.86, main.z - .075));
+  generators.forEach((g, i) => lamps.setMatrixAt(4 + i, lampAt.makeScale(.07, .09, .07).setPosition(g.x + .95, g.y + 1.43, g.z + .3)));
+  for (let i = 0; i < lamps.count; i++) lamps.setColorAt(i, OFF);
+  scene.add(group, load, marks, lamps);
   env.lightStreet(THREE, group);
   const ropes = group.children.filter(o => o.userData.rope), roll = new THREE.Vector3();
-  let hung = 0;
+  let hung = 0, lampsNow = "", swung = -1;
 
   return {
     group, load,
+    /** `wet`: the ground is. `blaze` 0..1: the storm is running through the switch. */
+    showChain(wet: boolean, blaze = 0) {
+      // Generators light up in the order they were started, whichever they are.
+      const running = generators.filter(g => g.done).length, now = `${generators.map(g => +g.done)}${+wet}${blaze > 0 ? Math.random() : 0}`;
+      if (now !== lampsNow) {
+        lampsNow = now;
+        const lit = (on: boolean) => blaze > 0 ? (Math.random() < .8 ? HOT : OFF) : on ? ON : OFF;
+        for (let i = 0; i < 3; i++) lamps.setColorAt(i, lit(i < running));
+        lamps.setColorAt(3, lit(wet));
+        generators.forEach((g, i) => lamps.setColorAt(4 + i, lit(g.done)));
+        lamps.instanceColor!.needsUpdate = true;
+      }
+      // Closed in a fifth of a second with a small bounce; it falls open again by itself afterwards.
+      const t = main.t, shut = main.state === "on" ? Math.min(1, (t / .16) ** 2) - (t > .16 && t < .34 ? .09 * Math.sin((t - .16) / .18 * Math.PI) : 0)
+        : main.state === "rest" ? 1 - Math.min(1, (t / .5) ** 2) : 0;
+      if (shut !== swung && lever) { swung = shut; lever.rotation.x = LEVER_OPEN * (1 - shut); }
+    },
     clearMarks() { marks.count = 0; },
     /** Mark one soaked body this frame. `left`: seconds until it is dry. */
     mark(x: number, y: number, z: number, left: number, view: ThreeTypes.Camera) {
@@ -196,13 +229,17 @@ const PRESETS: Record<string, any> = {
   soakDrip: { layer: "alpha", shape: 1, life: [.4, .62], size: [.3, .36], color: [0xffffff, 0xe6f2f6], alpha: 1, gravity: 9.8, drag: .1, attack: 0, stretch: 1.8, occlusion: .4 },
   soakVeil: { layer: "alpha", shape: 4, life: [.5, .8], size: [.45, .95], color: [0xf4fafc, 0xdcebf0], alpha: .3, gravity: 1.6, drag: 1.4, attack: .15, occlusion: .45 },
   soakSteam: { layer: "alpha", shape: 14, life: [.6, 1.1], size: [.5, 1.5], clip: [.2, .9], color: [0xf4f8fa, 0xdde6ea], alpha: .4, gravity: -.8, drag: 1.5, attack: .1, occlusion: .6 },
+  genSmoke: { layer: "alpha", shape: 14, life: [1, 1.9], size: [.16, .85], clip: [.2, .9], color: [0x34322f, 0x5a5650], alpha: .34, gravity: -.5, drag: .8, attack: .1, occlusion: .8 },
+  gridSpark: { layer: "add", shape: 1, life: [.25, .7], size: [.42, .08], color: [0xf4f9ff, 0x5f9cff], gravity: 13, drag: .6, hard: 2.4 },
+  gridFlash: { layer: "add", life: [.16, .22], size: [4.6, .8], color: [0xeaf4ff, 0x6fa8ff], alpha: .8, gravity: 0, hard: 1.3 },
+  gridSmoke: { layer: "alpha", shape: 14, life: [1.2, 2.4], size: [.6, 2.3], clip: [.2, .95], color: [0x4a4c50, 0x8b9096], alpha: .5, gravity: -.9, drag: 1.4, attack: .1, occlusion: .8 },
   mainSplash: { layer: "alpha", shape: 1, life: [.22, .42], size: [.28, .46], color: [0xffffff, 0xe4edf0], alpha: .75, gravity: 12, drag: .8, attack: 0, stretch: 1.6, occlusion: .55 },
 };
 
 export function createThingEffects(hands: Hands) {
   const { particles, strike } = hands, up = { x: 0, y: 1, z: 0 }, rand = (a: number, b: number) => a + Math.random() * (b - a);
   for (const [name, preset] of Object.entries(PRESETS)) particles.definePreset(name, preset);
-  const owed = { jet: 0, mist: 0, splash: 0, drops: 0 };
+  const owed = { seep: 0, smoke: 0, jet: 0, mist: 0, splash: 0, drops: 0 };
   const due = (key: keyof typeof owed, perSecond: number, dt: number) => { owed[key] += perSecond * dt; const n = Math.floor(owed[key]); owed[key] -= n; return Math.min(n, 24); };
   /** Is there room for the many small drops? */
   const drops = (n: number, each: (drop: any) => void) => { const w = hands.weather(); if (w?.drop) for (let i = 0; i < n; i++) each(w.drop); };
@@ -236,6 +273,29 @@ export function createThingEffects(hands: Hands) {
     crackle(x: number, y: number, z: number) {
       for (let i = 0; i < 12; i++) { const a = rand(0, 6.283), v = rand(1.2, 3.6); particles.spawn("mainSplash", x, y + rand(-.4, .4), z, Math.sin(a) * v, rand(.4, 2.6), Math.cos(a) * v, 0, 0, 1.1); }
       for (let i = 0; i < 2; i++) particles.spawn("soakSteam", x + rand(-.2, .2), y + rand(-.2, .4), z + rand(-.2, .2), rand(-.4, .4), rand(.4, 1), rand(-.4, .4), 0, 0, 1);
+    },
+
+    /** An open hydrant after its first burst: water welling up and running off. */
+    seep(x: number, y: number, z: number, dt: number) {
+      for (let i = due("seep", 26, dt); i > 0; i--) {
+        const a = rand(0, 6.283), v = rand(.3, 1.3);
+        particles.spawn(i % 3 ? "mainSplash" : "soakVeil", x, y + .7, z, Math.sin(a) * v, rand(.8, 2.2), Math.cos(a) * v, 0, 0, 1);
+        const d = rand(.2, 1.1); hands.wake()?.press(x + Math.sin(a) * d, z + Math.cos(a) * d, x + Math.sin(a) * d, z + Math.cos(a) * d, .14, .02);
+      }
+    },
+    /** A generator left running: its exhaust. */
+    exhaust(x: number, y: number, z: number, dt: number) {
+      for (let i = due("smoke", 5, dt); i > 0; i--) particles.spawn("genSmoke", x - .9, y + 1.5, z - .2, rand(-.15, .15), rand(.7, 1.3), rand(-.15, .15), 0, 0, 1);
+    },
+    /** The current goes along the ground. */
+    spark(x: number, y: number, z: number, n: number, force = 1) {
+      for (let i = 0; i < n; i++) { const a = rand(0, 6.283), v = rand(1.5, 7) * force; particles.spawn("gridSpark", x, y, z, Math.sin(a) * v, rand(1, 6) * force, Math.cos(a) * v, 0, 0, 1); }
+    },
+    /** Somebody is finished: what is left goes up as light and steam. */
+    finish(x: number, y: number, z: number) {
+      this.spark(x, y, z, 22, 1.5); this.crackle(x, y, z);
+      particles.spawn("gridFlash", x, y, z, 0, 0, 0, 0, 0, 1);
+      for (let i = 0; i < 4; i++) particles.spawn("gridSmoke", x + rand(-.3, .3), y + rand(-.6, .5), z + rand(-.3, .3), rand(-.5, .5), rand(.6, 1.8), rand(-.5, .5), 0, 0, 1);
     },
 
     /** One frame of the column. `force`: a standpipe has less behind it than a street main, and a deck above it. */
