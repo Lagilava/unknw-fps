@@ -100,7 +100,7 @@ function loadModule(name) {
 let zombieMotion;
 function zombieActs() {
   const { STRAINS, dealStrain, readZombieMotion } = zombieMotion.code, strain = STRAINS[dealStrain()], moves = zombieMotion.moves;
-  return { strain, setDead() {}, prowlSpeed: moves[strain.prowl]?.speed ?? .5, chooseBlow(leap) {
+  return { strain, setDead() {}, missed(strike) { const m = moves[strike.name + "Miss"]; if (m) { strike.name += "Miss"; strike.seconds = m.seconds; } }, prowlSpeed: moves[strain.prowl]?.speed ?? .5, chooseBlow(leap) {
     const name = leap ? "pounce" : strain.blows[Math.floor(Math.random() * strain.blows.length)];
     return { name, time: 0, hits: moves[name].hits, seconds: moves[name].seconds, landed: 0 };
   } };

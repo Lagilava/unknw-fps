@@ -2407,6 +2407,7 @@ declare module "three" {
       shadowTint: [cv("shadowR", L.shadowTint[0]), cv("shadowG", L.shadowTint[1]), cv("shadowB", L.shadowTint[2])],
       highTint: [cv("highR", L.highTint[0]), cv("highG", L.highTint[1]), cv("highB", L.highTint[2])],
       halation: cv("gloss", L.halation), glow: cv("bloomStrength", L.glow), vignette: cv("vignette", L.vignette), grain: cv("grain", L.grain),
+      soft: cv("lensSoftness", L.soft), focus: cv("focusFalloff", L.focus),
       chroma: cv("chromaIntensity", L.chroma), chromaOffset: cv("chromaOffset", L.chromaOffset),
     });
     cinematicCfg.glowKnee   = cv("bloomThreshold", 0.45);
@@ -2493,6 +2494,8 @@ declare module "three" {
     // through the composer when post is on, so every pass is compiled and warm
     // before the first gameplay frame (see cinematicRenderPass).
     const useComposer = wantsComposer() && composer && rendererBackend !== "webgpu";
+    // Aiming at something brings it into focus, however far away it is.
+    if (cinematicPass) cinematicPass.uniforms.uFocusOn.value = arenaPass?.enabled ? 1 - viewState.ads : 0;
     if (menuBackdropActive()) {
       if (menuBackdrop.warmFrames < MENU_WARM_FRAMES) {
         menuBackdrop.warmFrames++;
@@ -9816,7 +9819,7 @@ function createLightningEffect() {
         vx = s.vx; vz = s.vz;
       }
     } else if (s.landed < s.hits.length && far > .9) {
-      const v = Math.min(3.6, (far - .85) / Math.max(.08, s.hits[s.landed] - s.time));
+      const v = Math.min(s.hits[0] > .9 ? 1.5 : 3.6, (far - .85) / Math.max(.08, s.hits[s.landed] - s.time)); // in a slow, heavy blow the feet are planted
       vx = dx / far * v; vz = dz / far * v;
     }
     enemy.smoothVelX = vx; enemy.smoothVelZ = vz;
@@ -9824,7 +9827,7 @@ function createLightningEffect() {
     while (s.landed < s.hits.length && s.time >= s.hits[s.landed]) {
       s.landed++; enemy.attackPulse = 1;
       const yawNow = enemy.mesh.rotation.y, ahead = (-Math.sin(yawNow) * dx - Math.cos(yawNow) * dz) / far;
-      if (far > (s.leap ? 1.4 : 1.5) || (ahead < .25 && far > .5)) continue;
+      if (far > (s.leap ? 1.4 : 1.5) || (ahead < .25 && far > .5)) { anim.missed(s); continue; }
       const damage = Math.round((enemy.damage[0] + Math.random() * (enemy.damage[1] - enemy.damage[0])) * s.weight);
       if (landEnemyBlow(enemy, enemyTarget, damage, s.leap ? 7 : s.landed < s.hits.length ? 1.5 : 6.4)) return "killed";
     }
@@ -12586,6 +12589,7 @@ async function spawnEnemies(wave, options: any = {}) {
       else if (cue === "scream") voice("scream", .9);
       else if (cue === "leap") { voice("leap", .9, .8); s.attackAt = now + 1; }
       else if (cue === "swing") world("zombie_swing", 1.3, .6);
+      else if (cue === "slam") slamGround(enemy);
       else if (cue === "stumble") world("body_slap", .1, .7, { delay: .16 });
       else if (cue === "crack") world("body_bones", 1.5, .6, { delay: .5 });
       else if (cue === "sniff") voice("sniff", .6);
@@ -12610,6 +12614,19 @@ async function spawnEnemies(wave, options: any = {}) {
     if (inPuddle(p.x, p.z)) audio.play("land_water", { ...at, volume: .5 });
     if (p.y < .3) wetBodies?.fall(p.x, p.z, p.y, 1.6, enemy.fallVX || 0, enemy.fallVZ || 0);
   }
+  /** Two fists meant for you that met the floor instead. */
+  function slamGround(enemy) {
+    const p = enemy.mesh.position, turn = enemy.mesh.rotation.y, x = p.x - Math.sin(turn) * .8, z = p.z - Math.cos(turn) * .8;
+    const at = { at: pointAt(x, p.y + .1, z), near: 5, carry: true, priority: .7, jitter: .06 };
+    audio.play("body_fall", { ...at, volume: .95, rate: .8 });
+    audio.play("hit_concrete", { ...at, volume: .5, rate: .7 });
+    if (inPuddle(x, z)) audio.play("land_water", { ...at, volume: .7 });
+    slamAt.set(x, p.y + .06, z);
+    particleFX?.emit("dust", slamAt, slamUp, { scale: .9 });
+    const far = Math.hypot(yaw.position.x - x, yaw.position.z - z);
+    if (far < 6) cameraFX.damageShake = Math.min(1, cameraFX.damageShake + .3 * (1 - far / 6));
+  }
+  const slamAt = new THREE.Vector3(), slamUp = new THREE.Vector3(0, 1, 0);
   function sfxEnemyShotgun(enemy) {
     const p = enemy.mesh.position;
     audio.play("energy_shot", { at: chestOf(enemy), volume: .8, rate: .75, near: 6, carry: true, priority: .75 });

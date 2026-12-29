@@ -97,7 +97,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   let elapsed = 0;
   let dead = false;
   let prevAggroed = false;
-  let blowName = "", striking = 0;
+  let blowName = "", striking = 0, slammed = false;
   let prevHitFlash = 0;
   let hitSerial = 0, lastSpeed = 0, accel = 0;
   // The fall: how fast the body was travelling when it died, and how hard the last shot hit.
@@ -301,11 +301,13 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     // ── Blows ───────────────────────────────────────────────────────────────
     const swinging = strike && !crawling && ready(strike.name) ? strike.name : "";
     if (swinging) {
-      if (blowName !== swinging || strike.time < .02 && activeAction.time > .1) {
+      if (blowName && swinging === blowName + "Miss") { activeName = ""; fadeTo(swinging, .05); slammed = false; }    // it met nobody: the same blow, carried on to the floor
+      else if (blowName !== swinging || strike.time < .02 && activeAction.time > .1) {
         activeName = ""; onceLockUntil = Math.min(onceLockUntil, elapsed);
-        fadeTo(swinging, .12); body.cue(swinging === "pounce" ? "leap" : "swing");
+        fadeTo(swinging, .12); slammed = false; body.cue(swinging === "pounce" ? "leap" : "swing");
       }
       actions[swinging].time = Math.min(strike.time, actions[swinging].getClip().duration); actions[swinging].timeScale = 0;
+      if (!slammed && swinging.endsWith("Miss") && strike.time >= moves[swinging].hits[0]) { slammed = true; body.cue("slam"); }
     }
     blowName = swinging;
     striking = damp(striking, swinging ? 1 : 0, 14, dt);
@@ -388,12 +390,18 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
     return { name, time: 0, hits: m.hits, seconds: m.seconds, landed: 0 };
   }
 
+  /** The blow found nobody. A heavy one then goes on to the floor and has to be picked up again. */
+  function missed(strike) {
+    const m = moves[strike.name + "Miss"];
+    if (m) { strike.name += "Miss"; strike.seconds = m.seconds; }
+  }
+
   // initial pose
   setStrain(dealStrain());
   if (actions.idle) fadeTo("idle", 0);
 
   return {
-    perform: body.perform, chooseBlow, setStrain,
+    perform: body.perform, chooseBlow, missed, setStrain,
     get strain() { return strain; }, get prowlSpeed() { return nativeSpeed[part("prowl", "walk")]; }, get strainIndex() { return STRAINS.indexOf(strain); },
     root, model, mixer, actions, update, playOnce, setDead, dispose,
     visualSize, scale,

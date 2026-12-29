@@ -192,6 +192,16 @@ def arm(p, side, target, hint=None, amount=1.):
     """The hand to a place, and the wrist as it was: it turns with the forearm."""
     f, h = side + "ForeArm", side + "Hand"; wrist = p.D[f].T @ p.D[h]; reach(p, side + "Arm", f, h, target, hint, amount); p.D[h] = p.D[f] @ wrist
 
+def elbows(p):
+    """The arms where they are, turned about their own length as a real elbow has it: it is a hinge, so the way it bends says how the arm lies.
+    A hand sent far from where the recording had it otherwise comes with a twisted arm."""
+    for s in ("Left", "Right"):
+        a, f, h = s + "Arm", s + "ForeArm", s + "Hand"; u, l = p.at(f) - p.at(a), p.at(h) - p.at(f); n = np.cross(u, l)
+        if np.linalg.norm(n) < 1e-4: continue
+        frame = lambda d, n: np.stack([unit(d), unit(n), np.cross(unit(d), unit(n))], 1); wrist = p.D[f].T @ p.D[h]
+        for b, c, d in ((a, f, u), (f, h, l)): r = unit(OFF[c]); p.D[b] = frame(d, n) @ frame(r, np.cross(r, unit(Z - r * (r @ Z)))).T
+        p.D[h] = p.D[f] @ mix(np.eye(3), wrist, .35)
+
 # ── keys ──
 def curve(keys, t, period=None):
     """Smooth through every key, flat at the ends and at every turning point, so nothing overshoots."""

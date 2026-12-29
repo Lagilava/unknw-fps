@@ -29,7 +29,8 @@ const VERTEX = /* glsl */`
   void main() {
     fAt = aAt; fWay = aWay; fTint = aTint; fCone = aCone;
     vec3 z = aWay.xyz, x = normalize(abs(z.y) > .9 ? cross(vec3(1., 0., 0.), z) : cross(vec3(0., 1., 0.), z)), y = cross(z, x);
-    float wide = sqrt(1. - aCone.x * aCone.x) / aCone.x * 1.06 * aWay.w; // the hull has flat sides: a little wider
+    float edge = mix(aCone.x, aCone.y, .12); // outside this a beam is too faint to see
+    float wide = sqrt(1. - edge * edge) / edge * 1.06 * aWay.w; // the hull has flat sides: a little wider
     vWorld = aAt.xyz + (x * position.x + y * position.y) * wide * position.z + z * position.z * aWay.w;
     gl_Position = aTint.r + aTint.g > 0. ? uProj * uView * vec4(vWorld, 1.) : vec4(2., 2., 2., 1.);
   }`;
@@ -53,7 +54,7 @@ const FRAGMENT = /* glsl */`
     vec4 v = uInvProj * vec4(vec3(uv, d) * 2. - 1., 1.); v.xyz /= v.w;
     if (d < .999999) far = min(far, length(v.xyz));
     // Where the ray enters the cone (it leaves at the hull's back, which is what is drawn).
-    vec3 o = eye - fAt.xyz, w = fWay.xyz; float c2 = fCone.x * fCone.x, dw = dot(ray, w), ow = dot(o, w), near = 0.;
+    vec3 o = eye - fAt.xyz, w = fWay.xyz; float edge = mix(fCone.x, fCone.y, .12), c2 = edge * edge, dw = dot(ray, w), ow = dot(o, w), near = 0.;
     float A = dw * dw - c2, B = dw * ow - dot(ray, o) * c2, C = ow * ow - dot(o, o) * c2;
     if (C < 0. || ow < 0. || ow > fWay.w) {
       near = 1e9; float q = B * B - A * C;
@@ -62,8 +63,8 @@ const FRAGMENT = /* glsl */`
     }
     if (near >= far) discard;
     // Samples crowd where the ray passes closest to the lamp, because the light does.
-    float tc = -dot(o, ray), h = sqrt(max(dot(o, o) - tc * tc, 0.) + .16), a0 = atan(near - tc, h), a1 = atan(far - tc, h), sum = 0.;
-    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+    float tc = -dot(o, ray), h = sqrt(max(dot(o, o) - tc * tc, 0.) + .16), a0 = atan(near - tc, h), a1 = atan(far - tc, h), sum = 0., mist = 0.;
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); int last = -9;
     for (int i = 0; i < TAPS; i++) {
       float t = tc + h * tan(mix(a0, a1, (float(i) + ign) / float(TAPS)));
       vec3 p = eye + ray * t, l = p - fAt.xyz; float r = length(l); l /= max(r, 1e-3);
@@ -72,9 +73,12 @@ const FRAGMENT = /* glsl */`
       // Under a deck there is no light from above it.
       vec2 s = (p.xz - uRoofBox.xy) * uRoofBox.zw; float roof = textureLod(uRoofs, s, 0.).r;
       beam *= 1. - smoothstep(p.y + .15, p.y + .5, roof) * step(roof, fAt.y - 1.6);
+      if (beam < .002) continue;
       float turn = dot(l, ray); // towards the eye the drops throw far more light than to the side
       beam *= pow(r + .3, .8); // a reflector holds the beam together: it thins with distance, not with its square
-      sum += beam * (1. + uAir.x * billow(p)) * (.7 + .9 * pow(max(-turn, 0.), 3.));
+      turn = max(-turn, 0.);
+      if (i > last + 1) { mist = billow(p); last = i; } // the billows are wider than two samples are apart
+      sum += beam * (1. + uAir.x * mist) * (.7 + .9 * turn * turn * turn);
     }
     float light = sum / float(TAPS) * (a1 - a0) / h;
     // Standing in a beam and looking up it, the veil would lie over everything there is to see: most of it is taken back.
