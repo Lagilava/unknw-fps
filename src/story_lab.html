@@ -6,12 +6,23 @@
 import { createStage } from "./modules/story_stage.ts";
 const stage = createStage(); document.body.append(stage.canvas);
 window.shot = async (name, time = 1) => { stage.begin("visit", { who: "juno_17", grey: 0, coat: [.2, .03, .02] }); await stage.cut(name); stage.draw(.01, 1); stage.draw(time, 1); return stage.canvas.toDataURL("image/jpeg", .92); };
+window.roll = async (name, seconds, bare = false) => { stage.bare = bare; stage.begin("visit", { who: "juno_17", grey: 0, coat: [.2, .03, .02] }); await (await import("./modules/story_moves.ts")).fetchMoves(); await stage.cut(name); const out = []; let t = 0; for (const at of seconds) { while (t < at - .001) { const step = Math.min(.2, at - t); stage.draw(step, 1); t += step; } out.push(stage.canvas.toDataURL("image/jpeg", .88)); } return out; };
 window.pose = async (set, look, pose, smears = 0, time = 1, bare = false) => { stage.bare = bare; stage.begin(set, look, pose, smears); for (let i = 0; i < 200 && !stage.ready; i++) await new Promise(r => setTimeout(r, 50)); await new Promise(r => setTimeout(r, 300)); stage.draw(time, 1); return stage.canvas.toDataURL("image/jpeg", .92); };
+// A strip of somebody moving: film("juno_17", "cry", { zoom: 1 }, [0, .5, 1, ...]) gives one picture per second listed.
+window.film = async (who, move, pose, seconds, { set = "visit", bare = false, coat = [.24, .028, .018] } = {}) => {
+  stage.bare = bare; stage.begin(set, { who, grey: who === "adeyemi_60" ? .55 : 0, coat }, pose); await (await import("./modules/story_moves.ts")).fetchMoves();
+  for (let i = 0; i < 200 && !stage.ready; i++) await new Promise(r => setTimeout(r, 50));
+  stage.move(move, 0); const out = []; let t = 0;
+  for (const at of seconds) { while (t < at) { stage.draw(.05, 1); t += .05; } stage.draw(.05, 1); t += .05; out.push(stage.canvas.toDataURL("image/jpeg", .85)); }
+  return out;
+};
 document.body.dataset.ready = "1";
 </script>
 <script type="module">
 // The real scenes, silent: storyLab.visit("juno_4"), storyLab.prologue(), storyLab.ending(20), storyLab.finale().
 import * as juno from "./modules/juno.ts";
-const mute = { play: () => ({ stop() {} }), duck() {} };
-window.storyLab = { visit: id => juno.visit(mute, id), prologue: () => juno.prologue(mute), ending: n => juno.playEnding(mute, n, () => {}), finale: () => juno.playFinale(mute, () => {}) };
+// What would have been heard, and when, for putting sound to a recording: window.heard.
+window.heard = [];
+const mute = { play: (name, o = {}) => { const one = { name, at: performance.now() / 1000 + (o.delay || 0), volume: o.volume ?? 1, loop: !!o.loop }; heard.push(one); return { stop(fade = .02) { one.end ??= performance.now() / 1000; one.fade = fade; } }; }, duck() {} };
+window.storyLab = { visit: id => juno.visit(mute, id), prologue: () => juno.playPrologue(mute), ending: n => juno.playEnding(mute, n, () => {}), finale: () => juno.playFinale(mute, () => {}) };
 </script>

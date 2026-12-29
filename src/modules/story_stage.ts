@@ -7,8 +7,10 @@
 // The last pass, FILM, makes it a print rather than a render: the scene is "shot" on worn 16 mm at
 // FILM_FPS, so grade, halation, weave, grain, scratches and dust all belong to one strip of film.
 
-import { createCast } from "./story_people";
+import { createCast, type Part, type Plate } from "./story_people";
+import { PLATES } from "./story_plates";
 import type { Performance } from "./story_acting";
+import type { MoveName } from "./story_moves";
 
 export type SetName = "visit" | "bus" | "bed";
 const SET: Record<SetName, number> = { visit: 0, bus: 1, bed: 2 };
@@ -27,35 +29,102 @@ const GRADES = {
 export type GradeName = keyof typeof GRADES;
 
 /** The cutaways. `from` and `to` are [x, y, zoom] of the framing, eased over `over` seconds. */
-interface Move { grade: GradeName; from: [number, number, number]; to: [number, number, number]; over: number }
+interface Move {
+  grade: GradeName; from: [number, number, number]; to: [number, number, number]; over: number;
+  /** The picture of another entry, framed or played differently. */
+  of?: string;
+  /** What the people in it do, in the order build-story-shots.py put them there. */
+  parts?: Part[];
+  /** Rain falling through it (how much), and light that is not steady: a television, a candle, lamps going by. */
+  rain?: number; unsteady?: "tv" | "candle" | "passing";
+}
+/** One entry per cutaway. `from` and `to` frame it (x, y, closeness). No picture may appear in two visits (asked for): one that comes
+ *  back inside its own scene does so `of` the first, closer in or further on. */
 export const SHOTS = {
+  // The opening
   table: { grade: "home", from: [.0, -.03, 1.06], to: [.02, .05, 1.30], over: 9 },
-  sunday: { grade: "home", from: [0, 0, 1.04], to: [.05, .02, 1.22], over: 11 },
-  gone: { grade: "home", from: [.05, .02, 1.22], to: [.06, .02, 1.30], over: 8 },
-  bus: { grade: "night", from: [.05, .0, 1.12], to: [-.05, .0, 1.12], over: 7 },
+  sunday: { grade: "home", from: [0, 0, 1.04], to: [.06, .03, 1.28], over: 20, parts: [
+    // She sings at the sink, is told to be quiet, stands there, and goes.
+    { beats: [{ t: 0, over: .1, talk: .5, face: { smile: .3 } }, { t: 7, look: [-.35, .05, .14], face: { smile: .5 } }, { t: 12.4, over: .3, talk: 0, look: [-.55, 0, 0], face: { brows: .7, smile: 0 }, move: "wait" }, { t: 14.5, over: 1.4, look: [-.2, .30, 0], face: { sad: .9 } }, { t: 17, over: .9, move: "walk", turn: 1.35, look: [0, .30, 0], go: [.8, .05], face: { sad: .9 } }] },
+    { beats: [{ t: 0, move: "lap" }, { t: 10, over: 1.2, move: "slump", look: [0, .30, 0] }, { t: 12, over: .35, move: "sit", look: [.15, -.12, .05] }, { t: 15.2, over: 1.6, look: [.05, .30, 0], move: "slump" }] }] },
+  bus: { grade: "night", from: [.05, .0, 1.12], to: [-.05, .0, 1.12], over: 7, rain: .8 },
+  tin: { grade: "home", from: [0, 0, 1.05], to: [.03, .03, 1.34], over: 7 },
+  waiting: { grade: "night", from: [-.02, 0, 1.04], to: [.03, .02, 1.22], over: 8, rain: .25, parts: [{ beats: [{ t: 1.6, over: 1.3, look: [.30, .02, 0] }, { t: 4, over: 1.2, look: [-.1, .26, .06], face: { sad: .7 } }] }] },
   phone: { grade: "night", from: [0, 0, 1.05], to: [0, -.03, 1.30], over: 7 },
   studio: { grade: "show", from: [0, 0, 1.0], to: [0, -.02, 1.20], over: 14 },
+  host: { grade: "show", from: [.02, 0, 1.03], to: [-.05, .04, 1.30], over: 9, parts: [{ beats: [{ t: 0, over: .1, talk: .6, face: { smile: .5, brows: .3 } }, { t: 3, over: 1, talk: .6, look: [.25, .04, .06], face: { smile: .7, brows: .5 }, move: "tell" }, { t: 6.4, over: .8, talk: .5, look: [.05, 0, 0], face: { smile: .8 } }] }] },
   frozen: { grade: "ice", from: [0, -.02, 1.05], to: [0, .05, 1.38], over: 11 },
+  ready: { grade: "show", from: [0, 0, 1.05], to: [.02, .06, 1.42], over: 7, parts: [{ soft: .6, beats: [{ t: 0, over: .01, move: "wait" }, { t: 1.4, over: .5, look: [-.35, -.05, 0], face: { brows: .5, sad: .4 } }, { t: 3, over: .9, look: [.05, .02, 0], face: { brows: .2, sad: .7 } }] }] },
+  chipshop: { grade: "home", from: [0, 0, 1.03], to: [-.02, .06, 1.38], over: 8, unsteady: "tv", parts: [{ beats: [{ t: 1.5, over: .4, look: [.12, -.20, 0], face: { brows: .4 } }, { t: 2.8, over: 1, move: "still", look: [.08, -.24, 0], face: { brows: .9, sad: .5, open: .18 } }] }] },
+  // Week 1
+  behind_glass: { grade: "ice", from: [.05, 0, 1.06], to: [.04, .02, 1.20], over: 8, parts: [{ beats: [{ t: 1.2, over: 1.2, look: [.05, -.04, 0] }, { t: 3.4, over: .8, look: [.12, .18, .08], move: "hug" }] }] },
+  tvset: { grade: "home", from: [.05, .03, 1.02], to: [.05, .06, 1.22], over: 9, unsteady: "tv", parts: [{ beats: [{ t: 0, over: .1, look: [.25, .15, 0] }, { t: 1.4, over: .35, look: [.05, -.34, 0] }, { t: 3.6, over: 1.4, move: "hug", look: [.05, -.30, .05] }] }] },
+  // Week 2
+  doormat: { grade: "home", from: [.02, -.02, 1.10], to: [-.06, -.10, 1.55], over: 7, parts: [{ beats: [{ t: 2.4, over: 1.4, look: [.05, .42, .10] }] }] },
+  // Week 4
+  classroom: { grade: "morning", from: [-.06, 0, 1.04], to: [.07, .02, 1.26], over: 7, parts: [{ beats: [{ t: 1.6, over: .8, look: [-.05, .30, 0], face: { sad: .8 } }, { t: 3.4, over: .6, look: [-.30, .06, 0], face: { sad: .7, brows: .3 } }] }] },
+  // Week 7
+  shelving: { grade: "home", from: [.05, 0, 1.06], to: [-.04, .03, 1.26], over: 7, parts: [{ hold: { hand: "r", size: [.035, .20, .14], at: [0, -.12, .03], colour: [.32, .10, .05] }, beats: [{ t: 0, over: .1, face: { smile: .5 } }, { t: 2.6, over: .8, look: [-.55, -.10, .05], face: { smile: .7 } }] }] },
+  // Week 11
+  lastbus: { grade: "night", from: [-.08, 0, 1.06], to: [-.13, .02, 1.30], over: 12, unsteady: "passing", rain: .12, parts: [{ beats: [{ t: 0, over: .1, face: { blink: 1 } }, { t: 5.2, over: .3, move: "sit", look: [.35, -.02, .10], face: { blink: 0, brows: .6 } }, { t: 7, over: 1, look: [.55, .02, 0], face: { blink: .1, smile: .3 } }] }] },
+  birthday: { grade: "home", from: [0, 0, 1.05], to: [0, .03, 1.36], over: 8, unsteady: "candle", parts: [{ beats: [{ t: 1.8, over: 1.2, look: [.05, .20, .08], face: { sad: .6, smile: .15 } }, { t: 4, over: 1.4, look: [-.25, .04, .05], face: { sad: .9 } }] }] },
+  // Week 16
+  eaten: { grade: "home", from: [.01, .01, .98], to: [.0, .02, 1.07], over: 8, parts: [
+    { beats: [{ t: 2.2, over: .8, look: [.15, -.08, 0], face: { smile: .2 } }] }, { beats: [{ t: 1, over: .8, look: [.10, .22, 0] }, { t: 3, over: 1, look: [-.05, .02, 0], face: { smile: .3, sad: .3 } }, { t: 4.6, over: 1.3, look: [.05, .28, .04], face: { sad: .7 } }] }] },
+  leftovers: { grade: "home", from: [0, -.11, 1.30], to: [0, -.17, 1.58], over: 8 },
+  // Week 21
+  fridge: { grade: "ice", from: [0, .02, 1.04], to: [0, .05, 1.24], over: 6, parts: [{ beats: [{ t: 0, over: .01, move: "still" }, { t: 1.4, over: .8, look: [.02, .32, .02], face: { brows: .6, sad: .4 } }, { t: 3.4, over: 1, look: [.10, .12, -.10], face: { sad: .8, blink: .4 } }] }] },
+  outside: { grade: "night", from: [0, 0, 1.03], to: [-.08, .02, 1.36], over: 8, parts: [{ beats: [{ t: 0, over: .1, face: { angry: .7 } }, { t: 1.8, over: .6, go: [.0, .05], look: [.45, .02, 0], face: { angry: .9 } }, { t: 4, over: 1.4, move: "hug", look: [.25, .22, .06], face: { sad: .9 } }] }] },
+  counting: { grade: "home", from: [0, 0, 1.12], to: [0, .02, 1.46], over: 7, parts: [{ beats: [{ t: 2.2, over: 1.2, look: [-.10, .36, .08], face: { sad: .6, blink: .3 } }] }] },
+  // Week 26
+  party: { grade: "home", from: [0, 0, 1.04], to: [.03, .03, 1.28], over: 6, unsteady: "candle", parts: [
+    { beats: [{ t: 0, over: .1, face: { smile: 1, open: .12 } }, { t: 2.4, over: .6, look: [-.40, 0, .05], face: { smile: .9 } }] }, { beats: [{ t: 0, over: .1, face: { smile: .6 } }, { t: 1.8, over: .8, look: [.35, .05, .06], face: { smile: .8 } }] }] },
+  topdeck: { grade: "night", from: [.04, 0, 1.05], to: [-.06, .02, 1.34], over: 9, unsteady: "passing", parts: [{ beats: [{ t: 0, over: .01, move: "still", look: [.15, -.10, 0], face: { smile: .2 } }, { t: 1.4, over: 1, talk: .5, look: [.35, -.16, .10], face: { smile: .45 } }, { t: 4.6, over: .9, talk: .45, look: [-.05, -.14, -.05], face: { smile: .4, sad: .4 } }] }] },
+  // Week 31
+  crossing_off: { grade: "home", from: [-.02, 0, 1.05], to: [.03, .02, 1.28], over: 7, parts: [{ hold: { hand: "r", size: [.010, .12, .010], at: [.02, -.09, .03], colour: [.45, .03, .02] }, beats: [{ t: 3.2, over: 1.2, move: "still", look: [-.05, -.06, .10] }] }] },
+  envelope: { grade: "home", from: [.03, 0, 1.03], to: [.03, .02, 1.20], over: 9, parts: [
+    { beats: [{ t: 1.8, over: .9, look: [.0, .30, 0], face: { sad: .6 } }, { t: 4.2, over: 1, move: "still", look: [.08, .02, .05], face: { sad: .9 } }] },
+    { hold: { hand: "r", size: [.012, .11, .20], at: [0, -.09, .03], colour: [.52, .48, .38] }, beats: [{ t: .8, over: .9, move: "tell", look: [.05, .10, 0] }, { t: 5, over: 1.2, move: "still", look: [.02, .20, 0] }] }] },
+  // Week 36, 40, 44
+  corridor: { grade: "gone", from: [0, 0, 1.0], to: [.04, .02, 1.36], over: 14 },
+  board: { grade: "gone", from: [.07, 0, 1.05], to: [.06, .04, 1.26], over: 8, parts: [{ beats: [{ t: 1.6, over: 1, look: [-.25, .04, 0] }, { t: 3.6, over: .7, turn: .35, look: [-.05, .02, 0], face: { smile: .4 } }] }] },
+  landing: { grade: "gone", from: [.05, .03, 1.04], to: [.05, -.03, 1.26], over: 9, parts: [{ beats: [{ t: 2, over: 1.4, look: [.05, .42, .06] }] }] },
+  // The end
+  won: { grade: "show", from: [-.10, 0, 1.04], to: [-.13, .04, 1.24], over: 8, parts: [{ beats: [{ t: .6, over: .5, look: [.55, -.10, 0] }, { t: 2.4, over: .8, move: "still", look: [-.10, -.04, 0], face: { brows: .5 } }] }] },
+  cheque: { grade: "show", from: [-.02, .02, 1.0], to: [-.04, .06, 1.14], over: 8, parts: [{ beats: [{ t: 0, over: .1, talk: .6, face: { smile: .8, brows: .3 } }, { t: 4.6, over: .6, look: [-.12, .02, .05], face: { smile: .9 } }] }] },
+  crowd: { grade: "show", from: [0, .06, 1.24], to: [0, 0, 1.0], over: 10 },
+  crowd_off: { grade: "ice", from: [0, 0, 1.0], to: [0, -.04, 1.14], over: 12 },
   library: { grade: "night", from: [0, 0, 1.02], to: [0, -.02, 1.45], over: 14 },
-  kerb: { grade: "night", from: [-.03, .05, 1.0], to: [0, .04, 1.14], over: 11 },
-  lights: { grade: "night", from: [0, .04, 1.14], to: [.01, .04, 1.22], over: 4 },
+  lockup: { grade: "night", from: [.02, 0, 1.03], to: [-.03, .02, 1.22], over: 7, rain: .5, parts: [{ beats: [{ t: 2.6, over: .9, move: "still", look: [0, .30, .05] }, { t: 4, over: 1, move: "walk", turn: -1.7, look: [0, .25, 0], go: [.75, .12] }] }] },
   drawer: { grade: "gone", from: [-.04, -.05, 1.12], to: [.05, .04, 1.24], over: 14 },
   shoes: { grade: "home", from: [0, 0, 1.04], to: [-.02, 0, 1.24], over: 10 },
   empty: { grade: "morning", from: [0, -.06, 1.2], to: [0, 0, 1.0], over: 9 },
-  crowd: { grade: "show", from: [0, .06, 1.24], to: [0, 0, 1.0], over: 10 },
-  crowd_off: { grade: "ice", from: [0, 0, 1.0], to: [0, -.04, 1.14], over: 12 },
   calendar: { grade: "home", from: [-.10, .10, 1.2], to: [.30, -.17, 1.62], over: 6 },
   answer: { grade: "morning", from: [0, -.08, 1.12], to: [.0, -.05, 1.24], over: 16 },
   ringing: { grade: "night", from: [0, 0, 1.0], to: [.02, -.12, 1.4], over: 12 },
   plates: { grade: "home", from: [0, 0, 1.12], to: [0, .13, 1.75], over: 6 },
-  alone: { grade: "morning", from: [0, 0, 1.22], to: [0, 0, 1.0], over: 20 },
-  supper: { grade: "home", from: [0, 0, 1.0], to: [.01, .02, 1.16], over: 14 },
-} satisfies Record<string, Move>;
-export type ShotName = keyof typeof SHOTS;
+  listen: { grade: "morning", from: [0, 0, 1.03], to: [.01, .02, 1.18], over: 14, parts: [{ beats: [{ t: 0, over: .1, face: { sad: .4 } }, { t: 4, over: 1.6, look: [.10, .26, .05], face: { sad: .7 } }, { t: 9, over: 1.6, look: [-.05, .16, 0], face: { sad: .8 } }] }] },
+  listen_on: { of: "listen", grade: "morning", from: [.02, .06, 1.42], to: [.03, .09, 1.62], over: 14, parts: [{ beats: [{ t: 0, over: .1, look: [.05, .20, .04], face: { sad: .7 } }, { t: 2.6, over: 1.6, look: [.02, .30, .08], face: { sad: .9 } }] }] },
+  listen_end: { of: "listen", grade: "gone", from: [.02, .07, 1.60], to: [0, .0, 1.02], over: 22, parts: [{ beats: [{ t: 0, over: .1, look: [.02, .02, 0], face: { sad: 1, brows: .3 } }, { t: 3.2, over: 1.8, move: "slump", look: [.02, .30, .04], face: { sad: 1, cry: .4 } }, { t: 8, over: 1.6, move: "break", face: { sad: 1, cry: 1, blink: .7 } }] }] },
+  kerb: { grade: "night", from: [-.03, .05, 1.0], to: [0, .04, 1.14], over: 11, rain: 1, parts: [{ beats: [{ t: 3.5, over: 1.2, look: [-.35, .0, .04] }, { t: 6.5, over: 1.2, look: [-.05, .06, 0] }] }] },
+  stopface: { grade: "night", from: [0, 0, 1.03], to: [.02, .03, 1.20], over: 10, rain: 1, parts: [{ beats: [{ t: 0, over: .1, talk: .5, face: { smile: .3 } }, { t: 4, over: 1, talk: .5, look: [.05, -.04, .06], face: { smile: .6 } }, { t: 8, over: 1, talk: .45, look: [-.15, .10, 0], face: { smile: .3 } }] }] },
+  stopface_on: { of: "stopface", grade: "night", from: [.02, .06, 1.34], to: [.02, .08, 1.52], over: 12, rain: 1, parts: [{ beats: [{ t: 0, over: .1, talk: .5, look: [0, .02, .04], face: { smile: .55 } }, { t: 3, over: 1, talk: .45, look: [-.20, -.02, .08], face: { smile: .8 } }] }] },
+  stopface_sing: { of: "stopface", grade: "night", from: [.02, .08, 1.56], to: [.02, .10, 1.80], over: 9, rain: 1, parts: [{ beats: [{ t: 0, over: .1, from: 4, talk: .5, look: [-.12, -.06, .12], face: { smile: .35, blink: .55 } }, { t: 4, over: 1.4, talk: .5, look: [.04, .0, -.04], face: { smile: .5, blink: .2 } }] }] },
+  across: { grade: "night", from: [.02, 0, 1.02], to: [0, .0, 1.12], over: 9, rain: 1, parts: [{ soft: .12, beats: [{ t: 2.4, over: 1.2, look: [-.45, 0, 0] }] }] },
+  across_on: { of: "across", grade: "night", from: [-.03, -.06, 1.30], to: [-.04, -.10, 1.55], over: 9, rain: 1, parts: [{ soft: .12, beats: [{ t: 0, over: .1, look: [.2, -.1, .1] }, { t: 4, over: 1.6, look: [-.25, -.05, -.05] }] }] },
+  lights: { grade: "night", from: [0, .04, 1.14], to: [.01, .04, 1.22], over: 4, rain: 1, parts: [{ beats: [{ t: .5, over: .5, look: [.55, -.02, .06] }] }] },
+  alone: { grade: "morning", from: [0, 0, 1.22], to: [0, 0, 1.0], over: 20, parts: [{ soft: .12, beats: [{ t: 5, over: 2, move: "slump", look: [0, .30, 0] }, { t: 11, over: 1.6, move: "break" }] }] },
+  // If you put the gun down in time
+  supper: { grade: "home", from: [0, 0, 1.0], to: [.01, .02, 1.16], over: 14, parts: [
+    { beats: [{ t: 0, over: .1, face: { smile: .4 } }, { t: 3, over: .8, look: [-.40, -.02, .05], face: { smile: .8 }, talk: .3 }, { t: 5.5, over: .8, move: "laugh", look: [-.30, .02, 0], face: { smile: 1 } }, { t: 9, over: 1, talk: .5, look: [-.35, 0, .08], face: { smile: .6 } }] },
+    { beats: [{ t: 4.4, over: .8, look: [-.1, .02, .05] }, { t: 8, over: 1.2, look: [-.2, -.02, 0] }] }] },
+} satisfies Record<string, Move> as Record<string, Move>;
+export type ShotName = string;
 
 const pictures = new Map<string, Promise<ImageBitmap | null>>();
 /** Fetch cutaways before they are needed. */
-export const fetchShot = (name: ShotName) => {
+export const fetchShot = (asked: ShotName) => {
+  const name = SHOTS[asked]?.of || asked;
   let file = pictures.get(name);
   if (!file) {
     file = fetch(`../assets/textures/story/${name}.webp`).then(r => { if (!r.ok) throw new Error(String(r.status)); return r.blob(); })
@@ -76,6 +145,8 @@ export const REST = {
   smile: 0, sad: .2, cry: 0, angry: 0, brows: 0, tired: 0,
   /** The camera: how close, what it is centred on (in heights of the picture), and how far round their head it stands. */
   zoom: 1, panX: 0, panY: 0, orbit: 0,
+  /** The whole body turned on the spot; 3.14 is their back to you. */
+  round: 0,
 };
 export type Pose = typeof REST;
 
@@ -149,7 +220,7 @@ const GLASS = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
 uniform sampler2D tex; uniform float uSet, uTime, uAspect, uLids, uFocus, uFade, uPrints, uBare, uKeen;
-uniform sampler2D uStill; uniform vec4 uFrame; uniform float uShot; // framing (x, y, zoom) and picture shape; 1 on a cutaway
+uniform sampler2D uStill; uniform vec4 uFrame; uniform float uShot, uPlated, uRain; uniform int uUnsteady; // framing (x, y, zoom) and picture shape; 1 on a cutaway
 uniform sampler2D uText; uniform float uTitle, uLamps; // title card strength; seconds since the studio lights came on, or -1
 ${HAND}
 float hash(vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453); }
@@ -177,8 +248,22 @@ void main(){
   if (uShot > .5) { // a cutaway: fill the picture whatever its shape, and move about in it
     vec2 q = p/uFrame.z*min(1.,uFrame.w/max(uAspect,.001))+uFrame.xy;
     vec2 e = q/vec2(uFrame.w,1.)+.5;
-    vec3 s = vec3(0.); for (int i=0;i<9;i++){ float a=float(i)*2.39996, r=sqrt(float(i)/9.); vec3 c = texture(uStill, e+vec2(cos(a),sin(a))*r*vec2(.0011/uFrame.w,.0011)).rgb; s += c*c*3.; }
-    vec3 c = s/9.*uFade; vec4 ink = texture(uText, vec2(uv.x,1.-uv.y)); c = mix(c, ink.rgb*ink.rgb*1.5, ink.a*uTitle);
+    // Whoever is in the picture is softer than the room: alpha says by how much.
+    float R = uPlated > .5 ? .0011+.022*(1.-texture(uStill, e).a) : .0011, near = R;
+    if (uPlated > .5) for (int i=0;i<8;i++){ float a=float(i)*.785; near = max(near, .0011+.022*(1.-texture(uStill, e+vec2(cos(a),sin(a))*.007*vec2(1./uFrame.w,1.)).a)); }
+    vec3 s = vec3(0.); float w = 0., spin = hash(gl_FragCoord.xy+fract(uTime)*17.)*6.283;
+    for (int i=0;i<26;i++){ float a=float(i)*2.39996+spin, r=sqrt((float(i)+.5)/26.)*near; vec4 c = texture(uStill, e+vec2(cos(a),sin(a))*r*vec2(1./uFrame.w,1.));
+      float own = uPlated > .5 ? .0011+.022*(1.-c.a) : .0011; float g = smoothstep(0.,.0012,max(own,R*step(.0012,R))-r+.0012); g *= 1.+dot(c.rgb,vec3(.4)); s += c.rgb*c.rgb*3.*g; w += g; }
+    s = s/max(w,1e-4);
+    if (uUnsteady == 1) s *= .80+.34*noise(vec2(uTime*3.1,2.))+.10*step(.6,hash(vec2(floor(uTime*2.3),4.)));
+    if (uUnsteady == 2) s *= .90+.13*noise(vec2(uTime*5.,7.))+.07*sin(uTime*11.)*sin(uTime*3.7);
+    if (uUnsteady == 3) s *= .72+.62*pow(.5+.5*sin(uTime*1.9+q.x*1.4),3.);
+    if (uRain > 0.) { // seen only against the lamps
+      vec3 lamp = vec3(0.); for (int i=0;i<6;i++){ vec3 l = texture(uStill, e+vec2(cos(float(i)*1.05),sin(float(i)*1.05))*vec2(.05,.09)).rgb; lamp += l*l*.5; }
+      for (int k=0;k<3;k++){ float z=float(k), n=70.-18.*z; vec2 d=vec2(q.x*n+q.y*n*.055, q.y*(2.4-.5*z)+uTime*(7.+1.8*z)+0.); float lane=floor(d.x); d.y+=hash(vec2(lane,z))*19.;
+        float on=step(.80,hash(vec2(lane,floor(d.y)+z*31.))); s += (lamp+.004)*on*uRain*smoothstep(.16+.06*z,.0,abs(fract(d.x)-.5))*smoothstep(0.,.3,fract(d.y))*smoothstep(.62,.35,fract(d.y))*(.5+.35*z); }
+    }
+    vec3 c = s*uFade; vec4 ink = texture(uText, vec2(uv.x,1.-uv.y)); c = mix(c, ink.rgb*ink.rgb*1.5, ink.a*uTitle);
     o = vec4(sqrt(clamp(c/3.,0.,1.)), 1.); return;
   }
   vec2 at = (uv-.5-uFrame.xy*vec2(1./uAspect,1.))/uFrame.z+.5+uFrame.xy*vec2(1./uAspect,1.);
@@ -403,6 +488,7 @@ export function createStage() {
   let shot: Move | null = null, shotName = "", shotAge = 0, shape = 16 / 9, printed: Grade = GRADES.glass;
   const HOME: Record<SetName, GradeName> = { visit: "glass", bus: "night", bed: "home" };
   let shown = -1, lamps = -1, title = 0, titleTo = 0;
+  let plate: Plate | null = null, filmed = 0;
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 1;
 
   // An actor's take over the pose, eased in and out so that lines, cuts and silences join up.
@@ -421,18 +507,21 @@ export function createStage() {
       Object.assign(want, REST, start); Object.assign(pose, want);
       cast.cast(name, person);
     },
+    /** What the whole body does (story_moves.ts), changing over in `seconds`. */
+    move(name: MoveName, seconds?: number, from?: number) { cast.move(name, seconds, from); },
     /** Ask for a pose; it is eased into. `rate` is how briskly. */
     to(next: Partial<Pose>, rate = 3) { Object.assign(want, next); for (const key in next) rates[key as keyof Pose] = rate; if (rate >= 99) Object.assign(pose, next); }, // 99 is a cut
     /** Cut to a cutaway, or back to whoever is in the scene. Resolves once it is on the screen. */
     async cut(name: ShotName | "") {
       shotName = name;
-      if (!name) { shot = null; shown = -1; return; }
-      const picture = await fetchShot(name);
+      if (!name) { shot = null; plate = null; shown = -1; void cast.enter(null); return; }
+      const next = (PLATES as Record<string, Plate>)[SHOTS[name].of || name] || null;
+      const [picture] = await Promise.all([fetchShot(name), next && cast.enter(next, (SHOTS[name] as Move).parts)]);
       if (shotName !== name || !picture) return;
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, still); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-      shot = SHOTS[name]; shotAge = 0; shape = picture.width / picture.height; shown = -1;
+      shot = SHOTS[name]; plate = next; if (!next) void cast.enter(null); filmed = 0; shotAge = 0; shape = picture.width / picture.height; shown = -1;
     },
     snap(next: Partial<Pose>) { Object.assign(want, next); Object.assign(pose, next); },
     /** The words on the card, or nothing to take it away. */
@@ -460,6 +549,7 @@ export function createStage() {
       shown = picture;
       size();
       const aspect = w / h;
+      const crowd = shot && plate && lamps < 0 ? cast.drawPlate(still!, plate, 1152, 648, Math.min(.2, shotAge - filmed)) : null; filmed = shotAge;
       gl.disable(gl.BLEND);
       gl.bindFramebuffer(gl.FRAMEBUFFER, frame); gl.viewport(0, 0, sw, sh);
       gl.useProgram(scene.program);
@@ -471,7 +561,8 @@ export function createStage() {
       gl.bindFramebuffer(gl.FRAMEBUFFER, camera); gl.viewport(0, 0, w, h);
       gl.useProgram(glass.program);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, lettering); gl.uniform1i(glass.u("uText"), 1);
-      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, still); gl.uniform1i(glass.u("uStill"), 2);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, crowd || still); gl.uniform1i(glass.u("uStill"), 2);
+      gl.uniform1f(glass.u("uPlated"), +!!crowd); gl.uniform1f(glass.u("uRain"), shot?.rain || 0); gl.uniform1i(glass.u("uUnsteady"), ["", "tv", "candle", "passing"].indexOf(shot?.unsteady || ""));
       let framing = [pose.panX, pose.panY, pose.zoom];
       if (shot) { const { from, to, over } = shot, t = Math.min(1, shotAge / over), e = t * t * (3 - 2 * t) * .5 + t * .5; framing = from.map((a, i) => a + (to[i] - a) * (calm ? e : .5)); }
       gl.uniform4f(glass.u("uFrame"), framing[0], framing[1], framing[2], shape); gl.uniform1f(glass.u("uShot"), +(!!shot && lamps < 0));

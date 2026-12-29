@@ -1,6 +1,6 @@
 """The Blender kit behind build-loading-shots.py and build-story-shots.py: lamps, paint, haze, the player, Juno and her
 kitchen. Metres, z up, camera looking along +y. Both scripts take <folder> [--only a,b] [--draft]."""
-import argparse, math, random
+import argparse, base64, gzip, json, math, random
 from pathlib import Path
 import bpy
 from mathutils import Matrix, Vector
@@ -13,13 +13,97 @@ WORK = Path(ARGS.folder)
 
 def shoot(shots, size=(1280, 720), samples=72):
     for name in (ARGS.only.split(",") if ARGS.only else shots):
-        shots[name]()
+        PEOPLE.clear(); shots[name]()
+        scene = bpy.context.scene
         if not ARGS.draft:
-            scene = bpy.context.scene
             scene.cycles.samples, (scene.render.resolution_x, scene.render.resolution_y) = samples, size
-        bpy.context.scene.render.filepath = str(WORK / f"{name}.exr")
+            for person_ in PEOPLE:
+                for m in person_["meshes"]: m.visible_camera = False      # they are drawn live; only their shadow is in the picture
+        scene.render.filepath = str(WORK / f"{name}.exr")
         bpy.ops.render.render(write_still=True)
+        if PEOPLE and not ARGS.draft: survey(name)
         print("SHOT", name, flush=True)
+
+
+# ── People who move ────────────────────────────────────────────────────────
+# A shot with somebody in it is a picture of the place without them. modules/story_people.ts then draws them into it, moving, with
+# the shot's own camera and the light that falls where they are. `survey` writes down what it needs: <shot>.json and <shot>-far.exr.
+PEOPLE = []
+MOVES = None
+
+
+def person(who, head, turn=0.0, move="still", at=0.0, coat=None, shirt=None, look=(0, 0, 0), **play):
+    """Somebody whose head is at `head`, facing the camera (-y) at turn 0, doing a recorded move from `at` seconds in. `look` is what the
+    head adds to it: yaw, pitch, roll. `play` goes to the game as it is: face={...}, plain=True (you, off work), exit=..., scale."""
+    global MOVES
+    if MOVES is None: MOVES = json.loads(gzip.decompress((Path(__file__).resolve().parents[2] / "assets/models/story/moves.json.gz").read_bytes()))
+    file = f"{who}.glb"
+    root, meshes, rig = (bring(file) if who == "you_21" else juno((0, 0, 0), 0, file, coat or (.40, .045, .03), legs=False))
+    if play.get("plain"):
+        for m in meshes:
+            if m.name.endswith("vest"): m.data.materials.clear(); m.data.materials.append(paint("shirt", (.034, .040, .058), .9))
+    take, n = MOVES["moves"][move], len(MOVES["bones"]); f = int(at * MOVES["fps"] * take["rate"]) % take["n"]
+    raw = memoryview(base64.b64decode(take["q"])).cast("h")[f * n * 4:(f + 1) * n * 4]
+    up = Matrix(((1, 0, 0), (0, 0, -1), (0, 1, 0)))                       # three's axes to Blender's
+    world, place = {}, {}
+    for i, bone in enumerate(MOVES["bones"]):
+        x, y, z, w = (v / 32767 for v in raw[i * 4:i * 4 + 4]); q = Matrix.Identity(3) @ __import__("mathutils").Quaternion((w, x, y, z)).to_matrix()
+        if bone == "head": q = q @ (Matrix.Rotation(-look[0], 3, "Y") @ Matrix.Rotation(look[1], 3, "X") @ Matrix.Rotation(-look[2], 3, "Z"))
+        pose = rig.pose.bones[bone]; parent = pose.parent.name if pose.parent and pose.parent.name in world else None
+        world[bone] = world[parent] @ q if parent else q
+        rest = pose.bone.matrix_local; spin = up @ world[bone] @ up.transposed()
+        place[bone] = place[parent][0] + place[parent][1] @ (rest.translation - rig.pose.bones[parent].bone.matrix_local.translation) if parent else rest.translation.copy()
+        place[bone] = (place[bone], spin)
+        pose.matrix = Matrix.Translation(place[bone][0]) @ (spin @ rest.to_3x3()).to_4x4(); bpy.context.view_layer.update()
+    spun = Matrix.Rotation(turn, 3, "Z") @ place["head"][0]
+    root.location, root.rotation_euler = Vector(head) - spun, (0, 0, turn); bpy.context.view_layer.update()
+    PEOPLE.append(dict(meshes=meshes, who=who, head=head, turn=turn, move=move, at=at, look=look, coat=coat, shirt=shirt, play=play))
+    return root
+
+
+def survey(name):
+    """The camera, how far off everything is, and the light on a white ball where each head is."""
+    scene = bpy.context.scene; lens = scene.camera; q = (Matrix(((1, 0, 0), (0, 0, 1), (0, -1, 0))) @ lens.matrix_world.to_3x3()).to_quaternion(); at = lens.matrix_world.translation
+    wide, high = scene.render.resolution_x, scene.render.resolution_y
+    out = dict(at=[at.x, at.z, -at.y], turn=[q.x, q.y, q.z, q.w], fov=math.degrees(2 * math.atan(18 * high / wide / lens.data.lens)), people=[])
+    hidden = [o for o in bpy.data.objects if o.type == "MESH" and not o.hide_render and (o.name.startswith("air") or any(m and m.use_nodes and any(n.type == "BSDF_PRINCIPLED" and n.inputs["Transmission Weight"].default_value > .5 for n in m.node_tree.nodes) for m in o.data.materials))]
+    bodies = [m for p in PEOPLE for m in p["meshes"]]
+    for o in bodies: o.hide_render = True
+    # The light, on two sides of a ball.
+    white = paint("white", (.8, .8, .8), 1); next(n for n in white.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs["Specular IOR Level"].default_value = 0
+    scene.render.resolution_x = scene.render.resolution_y = 40; scene.cycles.samples = 64
+    for p in PEOPLE:
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=.07, segments=48, ring_count=32, location=p["head"]); probe = bpy.context.object; bpy.ops.object.shade_smooth(); probe.data.materials.append(white)
+        rows, lights = [], []
+        for side in ((0, -1, 0), (0, 1, 0), (1, 0, 0), (-1, 0, 0)):
+            data = bpy.data.cameras.new("eye"); data.type, data.ortho_scale, data.clip_start = "ORTHO", .16, .001; eye = bpy.data.objects.new("eye", data); bpy.context.collection.objects.link(eye)
+            eye.location = Vector(p["head"]) + Vector(side) * .16; eye.rotation_mode = "QUATERNION"; eye.rotation_quaternion = (-Vector(side)).to_track_quat("-Z", "Y"); scene.camera = eye
+            scene.render.filepath = str(WORK / "probe.exr"); bpy.ops.render.render(write_still=True); bpy.context.view_layer.update()
+            image = bpy.data.images.load(str(WORK / "probe.exr"), check_existing=False); pixels = image.pixels[:]; M = eye.matrix_world.to_3x3()
+            for y in range(40):
+                for x in range(40):
+                    u, v = ((x + .5) / 40 - .5) * .16 / .07, ((y + .5) / 40 - .5) * .16 / .07
+                    if u * u + v * v > .80: continue
+                    n = M @ Vector((u, v, math.sqrt(1 - u * u - v * v))); a, b, c = n.x, n.z, -n.y       # as three sees it
+                    rows.append((1, a, b, c, a * b, b * c, a * c, a * a - b * b, 3 * c * c - 1)); lights.append([v / .8 for v in pixels[(y * 40 + x) * 4:(y * 40 + x) * 4 + 3]])
+            bpy.data.images.remove(image)
+        import numpy as np
+        fit = np.linalg.lstsq(np.array(rows), np.array(lights), rcond=None)[0]
+        bpy.data.objects.remove(probe)
+        x, y, z = p["head"]
+        out["people"].append(dict(who=p["who"], head=[x, z, -y], turn=p["turn"], move=p["move"], from_=p["at"], look=p["look"], coat=p["coat"], shirt=p["shirt"], light=[round(float(v), 4) for v in fit.reshape(-1)], **p["play"]))
+    scene.camera = lens
+    # How far off everything is, so that a table can stand in front of somebody.
+    for o in hidden: o.hide_render = True
+    scene.world.use_nodes = True
+    for n in scene.world.node_tree.nodes:
+        if n.type == "BACKGROUND": n.inputs["Strength"].default_value = 0; n.inputs["Color"].default_value = (0, 0, 0, 1)   # the sky is no distance at all
+    ruler = bpy.data.materials.new("ruler"); ruler.use_nodes = True; nodes, links = ruler.node_tree.nodes, ruler.node_tree.links
+    path, glow = nodes.new("ShaderNodeLightPath"), nodes.new("ShaderNodeEmission"); links.new(path.outputs["Ray Length"], glow.inputs["Strength"]); links.new(glow.outputs[0], next(n for n in nodes if n.type == "OUTPUT_MATERIAL").inputs["Surface"])
+    bpy.context.view_layer.material_override = ruler; lens.data.dof.use_dof = False
+    scene.render.resolution_x, scene.render.resolution_y, scene.cycles.samples, scene.cycles.use_denoising = wide, high, 1, False
+    scene.render.filter_size = .01; scene.render.filepath = str(WORK / f"{name}-far.exr"); bpy.ops.render.render(write_still=True)
+    (WORK / f"{name}.json").write_text(json.dumps(out))
 
 
 # ── Kit ────────────────────────────────────────────────────────────────────

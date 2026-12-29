@@ -1866,54 +1866,224 @@ def yours(s, c):
     later_pulse(s, c["in"], c["out"], -11)
 
 
-def story():
-    """Under the scenes with Juno: an upright piano in the next room, playing her tune as slowly as she sings it. It stops
-    before the last bar every time, until the way home. No beat, nothing on a cut: the pictures do that."""
-    e = .40
-    long = 8 * EIGHTHS * e
+# --- Under the scenes with Juno ------------------------------------------------------------
+#
+# Every scene has a cue of its own (asked for: one piano under all of them was a "poor soundtrack choice"). Each is a small idea
+# about who is in the room and what they are not saying, on Juno's tune, which is always there somewhere and never gets to its last
+# bar until the way home. Real instruments, few of them, close. No drum, no hit on a cut, and nobody sings.
+class Small:
+    """A cue for a few players. `e` is an eighth in seconds, `turns` how many times eight bars go round."""
 
-    def piano(s, notes, start, gain, loud=.26, octave=0, dark=2200):
+    def __init__(self, e, turns=1):
+        self.e, self.long, self.s = e, 8 * EIGHTHS * e, Score(8 * EIGHTHS * e * turns)
+
+    def keys(self, notes, gain, loud=.26, octave=0, dark=2200, turn=0, pan=-.08, late=0, wet=0):
         for at, note, length, much in phrased(notes):
-            s.add(lp(play("piano", n(note) + 12 * octave, max(2.2, length * e + 1.2), loud * (.6 + .4 * much), 0, 1.6), dark), start + at * e, gain, -.08, 0)
+            self.s.add(lp(play("piano", n(note) + 12 * octave, max(2.2, length * self.e + 1.2), loud * (.6 + .4 * much), 0, 1.6), dark), turn * self.long + (at + late) * self.e, gain, pan, wet)
 
-    def strings(s, chords, start, gain, names=("celli", "violas"), loud=.34, each=2):
-        step = each * EIGHTHS * e
-        for k, chord in enumerate(chords.split()):
+    def line(self, name, notes, gain, octave=0, turn=0, loud=.45, wet=-2, late=0):
+        """One player, breathing: long notes open and close."""
+        for k, (at, note, length, much) in enumerate(phrased(notes)):
+            m = n(note) + 12 * octave
+            while m > n(RANGE_TOP.get(name, "G9")): m -= 12
+            long = length * self.e
+            x = bow(name, m, long + .15, loud * (.55 + .45 * much), k, .35)
+            self.s.add(fade(x, min(.16, long * .25), min(.5, long * .4)), turn * self.long + (at + late) * self.e, gain, PANS.get(name, 0), wet)
+
+    def held(self, chords, gain, names=("celli", "violas"), loud=.34, turn=0, low="C2", swell=1.5):
+        each = chords.split(); step = self.long / len(each)
+        for k, chord in enumerate(each):
             tones = voiced(chord, n("D3"))
-            for i, (name, m) in enumerate(((names[0], near(TONES[chord][0], n("C2"))), (names[0], tones[0]), (names[1], tones[1]), (names[1], tones[2]))):
-                s.add(fade(bow(name, m, step + .8, loud, i, 1.6), 1.5, 1.6), start + k * step, gain - 2 * (i > 1), -.3 + .2 * i, -1)
+            for i, (name, m) in enumerate(((names[0], near(TONES[chord][0], n(low))), (names[0], tones[0]), (names[1], tones[1]), (names[1], tones[2]))):
+                self.s.add(fade(bow(name, m, step + .8, loud, i, 1.6), swell, 1.6), turn * self.long + k * step, gain - 2 * (i > 1), -.3 + .2 * i, -1)
 
-    def out(name, s, target):
-        x = s.loop()
-        x = np.concatenate([x[-3 * SR:], x])
+    def rolling(self, name, chords, figure, gain, loud=.35, turn=0, low="D3", dark=3200, pan=0.0, ring=1.6, gaps=()):
+        """A figure of eleven: chord tones by eighth, None for a rest; 3 is the root an octave up. `gaps` are bars that keep still."""
+        each = chords.split(); rng = np.random.default_rng(len(chords) + turn)
+        for bar in range(8):
+            if bar in gaps: continue
+            tones = voiced(each[bar * len(each) // 8], n(low)); tones = [*tones, tones[0] + 12, tones[1] + 12]
+            for k, tone in enumerate(figure):
+                if tone is None: continue
+                x = tine(tones[tone], ring, round(loud + .06 * (k % 3 == 0), 2)) if name == "tine" else play(name, tones[tone], ring, loud + .08 * (k % 3 == 0), k + bar, .8)
+                self.s.add(lp(x, dark), turn * self.long + (bar * EIGHTHS + k) * self.e + abs(float(rng.normal(0, .008))), gain, pan, -3)
+
+    def out(self, name, target):
+        x = self.s.loop(); x = np.concatenate([x[-3 * SR:], x])
         save(ROOMS / f"{name}.ogg", master(x, target, 1.2)[3 * SR:], 2, 4)
         print(f"  {name}: {len(x) / SR - 3:.1f}s", flush=True)
 
-    broken, whole = tune(BROKEN), tune(WHOLE)
-    first = [x for x in broken if x[0] < 2 * EIGHTHS]
-    s = Score(long)                                              # the opening: hardly there, and it breaks off
-    strings(s, "Dm Bb F G", 0, -9); piano(s, broken, 0, -2)
-    out("story_opening", s, -27)
-    s = Score(long)                                              # a Wednesday
-    piano(s, broken, 0, -1, .28); piano(s, [(0, "D3", 9), (22, "G2", 9), (44, "A2", 9), (66, "F2", 9)], 0, -5, .24)
-    strings(s, "Dm G Am F", 0, -15, loud=.25)
-    out("story_visit", s, -28)
-    s = Score(long)                                              # the late ones: lower, with notes she has not the strength for
-    piano(s, [x for i, x in enumerate(broken) if i % 5 != 3], 0, -2, .22, 0, 1500); strings(s, "Dm Bb Gm Am", 0, -8, ("bass", "celli"), .3)
-    out("story_late", s, -28)
-    s = Score(long)                                              # nobody: one length of steel, and three notes that wait for a fourth
-    for k in range(4):
-        s.add(fade(bowed(n("D2"), 7.5), 2, 3), k * long / 4, -6, .2 * (-1) ** k, 0)
-    piano(s, first[:3], 2 * e, -5, .2, 0, 1300); piano(s, first[:3], long / 2 + 5 * e, -7, .2, 0, 1300)
-    out("story_gone", s, -31)
-    s = Score(long)                                              # being told: strings alone, falling a step at a time
-    strings(s, "Dm C Bb A", 0, -3, loud=.42); strings(s, "Dm C Bb A", .5, -12, ("violins", "violins"), .25)
-    out("story_ending", s, -27)
-    s = Score(2 * long)                                          # and home: the whole tune, twice, with the last bar in it
-    piano(s, whole, 0, 0, .32); strings(s, "Dm G Am Dm", 0, -8)
-    piano(s, whole, long, 0, .38); strings(s, "Bb G F Dm", long, -4, loud=.48); voice(s, "celli", whole, e, long, -7, -1)
-    out("story_home", s, -26)
-    message()
+
+_R = None
+SPREAD = (0, 1, 2, 3, 2, 1, 0, 2, 3, 2, 1)
+LEAN = (0, _R, 2, 1, _R, 2, 3, _R, 2, 1, _R)
+
+
+def story_opening():
+    """Home. A flute, which is Juno, over a harp; it is good-natured until it is told to stop. Then only the harp's low string and the
+    celli, for the bus. The flute comes back at the end for four notes, a long way off."""
+    c = Small(.36, 2); broken = tune(BROKEN)
+    c.rolling("harp", "Dm Bb F G", LEAN, -8, .30); c.line("flute", [x for x in broken if x[0] < 66], -4, 0, 0, .40); c.held("Dm Bb F G", -15, loud=.25)
+    c.held("Dm Am Bb Gm", -7, ("celli", "violas"), .32, 1); c.rolling("harp", "Dm Am Bb Gm", (0, _R, _R, _R, _R, _R, 2, _R, _R, _R, _R), -9, .24, 1, "D2")
+    c.keys([(3, "D4", 3), (6, "F4", 3), (9, "A4", 12), (47, "D4", 3), (50, "E4", 3), (53, "F4", 12)], -8, .2, 0, 1700, 1); c.line("flute", [(66, "D4", 2), (68, "F4", 2), (70, "A4", 2), (72, "B4", 12)], -13, 0, 1, .3, 2)
+    c.out("story_opening", -27)
+
+
+def story_1():
+    """She is furious. Short low strings that will not keep still, and a viola that starts her tune and bites it off."""
+    c = Small(.235, 3)
+    for turn in range(3):
+        chords = ("Dm Dm Gm A", "Dm Bb Gm A", "Dm Dm Bb Am")[turn]
+        c.rolling("celli_spic", chords, ((0, _R, 0, _R, _R, 0, _R, 0, _R, 1, _R), (0, 0, _R, 2, _R, 0, 0, _R, 1, _R, 2), (0, _R, _R, _R, 0, _R, _R, _R, _R, _R, _R))[turn], (-7, -6, -10)[turn], .34, turn, "D2", 2400, -.15, .5, ((), (3, 7), (5, 6, 7))[turn])
+        c.held(chords, (-16, -12, -8)[turn], ("bass", "celli"), .3, turn, "C2")
+    bitten = [(0, "D4", 1), (1, "F4", 1), (2, "A4", 1), (3, "B4", 2), (22, "D4", 1), (23, "F4", 1), (24, "A4", 1), (25, "B4", 3), (28, "D5", 2), (55, "E4", 1), (56, "G4", 1), (57, "Bb4", 4)]
+    c.line("violas", bitten, -6, 0, 0, .55); c.line("violas", bitten, -4, 0, 1, .68)
+    c.line("celli", [(0, "D4", 6), (8, "C4", 6), (22, "Bb3", 14), (44, "A3", 10), (56, "F3", 20)], -5, 0, 2, .45)      # what is under it
+    c.out("story_1", -28)
+
+
+def story_2():
+    """Shy, and pleased to be there. A clarinet and a harp, with a hole where she hears herself singing."""
+    c = Small(.34, 2); broken = tune(BROKEN)
+    c.rolling("harp", "Dm F C G", (0, _R, 1, 2, _R, _R, 3, _R, 2, _R, _R), -6, .30, gaps=(7,)); c.line("clarinet", [x for x in broken if x[0] < 44], -4, 0, 0, .42)
+    c.held("Bb F Gm Am", -10, loud=.28, turn=1); c.rolling("harp", "Bb F Gm Am", (0, _R, _R, 1, _R, _R, 2, _R, _R, _R, _R), -9, .25, 1, gaps=(3, 7)); c.line("clarinet", [(4, "F4", 7), (13, "E4", 5), (19, "D4", 10), (48, "C4", 6), (56, "D4", 12)], -6, 0, 1, .35)
+    c.out("story_2", -28)
+
+
+def story_4():
+    """News from school. A bassoon and an oboe talking across each other, over a harp that walks."""
+    c = Small(.29, 2); broken = tune(BROKEN)
+    c.rolling("harp", "Dm C Bb F", (0, _R, 2, _R, 1, _R, 3, _R, 2, _R, _R), -8, .30, 0, "D3", 2800, .1, .8); c.rolling("harp", "Gm F Bb Am", (0, _R, _R, 2, _R, _R, 1, _R, _R, _R, _R), -9, .26, 1, "D3", 2400, .1, 1.2)
+    c.line("bassoon", [(0, "D3", 2), (3, "F3", 2), (6, "A3", 4), (22, "C3", 2), (25, "E3", 2), (28, "G3", 4), (44, "Bb2", 3), (50, "D3", 6), (66, "F3", 3), (72, "E3", 8)], -6, 0, 0, .42)
+    c.line("oboe", [(x[0] + 11, x[1], min(x[2], 6)) for x in broken if x[0] < 11] + [(33, "A4", 2), (35, "G4", 2), (37, "E4", 5), (55, "F4", 3), (58, "D4", 6)], -9, 0, 0, .34)
+    c.held("Gm F Bb Am", -12, loud=.28, turn=1); c.line("oboe", [(0, "D4", 9), (12, "C4", 8), (24, "A4", 5), (30, "G4", 9), (46, "F4", 8), (58, "E4", 16)], -8, 0, 1, .38)
+    c.out("story_4", -28)
+
+
+def story_7():
+    """The good week. The piano runs, the flute has the whole first half of the tune, and the violas are glad. Then she says the other thing."""
+    c = Small(.245, 3); broken = tune(BROKEN)
+    c.rolling("piano", "F C Dm Bb", SPREAD, -8, .24, 0, "F3", 2600, -.1, 1.2); c.rolling("piano", "F C Bb C", SPREAD, -7, .28, 1, "F3", 3000, -.1, 1.2); c.rolling("piano", "Dm Bb Gm Am", (0, _R, _R, 1, _R, _R, 2, _R, _R, _R, _R), -9, .2, 2, "D3", 1900, -.1, 1.8)
+    c.line("flute", broken, -6, 0, 0, .45); c.line("flute", broken, -4, 0, 1, .55); c.line("violas", under(broken, ("F", "C", "Bb", "C")), -10, 0, 1, .45)
+    c.held("F C Bb C", -13, loud=.35, turn=1); c.held("Dm Bb Gm Am", -9, loud=.3, turn=2); c.line("clarinet", [(6, "A4", 5), (13, "G4", 8), (28, "F4", 14), (52, "D4", 22)], -7, 0, 2, .32)
+    c.out("story_7", -27)
+
+
+def story_11():
+    """The last bus. An electric piano half asleep, a low note where the engine is, and street lamps going over."""
+    c = Small(.40, 2)
+    for turn, chords in enumerate(("Dm Gm Bb F", "Gm Dm Bb Am")):
+        for k, chord in enumerate(chords.split()):
+            at = turn * c.long + k * c.long / 4
+            for i, m in enumerate(voiced(chord, n("A2"))): c.s.add(tine(m, 7, .28), at + .03 * i, -4, (-.1, 0, .1)[i], -4, True); c.s.add(tine(m, 4, .2), at + 14 * c.e + .03 * i, -8, (-.1, 0, .1)[i], -4, True)
+            c.s.add(round_bass(near(TONES[chord][0], n("D2")), 6), at, -9, 0, None, True)
+            for lamp_ in range(3): c.s.add(fade(pad([n("A4") + (0, 3, 7)[lamp_]], 2.6, 300, 900, 1.2, 1.2), 1.2, 1.4), at + (4 + 6 * lamp_) * c.e, -27, -.6 + .6 * lamp_, 0, True)
+    c.line("clarinet", [(5, "D4", 3), (8, "F4", 3), (11, "A4", 9), (30, "G4", 4), (34, "F4", 9), (50, "D4", 14)], -9, 0, 0, .28); c.line("clarinet", [(5, "Bb3", 6), (12, "D4", 8), (28, "C4", 5), (34, "A3", 9), (52, "E4", 5), (58, "D4", 16)], -9, 0, 1, .28)
+    c.out("story_11", -28)
+
+
+def story_16():
+    """She has worked out that you lied about supper. Two low voices taking turns, and a lot of room between them."""
+    c = Small(.40, 2)
+    c.line("celli", [(0, "D3", 2), (2, "F3", 2), (4, "A3", 2), (6, "B3", 8), (22, "A3", 4), (26, "E3", 3), (29, "F3", 9), (50, "G3", 4), (54, "Bb3", 10)], -2, 0, 0, .42)
+    c.line("bassoon", [(15, "F3", 6), (39, "D3", 5), (66, "E3", 5), (71, "C3", 4), (75, "D3", 10)], -7, 0, 0, .30); c.keys([(11, "A2", 6), (33, "D3", 6), (44, "G2", 6), (66, "A2", 8)], -8, .2, 0, 1300)
+    c.held("Dm Bb Gm A", -8, ("bass", "celli"), .3, 1); c.line("celli", [(4, "A3", 5), (9, "G3", 3), (12, "F3", 9), (30, "E3", 5), (36, "D3", 12), (56, "C#3", 16)], -3, 0, 1, .38); c.keys([(0, "D4", 4), (22, "D4", 4), (44, "D4", 4), (66, "C#4", 8)], -9, .18, 0, 1500, 1)
+    c.out("story_16", -28)
+
+
+def story_21():
+    """Up since five. Strings that shiver, one violin that cannot settle; then she forgives you, and it opens."""
+    c = Small(.37, 2)
+    for k, (a, b) in enumerate((("D3", "Eb4"), ("D3", "E4"), ("C3", "Eb4"), ("C#3", "E4"))):
+        for i, m in enumerate((a, b)): c.s.add(fade(play(("celli_trem", "violins_trem")[i], n(m), c.long / 4 + .6, .28, i, 1.2), 1.6, 1.2), k * c.long / 4, -11, -.25 + .5 * i, -1)
+    c.line("fiddle", [(8, "D5", 3), (11, "F5", 2), (13, "E5", 9), (32, "D5", 2), (34, "A4", 10), (52, "G4", 3), (55, "Bb4", 3), (58, "A4", 14)], -9, 0, 0, .30)
+    c.held("Bb F Gm C", -4, loud=.40, turn=1); c.line("fiddle", [(3, "D5", 8), (12, "C5", 9), (25, "A4", 9), (36, "G4", 7), (47, "Bb4", 7), (55, "D5", 9), (68, "E5", 14)], -8, 0, 1, .38); c.keys([(0, "Bb2", 8), (22, "A2", 8), (44, "G2", 8), (66, "C3", 8)], -7, .22, 0, 1700, 1)
+    c.out("story_21", -28)
+
+
+def story_26():
+    """Her birthday. A little box of notes, the tune nearly whole, and everybody joining in, until she remembers that you are not there."""
+    c = Small(.275, 3); broken = tune(BROKEN)
+    c.rolling("tine", "F Dm Bb C", (0, _R, 2, _R, 3, _R, 4, _R, 3, _R, 2), -9, .26, 0, "F4", 5200, .2, .9); c.rolling("tine", "F Dm Bb C", (0, _R, 2, _R, 3, _R, 4, _R, 3, _R, 2), -11, .24, 1, "F4", 5200, .2, .9)
+    c.line("clarinet", broken, -5, 0, 0, .42); c.line("violins", broken, -5, 0, 1, .50); c.line("clarinet", under(broken, ("F", "Dm", "Bb", "C")), -9, 0, 1, .4); c.rolling("harp", "F Dm Bb C", LEAN, -9, .32, 1, "F3")
+    c.held("F Dm Bb C", -11, loud=.36, turn=1); c.held("Dm Am Bb Am", -9, loud=.30, turn=2); c.rolling("tine", "Dm Am Bb Am", (0, _R, _R, _R, _R, _R, 3, _R, _R, _R, _R), -11, .2, 2, "D4", 4200, .2, 1.8); c.line("violins", [(11, "A4", 11), (33, "E4", 10), (50, "F4", 14)], -12, 0, 2, .3)
+    c.out("story_26", -27)
+
+
+def story_31():
+    """The last visit. The tune on the piano with the notes she has not the strength for left out. A note high up never moves."""
+    c = Small(.42, 2); broken = tune(BROKEN)
+    c.keys([x for i, x in enumerate(broken) if i % 5 != 3], -1, .24, 0, 1700); c.keys([(0, "D3", 9), (22, "Bb2", 9), (44, "G2", 9), (66, "A2", 9)], -6, .2, 0, 1300)
+    for turn in range(2):
+        for half in range(2): c.s.add(fade(bow("violins", n("A5"), c.long / 2 + 2, .2, half, 2), 3, 3), (turn + half / 2) * c.long, -21, .3, 0)
+    c.held("Dm Bb Gm Am", -10, ("bass", "celli"), .28); c.held("Bb Gm F Am", -6, loud=.32, turn=1); c.keys([(0, "D4", 3), (3, "F4", 3), (6, "A4", 14), (44, "D4", 3), (47, "F4", 3), (50, "A4", 3), (53, "B4", 18)], -3, .2, 0, 1600, 1)
+    c.out("story_31", -28)
+
+
+def story_36():
+    """Nobody: one length of steel, and three notes that wait for a fourth."""
+    c = Small(.40); first = [x for x in tune(BROKEN) if x[0] < 3]
+    for k in range(4): c.s.add(fade(bowed(n("D2"), 7.5), 2, 3), k * c.long / 4, -6, .2 * (-1) ** k, 0)
+    c.keys(first, -5, .2, 0, 1300, late=2); c.keys(first, -7, .2, 0, 1300, late=49)
+    c.out("story_36", -31)
+
+
+def story_40():
+    """Vey calls in person: a dinner jazz trio, very good manners. The bass knows it is a lie and will not play his chord."""
+    c = Small(.30, 2)
+    nice = ("D3 F3 A3 C4 E4", "G3 Bb3 D4 F4", "C3 E3 G3 B3 D4", "F3 A3 C4 E4")
+    for turn in range(2):
+        for bar in range(8):
+            at = (turn * 8 + bar) * EIGHTHS * c.e
+            for hit, long, soft in ((0, 5, 0), (6, 4, 4)):
+                for i, m in enumerate(nice[bar // 2].split()): c.s.add(tine(n(m), long * c.e, .30), at + hit * c.e + .012 * i, -7 - soft, -.2 + .1 * i, -9, True)
+            for k, step in ((0, 0), (3, 7), (6, 10 if bar % 2 else 12), (9, 7)):
+                c.s.add(round_bass(near(nice[bar // 2][0], n("D2")) + step, .5), at + k * c.e, -7, 0, None, True)
+            if turn: c.s.add(fade(play("bass", n("Eb2") if bar % 4 < 2 else n("C#2"), EIGHTHS * c.e + .5, .35, bar, 1.2), .9, 1.2), at, -9, .1, -4)
+    c.line("trumpet", [(4, "A4", 2), (6, "G4", 1), (7, "F4", 3), (12, "E4", 5), (26, "D4", 2), (28, "F4", 1), (29, "A4", 3), (32, "Bb4", 6), (48, "G4", 2), (50, "E4", 4), (56, "D4", 8), (72, "C4", 2), (74, "E4", 9)], -12, 0, 0, .28)
+    c.line("trumpet", [(4, "A4", 2), (6, "G4", 1), (7, "F4", 8), (48, "G4", 2), (50, "Eb4", 14)], -14, 0, 1, .25)
+    c.out("story_40", -29)
+
+
+def story_44():
+    """Somebody has to say it. One violin, then one cello, a breath between every phrase, always a step down."""
+    c = Small(.44, 2)
+    c.line("fiddle", [(4, "A4", 5), (9, "G4", 3), (12, "F4", 8), (30, "G4", 5), (35, "F4", 3), (38, "E4", 8), (56, "F4", 5), (61, "E4", 3), (64, "D4", 14)], -6, 0, 0, .32); c.held("Dm C Bb Am", -14, ("bass", "celli"), .24)
+    c.line("celli", [(4, "D3", 5), (9, "C3", 3), (12, "Bb2", 9), (30, "C3", 5), (35, "Bb2", 3), (38, "A2", 9), (56, "Bb2", 6), (64, "G2", 6), (72, "A2", 14)], -3, 0, 1, .36); c.line("fiddle", [(22, "D5", 14), (48, "C5", 14)], -15, 0, 1, .22)
+    c.out("story_44", -30)
+
+
+def story_ending():
+    """Being told: a string chorale. Each chord arrives with one note held back from the last, and lets it go late."""
+    c = Small(.46, 2)
+    parts = (("violins", ("A4", 14, "G4", 8, "G4", 14, "F4", 8, "F4", 14, "E4", 8, "E4", 12, "D4", 10)), ("violas", ("D4", 22, "C4", 11, "Bb3", 11, "Bb3", 14, "A3", 8, "A3", 22)), ("violas", ("F3", 22, "E3", 22, "D3", 22, "C#3", 11, "D3", 11)), ("celli", ("D3", 11, "A2", 11, "C3", 22, "Bb2", 22, "A2", 22)), ("bass", ("D2", 22, "C2", 22, "Bb1", 22, "A1", 11, "D2", 11)))
+    for turn in range(2):
+        for k, (name, line) in enumerate(parts):
+            at = 0; notes = []
+            for note, long in zip(line[::2], line[1::2]): notes.append((at, note, long)); at += long
+            if turn == 0 and k == 0: continue                                       # the top comes in the second time
+            c.line(name, notes, (-9, -7, -7, -4, -9)[k], 0, turn, .34 + .14 * turn, 0)
+    c.keys([(66, "D4", 3), (69, "F4", 3), (72, "A4", 12)], -12, .18, 0, 1500, 0)
+    c.out("story_ending", -27)
+
+
+def story_phone():
+    """The empty kitchen, and her voice in it. Hardly a cue: a harp string now and then, and the piano thinking of the tune."""
+    c = Small(.46, 2)
+    c.rolling("harp", "Dm Bb F C", (0, _R, _R, _R, _R, 2, _R, _R, _R, _R, _R), -6, .22, 0, "D3", 2000, .1, 3, (3, 5, 7)); c.keys([(14, "D4", 3), (17, "F4", 3), (20, "A4", 14), (58, "B4", 5), (63, "A4", 16)], -6, .18, 0, 1500)
+    c.rolling("harp", "Gm Dm Bb Am", (0, _R, _R, _R, _R, 2, _R, _R, _R, _R, _R), -7, .22, 1, "D3", 2000, .1, 3, (1, 3, 6, 7)); c.held("Gm Dm Bb Am", -15, loud=.22, turn=1); c.keys([(30, "E4", 4), (34, "F4", 14), (62, "C4", 4), (66, "E4", 16)], -7, .18, 0, 1500, 1)
+    c.out("story_phone", -31)
+
+
+def story_home():
+    """And home: the whole tune, three times, with the last bar in it."""
+    c = Small(.40, 3); whole = tune(WHOLE)
+    c.keys(whole, 0, .30); c.held("Dm G Am Dm", -10); c.keys(whole, -1, .36, turn=1); c.line("celli", whole, -5, -1, 1, .5); c.held("Bb G F Dm", -7, loud=.42, turn=1)
+    c.line("violins", whole, -2, 0, 2, .62); c.line("violas", under(whole, ("Bb", "F", "C", "Dm")), -7, 0, 2, .5); c.held("Bb F C Dm", -3, loud=.52, turn=2); c.rolling("harp", "Bb F C Dm", SPREAD, -9, .36, 2)
+    c.out("story_home", -26)
+
+
+STORY = (story_opening, story_1, story_2, story_4, story_7, story_11, story_16, story_21, story_26, story_31, story_36, story_40, story_44, story_ending, story_phone, story_home)
 
 
 def message():
@@ -1940,7 +2110,7 @@ def finish(name, s, seconds, tail, target=-17, drive=3):
     print(f"  {name}: {len(x) / SR:.2f}s", flush=True)
 
 
-PIECES = {f.__name__: f for f in (menu, stingers, story, message, cue_intro, cue_blackout)}
+PIECES = {f.__name__: f for f in (menu, stingers, message, cue_intro, cue_blackout, *STORY)}
 for wave, write in ((20, staged), (30, storm), (40, brought), (50, yours)):
     PIECES[f"cue_blackout_{wave}"] = partial(later_cue, f"blackout_{wave}", write)
 for number, chapter in CHAPTERS.items():

@@ -64,9 +64,9 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
   ui: { ui_hover: 0, ui_select: 0, ui_back: 0, ui_open: 0, ui_start: 0, kill_tick: 0, hit_tick: 0, radio: 3, type: 5 },
 };
 
-/** The story scenes: their rooms (build-rooms.py) and the piano under them (build-score.py story). They have no voices. */
+/** The story scenes: their rooms (build-rooms.py) and the cue each has of its own (build-score.py, STORY). They have no voices. */
 const STORY_SOUNDS = ["visit_room", "visit_bus", "visit_rain", "visit_touch", "visit_chime", "visit_audience", "visit_crowd", "visit_switch", "visit_beep", "visit_line",
-  "story_opening", "story_visit", "story_late", "story_gone", "story_ending", "story_home", "story_message"];
+  "story_opening", "story_1", "story_2", "story_4", "story_7", "story_11", "story_16", "story_21", "story_26", "story_31", "story_36", "story_40", "story_44", "story_ending", "story_phone", "story_home", "story_message"];
 
 export interface SoundDef { bus: SoundBus; urls: string[]; /** Fetched when it is wanted (audio.fetch), not with the rest. */ onDemand?: boolean }
 
@@ -79,7 +79,7 @@ function buildBank(): Map<string, SoundDef> {
     }
   }
   for (const name of veySounds) bank.set(name, { bus: "ui", urls: [`${VOICE_URL}${name}.ogg`], onDemand: true });
-  for (const id of STORY_SOUNDS) bank.set(id, { bus: "ui", urls: [`${VOICE_URL}${id}.ogg`] });
+  for (const id of STORY_SOUNDS) bank.set(id, { bus: "ui", urls: [`${VOICE_URL}${id}.ogg`], onDemand: id.startsWith("story_") });
   return bank;
 }
 export const SOUND_BANK = buildBank();

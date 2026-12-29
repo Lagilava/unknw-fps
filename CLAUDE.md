@@ -588,7 +588,9 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
 - **How they talk** (the first script was called "cringey, corny, and plain bad"): about the rent, the bus and the shoes, not about
   their feelings. No joke or neat saying at the end of a speech, no explained moral, no pantomime villain: Vey is polite. The weight
   comes from two feelings at once (Juno enjoys her birthday, then feels bad; Mrs. Adeyemi didn't want the money and took it every week).
-- **No voices in the scenes, only subtitles** (asked for), a room, and a quiet piano (`story` in `build-score.py`, `build-rooms.py`).
+- **No voices in the scenes, only subtitles** (asked for), a room (`build-rooms.py`), and music written for that one scene: `story_1`, `story_2`... `story_44`,
+  `story_opening`, `story_ending`, `story_phone`, `story_home` (`STORY` and the class `Small` in `build-score.py`; "poor soundtrack choices" was said when one piano
+  loop did for nearly all of them). Every scene has its own instruments, key and pace, taken from what happens in it. Never let two scenes share a piece.
   Space is the next line, Esc skips. A subtitle stays as long as a slow reader needs (`holds`).
 - **Week 52** (`playFinale`, `told`, `home`; asked for: "a hollow victory ... a gut wrenching ending that will leave players crying"). You win; the cheering
   crowd is a picture on a screen over empty seats, and somebody switches it off. The show pays a rent Juno had already paid. You ride the number 40 home to
@@ -598,17 +600,25 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
   no music from the bus home until she sings, silence for four seconds after "I'll see you"; nobody explains a feeling. `story_message` is cut to `call_song`,
   7.4 s a line. The last message can be played again as often as you like (E).
 - `modules/juno_lines.ts` is every line. Keep story data in `.ts`: the plain local servers cannot import `.json` modules.
-- `modules/juno.ts` directs: `SCENES` (who comes, and a cue per line: a pose to ease to, a `CUT` to another framing, or the name of a
-  cutaway), `visit`, `prologue` (last Sunday, the bus, the studio), `playFinale` (week 52), `playEnding` (you put the gun down) and
+- `modules/juno.ts` directs: `SCENES` (who comes, their music, and a cue per line: a pose to ease to, a `CUT` to another framing, `"@hug"` for what the
+  body does, or the name of a cutaway), `visit`, `prologue` (last Sunday, the bus, the studio), `playFinale` (week 52), `playEnding` (you put the gun down) and
   `caption` (words over the action, used by the host). While `coversGame()` is true the main scene is not rendered. In co-op visits run by themselves.
 - `modules/story_stage.ts` is the picture: its own small WebGL2 canvas (room, people, glass, film), blurred by distance from the
   glass (the user likes them blurred: keep it). Sets: `visit`, `bus`, `bed`. Pose, look and camera (`zoom`, `panX`, `panY`, `orbit`) are numbers.
-  - `SHOTS` are the cutaways (the bills, last Sunday, the number 40, the cell, the library, the kerb, the shoes...): Blender renders
-    from `src/scripts/build-story-shots.py`, then `print-story-shots.py`, moved about in by the same camera. The kit is `shot_kit.py`, shared with
-    the loading screen. **The accident is never shown**: headlights, then black and silence.
+  - `SHOTS` are the cutaways: Blender renders from `src/scripts/build-story-shots.py`, then `print-story-shots.py`, moved about in by the same camera.
+    The kit is `shot_kit.py`, shared with the loading screen. **No picture may be used in two scenes** ("reusing same shots"): a new line that needs a
+    cutaway needs a new one. A shot may come back only inside its own scene, closer in or further on (`of`).
+  - **The people in a cutaway are alive**: Blender renders the room without them and writes down the camera, how far off everything is and the light where each head is
+    (`survey`, into `modules/story_plates.ts`, generated); `parts` in `SHOTS` says what each does second by second (move, look, face, `talk`, `go`, a thing to `hold`).
+    Rain and unsteady light (`rain`, `unsteady`) are live too. The first person in `parts` is the first `person(...)` in the shot. The printer sets the exposure: the grade is hard,
+    so judge a shot in the lab after a second or two (`roll('kerb', [3])`), never the render; the first second is overexposed on purpose. **The accident is never shown**: headlights, then black and silence.
   - `FILM` is a harsh worn 16 mm print, then a hard, high-contrast grade (asked for) with a mood per scene in `GRADES`: shadows one
     way, lights the other, and after Juno dies the colour goes. Her red coat is the one red that stays. This look is for the story
     scenes and the loading screen only, never the game cutscenes.
+- **How they move** ("stiff character animations"; the blur is meant, stiffness is not): nothing is posed by hand. `src/scripts/animate-story-people.py` fits recordings of real
+  people (CMU motion capture, ids in the script) to the story bodies and writes `assets/models/story/moves.json.gz`: 19 moves (`MOVES`: still, wait, hips, hug, talk, tell, row, cry,
+  break, laugh, phone, sit, lap, eat, walk...). `modules/story_moves.ts` plays and blends them, and the pose numbers of `juno.ts` go on top. Visitors walk in down the corridor and
+  walk away. A new move is a new line in `MOVES`, from a recording. Film one with `film('juno_17', 'cry', {}, [0, .5, 1])` in the lab.
 - The people are Blender models in `assets/models/story` (`juno_17`, `juno_library`, `you_21`, `vey_52`, `adeyemi_60`), built by
   `src/scripts/build-story-people.py` (`--only juno_17` for one; then `pack-weapons.mjs`). `you_21` is not: see "The player everywhere" below. Never hand-edit the GLBs. Only head, neck
   and hands are skin; there is no body under the clothes. `modules/story_people.ts` poses and lights them; their faces are acted (`docs/faces.md`).
@@ -617,7 +627,7 @@ frozen between shows, so they hear a visitor but never answer, and Juno never se
   `build-story-player.py` (`you_21.glb`, then `pack-weapons.mjs`), `photograph-menu.cjs` + `print-menu-photos.py` (staff pass), `build-story-shots.py`
   for the shots with `you(...)`, `build-loading-shots.py`, and the recorded films. Off work (home, bus) the hat and pack are off, never another person.
 - `src/story_lab.html` plays any scene without booting the game: `storyLab.visit('juno_4')`, `prologue()`, `ending(20)`, `finale()`, and
-  `shot('kerb', 3)` for a cutaway. In game, the backquote prompt `wave 4` jumps through a visit, and `wave 53` plays the finale.
+  `shot('kerb', 3)` for a cutaway, `roll('kerb', [1, 3, 6])` for how it goes on. In game, the backquote prompt `wave 4` jumps through a visit, and `wave 53` plays the finale.
 - **F9 on the main menu** lists every cutscene, the story's and the game's own, to play one or all in a row (`modules/scene_picker.ts`; Backspace goes
   back to it). The menu does not advertise it, because the list gives the story away. The game's (arrival, five blackouts) are run by `watchCutscene(wave)`
   in `three_fps_game.ts`, which sets the wave up, plays it and puts the menu back; in tests `__rbTest.watchCutscene(20)`. A new game cutscene goes in both.
