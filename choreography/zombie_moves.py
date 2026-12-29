@@ -5,7 +5,7 @@ drunk or lame); a name is one of the zombie's own captured files in this folder.
 the head that stays on you while the body breaks up under it, arms that are dead weight, stillness and then too much speed.
 """
 import numpy as np
-from zombie_rig import Move, recording, take, loop, smooth
+from zombie_rig import Move, curve, elbows, mirrored, recording, take, loop, smooth
 
 def build(folder, only=None):
     R = lambda n: recording(str(n), folder); out = []
@@ -51,11 +51,35 @@ def build(folder, only=None):
     gait("sway", "137_15", 5.2, 10.6, dict(bend=12, nod=8, tilt=16, limpR=1, limpL=.9, jaw=.2), seam=.6, search=.5)
     gait("lurk", "137_11", .6, 4.6, dict(tilt=beat(1, 10), nod=-6, claw=.85, jaw=.12), seam=.5, search=.5)
 
+    # ── the slam: both fists, thrown by a body with real weight (weight.py) ──
+    def slam():
+        """It sinks to get under its own fists, heaves them up over its head, hangs, and drops everything on you. The heave and the aim are keys on the
+        recording; what the mass does with them is worked out twice, once with somebody standing there and once without: then nothing stops the fists
+        but the floor. Both are the same until they land, so the game can choose at that moment (`hammer`, `hammerMiss`)."""
+        if only and not any("hammer" in o for o in only): return
+        import weight
+        middle = [(0, 0), (.26, .1), (.44, .25), (.62, .32), (.76, .28), (.9, .1), (1., 0), (1.9, 0)]
+        heave = ((0, .36, .95, .35, .3), (.26, .32, .55, .55, 1), (.44, .34, 1.2, .55, 1), (.62, .11, 2.02, .1, 1), (.76, .08, 2., -.14, 1), (.9, .07, 1.75, .62, 1))
+        down = dict(floor=dict(effort=[(0, 1), (1., 1), (1.1, .5), (1.3, .5), (1.5, .8), (1.9, 1)], trunk=[(0, 1), (1.02, 1), (1.1, .85), (1.25, .9), (1.45, 1), (1.9, 1)],
+                               help=[(0, 1.6), (.85, 1.6), (1.05, 1.), (1.25, 1.), (1.4, 1.5), (1.9, 1.6)], warp=[(1.9, 6.75)], bend=[(.95, 16), (1.1, 26), (1.35, 26), (1.7, 14), (1.9, 0)], hipY=[(1., -.12), (1.12, -.26), (1.35, -.24), (1.9, 0)],
+                               fists=((.98, .07, 1.05, .95, 1), (1.08, .13, .3, .92, 1), (1.35, .24, .14, .9, 1), (1.62, .34, .42, .72, 1), (1.9, .36, .72, .5, .9))),
+                    foe=dict(effort=[(0, 1), (1., 1), (1.08, .45), (1.25, .4), (1.45, .8), (1.6, 1), (1.9, 1)], trunk=[(0, 1), (1.9, 1)], help=[(0, 1.6), (.85, 1.6), (1.9, 1.6)], warp=[(1.3, 6.42), (1.9, 6.75)], bend=[(.95, 16), (1.1, 12), (1.35, 8), (1.65, -4), (1.9, 0)], hipY=[(1., -.12), (1.12, -.2), (1.35, -.18), (1.9, 0)],
+                             fists=((.98, .07, 1.05, .95, 1), (1.08, .09, .9, .9, 1), (1.35, .18, .55, .85, 1), (1.62, .3, .5, .7, 1), (1.9, .36, .72, .5, .9))))
+        for name, onto_, foe in (("hammer", down["foe"], (0, .95)), ("hammerMiss", down["floor"], None)):
+            hand = lambda side: [(t, side * x + float(curve(middle, t)), y, z, w) for t, x, y, z, w in heave + onto_["fists"]]
+            plan = Move("hammer", take(R("120_02"), 1.9, [(0, 5.2), (.3, 5.5), (.62, 5.92), (.8, 6.05), (1., 6.4), *onto_["warp"]], 6.1), handL=hand(1), handR=hand(-1), elbowL=(.7, -.1, .7), elbowR=(-.7, -.1, .7),
+                        gaze=[(0, .6), (.3, 1), (1., .9), (1.2, .5), (1.9, .9)], bend=[(0, 0), (.26, 26), (.62, -14), (.76, -24), *onto_["bend"]],
+                        hipY=[(0, 0), (.26, -.12), (.62, .03), (.76, .05), *onto_["hipY"]], hipZ=[(0, 0), (.26, -.06), (.62, -.02), (.76, -.06), (1., .2), (1.15, .24), (1.9, 0)],
+                        jaw=[(0, .2), (.5, .5), (.8, 1), (1., 1), (1.1, .3), (1.5, .5), (1.9, .2)], claw=[(0, .3), (.4, .9), (1.3, .9), (1.9, .3)])
+            for p in plan.poses: elbows(p)
+            poses, met = weight.carry(plan.poses, effort=onto_["effort"], trunk=onto_["trunk"], help=onto_["help"], foe=foe, foe_in=(.85, 1.2))
+            for m in (played(name, poses, plan, met[0][0]), played(name.replace("hammer", "hammerLeft"), [mirrored(p) for p in poses], plan, met[0][0])): out.append(m)
+    def played(name, poses, plan, lands): m = Move(name, poses, hits=[lands]); m.jaw, m.claw = plan.jaw, plan.claw; return m
     # ── blows ──
     both("rake", "54_02", 1.05, [(0, 8.42), (.3, 8.78), (.44, 8.98), (.62, 9.2), (1.05, 9.5)], hits=[.42], face=8.98, **thrown(.42, 1.05), handR=onto(.42, -.12), jaw=[(0, .2), (.36, .8), (.7, .3)], claw=.15)
     act("rakeTwo", "54_02", 1.3, [(0, 12.95), (.3, 13.25), (.45, 13.42), (.74, 13.62), (.86, 13.74), (1.3, 14.)], hits=[.43, .84], face=13.45, **thrown(.43, 1.3, lift=34), handR=onto(.43, -.12), handL=onto(.84, .1, 1.45), jaw=[(0, .2), (.4, .8), (.6, .4), (.8, .9), (1.2, .3)], claw=.15)
     both("chop", "120_02", 1.1, [(0, 1.7), (.34, 1.98), (.5, 2.2), (.64, 2.36), (1.1, 2.62)], hits=[.47], face=2.15, **thrown(.47, 1.1, lift=34), handL=onto(.47, .08, 1.42), jaw=[(0, .3), (.4, .9), (.8, .2)], claw=.2, awayR=[(0, 0), (.4, .1), (.75, .1), (1.1, 0)])
-    both("hammer", "120_02", 1.35, [(0, 5.2), (.36, 5.66), (.52, 5.92), (.74, 6.3), (.9, 6.5), (1.35, 6.75)], hits=[.7], face=6.1, **thrown(.7, 1.35, lift=34, far=.3), handR=onto(.7, -.1, 1.45), handL=onto(.7, .14, 1.4, w=.6), jaw=[(0, .2), (.4, 1), (.8, .3)], claw=.3)
+    slam()
     both("backhand", "54_02", .95, [(0, 18.88), (.26, 19.05), (.4, 19.22), (.56, 19.4), (.95, 19.62)], hits=[.38], face=19.2, **thrown(.38, .95, lift=30), handL=onto(.38, -.1, 1.42), jaw=[(0, .2), (.3, .7), (.7, .2)], claw=.2)
     act("thrash", "zombie attack", 1.35, [(0, .2), (.34, .5), (.62, .78), (.86, 1.04), (1.35, 1.6)], hits=[.4, .86], face=.0, **thrown(.4, 1.35, lift=4), handL=onto(.4, .1, 1.45, w=.7), handR=onto(.86, -.1, 1.45, w=.7), jaw=[(0, .3), (.4, .8), (.6, .4), (.9, .9), (1.3, .2)], claw=.15)
     # Five claws in a second, left, right, left, right, left, thrown with the whole body: a gorilla's windmills at twice the speed. The hand

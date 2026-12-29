@@ -323,7 +323,6 @@ def sample(rig, action, loop):
         played.append(pose)
     for s in "LR":
         steady(played, s, rest, loop)
-    follow(rig.name, played, loop)
     return played
 
 
@@ -466,3 +465,17 @@ def keep(rig, action, played):
             pb.location, pb.rotation_quaternion = t, q
             pb.keyframe_insert("location", frame=f)
             pb.keyframe_insert("rotation_quaternion", frame=f)
+
+
+def stretch(film, n):
+    """The same stretch of movement in `n` frames."""
+    def between(a, b, k):
+        if isinstance(a, dict): return {x: between(a[x], b[x], k) for x in a}
+        if isinstance(a, tuple): return tuple(between(x, y, k) for x, y in zip(a, b))
+        if isinstance(a, Quaternion): return a.slerp(b, k)
+        if isinstance(a, Matrix): return a.lerp(b, k)
+        return a + (b - a) * k
+    out = []
+    for i in range(n):
+        f = i * (len(film) - 1) / (n - 1); a = min(int(f), len(film) - 2); out.append(between(film[a], film[a + 1], f - a))
+    return out

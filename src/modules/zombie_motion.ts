@@ -47,7 +47,7 @@ export function dealStrain(): number {
 }
 
 /** Blows by number, for the network. */
-export const BLOWS = [...new Set([...STRAINS.flatMap(s => s.blows), "pounce"])];
+export const BLOWS = [...new Set([...STRAINS.flatMap(s => s.blows), "pounce", "hammerMiss", "hammerLeftMiss"])];                 // a guest is told the blow by its place in this list
 
 export function readZombieMotion(THREE: any, data: any): ZombieMoves {
   if (data?.version !== 1 || !data.moves) throw new Error("Unknown zombie motion file");

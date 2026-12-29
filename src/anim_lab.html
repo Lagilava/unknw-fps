@@ -127,8 +127,8 @@ const MOVES = {
       ['idle:' + s.name, [5, (e) => { e.body.setStrain(i); }]],
       ['fight:' + s.name, [6, (e, t, dt) => { e.body.setStrain(i); e.aggroed = true; chase(e, t, dt, s.pace); }]],
     ])),
-    ...Object.fromEntries('rake rakeLeft rakeTwo chop chopLeft hammer hammerLeft backhand backhandLeft thrash frenzy latch pounce'.split(' ').map(n => ['blow:' + n, [1.9, (e, t) => {
-      e.targetDist = 1.1; e.strike = t > .25 && t < 1.9 ? { name: n, time: t - .25 } : null; }]])),
+    ...Object.fromEntries('rake rakeLeft rakeTwo chop chopLeft hammer hammerLeft hammerMiss hammerLeftMiss backhand backhandLeft thrash frenzy latch pounce'.split(' ').map(n => ['blow:' + n, [2.4, (e, t) => {
+      e.targetDist = 1.1; e.strike = t > .25 && t < 2.15 ? { name: n, time: t - .25 } : null; }]])),
     ...Object.fromEntries('roar swept riseFront riseSide riseBack'.split(' ').map(n => ['once:' + n, [1.7, (e, t) => { once(e, 'o', t, 0, () => e.body.playOnce(n, 0)); }]])),
     crawl: [2, (e) => { e.crawling = true; e.vz = .7; }],
   },
@@ -201,22 +201,26 @@ function look(a, view, zoom) {
   sun.position.set(at.x + 4, 8, at.z + 5); sun.target.position.copy(at);
 }
 /** A strip of `count` pictures evenly spread over the move (or between from/to seconds). */
-async function film(kind, name, { view = 'three', count = 12, cols = 6, w = 260, h = 300, zoom = 1, from = 0, to } = {}) {
+async function film(kind, name, { view = 'three', count = 12, cols = 6, w = 260, h = 300, zoom = 1, from = 0, to, foe } = {}) {
   const a = await actor(kind), [seconds, move] = movesOf(kind)[name];
   scene.add(a.mesh); start(a);
   if (kind === 'zombie' && name !== 'alert') { a.e.aggroed = false; }
   const end = to ?? seconds, sheet = document.createElement('canvas'), rows = Math.ceil(count / cols);
   sheet.width = cols * w; sheet.height = rows * h;
   const g = sheet.getContext('2d'); renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  // `foe`: somebody stands in the way of the blow, and is thrown back at that second.
+  const body = foe ? new THREE.Mesh(new THREE.CapsuleGeometry(.2, 1.3, 6, 16), new THREE.MeshStandardMaterial({ color: 0xc8a24a, roughness: .8 })) : null; if (body) scene.add(body);
   let shot = 0;
   for (let i = 0; shot < count; i++) {
     if (a.t >= from + (end - from) * shot / Math.max(1, count - 1) - 1e-6) {
+      if (body) { const t = Math.max(0, a.t - foe), back = 1.5 * (1 - Math.exp(-4.5 * t)); body.position.set(0, .86, a.mesh.position.z + 1.08 + back); body.rotation.x = .35 * Math.min(1, t * 6); }
       look(a, view, zoom); renderer.render(scene, camera);
       const x = shot % cols * w, y = (shot / cols | 0) * h;
       g.drawImage(renderer.domElement, x, y); g.fillStyle = '#fff'; g.font = '13px monospace'; g.fillText(a.t.toFixed(2) + 's', x + 6, y + 16); shot++;
     }
     step(a, move, 1 / 60);
   }
+  if (body) scene.remove(body);
   scene.remove(a.mesh); a.body.dispose();
   return sheet.toDataURL('image/jpeg', .9);
 }

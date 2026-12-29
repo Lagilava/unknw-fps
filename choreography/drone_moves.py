@@ -54,6 +54,8 @@ W_DRAW = dict(py=.14, pz=-.2, hx=-.12, hy=-.22, sx=-.12, sy=-.2, cy=-.42, cx=-.0
               Lx=.02, Ly=-.06, Lz=.92, Le=.25, Lw=-.35, Lf=.05, wo=.32, wl=.4, wc=.15, fan=1.2)
 W_LOB = dict(py=.2, pz=-.18, hx=-.16, hy=.18, sx=-.26, sy=.15, cx=-.16, cy=.4, cz=-.1, nx=-.08, Lx=.3, Ly=.66, Lz=-.34, Le=.9, Lw=-.6, Lf=.7, uL=.09,
              Rx=.12, Ry=-.42, Rz=.6, wo=.1, wl=.6, wc=.25, fan=1.3)
+W_FIRE = dict(py=.04, pz=.3, hx=.12, hy=.1, sx=.1, sy=.1, cx=.04, cy=.24, nx=-.02, Rx=.33, Ry=.2, Rz=.73, Re=.5, Rw=0, uR=.03, Lx=.4, Ly=-.5, Lz=-.3, Le=.8, Lf=1, wo=-.55, wl=-.1, fan=-.4)      # the barrel points straight ahead, whatever the chest does
+W_THROWN = dict(py=-.02, pz=.32, hx=.26, hy=-.22, sx=.3, sy=-.14, cx=.16, cy=-.36, cz=.08, nx=-.12, Lx=-.02, Ly=-.08, Lz=.97, Le=.5, Lw=.5, Lf=0, uL=.02, Rx=.34, Ry=-.5, Rz=-.2, wo=-.5, wl=-.3, fan=-.3)
 W_SLAM = dict(py=.1, pz=.16, hx=.24, sx=.3, cx=.16, nx=-.1, Lx=.22, Ly=-.3, Lz=.72, Le=.6, Lw=.4, Lf=1, Rx=.2, Ry=-.28, Rz=.62, Re=.6, uL=0, uR=0,
               wo=-.45, wl=-.4, wc=-.1, fan=.2)
 W_REEL = [
@@ -102,20 +104,15 @@ WARDEN = dict(
                                      K(.5, Rz=.46, nx=-.05, ny=0, wl=.2, fan=.5), K(1.1)]),
     quick2=dict(seconds=1.4, keys=[K(0), K(.22, nz=.36, uL=.09, cz=-.06, nx=.1), K(.45, nz=.4, Lf=1), X(.56, nz=-.3, uL=0, uR=.09, cz=.06), K(.8, nz=-.33, uR=.05, wl=.25, fan=.6), K(1.4)]),
     # Wind-ups are 0..1: the game runs them as fast as the telegraph lasts. The release starts where they end.
-    windA=dict(seconds=1, scrub=True, keys=[K(0), K(.2, py=-.14, hx=.12, sx=.18, cy=.14, nx=-.02, Rx=.08, Ry=-.6, Rz=.5, wo=.1, wl=-.25, Lf=.8), K(.62, **W_DRAW), X(1, **{**W_DRAW, "cy": -.5, "Rz": -.2, "pz": -.25, "wl": .5})]),
-    releaseA=dict(seconds=1.4, keys=[
-        X(0, **{**W_DRAW, "cy": -.5, "Rz": -.2, "pz": -.25, "wl": .5}),
-        X(.07, py=.04, pz=.34, hx=.16, hy=.16, sx=.12, sy=.18, cx=.06, cy=.42, nx=-.02, Rx=-.04, Ry=.02, Rz=.83, Re=.3, Rw=0, uR=.03, Lx=.4, Ly=-.5, Lz=-.3, Le=.8, Lf=1, wo=-.55, wl=-.1, fan=-.4),
-        X(.1, Rk=.15), X(.17, pz=-.06, hx=-.16, sx=-.14, cy=.16, cx=-.1, Rx=.1, Ry=.3, Rz=.6, uR=.09, nx=.08, wl=.45, wo=-.3), K(.3, pz=-.32, py=.12, hx=-.2, sx=-.18, cy=.05, Ry=.22, Rz=.52, Rk=.03, fan=1.2),
-        K(.52, pz=-.16, py=-.08, hx=.06, sx=.1, cx=.03, cy=.08, hy=.04, sy=.05, Rx=.06, Ry=-.26, Rz=.74, Rk=0, uR=0, nx=0, Lx=.3, Ly=-.7, Lz=.1, wo=-.1, wl=.1),
-        K(.8, py=0, Ry=-.22, Rz=.72, pz=-.05), K(1.4)]),
-    windB=dict(seconds=1, scrub=True, keys=[K(0), K(.24, py=-.16, hx=.14, sx=.2, hy=-.1, Lx=.1, Ly=-.8, Lz=-.1, Lf=1, wl=-.3), K(.68, **W_LOB), X(1, **{**W_LOB, "sx": -.32, "Lz": -.42, "py": .26, "wl": .7})]),
-    releaseB=dict(seconds=1.4, keys=[
-        X(0, **{**W_LOB, "sx": -.32, "Lz": -.42, "py": .26, "wl": .7}),
-        X(.06, hy=-.12, sx=-.05, cy=.05, Lx=.24, Ly=.8, Lz=.35, Lf=.7), X(.11, py=-.02, pz=.32, hx=.26, hy=-.22, sx=.3, sy=-.14, cx=.16, cy=-.36, cz=.08, nx=-.12, Lx=-.02, Ly=-.08, Lz=.97, Le=.5, Lw=.5, Lf=0, uL=.02,
-                Rx=.34, Ry=-.5, Rz=-.2, wo=-.5, wl=-.3, fan=-.3),
-        K(.26, py=-.12, pz=.26, sx=.36, cy=-.44, Lx=-.46, Ly=-.6, Lz=.48, Lw=.2, nx=-.02), K(.5, pz=.08, hx=.1, sx=.18, cy=-.2, Lx=-.2, Ly=-.7, Lz=.4, Rx=.2, Ry=-.6, Rz=.2, wo=.05, wl=.25, fan=.5),
-        K(.85, py=.02, pz=0, cy=-.04, Lx=.14, Ly=-.74), K(1.4)]),
+    # The poses here are only what it wants. `weight` hands the wind-up and the release together to a body of 300 kg in weight.py: the arm that
+    # throws drags the rest after it, the shot kicks (newton seconds, at that second of the release), the engines let go and have to catch it.
+    windA=dict(seconds=1, scrub=True, keys=[K(0), K(.2, py=-.2, pz=.04, hx=.16, sx=.24, cy=.2, nx=-.02, Rx=.08, Ry=-.7, Rz=.4, wo=.1, wl=-.25, Lf=.8), K(.5, **W_DRAW), X(.68, **{**W_DRAW, "cy": -.5, "hy": -.22, "Rz": -.24, "pz": -.3, "wl": .5}), X(.96, **W_FIRE), X(1, **W_FIRE)]),
+    releaseA=dict(seconds=1.4, weight=dict(after="windA", over=.85, kick=(.03, 1800), engines=[(0, 1), (.86, 1), (.9, .05), (1.08, .12), (1.36, 1), (2.25, 1)], arms=[(0, 1), (.96, 1), (1.04, .8), (1.15, .8), (1.35, .95), (1.6, 1), (2.25, 1)]), keys=[
+        X(0, **W_FIRE), X(.4, **W_FIRE), K(.75, py=-.03, hx=.06, sx=.1, cx=.03, cy=.08, hy=.04, sy=.05, Rx=.1, Ry=-.4, Rz=.6, nx=0, Lx=.3, Ly=-.7, Lz=.1, wo=-.1, wl=.1), K(1.4)]),
+    windB=dict(seconds=1, scrub=True, keys=[K(0), K(.24, py=-.2, hx=.18, sx=.26, hy=-.14, Lx=.1, Ly=-.8, Lz=-.1, Lf=1, wl=-.3), K(.52, **W_LOB), X(.7, **{**W_LOB, "sx": -.36, "Lz": -.46, "py": .28, "wl": .7}), X(1, **{**W_THROWN, "Lx": .24, "Ly": .5, "Lz": .7})]),
+    releaseB=dict(seconds=1.4, weight=dict(after="windB", over=.85, kick=None, engines=[(0, 1), (.9, 1), (.98, .65), (1.12, .65), (1.3, 1), (2.25, 1)], arms=[(0, 1), (.97, 1), (1.05, .5), (1.2, .5), (1.45, .9), (2.25, 1)]), keys=[
+        X(0, **{**W_THROWN, "Lx": .24, "Ly": .5, "Lz": .7}), X(.1, **W_THROWN), K(.3, py=-.12, pz=.26, sx=.36, cy=-.44, Lx=-.46, Ly=-.6, Lz=.48, Lw=.2, nx=-.02), K(.62, pz=.08, hx=.1, sx=.18, cy=-.2, Lx=-.2, Ly=-.7, Lz=.4, Rx=.2, Ry=-.6, Rz=.2, wo=.05, wl=.25, fan=.5),
+        K(.95, py=.02, pz=0, cy=-.04, Lx=.14, Ly=-.74), K(1.4)]),
     # The barrage: it holds the sky open with both arms, and pulls every shell down by hand.
     barrage=dict(seconds=1.6, loop=True, stance={**W, **W_UP}, waves=[("py", .05, 2, 0), ("Ly", .05, 2, .1), ("Ry", .05, 2, .4), ("Lx", .05, 1, 0), ("Rx", .04, 1, .3), ("sx", .03, 2, .2), ("cy", .06, 1, 0), ("wl", .12, 2, .3), ("Lf", .12, 2, .5)]),
     hammer=dict(seconds=.5, stance={**W, **W_UP}, keys=[K(0), X(.09, **W_SLAM), K(.17, py=.02, sx=.34, Ly=-.44, Ry=-.4), K(.36, sx=-.1, Ly=.5, Ry=.45, Lz=.3, Rz=.25), K(.5)]),

@@ -36,6 +36,15 @@ def author():
             keys = m.get("keys") or [(0, {}, True), (m["seconds"], {}, True)]
             action = R.write(rig, move, keys, m["seconds"], stance, m.get("waves", ()), m.get("loop", False))
             action["scrub"] = bool(m.get("scrub"))
+            if m.get("weight"): action["weight"] = json.dumps(m["weight"])
+
+
+def weigh(name, wind, release, over, kick, engines, arms):
+    """A wind-up and its release on one clock, handed to a body with mass, and cut in two again. The wind-up lasts `over` seconds in the game."""
+    from weight import fly
+    n = round(over * R.FPS); film = [*R.stretch(wind, n + 1), *release[1:]]
+    fly(film, kick and (over + kick[0], kick[1]), engines, arms); R.follow(name, film, False)
+    return R.stretch(film[:n+1], len(wind)), film[n:]
 
 
 def squeeze(values, scale):
@@ -54,9 +63,17 @@ def export():
     bank = {"version": 1, "fps": R.FPS / EVERY, "kinds": {}}
     for name, kind in KIND.items():
         rig, moves = bpy.data.objects[name], {}
-        for action in [a for a in bpy.data.actions if a.name.startswith(name + " | ")]:
+        actions = [a for a in bpy.data.actions if a.name.startswith(name + " | ")]
+        films = {a.name.split(" | ")[1]: R.sample(rig, a, a.use_cyclic) for a in actions}
+        weighed = set()
+        for a in actions:                                                  # these two are one movement, and it is a body that makes it
+            if a.get("weight"):
+                then, how = a.name.split(" | ")[1], json.loads(a["weight"]); first = how.pop("after")
+                films[first], films[then] = weigh(name, films[first], films[then], **how); weighed |= {first, then}
+        for action in actions:
             loop = action.use_cyclic
-            played = R.sample(rig, action, loop)
+            played = films[action.name.split(" | ")[1]]
+            if action.name.split(" | ")[1] not in weighed: R.follow(name, played, loop)
             R.keep(rig, action, played)
             frames = played[::EVERY] if (len(played) - 1) % EVERY == 0 else [*played[::EVERY], played[-1]]
             turns, shifts = {}, {}

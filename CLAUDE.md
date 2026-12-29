@@ -962,6 +962,9 @@ cannot be judged from one still: film it as a strip.
     Never both arms held out in front.
   - Blows: `updateZombieStrike` in the game keeps the clock (`enemy.strike`), carries the body in and hits at the seconds in the file (`hits`), only if you
     are still within reach. Damage a second is about the same for every blow. The leap picks its landing as the feet leave the ground.
+  - **Weight is simulated** (asked for: "an addition of physics to the animations for realistic movement and weight from gravity"; a trial on two moves, `choreography/weight.py`,
+    MuJoCo): the zombie's slam and the Warden's two shots. The slam has two endings, `hammer` (stops on you) and `hammerMiss` (goes on into the floor); they are the same until
+    it lands, and `missed()` in `zombie_character.ts` switches when nobody is there. Nothing is simulated in play.
   - The frenzy is five claws in a second with the whole body in each (asked for: "still needs frenzy"). Do not slow it down again.
   - `modules/zombie_body.ts` adds only what depends on the moment: looking at you, hip weight, leg IK, hits, stumbles. Shots push the
     body from where they landed (`applyEnemyHitFeedback` writes `hitSerial`, `hitDirX/Z`, `hitPower`, `hitHigh`), and the fall is picked by the last hit.

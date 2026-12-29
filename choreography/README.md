@@ -17,6 +17,7 @@ Drone-Motion.blend holds the three drones, each on its own control rig, and ever
 
 ## The zombies
 
+- `weight.py` gives a move real weight (`pip install mujoco==4.2.0`, and set `OPENBLAS_NUM_THREADS=1` or it takes minutes). The keyed move is what the body WANTS; a simulated body with mass, limited strength and gravity tries to do it, and the game gets what that body managed. So far: the zombie's two-fisted slam (`slam` in `zombie_moves.py`) and the Warden's two shots (`weight=` in `drone_moves.py`: strength of engines and arms over time, and the kick of the cannon). For the Warden's shots the .blend holds the keyed intent, only the exported file has the result.
 - `zombies.py <folder>` runs everything: it lays recordings of real people on the zombie's skeleton, adds the animator's keys, and writes `Zombie-Motion.blend` (one action per move) and `assets/zombies/motion.json.gz`. `pip install bpy==5.3.1 numpy`. A few seconds.
 - `zombie_moves.py` is the animation: which stretch of which recording, how its timing is bent, and the keys on top. Change a move here.
 - `zombie_rig.py` is the puppet: retargeting, closing a gait into a cycle, legs that keep the feet where they were, a head that stays on the target, and dead arms that swing by their own weight.
