@@ -232,6 +232,10 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   wave starts in a ring round you). 50: you shoot the power cabinet (real stars, the only time in the year; `hunted: false`).
   - One entry holds the sky, the squad, the rules, the feed and objective lines and the film: camera (`view`), timed `marks`, drones,
     sounds. The game carries it out in `startFilm`, `playFilm`, `doFilmMark`, `endFilm`; `dressNight(wave)` puts on the sky, uniforms only.
+  - **Every film has a script: `docs/cutscene-scripts.md`** (asked for: "lack of script, lack of good directing, poor soundtrack timing").
+    It holds the shot list, times and sound of each, and the rules: one clock per moving thing across all its shots (the wave 40 smoke
+    ran fast, slow, fast because each shot eased it again; the wave 30 current waited 1.3 s after the strike, then raced), effect
+    follows cause at once, one steady move per shot. Change a film there first, then here, in `CUTS`, render the cue, record again.
   - A director set the shots: the dark travels a different way each time (away, all at once, towards you, up into the sky). No text, no
     voices, no hit on every cut. Shot times are also in `CUTS["blackout_20"]`... in `build-score.py` (`cue_blackout_20` to `_50`).
   - 30 and 40 were restaged ("needs much better visual effects and shot choices"). Keep to that: the camera always moves, no shot

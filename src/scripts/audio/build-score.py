@@ -42,10 +42,10 @@ CUTS = {
     "blackout": {"wide": 0.5, "close": 4.3, "flicker": [5.00, 5.22, 5.44, 5.64, 6.15], "sun": 7.9,
                  "floor": 11.5, "fade": 15.3, "out": 16.1, "end": 17.5},
     # The later blackouts (modules/blackouts.ts): "in" is where the pulse starts, "out" where the wave does.
-    "blackout_20": {"note": 7.8, "in": 10.8, "out": 13.4, "end": 14.8},
+    "blackout_20": {"note": 6.0, "in": 9.6, "out": 13.4, "end": 14.8},
     "blackout_30": {"note": 7.6, "pilot": 12.0, "fire": 12.35, "out": 14.7, "end": 16.1},
     "blackout_40": {"note": 3.5, "cut": 5.75, "ring": 5.9, "shut": 8.4, "in": 10.25, "out": 13.2, "end": 14.6},
-    "blackout_50": {"stars": 8.6, "in": 11.2, "out": 13.0, "end": 14.4},
+    "blackout_50": {"stars": 7.0, "in": 11.2, "out": 13.0, "end": 14.4},
 }
 
 NAMES = {n: i for i, n in enumerate(["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"])}

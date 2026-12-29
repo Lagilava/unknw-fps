@@ -20706,11 +20706,12 @@ async function spawnEnemies(wave, options: any = {}) {
         // into the burning horizon. The blackout is the subject; the player is a
         // small silhouette low in frame. Locked off — only the breathe.
         cutsceneSunDirTmp.copy(BLACKOUT_SUN_DIR); cutsceneSunDirTmp.y = 0; cutsceneSunDirTmp.normalize();
-        const ek = cutsceneEaseCine(Math.min(1, (cutscene.phaseT - T_BLACK) / T_WIDE));
+        // A steady push (docs/cutscene-scripts.md): every shot of this film moves at one pace, none drifts to a stop.
+        const ek = Math.min(1, (cutscene.phaseT - T_BLACK) / T_WIDE);
         cutsceneEyeTmp.set(
-          yaw.position.x - cutsceneSunDirTmp.x * (12.5 - ek * 1.7) + breatheX * 0.3,
-          6.4 - ek * 0.6 + breatheY * 0.3,
-          yaw.position.z - cutsceneSunDirTmp.z * (12.5 - ek * 1.7)
+          yaw.position.x - cutsceneSunDirTmp.x * (12.5 - ek * 3.2) + breatheX * 0.3,
+          6.4 - ek * 1.1 + breatheY * 0.3,
+          yaw.position.z - cutsceneSunDirTmp.z * (12.5 - ek * 3.2)
         );
         cutsceneTargetTmp.set(
           yaw.position.x + cutsceneSunDirTmp.x * 30,
@@ -20731,8 +20732,7 @@ async function spawnEnemies(wave, options: any = {}) {
             applyWaveLighting(dark ? game.wave : game.wave - 1, false);
           }
         }
-        const t = (cutscene.phaseT - T_BLACK - T_WIDE) / (T_CLOSE * 1.25); // still moving when the cut lands
-        const k = 1 - (1 - Math.min(1, t)) * (1 - Math.min(1, t));
+        const k = Math.min(1, (cutscene.phaseT - T_BLACK - T_WIDE) / T_CLOSE); // one pace, still moving when the cut lands
         const dist = 3.0 - 1.2 * k;
         cutsceneEyeTmp.set(
           yaw.position.x + fx * dist + breatheX * 0.5,
@@ -20757,7 +20757,7 @@ async function spawnEnemies(wave, options: any = {}) {
         // sky filling the frame, the city a dark silhouette below. Tilt-up from
         // the dark city to the sun disc. Tight FOV (44) so the disc reads.
         const k2 = (cutscene.phaseT - cutAt) / (cutscene.durA - cutAt);
-        const k = cutsceneEaseCine(k2);
+        const k = k2;
         cutsceneSunDirTmp.copy(BLACKOUT_SUN_DIR).normalize();
         const ax = Math.max(-30, Math.min(30, yaw.position.x));
         const az = Math.max(20, Math.min(160, yaw.position.z));
@@ -20766,7 +20766,7 @@ async function spawnEnemies(wave, options: any = {}) {
           44 + 3.5 * k + breatheY,
           az + cutsceneSunDirTmp.z * 11 * k
         );
-        const tiltUp = cutsceneEaseCine(Math.min(1, k2 / 0.7));
+        const tiltUp = cutsceneEaseCine(Math.min(1, k2 / 0.85));
         cutsceneTargetTmp.copy(cutsceneEyeTmp)
           .addScaledVector(cutsceneSunDirTmp, 300);
         cutsceneTargetTmp.y = cutsceneEyeTmp.y + (-140 + (cutsceneSunDirTmp.y * 300 + 140) * tiltUp);
@@ -20774,7 +20774,7 @@ async function spawnEnemies(wave, options: any = {}) {
         // The rim of the eclipse ignites as the tilt finds it, and the lens keeps
         // accelerating into the disc until the cut.
         setBlackoutRim(BLACKOUT_RIM + (1 - BLACKOUT_RIM) * cutsceneEase((k2 - 0.45) / 0.35));
-        applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, (cutscene.sunTiltFov ?? 46) - 16 * k2 * k2);
+        applyCutsceneWorldPose(cutsceneEyeTmp, cutsceneQuatTmp, (cutscene.sunTiltFov ?? 46) - 12 * k2);
       }
     } else if (cutscene.phase === 1) {
       // THE FLAMETHROWER ON THE FLOOR. Low camera, slow push-in, the pilot light
@@ -20785,7 +20785,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Starts moving on the cut and is still moving in the fade; the aim slides along
       // the barrel so the flame at the nozzle never leaves the frame.
       const p = Math.min(1, cutscene.phaseT / cutscene.durB);
-      const u = p * (1.35 - 0.35 * p);
+      const u = p;
       cutsceneEyeTmp.set(
         pp.x - pp.fx * (2.5 - 0.9 * u) + pp.rx * (0.55 - 0.11 * u) + breatheX * 0.2,
         0.34 + 0.12 * u + breatheY * 0.2,
