@@ -450,20 +450,20 @@
 
   // The site's floodlights: where each hangs, what it points at. No real lights: their light and its
   // shadows are baked (bake-street-light.py reads this list), so bake again after changing it. The
-  // one without a post is the light tower already in the set.
+  // one with `post: 0` is the light tower already in the set. `rests`: how high what it stands on is; without it, it is bolted to the crane.
   const WARM = [1, .74, .44], WHITE = [1, .9, .74];
   const SITE_FLOODS = [
     { at: [.6, 15, 3.4], to: [5, 0, 30], color: WHITE, power: 45 }, { at: [-1.4, 15, 2.4], to: [-32, 0, 14], color: WHITE, power: 45 },
     { at: [1.4, 15, 2.4], to: [34, 0, 16], color: WHITE, power: 45 }, { at: [0, 15, .6], to: [0, 0, -26], color: WHITE, power: 28 },
     { at: [-18, 6.4, 38.9], to: [-18, 0, 54], color: WARM, power: 24, post: 0 },
-    { at: [-47.2, 10.6, 50], to: [-34, 0, 66], color: WARM, power: 30, post: 1.6 }, { at: [47.2, 10.6, 28], to: [30, 0, 42], color: WARM, power: 30, post: 1.6 },
-    { at: [-12.4, 9.5, 71.6], to: [-2, 0, 90], color: WARM, power: 30, post: 4.5 }, { at: [23.6, 9.5, 71.6], to: [34, 0, 88], color: WARM, power: 26, post: 4.5 },
-    { at: [-35.6, 9.5, 95.6], to: [-46, 0, 108], color: WARM, power: 26, post: 4.5 }, { at: [24.4, 9.5, 95.6], to: [14, 0, 112], color: WARM, power: 30, post: 4.5 },
+    { at: [-47.2, 10.6, 50], to: [-34, 0, 66], color: WARM, power: 30, rests: 8.02 }, { at: [47.2, 10.6, 28], to: [30, 0, 42], color: WARM, power: 30, rests: 8.02 },
+    { at: [-12.4, 9.5, 71.6], to: [-2, 0, 90], color: WARM, power: 30, rests: 5.1 }, { at: [23.6, 9.5, 71.6], to: [34, 0, 88], color: WARM, power: 26, rests: 5.1 },
+    { at: [-35.6, 9.5, 95.6], to: [-46, 0, 108], color: WARM, power: 26, rests: 5.1 }, { at: [24.4, 9.5, 95.6], to: [14, 0, 112], color: WARM, power: 30, rests: 5.1 },
   ];
-  /** Posts, lamp heads, lit glass and the beams that show in wet or dusty air: four draws. */
+  /** The floodlights and what holds them up, lit glass, and plain beams for when lamp_light.ts is not drawing them. */
   function buildSiteFloods(THREE, scene) {
-    const Z = new THREE.Vector3(0, 0, 1), q = new THREE.Quaternion(), m = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), all = [];
-    const steel = new THREE.MeshStandardMaterial({ color: 0x23272a, roughness: .55, metalness: .5 });
+    const m = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), all = [];
+    const steel = new THREE.MeshStandardMaterial({ color: 0x23272a, roughness: .55, metalness: .5 }), galv = new THREE.MeshStandardMaterial({ color: 0x858b8c, roughness: .5, metalness: .6 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x9a9a92, emissive: 0xffd9a0, emissiveIntensity: 0, roughness: .25 }); layerSurface(glass, 1);
     const make = (name, geometry, material, list, place) => {
       const mesh = new THREE.InstancedMesh(geometry, material, list.length);
@@ -471,14 +471,73 @@
       mesh.name = `Site floodlights / ${name}`; mesh.userData.noInstancing = true; mesh.frustumCulled = false; scene.add(mesh); all.push(mesh);
       return mesh;
     };
-    const turned = (f, off, scale = one) => {
-      const at = new THREE.Vector3(...f.at), way = new THREE.Vector3(...f.to).sub(at).normalize();
-      m.compose(at.addScaledVector(way, off), q.setFromUnitVectors(Z, way), scale);
+    // +z down the beam and x level, so no lamp hangs askew in its yoke.
+    const facing = (f, pitched = true) => {
+      const way = new THREE.Vector3(...f.to).sub(new THREE.Vector3(...f.at)); if (!pitched) way.y = 0; way.normalize();
+      const x = new THREE.Vector3(0, 1, 0).cross(way).normalize();
+      return { way, turn: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, way.clone().cross(x), way)) };
     };
-    const hung = SITE_FLOODS.filter((f) => f.post !== 0), posts = SITE_FLOODS.filter((f) => f.post);
-    make("heads", new THREE.BoxGeometry(1.15, .62, .26), steel, hung, (f) => turned(f, -.2));
-    make("posts", new THREE.CylinderGeometry(.05, .07, 1, 8), steel, posts, (f) => m.compose(new THREE.Vector3(f.at[0], f.at[1] - f.post / 2 - .1, f.at[2]), q.identity(), new THREE.Vector3(1, f.post, 1)));
-    make("glass", new THREE.PlaneGeometry(1.02, .5), glass, hung, (f) => turned(f, -.065));
+    const turned = (f, off, scale = one) => { const { way, turn } = facing(f); m.compose(new THREE.Vector3(...f.at).addScaledVector(way, off), turn, scale); };
+    const hung = SITE_FLOODS.filter((f) => f.post !== 0);
+
+    // Everything solid goes into two still meshes: dark housings, galvanised steel.
+    const dark = [], bright = [], V = (...p) => new THREE.Vector3(...p), UP = V(0, 1, 0), spin = new THREE.Quaternion();
+    const add = (list, geometry, at) => { const g = geometry.index ? geometry.toNonIndexed() : geometry.clone(); if (at) g.applyMatrix4(at); list.push(g); };
+    const block = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+    const bar = (list, from, to, r, sides = 10) => { const way = to.clone().sub(from), long = way.length();
+      add(list, new THREE.CylinderGeometry(r, r, long, sides), new THREE.Matrix4().compose(from.clone().addScaledVector(way, .5), spin.setFromUnitVectors(UP, way.normalize()), one)); };
+    const plate = (list, x, y, z, half) => { // a foot, bolted down
+      add(list, block(half * 2, .025, half * 2, x, y + .0125, z));
+      for (const i of [-1, 1]) for (const k of [-1, 1]) add(list, new THREE.CylinderGeometry(.018, .018, .03, 6).translate(x + i * half * .72, y + .04, z + k * half * .72));
+    };
+    const outline = new THREE.Shape(), W = .555, H = .29, R = .07;
+    outline.moveTo(-W + R, -H); outline.lineTo(W - R, -H); outline.quadraticCurveTo(W, -H, W, -H + R); outline.lineTo(W, H - R); outline.quadraticCurveTo(W, H, W - R, H);
+    outline.lineTo(-W + R, H); outline.quadraticCurveTo(-W, H, -W, H - R); outline.lineTo(-W, -H + R); outline.quadraticCurveTo(-W, -H, -W + R, -H);
+    const head = [new THREE.ExtrudeGeometry(outline, { depth: .09, bevelEnabled: true, bevelThickness: .02, bevelSize: .02, bevelSegments: 2, curveSegments: 5 }).translate(0, 0, -.18), block(.5, .3, .1, 0, 0, -.32)];
+    for (let i = -8; i <= 8; i++) head.push(block(.012, .48, .1, i * .06, 0, -.24)); // cooling fins
+    head.push(block(1.14, .012, .16, 0, .302, .0), block(.012, .2, .13, -.565, .2, -.01), block(.012, .2, .13, .565, .2, -.01)); // hood
+    const yoke = [block(1.3, .05, .06, 0, -.5, -.14)];
+    for (const s of [-1, 1]) yoke.push(block(.018, .54, .06, s * .641, -.25, -.14), new THREE.CylinderGeometry(.045, .045, .06, 12).rotateZ(Math.PI / 2).translate(s * .625, 0, -.14));
+    for (const f of hung) {
+      const at = V(...f.at), foot = at.clone().addScaledVector(facing(f, false).way, -.14); foot.y -= .5;
+      const place = new THREE.Matrix4().compose(at, facing(f).turn, one), stand = new THREE.Matrix4().compose(at, facing(f, false).turn, one);
+      for (const g of head) add(dark, g, place);
+      for (const g of yoke) add(bright, g, stand);
+      if (f.rests !== undefined) {
+        const tall = foot.y - f.rests;
+        bar(bright, V(foot.x, f.rests, foot.z), foot, .045, 12);
+        if (tall > 3) { // a mast on a wall block: foot plate and gussets
+          plate(bright, foot.x, f.rests, foot.z, .2);
+          for (let k = 0; k < 4; k++) add(bright, new THREE.CylinderGeometry(.0, .14, .34, 3).scale(1, 1, .12).translate(.045, .17, 0), new THREE.Matrix4().makeRotationY(k * Math.PI / 2).setPosition(foot.x, f.rests + .02, foot.z));
+        } else for (let k = 0; k < 3; k++) { // on the scaffold boards: a tripod
+          const a = k * 2.0944 + .5, toe = V(foot.x + Math.cos(a) * .46, f.rests + .02, foot.z + Math.sin(a) * .46);
+          bar(bright, V(foot.x, f.rests + 1.05, foot.z), toe, .018, 8); bar(bright, V(foot.x, f.rests + .3, foot.z), toe.clone().lerp(V(foot.x, f.rests + 1.05, foot.z), .28), .01, 6);
+          plate(bright, toe.x, f.rests, toe.z, .05);
+        }
+      } else {
+        // On the crane: two rails bolted across the face of the mast, an arm out to the lamp and a strut under it.
+        const side = Math.abs(f.at[0]) > 1 ? V(Math.sign(f.at[0]), 0, 0) : V(0, 0, Math.sign(f.at[2] - 2)), along = V(side.z, 0, side.x), mid = V(0, 0, 2).addScaledVector(side, .9);
+        for (const y of [foot.y - .06, foot.y - .72]) {
+          bar(bright, mid.clone().addScaledVector(along, -1).setY(y), mid.clone().addScaledVector(along, 1).setY(y), .036, 8);
+          for (const s of [-.8, .8]) { const c = mid.clone().addScaledVector(along, s).addScaledVector(side, -.05); add(bright, block(.2, .13, .2, c.x, y, c.z)); }
+        }
+        const root = foot.clone().sub(mid).dot(along), near = (y) => mid.clone().addScaledVector(along, root).setY(y);
+        bar(bright, near(foot.y - .06), foot.clone().setY(foot.y - .06).addScaledVector(side, .06), .034, 8);
+        bar(bright, near(foot.y - .72), foot.clone().setY(foot.y - .08), .024, 8);
+        bar(bright, foot.clone().setY(foot.y - .1), foot.clone(), .05, 10);
+      }
+    }
+    // The small lamps of the set, over the office door and the street exits, only touched the air: give each an arm and a foot.
+    for (const [x, y, z, back] of [[16.5, 10.32, 70.5, .26], [19.5, 10.32, 70.5, .26], ...[-44, 0, 44].flatMap((x) => [[x - 3, 9.45, 118.08, .06], [x + 3, 9.45, 118.08, .06]])]) {
+      plate(bright, x, y, z - back, .07); bar(bright, V(x, y, z - back), V(x, y + .1, z - back), .02, 8); bar(bright, V(x, y + .1, z - back), V(x, y + .24, z), .02, 8);
+    }
+    const weld = (name, list, material) => {
+      const g = new THREE.BufferGeometry(), size = list.reduce((n, p) => n + p.attributes.position.count, 0);
+      for (const [key, n] of [["position", 3], ["normal", 3], ["uv", 2]]) { const a = new Float32Array(size * n); let at = 0; for (const p of list) { a.set(p.attributes[key].array, at); at += p.attributes[key].array.length; } g.setAttribute(key, new THREE.BufferAttribute(a, n)); }
+      const mesh = new THREE.Mesh(g, material); mesh.name = `Site floodlights / ${name}`; mesh.userData.noInstancing = true; mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh);
+    };
+    weld("housings", dark, steel); weld("mountings", bright, galv);
+    const lit = make("glass", new THREE.PlaneGeometry(1.02, .5), glass, hung, (f) => turned(f, -.065));
     // A beam is a cone with its narrow end in the lamp; it thins with distance and at its rim.
     const cone = new THREE.CylinderGeometry(.35, 1, 1, 24, 1, true); cone.rotateX(-Math.PI / 2); cone.translate(0, 0, .5);
     const air = new THREE.ShaderMaterial({
@@ -498,16 +557,16 @@
     const beams = make("beams", cone, air, SITE_FLOODS, (f) => turned(f, 0, new THREE.Vector3(5.5, 5.5, 16)));
     SITE_FLOODS.forEach((f, i) => beams.setColorAt(i, new THREE.Color(...f.color)));
     beams.renderOrder = 3;
-    for (const mesh of all.slice(0, 2)) mesh.castShadow = mesh.receiveShadow = true;
-    /** 0..1 how brightly they burn, and how much of it the air shows. */
     /** Puts single lamps out (by their place in SITE_FLOODS); an empty list lights them all again. */
     scene.userData.siteFloodsOut = (list) => {
-      for (const [mesh, floods, off, size] of [[all[2], hung, -.065, one], [beams, SITE_FLOODS, 0, new THREE.Vector3(5.5, 5.5, 16)]]) {
+      SITE_FLOODS.forEach((f, i) => { f.out = list.includes(i); });
+      for (const [mesh, floods, off, size] of [[lit, hung, -.065, one], [beams, SITE_FLOODS, 0, new THREE.Vector3(5.5, 5.5, 16)]]) {
         floods.forEach((f, i) => { turned(f, off, list.includes(SITE_FLOODS.indexOf(f)) ? new THREE.Vector3(1e-5, 1e-5, 1e-5) : size); mesh.setMatrixAt(i, m); });
         mesh.instanceMatrix.needsUpdate = true;
       }
     };
-    scene.userData.siteFloods = (on, haze) => { glass.emissiveIntensity = on * 9; air.uniforms.uGain.value = on * haze; beams.visible = on > 0; };
+    /** 0..1 how brightly they burn, and how much of it the air shows. */
+    scene.userData.siteFloods = (on, haze) => { glass.emissiveIntensity = on * 9; air.uniforms.uGain.value = on * haze; beams.visible = on > 0 && !scene.userData.lampLight; };
   }
 
   // The baked light of the street and the site. `sky` holds an average (alpha) and a direction (rgb) per spot; `lamp`

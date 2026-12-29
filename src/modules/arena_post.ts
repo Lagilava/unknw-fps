@@ -3,11 +3,13 @@
 //
 //   half size:    occlusion + reflection (two targets, one draw), then smoothed
 //   quarter size: light shafts
+//   half size:    the lamps' light in the air (lamp_light.ts)
 //   full size:    join them onto the frame
 //
 // It needs the scene's depth, so prepareDepth() must be called on the composer.
 import type * as ThreeTypes from "three";
 import { Pass, FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
+import { createLampLight, type LampAir } from "./lamp_light";
 
 export function prepareDepth(THREE: typeof ThreeTypes, composer: any) {
   for (const target of [composer.renderTarget1, composer.renderTarget2]) {
@@ -187,8 +189,8 @@ const SMOOTH = /* glsl */`
 
 const JOIN = /* glsl */`
   varying vec2 vUv;
-  uniform sampler2D tColor, tRefl, tOcc, tShaft;
-  uniform vec3 uGlow;
+  uniform sampler2D tColor, tRefl, tOcc, tShaft, tLamps;
+  uniform vec3 uGlow; uniform float uLamps;
   // Slow time. The living picture is a pane of glass, the glass Juno stands behind. It breaks outward from the player, the
   // pieces fly past the eye, and behind them is the world with its time stopped. Some stay in the frame until it runs again,
   // and then the rest come back, close up and bring the colour with them. Nothing here crosses the map: it is all on the lens.
@@ -337,6 +339,11 @@ const JOIN = /* glsl */`
     c.rgb *= mix(mix(vec3(occ), vec3(pow(occ, .8), occ, pow(occ, .92)), .3), vec3(1.), smoothstep(1.2, 2.6, l));
     c.rgb = c.rgb * (1. - re.a * .75) + re.rgb;
     c.rgb += uGlow * texture2D(tShaft, vUv).r;
+    if (uLamps > 0.) { // four reads between the pixels take the grain out
+      vec2 px = 1.5 / vec2(textureSize(tLamps, 0)); vec3 lamp = vec3(0.);
+      for (int i = 0; i < 4; i++) lamp += textureLod(tLamps, at + px * (i == 0 ? vec2(.33, 1.) : i == 1 ? vec2(-1., .33) : i == 2 ? vec2(-.33, -1.) : vec2(1., -.33)), 0.).rgb;
+      c.rgb += lamp * .25 * uLamps;
+    }
     if (uDarkState.x > 0.) c.rgb = theDark(c.rgb);
     if (uBody.w > 0.) c.rgb = mix(stopped(c.rgb), c.rgb * (1. + seen.light) + uAir * seen.cut * .8, seen.glass);
     gl_FragColor = c;
@@ -347,12 +354,14 @@ export interface ArenaPostSource {
   sunDir: () => ThreeTypes.Vector3 | null;
   shaft: () => number;
   glow: () => ThreeTypes.Color | null;
+  lamps?: () => LampAir | null;
 }
 
 export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: ArenaPostSource, high: boolean) {
   const half = new THREE.WebGLRenderTarget(4, 4, { count: 2, type: THREE.HalfFloatType, depthBuffer: false } as any);
   const smooth = half.clone();
   const quarter = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
+  const lampLit = quarter.clone(), lampLight = createLampLight(THREE, atmo, high ? 10 : 7);
   const mat4 = () => ({ value: new THREE.Matrix4() }), tex = () => ({ value: null as any });
   const base = { vertexShader: VERTEX, depthTest: false, depthWrite: false, toneMapped: false };
   const size = new THREE.Vector2(4, 4);
@@ -366,13 +375,15 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
   const blur = new THREE.ShaderMaterial({ ...twoOut, fragmentShader: SMOOTH,
     uniforms: { tRefl: { value: half.textures[0] }, tOcc: { value: half.textures[1] }, uHalf: { value: new THREE.Vector2(4, 4) } } });
   const join = new THREE.ShaderMaterial({ ...base, fragmentShader: JOIN, defines: { DARK_TAPS: high ? 26 : 16 },
-    uniforms: { tColor: tex(), tRefl: { value: smooth.textures[0] }, tOcc: { value: smooth.textures[1] }, tShaft: tex(), uGlow: { value: new THREE.Color() },
+    uniforms: { tColor: tex(), tRefl: { value: smooth.textures[0] }, tOcc: { value: smooth.textures[1] }, tShaft: tex(), uGlow: { value: new THREE.Color() }, tLamps: { value: lampLit.texture }, uLamps: { value: 0 },
       tDepth: tex(), uInvProj: mat4(), uCam: mat4(), uBody: { value: new THREE.Vector4() }, uStruck: { value: new THREE.Vector2() }, uBreak: { value: new THREE.Vector4() }, uAir: { value: new THREE.Color() },
       uDark: { value: new THREE.Vector4() }, uDarkState: { value: new THREE.Vector4() }, uDarkDay: { value: new THREE.Color() }, uCoreFall: { value: 1 }, uCores: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) } } });
   const sun = new THREE.Vector3(), struck = new THREE.Vector3(), forward = new THREE.Vector3();
 
   class ArenaPost extends Pass {
     quad = new FullScreenQuad(gather);
+    /** How much of the lamps' light in the air to show; 0 is without. */
+    lampGain = 1;
     /** Slow time, written every frame by the game (see slow_time.ts). */
     slow = { on: false, centre: new THREE.Vector3(), since: 0, after: -1, left: 0 };
     /** The dark a film brings on (blackouts.ts), written by the game while one plays. `amount` 0 is off. */
@@ -381,6 +392,7 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
       size.set(Math.floor(w), Math.floor(h));
       const hw = Math.max(1, Math.round(w / 2)), hh = Math.max(1, Math.round(h / 2));
       half.setSize(hw, hh); smooth.setSize(hw, hh); blur.uniforms.uHalf.value.set(hw, hh);
+      lampLit.setSize(high ? hw : Math.max(1, Math.round(w / 3)), high ? hh : Math.max(1, Math.round(h / 3)));
       quarter.setSize(Math.max(1, Math.round(w / 4)), Math.max(1, Math.round(h / 4)));
     }
     render(renderer: any, writeBuffer: any, readBuffer: any) {
@@ -406,6 +418,7 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
       if (strength > 0) draw(shafts, quarter);
 
       const j = join.uniforms;
+      j.uLamps.value = this.lampGain > 0 && lampLight.draw(renderer, lampLit, readBuffer.depthTexture, cam, source.lamps?.() ?? null) ? this.lampGain : 0;
       j.tColor.value = readBuffer.texture;
       j.tShaft.value = quarter.texture;
       j.uGlow.value.setRGB(0, 0, 0);

@@ -2292,8 +2292,10 @@ declare module "three" {
           sunDir: () => arenaWeather?.sunDir ?? null,
           shaft: () => arenaWeather?.shaft() ?? 0,
           glow: () => arenaWeather?.glow() ?? null,
+          lamps: () => arenaWeather?.lampAir() ?? null,
         }, deviceProfile.tier === "high");
         arenaPass.enabled = prefs.advancedLight !== false;
+        scene.userData.lampLight = arenaPass.enabled; // it draws the lamps' light, so the site's plain beams stay off
         composer.addPass(arenaPass);
       }
       composer.addPass(bloomPass);
@@ -12277,7 +12279,7 @@ async function spawnEnemies(wave, options: any = {}) {
   /** Preferences that act on the audio graph. */
   function applyDevicePrefs() {
     audio.setMono(!!prefs.mono);
-    if (arenaPass) arenaPass.enabled = prefs.advancedLight !== false;
+    if (arenaPass) scene.userData.lampLight = arenaPass.enabled = prefs.advancedLight !== false;
     if (upscalePass && prefs.smartRes === false && quality.scale < Math.min(1, quality.maxScale)) {
       quality.scale = Math.min(1, quality.maxScale); // off means full size, always
       smartRes.reset();

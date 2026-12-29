@@ -61,6 +61,7 @@ Room breach fps11/
 │   │   ├── workbench.ts / hand_work.ts        ← Pack-a-Punch and mystery box: the clock, and the player's hands at them
 │   │   ├── recoil_feel.ts                      ← How each gun climbs and comes back
 │   │   ├── street_light.ts                     ← Loads the street's baked light volumes
+│   │   ├── lamp_light.ts                       ← The lamps' light seen in the air (mist, dust, rain)
 │   │   ├── upscale.ts                         ← Smart upscaling: FSR 1 passes, GPU timer, resolution picker
 │   │   ├── render_savings.ts                   ← Kept sun shadows, depth-first pass, idle-light skip, graphics chip check
 │   │   ├── phone.ts                           ← Phones: smaller pictures in memory, WebGL check, whole screen
@@ -197,6 +198,11 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   - The site takes only the bounced sun and the lamps from it (its sky shade is `interior-sky.png`).
   - **Floodlights** (`SITE_FLOODS` in `environment.js`): fittings on the crane, walls and posts that come on with the dusk
     (`scene.userData.siteFloods`). Their light and shadows are in the bake; none is a real light. Off in a blackout.
+    `buildSiteFloods` also builds what holds each one up (reported: some floated): `rests` is the height of what it stands on, without it it is bolted to the crane.
+  - **Lamp light in the air** (asked for; `modules/lamp_light.ts`): cones under the street lamps and before the floodlights, both looks. One instanced draw at half size
+    inside ArenaPost, cut off by scene depth and by decks (`atmo.roofs`). Weather sets it in `lampAir()`: none by day or in a blackout. Without ArenaPost the site keeps its
+    plain beams. Dust and rain light up in the same light (`LAMP_GLSL` in `rain.ts`). Looking up a beam it is held back, so it never veils the enemies: keep that.
+    Compare with `mapPhoto.arena.lampGain = 0`. The recorded films do not have it.
   - A flat, one-colour wave means sun, haze and sky share a hue: keep `horizon` (the haze) cooler than `sunColor`. Dusk colour belongs to the sun, the clouds and
     what the sun hits; `mid` and `horizon` stay near grey and `glowPower` under .8 (waves 2, 4 and 8 were calmed on request: "cartoony").
   - **Move a building, awning, lit window or floodlight, or change a wave's sun angle, and it must be baked again** (~5 min; 128 rays):

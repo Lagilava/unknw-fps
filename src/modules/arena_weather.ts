@@ -9,7 +9,8 @@
 // WebGL only. WebGPU keeps the plain HDR sky (createArenaWeather returns null there).
 import type * as ThreeTypes from "three";
 import type { StreetLight } from "./street_light";
-import { createRain } from "./rain";
+import type { LampAir } from "./lamp_light";
+import { createRain, LAMP_GLSL } from "./rain";
 import { filmLook, mixLook } from "./color_grade";
 import type { Film, Look } from "./color_grade";
 
@@ -299,7 +300,9 @@ const FALL_COMMON = /* glsl */`
   }`;
 const MOTE_VERTEX = /* glsl */`${FALL_COMMON}
   uniform float uSize, uSheets;
-  varying float vSheet;
+  uniform vec3 uLamp;
+  ${LAMP_GLSL}
+  varying float vSheet; varying vec3 vLamp;
   void main() {
     vSheet = step(seed.w, .05);
     vec3 box = vSheet > .5 ? vec3(60., 9., 60.) : vec3(26., 11., 26.);
@@ -312,6 +315,7 @@ const MOTE_VERTEX = /* glsl */`${FALL_COMMON}
     if (vSheet > .5) { size = 7. + 7. * seed.x; fade = uSheets * smoothstep(5., 13., dist) * (1. - smoothstep(20., 30., dist)); p.y = abs(p.y) * .55 + 1.; }
     else fade = step(fract(seed.w * 13.7), uAmount) * smoothstep(.5, 1.6, dist) * (1. - smoothstep(8., 13., dist));
     vA = fade * step(0., p.y);
+    vLamp = lampLight(p) * (vSheet > .5 ? .1 : .6); // dust shines where it drifts through a lamp's light
     vec4 mv = viewMatrix * vec4(p, 1.);
     mv.xy += position.xy * size * (vSheet > .5 ? vec2(1.6, .7) : vec2(1.));
     gl_Position = vA > 0. ? projectionMatrix * mv : vec4(2., 2., 2., 1.);
@@ -395,7 +399,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   /** What a blackout leaves of the weather, and how many of the lamps are still lit (0..1) while its opening plays. */
   let night = { lines: 0, rain: 0, storm: 0, beams: false }, lamps = 1;
   const lightStreet = () => street?.set(WEATHER.indexOf(previous), WEATHER.indexOf(current), progress, now.sunColor as any, now.sun, .2 + (now.night - .2) * lamps, dark);
-  const sunDir = new THREE.Vector3();
+  const sunDir = new THREE.Vector3(), lampAir: LampAir = { floods: 0, street: 0, thick: 0, swirl: 0, drift: 0, rise: 0 };
 
   // ── Sky ──
   const holoCanvas = document.createElement("canvas");
@@ -499,10 +503,10 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   const lite = opts.lowEnd;
   const rain = createRain(THREE, scene, renderer, atmo, lite), rainTint = new THREE.Color();
   const motes = drift("Weather / motes", lite ? 260 : 1100, MOTE_VERTEX,
-    `varying float vSheet; uniform float uGlow; void main() { float d = dot(vP, vP); if (d > 1.) discard;
+    `varying float vSheet; varying vec3 vLamp; uniform float uGlow; void main() { float d = dot(vP, vP); if (d > 1.) discard;
       float a = vSheet > .5 ? pow(1. - d, 2.) * .085 : pow(1. - d, 1.4) * .8;
-      gl_FragColor = vec4(uTint * (vSheet > .5 ? 1. : uGlow), a * vA); ${OUT} }`,
-    { uSize: { value: .02 }, uSheets: { value: 0 }, uGlow: { value: 1 } }, 6);
+      gl_FragColor = vec4(uTint * (vSheet > .5 ? 1. : uGlow) + vLamp, a * vA); ${OUT} }`,
+    { uSize: { value: .02 }, uSheets: { value: 0 }, uGlow: { value: 1 }, ...rain.lamps }, 6);
 
   // ── The edge of the arena, and the beams behind it ──
   const lineU = { uTime: fall.uTime, uEye: fall.uEye, uLine: { value: now.lineColor }, uGain: { value: 0 }, uSweep: skyU.uSweep };
@@ -704,6 +708,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     update(dt: number, eye: ThreeTypes.Vector3, camera?: ThreeTypes.Camera) {
       time += dt;
       fogGlow.w = time;
+      lampAir.drift += dt * (.25 + now.wind); lampAir.rise += dt * .06;
       skyU.uTime.value = time; fall.uTime.value = time; fall.uEye.value.copy(eye);
       atmo.state.value.z = time;
       sweep += dt * ringSpeed; skyU.uSweep.value = sweep;
@@ -749,6 +754,12 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     sunDir,
     /** Strength of the light shafts in the post pass. */
     shaft: () => (dark ? 0 : now.shaft * now.glowPower),
+    /** The lamps, and the air they shine through (lamp_light.ts). Rain and mist show a beam, clear air hardly does. */
+    lampAir(): LampAir {
+      const s = now;
+      return Object.assign(lampAir, { floods: dark || !lamps ? 0 : Math.max(0, s.night - .2) / .8, street: dark ? 0 : (Math.max(0, s.night - .3) / .7) ** 1.4,
+        thick: .05 + 5 * s.haze + 1.6 * s.mist + .03 * s.rain, swirl: Math.min(.65, .3 + 8 * s.mist) });
+    },
     /** What the camera should read on an ordinary view right now, log2 (camera_exposure.ts). */
     meter: () => now.meter,
     /** Brighter than this is the sun's own disc; out of reach by night, when lamps come close to it. */

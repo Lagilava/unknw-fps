@@ -26,8 +26,28 @@ const THROWN = 3600;
 
 const FLOODS = 11; // SITE_FLOODS in environment.js
 
-const COMMON = /* glsl */`
+/** What the lamps throw on a drop or a speck: the site's floodlights (SITE_FLOODS in environment.js), then the street lamps
+ *  (buildLampposts in exterior_map.js). Needs `uLamp`; the uniforms are `createRain(...).lamps`. */
+export const LAMP_GLSL = /* glsl */`
+  #ifndef FLOODS
   #define FLOODS ${FLOODS}
+  #endif
+  uniform vec4 uFloodAt[FLOODS]; uniform vec3 uFloodWay[FLOODS];
+  vec3 lampLight(vec3 p) {
+    if (uLamp.r <= 0. || p.z > 232.) return vec3(0.);
+    if (p.z < 118.) {
+      float glow = 0.;
+      for (int i = 0; i < FLOODS; i++) {
+        vec3 d = p - uFloodAt[i].xyz; float far = length(d);
+        glow += uFloodAt[i].w * smoothstep(.62, .93, dot(d, uFloodWay[i]) / far) / (6. + far * far * .11);
+      }
+      return uLamp * glow;
+    }
+    vec3 d = vec3(sign(p.x) * 35.7, 6.8, clamp(floor((p.z - 130.) / 18. + .5), 0., 5.) * 18. + 130.) - p;
+    return uLamp / (1.2 + dot(d, d) * .35) * smoothstep(-.6, .8, d.y);
+  }`;
+
+const COMMON = /* glsl */`
   attribute vec4 seed;
   uniform vec3 uEye, uVel, uDrift, uTint, uLamp; // uDrift: how far the air has carried and dropped the rain so far
   uniform float uTime, uAmount, uPixel, uFaint;
@@ -48,22 +68,9 @@ const COMMON = /* glsl */`
     }
     return m;
   }
+${LAMP_GLSL}
   // Rain is only as bright as what shines through it: the sky, or a lamp when a drop crosses its light.
-  // The site's floodlights (SITE_FLOODS in environment.js), then the street lamps (buildLampposts in exterior_map.js).
-  uniform vec4 uFloodAt[FLOODS]; uniform vec3 uFloodWay[FLOODS];
-  vec3 lit(vec3 p) {
-    if (uLamp.r <= 0. || p.z > 232.) return uTint;
-    if (p.z < 118.) {
-      float glow = 0.;
-      for (int i = 0; i < FLOODS; i++) {
-        vec3 d = p - uFloodAt[i].xyz; float far = length(d);
-        glow += uFloodAt[i].w * smoothstep(.62, .93, dot(d, uFloodWay[i]) / far) / (6. + far * far * .11);
-      }
-      return uTint + uLamp * glow;
-    }
-    vec3 d = vec3(sign(p.x) * 35.7, 6.8, clamp(floor((p.z - 130.) / 18. + .5), 0., 5.) * 18. + 130.) - p;
-    return uTint + uLamp / (1.2 + dot(d, d) * .35) * smoothstep(-.6, .8, d.y);
-  }`;
+  vec3 lit(vec3 p) { return uTint + lampLight(p); }`;
 
 // One drop, smeared over the 1/60 s a frame lasts, so in the next frame it starts where it ended: longer strokes are
 // seen two or three times over and hang there like scratches. All of them fall the same way; only the wind slants them.
@@ -252,6 +259,8 @@ export function createRain(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, re
     uTint: { value: new THREE.Color() }, uLamp: { value: new THREE.Vector3() }, uTime: { value: 0 }, uPixel: { value: .0012 }, uFaint: { value: 1 },
     uTop: { value: top.texture }, uBox: { value: new THREE.Vector4(box.x, box.y, box.z, box.w) }, uBodies: { value: bodies }, uBodyCount: { value: 0 }, uPace: { value: new THREE.Vector3() },
   };
+  // Everything else that asks what is under cover (lamp_light.ts).
+  atmo.roofs = { map: shared.uTop, box: shared.uBox };
   const seeds = (count: number) => {
     const a = new Float32Array(count * 4); let s = 7919;
     for (let i = 0; i < a.length; i++) { s = (s * 16807) % 2147483647; a[i] = s / 2147483647; }
@@ -297,6 +306,8 @@ export function createRain(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, re
 
   return {
     parts: [streaks, veils, splashes, drips, throws],
+    /** For LAMP_GLSL in another shader. */
+    lamps: { uLamp: shared.uLamp, uFloodAt: shared.uFloodAt, uFloodWay: shared.uFloodWay },
     /** One thrown drop: where, how fast, metres across, seconds, 0 bead / 1 tuft / 2 mist, and the floor it ends on. */
     drop(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, life: number, kind: number, floor: number) {
       const i = turn * 4, time = shared.uTime.value;
