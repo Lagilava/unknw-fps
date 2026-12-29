@@ -296,7 +296,7 @@ const FIELDS = {
     vignette: ["n", 0, 1, 0.02], grain: ["n", 0, 0.12, 0.005],
     shadowR: ["n", -0.2, 0.2, 0.002], shadowG: ["n", -0.2, 0.2, 0.002], shadowB: ["n", -0.2, 0.2, 0.002],
     highR: ["n", -0.2, 0.2, 0.002], highG: ["n", -0.2, 0.2, 0.002], highB: ["n", -0.2, 0.2, 0.002],
-    bloomStrength: ["n", 0, 2, 0.02], bloomThreshold: ["n", 0, 1, 0.02], bloomRadius: ["n", 0, 1.5, 0.05],
+    bloomStrength: ["n", 0, 3, 0.05], bloomThreshold: ["n", 0.05, 2, 0.05], bloomRadius: ["n", 0, 1, 0.05],
     chromaIntensity: ["n", 0, 1, 0.02], chromaOffset: ["n", 0, 0.03, 0.0002],
   },
 };
@@ -337,7 +337,7 @@ const LABELS = {
   vignette: "Vignette", grain: "Film grain",
   shadowR: "Shadow tint R", shadowG: "Shadow tint G", shadowB: "Shadow tint B",
   highR: "Highlight tint R", highG: "Highlight tint G", highB: "Highlight tint B",
-  bloomStrength: "Bloom strength", bloomThreshold: "Bloom threshold", bloomRadius: "Bloom radius",
+  bloomStrength: "Soft bloom amount", bloomThreshold: "Soft bloom starts at", bloomRadius: "Soft bloom width",
   chromaIntensity: "Chromatic aberration", chromaOffset: "Chroma RGB split",
 };
 const SECTION_SUB = {

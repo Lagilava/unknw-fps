@@ -338,9 +338,9 @@ export const DEFAULTS = {
     grain: 0.022,           // film grain amount
     shadowR: -0.014, shadowG: 0, shadowB: 0.016,   // shadow tint
     highR: 0.022,  highG: 0.008,  highB: -0.016,       // highlight tint
-    bloomStrength: 0.09,    // UnrealBloom strength
-    bloomThreshold: 0.9,    // only pixels brighter than this bloom
-    bloomRadius: 0.8,       // bloom spread
+    bloomStrength: 0.75,    // soft bloom (soft_glow.ts)
+    bloomThreshold: 0.45,   // brightness at which half of it may spread
+    bloomRadius: 0.72,      // how wide it spreads
     chromaIntensity: 0,     // chromatic aberration amount (edge fringe)
     chromaOffset: 0.0016,   // chromatic aberration RGB split distance
   },
@@ -564,9 +564,9 @@ export function sanitizeCategory(category, raw) {
         grain: Math.max(0, Math.min(0.12, num(src.grain, def.grain))),
         shadowR: t(src.shadowR, def.shadowR), shadowG: t(src.shadowG, def.shadowG), shadowB: t(src.shadowB, def.shadowB),
         highR: t(src.highR, def.highR), highG: t(src.highG, def.highG), highB: t(src.highB, def.highB),
-        bloomStrength: Math.max(0, Math.min(2, num(src.bloomStrength, def.bloomStrength))),
-        bloomThreshold: Math.max(0, Math.min(1, num(src.bloomThreshold, def.bloomThreshold))),
-        bloomRadius: Math.max(0, Math.min(1.5, num(src.bloomRadius, def.bloomRadius))),
+        bloomStrength: Math.max(0, Math.min(3, num(src.bloomStrength, def.bloomStrength))),
+        bloomThreshold: Math.max(0.05, Math.min(2, num(src.bloomThreshold, def.bloomThreshold))),
+        bloomRadius: Math.max(0, Math.min(1, num(src.bloomRadius, def.bloomRadius))),
         chromaIntensity: Math.max(0, Math.min(1, num(src.chromaIntensity, def.chromaIntensity))),
         chromaOffset: Math.max(0, Math.min(0.03, num(src.chromaOffset, def.chromaOffset))),
       };

@@ -26,6 +26,7 @@ import { createWaterWake } from "./modules/water_wake";
 import { createWetBodies, type WetBody } from "./modules/wet_bodies";
 import { createArenaPost, prepareDepth } from "./modules/arena_post";
 import { createExposurePass } from "./modules/camera_exposure";
+import { createSoftGlow } from "./modules/soft_glow";
 import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, mixLook, RECORDED_LOOK, STANDARD_LOOK } from "./modules/color_grade";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
 import { blastDebris, createMuzzleFlashFX, defineBlastDebris, type MuzzleFlashFX } from "./modules/muzzle_flash";
@@ -1883,7 +1884,7 @@ declare module "three" {
   // dev-console category on top of the weather's own grade with `tune`.
   const cinematicCfg: any = {
     tune: look => look,
-    bloomStrength: 0.09, bloomThreshold: 0.9, bloomRadius: 0.8,
+    glowKnee: 0.45, glowSpread: 0.72,
   };
   const cinematicControls = {
     toggles: Array.from(document.querySelectorAll("#cinematic-toggle")),
@@ -2212,7 +2213,8 @@ declare module "three" {
   }
   window.__rbExposure = () => ({ ...exposurePass?.read(), ...meterState(), guessedStops });
   let arenaPass = null;
-  let bloomPass = null;
+  let bloomPass = null; // the standard look's
+  let glowPass = null;  // Cinematic Mode's soft bloom (modules/soft_glow.ts), in its place
   let fxaaPass = null;
   let upscalePass = null; // rebuilds full size from a smaller 3D picture (modules/upscale.ts)
   const gpuClock = rendererBackend === "webgl" ? createGpuClock(renderer.getContext()) : null;
@@ -2266,7 +2268,7 @@ declare module "three" {
       // pass uncompiled until the first gameplay frame, which reintroduced the
       // "New Mission" shader-link stall (src/tests/shader-stability.spec.cjs).
       cinematicRenderPass = renderPass;
-      // Cinematic Mode's highlight bloom. It sits before the grade, in linear HDR, and
+      // The standard look's highlight bloom. It sits before the grade, in linear HDR, and
       // runs at BLOOM_RES_SCALE: its mip chain is blurred already, so that costs no
       // visible sharpness. (NOTE: UnrealBloomPass bakes NUM_MIPS into its composite
       // shader's #define at construction time, so nMips can't be safely reduced after
@@ -2274,7 +2276,7 @@ declare module "three" {
       // the only lever here.)
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(window.innerWidth * BLOOM_RES_SCALE, window.innerHeight * BLOOM_RES_SCALE),
-        0.22, 0.5, 0.9
+        0.09, 0.8, 0.9
       );
       // Tone map + colour grade in one pass (always enabled: the standard look is one
       // of its two settings). FXAA comes last because it needs display-referred luma.
@@ -2297,6 +2299,9 @@ declare module "three" {
       composer.addPass(bloomPass);
       exposurePass = createExposurePass(THREE, cinematicPass, meterState);
       composer.addPass(exposurePass);
+      glowPass = createSoftGlow(THREE, cinematicPass);
+      glowPass.warm(renderer);
+      composer.addPass(glowPass);
       composer.addPass(cinematicPass);
       composer.addPass(fxaaPass);
       upscalePass = mobileMode ? null : createUpscalePass(THREE);
@@ -2321,6 +2326,7 @@ declare module "three" {
       exposurePass = null;
       arenaPass = null;
       bloomPass = null;
+      glowPass = null;
       fxaaPass = null;
       upscalePass = null;
       cinematicState.enabled = false;
@@ -2333,11 +2339,12 @@ declare module "three" {
     if (wantsFinish()) ensureCinematicComposer();
     // Uniform values only: no recompile when the mode is toggled or a blackout starts.
     showLook();
-    if (bloomPass) {
-      bloomPass.enabled = wantsFinish();
-      bloomPass.strength = wantsFinish() ? cinematicCfg.bloomStrength : 0.0;
-      bloomPass.threshold = cinematicCfg.bloomThreshold;
-      bloomPass.radius = cinematicCfg.bloomRadius;
+    // Each look has its own bloom, never both.
+    const soft = cinematicState.enabled && !RECORDING;
+    if (bloomPass) bloomPass.enabled = wantsFinish() && !soft;
+    if (glowPass) {
+      glowPass.spread = cinematicCfg.glowSpread;
+      cinematicPass.uniforms.uGlowKnee.value = cinematicCfg.glowKnee;
     }
     renderer.toneMappingExposure = getBaseExposure();
     // WebGL grades in the composer or in the materials' tone map. WebGPU has neither, so
@@ -2397,12 +2404,11 @@ declare module "three" {
       density: cv("density", L.density), teal: cv("teal", L.teal),
       shadowTint: [cv("shadowR", L.shadowTint[0]), cv("shadowG", L.shadowTint[1]), cv("shadowB", L.shadowTint[2])],
       highTint: [cv("highR", L.highTint[0]), cv("highG", L.highTint[1]), cv("highB", L.highTint[2])],
-      halation: cv("gloss", L.halation), vignette: cv("vignette", L.vignette), grain: cv("grain", L.grain),
+      halation: cv("gloss", L.halation), glow: cv("bloomStrength", L.glow), vignette: cv("vignette", L.vignette), grain: cv("grain", L.grain),
       chroma: cv("chromaIntensity", L.chroma), chromaOffset: cv("chromaOffset", L.chromaOffset),
     });
-    cinematicCfg.bloomStrength  = cv("bloomStrength", 0.09);
-    cinematicCfg.bloomThreshold = cv("bloomThreshold", 0.9);
-    cinematicCfg.bloomRadius    = cv("bloomRadius", 0.8);
+    cinematicCfg.glowKnee   = cv("bloomThreshold", 0.45);
+    cinematicCfg.glowSpread = cv("bloomRadius", 0.72);
     applyCinematicSettings();
   }
 
@@ -26706,10 +26712,6 @@ async function spawnEnemies(wave, options: any = {}) {
         renderer.info.reset();
       }
       const _preRender = performance.now();
-      // Keep nearby flame impacts readable through the cinematic bloom pass.
-      if (bloomPass) bloomPass.strength = wantsFinish()
-        ? (flameState.lightActive && flameFrame.surface && flameFrame.reach < 5 ? Math.min(.12, cinematicCfg.bloomStrength) : cinematicCfg.bloomStrength)
-        : 0;
       if ((game.state === "playing" || game.state === "transition") && !menuBackdropActive() && !films.covers(now) && !(isCoopGuest() && hostCoopPaused)) updateWater(dt * steps * worldScale);
       if (!juno.coversGame() && !films.covers(now)) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
       // CPU-side timing: total JS work (update + render-command issue) this frame.

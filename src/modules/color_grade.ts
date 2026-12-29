@@ -11,6 +11,8 @@
 // CustomToneMapping hook is given the STANDARD look, so both paths match.
 // Everything after the tone map works on display-referred sRGB values (0..1).
 
+import { GLOW_GLSL } from "./soft_glow";
+
 export interface Look {
   /** Scene exposure multiplier, on top of renderer.toneMappingExposure. */
   exposure: number;
@@ -33,6 +35,8 @@ export interface Look {
   highTint: [number, number, number];
   /** Red-orange glow around very bright pixels. */
   halation: number;
+  /** Soft bloom (soft_glow.ts), 0 = none. Above 1 suits the night, where lamps are small; by day it turns to haze. */
+  glow: number;
   vignette: number;
   grain: number;
   chroma: number;
@@ -41,7 +45,7 @@ export interface Look {
   adapt: number;
 }
 
-const LOOK_OFF = { halation: 0, vignette: 0, grain: 0, chroma: 0, chromaOffset: 0.0016 };
+const LOOK_OFF = { halation: 0, glow: 0, vignette: 0, grain: 0, chroma: 0, chromaOffset: 0.0016 };
 
 export const STANDARD_LOOK: Look = {
   ...LOOK_OFF, exposure: 0.92, warmth: 0, blackPoint: 0.012, whitePoint: 1, gamma: 1, curve: 0.5,
@@ -55,7 +59,7 @@ export const CINEMATIC_LOOK: Look = {
   exposure: 0.88, warmth: 0, blackPoint: 0.02, whitePoint: 0.96, gamma: 1, curve: 0.64,
   saturation: 0.94, vibrance: 0.06, density: 0.2, teal: 0,
   shadowTint: [-0.014, 0, 0.016], highTint: [0.022, 0.008, -0.016],
-  halation: 0.35, vignette: 0.34, grain: 0.022, chroma: 0, chromaOffset: 0.0016, adapt: 0.7,
+  halation: 0.35, glow: 0.75, vignette: 0.34, grain: 0.022, chroma: 0, chromaOffset: 0.0016, adapt: 0.7,
 };
 /** One weather's own film grade: only what differs from the start above. */
 export type Film = Partial<Look>;
@@ -84,6 +88,7 @@ export function blackoutLook(look: Look): Look {
     // On film the dark is cold and whatever burns is warm.
     shadowTint: film ? [-0.055, 0.002, 0.045] : [0, 0, 0.001], highTint: film ? [0.05, 0.012, -0.04] : [0, 0, 0],
     vignette: film ? 0.42 : look.vignette * 0.6, halation: film ? 0.45 : look.halation * 0.6,
+    glow: film ? 1.2 : 0,
   };
 }
 
@@ -178,6 +183,7 @@ export function createGradeShader(THREE: any) {
       uBlackPoint: { value: 0 }, uWhitePoint: { value: 1 }, uGamma: { value: 1 }, uCurve: { value: 0 },
       uSaturation: { value: 1 }, uVibrance: { value: 0 }, uDensity: { value: 0 }, uTeal: { value: 0 },
       uShadowTint: { value: new THREE.Vector3() }, uHighTint: { value: new THREE.Vector3() },
+      tGlow: { value: null }, uGlow: { value: 0 }, uGlowKnee: { value: 0.45 },
       uHalation: { value: 0 }, uVignette: { value: 0 }, uGrain: { value: 0 },
       uChroma: { value: 0 }, uChromaOffset: { value: 0.0016 },
       uDrain: { value: 0 }, // slow time, where arena_post.ts is not there to draw it
@@ -190,9 +196,9 @@ export function createGradeShader(THREE: any) {
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: /* glsl */`
-      uniform sampler2D tDiffuse, uMeter;
+      uniform sampler2D tDiffuse, uMeter, tGlow;
       uniform float time, uExposure, uBlackPoint, uWhitePoint, uGamma, uCurve, uSaturation, uVibrance, uDensity, uTeal;
-      uniform float uHalation, uVignette, uGrain, uChroma, uChromaOffset, uDrain, uAim;
+      uniform float uGlow, uGlowKnee, uHalation, uVignette, uGrain, uChroma, uChromaOffset, uDrain, uAim;
       uniform vec3 uBalance, uEye, uShadowTint, uHighTint;
       varying vec2 vUv;
       ${lookGLSL("rbGrade", {
@@ -200,6 +206,7 @@ export function createGradeShader(THREE: any) {
         saturation: "uSaturation", vibrance: "uVibrance", density: "uDensity", teal: "uTeal",
         shadowTint: "uShadowTint", highTint: "uHighTint",
       })}
+      ${GLOW_GLSL}
       float rbHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
       float exposure;
       float rbHot(vec2 uv) {
@@ -230,7 +237,14 @@ export function createGradeShader(THREE: any) {
           }
           c *= 1.0 - 0.34 * uAim * smoothstep(0.35, 1.0, length(p));
         }
-        c *= exposure * uEye;
+        c *= exposure;
+        if (uGlow > 0.0) {
+          // Soft bloom. Where more light arrives than leaves there is a glow; it levels off, so a lamp gets its halo but a
+          // whole bright sky cannot wash out what stands in front of it. Where more leaves, the light itself gets softer.
+          vec3 g = texture2D(tGlow, vUv).rgb, d = g - rbScatter(c, uGlowKnee);
+          c = max(c + uGlow * (max(d, 0.0) / (1.0 + 4.0 * dot(g, ${LUMA})) + 0.2 * min(d, 0.0)), 0.0);
+        }
+        c *= uEye;
         if (uHalation > 0.0) {
           // Light scattered back through the film base: red goes furthest.
           vec2 px = vec2(size.y / size.x, 1.0) * 0.006;
@@ -266,6 +280,7 @@ export function applyLook(uniforms: any, look: Look, eye = { x: 1, y: 1, z: 1 })
   uniforms.uTeal.value = look.teal;
   uniforms.uShadowTint.value.set(...look.shadowTint);
   uniforms.uHighTint.value.set(...look.highTint);
+  uniforms.uGlow.value = look.glow;
   uniforms.uHalation.value = look.halation;
   uniforms.uVignette.value = look.vignette;
   uniforms.uGrain.value = look.grain;

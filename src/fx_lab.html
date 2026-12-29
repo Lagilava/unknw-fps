@@ -71,6 +71,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { createSoftGlow } from "./modules/soft_glow.js";
 import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, STANDARD_LOOK } from "./modules/color_grade.js";
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -393,10 +394,11 @@ composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.16, 0.8, 0.9);
 composer.addPass(bloom);
 const grade = new ShaderPass(createGradeShader(THREE));
+composer.addPass(createSoftGlow(THREE, grade)); // Cinematic Mode's bloom
 composer.addPass(grade);
 let cinematic = false, day = false;
 function setLook(isCinematic, isDay = day) {
-  cinematic = isCinematic; day = isDay;
+  cinematic = isCinematic; day = isDay; bloom.enabled = !cinematic;
   const base = cinematic ? CINEMATIC_LOOK : STANDARD_LOOK;
   const look = day ? base : blackoutLook(base);
   renderer.toneMappingExposure = 1.12 * look.exposure * (day ? 1 : 1.12);

@@ -95,6 +95,7 @@ Room breach fps11/
 │   │   ├── water_wake.ts                      ← Waves and wiped tracks in the water round the player
 │   │   ├── arena_post.ts                       ← Contact shade, wet reflections, light shafts (one pass)
 │   │   ├── color_grade.ts                      ← Tone map + colour: standard look and Cinematic Mode
+│   │   ├── soft_glow.ts                        ← Cinematic Mode's soft bloom
 │   │   ├── camera_exposure.ts                  ← The camera metering what it sees
 │   │   ├── interior_set.ts                     ← Loads the building-site set (GLB) into the interior
 │   │   ├── model_fit.ts                        ← Standard size, height and turn of the imported character models
@@ -1407,7 +1408,7 @@ Backend is chosen in the renderer-selection block (~line 280) and is **device-aw
   final full-screen triangle (cost, no smoothing).
 - FXAA smooths the final image and must stay the **last** pass (only the upscaler may follow): it needs the tone-mapped sRGB
   luma the grade pass writes. On linear HDR it missed dark edges and smeared bright ones.
-- Pass order: Render → ArenaPost → Bloom → Grade (tone map + colour, display-referred out) → FXAA → (upscaler).
+- Pass order: Render → ArenaPost → Bloom (standard look) → camera meter → soft bloom (Cinematic Mode, mixed in by the grade) → Grade (tone map + colour, display-referred out) → FXAA → (upscaler).
 - `ArenaPost` (`modules/arena_post.ts`) reads the scene depth: half-res contact shade and wet-ground
   reflections, quarter-res light shafts. Off on low-end devices or with Settings → Video →
   Reflections and shading (`advancedLight`). Keep its NaN guard: bloom spreads one bad pixel to the frame.
@@ -1436,6 +1437,10 @@ and density → split tone) with two settings, both working on display-referred 
   it; its `DEFAULTS` in `dev_engine.ts` must match `CINEMATIC_LOOK`.
 - **Grades change seamlessly** (asked for): `atmo.film` blends over the 6 s of the weather change, and a blackout's grade opens over
   `DAWN_SECONDS`. `showLook` / `followWeatherLook` write it, uniforms only. `blackoutLook` is the grade in the dark.
+- **Cinematic Mode has its own soft bloom** (`modules/soft_glow.ts`; asked for: "not normal bloom, but soft bloom ... I don't want to hide details") in
+  place of the standard look's UnrealBloom. Like a mist filter on a lens: soft knee instead of a threshold, light moved more than added, equally wide at every
+  resolution, and the sharp picture is never blurred. `glow` per weather (`film`): .75 by day, 1.5 at night; more by day turns to haze. Nothing at 0. The
+  recorded films do not have it. Compare in `map_photo.html`: `mapPhoto.look(true)`.
 - Bloom, the -4° framing and the composer belong to both looks (`wantsFinish`, `wantsComposer`): off only by graphics level.
 - The cutscene films are recorded in the standard look (`RECORDED_LOOK`, what `?record` draws), so they match the game exactly by default; `CINEMATIC_COLOURS`
   in `recorded_films.ts` turns the arrival into Cinematic Mode. When wave one's grade changes, film the arrival again and fit that again.
