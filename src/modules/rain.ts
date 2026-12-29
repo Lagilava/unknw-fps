@@ -58,6 +58,8 @@ const COMMON = /* glsl */`
   vec2 h21(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
   float topAt(vec2 xz) { return texture2D(uTop, (xz - uBox.xy) * uBox.zw).r; }
   uniform vec4 uBodies[${BODIES}]; uniform float uBodyCount;
+  // Drops outside the picture are not worked out. A generous margin: what is drawn is the same.
+  bool unseen(vec3 p) { vec4 c = projectionMatrix * viewMatrix * vec4(p, 1.); return c.w < -.6 || max(abs(c.x), abs(c.y)) > c.w * 1.05 + 1.5; }
   // 0 where a body took the drop on its way down: rain must not come out again at someone's knees.
   float missed(vec3 p) {
     vec3 up = -uVel / length(uVel); float m = 1.;
@@ -81,6 +83,7 @@ const STREAK = /* glsl */`${COMMON}
     float heavy = pow(fract(seed.w * 37.3), 5.);
     vec3 box = vec3(22., 10., 22.), own = vec3(.95 + .1 * seed.y, .8 + .22 * heavy + .1 * seed.w, .95 + .1 * seed.y), mid = uEye + vec3(0., 2.2, 0.);
     vec3 p = mod(seed.xyz * box + uDrift * own - mid + box * .5, box) - box * .5 + mid;
+    if (unseen(p) || distance(p, uEye) > 10.8) { gl_Position = vec4(2., 2., 2., 1.); vP = vec2(0.); vA = 0.; vC = vec3(0.); return; } // most of the 64000, before any reading
     vec3 smear = uVel * own * (.017 + .006 * fract(seed.w * 7.9)), to = p - uEye;
     float dist = length(to), len = length(smear);
     vec3 a = smear / len, side = normalize(cross(a, to));
@@ -144,6 +147,7 @@ const SPLASH = /* glsl */`${COMMON}
     vec3 to = p - uEye; float dist = length(to), t = min(1., k * 1.6), px = dist * uPixel;
     vP = position.xy * 2.; vSeed = r2.x * 57. + id; vKind = kind < .3 ? 1. : 0.;
     vA = step(r2.y, uAmount) * edge * smoothstep(.5, 1.2, dist) * step(p.y, uEye.y + 3.) * step(k, .625);
+    if (vA > .004 && unseen(p)) vA = 0.;
     if (vA > .004 && dist < 14.) vA *= missed(p);
     vC = vA > .004 ? lit(p) : uTint; vA *= .75 + .25 * uFaint;
     vec4 mv; vec2 s;

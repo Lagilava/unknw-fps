@@ -150,8 +150,10 @@ const SHAFTS = /* glsl */`
     float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
     vec2 p = vUv + step_ * ign; float sum = 0., w = 1.;
     for (int i = 0; i < 26; i++) {
-      vec2 o = (p - uSun.xy) * vec2(uAspect, 1.);
-      sum += step(.999999, textureLod(tDepth, p, 0.).r) * exp(-dot(o, o) * 7.) * w * min(dot(textureLod(tColor, p, 0.).rgb, vec3(.33)), 1.6);
+      if (textureLod(tDepth, p, 0.).r >= .999999) { // only the open sky shines
+        vec2 o = (p - uSun.xy) * vec2(uAspect, 1.);
+        sum += exp(-dot(o, o) * 7.) * w * min(dot(textureLod(tColor, p, 0.).rgb, vec3(.33)), 1.6);
+      }
       w *= .955; p += step_;
     }
     gl_FragColor = vec4(vec3(sum / 26. * uSun.z), 1.);
@@ -185,6 +187,16 @@ const SMOOTH = /* glsl */`
       }
     }
     oRefl = re / wr; oOcc = vec4(occ / w, o0.g, 0., 1.);
+  }`;
+
+// Four reads between the pixels take the grain out of the lamps' light, while the picture of it is still small.
+const SOFTEN = /* glsl */`
+  varying vec2 vUv;
+  uniform sampler2D tLamps;
+  void main() {
+    vec2 px = 1.5 / vec2(textureSize(tLamps, 0));
+    gl_FragColor = vec4((textureLod(tLamps, vUv + px * vec2(.33, 1.), 0.).rgb + textureLod(tLamps, vUv + px * vec2(-1., .33), 0.).rgb
+      + textureLod(tLamps, vUv + px * vec2(-.33, -1.), 0.).rgb + textureLod(tLamps, vUv + px * vec2(1., -.33), 0.).rgb) * .25, 1.);
   }`;
 
 const JOIN = /* glsl */`
@@ -339,11 +351,7 @@ const JOIN = /* glsl */`
     c.rgb *= mix(mix(vec3(occ), vec3(pow(occ, .8), occ, pow(occ, .92)), .3), vec3(1.), smoothstep(1.2, 2.6, l));
     c.rgb = c.rgb * (1. - re.a * .75) + re.rgb;
     c.rgb += uGlow * texture2D(tShaft, vUv).r;
-    if (uLamps > 0.) { // four reads between the pixels take the grain out
-      vec2 px = 1.5 / vec2(textureSize(tLamps, 0)); vec3 lamp = vec3(0.);
-      for (int i = 0; i < 4; i++) lamp += textureLod(tLamps, at + px * (i == 0 ? vec2(.33, 1.) : i == 1 ? vec2(-1., .33) : i == 2 ? vec2(-.33, -1.) : vec2(1., -.33)), 0.).rgb;
-      c.rgb += lamp * .25 * uLamps;
-    }
+    if (uLamps > 0.) c.rgb += textureLod(tLamps, at, 0.).rgb * uLamps;
     if (uDarkState.x > 0.) c.rgb = theDark(c.rgb);
     if (uBody.w > 0.) c.rgb = mix(stopped(c.rgb), c.rgb * (1. + seen.light) + uAir * seen.cut * .8, seen.glass);
     gl_FragColor = c;
@@ -361,7 +369,7 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
   const half = new THREE.WebGLRenderTarget(4, 4, { count: 2, type: THREE.HalfFloatType, depthBuffer: false } as any);
   const smooth = half.clone();
   const quarter = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
-  const lampLit = quarter.clone(), lampLight = createLampLight(THREE, atmo, high ? 10 : 7);
+  const lampLit = quarter.clone(), lampSoft = quarter.clone(), lampLight = createLampLight(THREE, atmo, high ? 8 : 6);
   const mat4 = () => ({ value: new THREE.Matrix4() }), tex = () => ({ value: null as any });
   const base = { vertexShader: VERTEX, depthTest: false, depthWrite: false, toneMapped: false };
   const size = new THREE.Vector2(4, 4);
@@ -375,15 +383,17 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
   const blur = new THREE.ShaderMaterial({ ...twoOut, fragmentShader: SMOOTH,
     uniforms: { tRefl: { value: half.textures[0] }, tOcc: { value: half.textures[1] }, uHalf: { value: new THREE.Vector2(4, 4) } } });
   const join = new THREE.ShaderMaterial({ ...base, fragmentShader: JOIN, defines: { DARK_TAPS: high ? 26 : 16 },
-    uniforms: { tColor: tex(), tRefl: { value: smooth.textures[0] }, tOcc: { value: smooth.textures[1] }, tShaft: tex(), uGlow: { value: new THREE.Color() }, tLamps: { value: lampLit.texture }, uLamps: { value: 0 },
+    uniforms: { tColor: tex(), tRefl: { value: smooth.textures[0] }, tOcc: { value: smooth.textures[1] }, tShaft: tex(), uGlow: { value: new THREE.Color() }, tLamps: { value: lampSoft.texture }, uLamps: { value: 0 },
       tDepth: tex(), uInvProj: mat4(), uCam: mat4(), uBody: { value: new THREE.Vector4() }, uStruck: { value: new THREE.Vector2() }, uBreak: { value: new THREE.Vector4() }, uAir: { value: new THREE.Color() },
       uDark: { value: new THREE.Vector4() }, uDarkState: { value: new THREE.Vector4() }, uDarkDay: { value: new THREE.Color() }, uCoreFall: { value: 1 }, uCores: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) } } });
+  const soften = new THREE.ShaderMaterial({ ...base, fragmentShader: SOFTEN, uniforms: { tLamps: { value: lampLit.texture } } });
   const sun = new THREE.Vector3(), struck = new THREE.Vector3(), forward = new THREE.Vector3();
 
   class ArenaPost extends Pass {
     quad = new FullScreenQuad(gather);
     /** How much of the lamps' light in the air to show; 0 is without. */
     lampGain = 1;
+    softened = false;
     /** Slow time, written every frame by the game (see slow_time.ts). */
     slow = { on: false, centre: new THREE.Vector3(), since: 0, after: -1, left: 0 };
     /** The dark a film brings on (blackouts.ts), written by the game while one plays. `amount` 0 is off. */
@@ -393,6 +403,7 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
       const hw = Math.max(1, Math.round(w / 2)), hh = Math.max(1, Math.round(h / 2));
       half.setSize(hw, hh); smooth.setSize(hw, hh); blur.uniforms.uHalf.value.set(hw, hh);
       lampLit.setSize(high ? hw : Math.max(1, Math.round(w / 3)), high ? hh : Math.max(1, Math.round(h / 3)));
+      lampSoft.setSize(lampLit.width, lampLit.height);
       quarter.setSize(Math.max(1, Math.round(w / 4)), Math.max(1, Math.round(h / 4)));
     }
     render(renderer: any, writeBuffer: any, readBuffer: any) {
@@ -415,10 +426,14 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
       }
       s.tColor.value = readBuffer.texture; s.tDepth.value = readBuffer.depthTexture;
       s.uSun.value.set(sun.x * .5 + .5, sun.y * .5 + .5, strength); s.uAspect.value = size.x / size.y;
+      // With the sun this far outside the picture nothing of its glow reaches the edge.
+      const px = s.uSun.value.x, py = s.uSun.value.y;
+      if (Math.hypot(Math.max(-px, px - 1, 0) * s.uAspect.value, Math.max(-py, py - 1, 0)) > .95) strength = 0;
       if (strength > 0) draw(shafts, quarter);
 
       const j = join.uniforms;
       j.uLamps.value = this.lampGain > 0 && lampLight.draw(renderer, lampLit, readBuffer.depthTexture, cam, source.lamps?.() ?? null) ? this.lampGain : 0;
+      if (j.uLamps.value > 0 || !this.softened) { this.softened = true; draw(soften, lampSoft); } // once whatever the hour, so it is linked
       j.tColor.value = readBuffer.texture;
       j.tShaft.value = quarter.texture;
       j.uGlow.value.setRGB(0, 0, 0);
