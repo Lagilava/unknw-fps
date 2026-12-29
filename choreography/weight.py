@@ -10,6 +10,7 @@ that threw it has to catch itself.
     help     0..1                   the unseen hand that keeps the hips near the plan. Low: it can lose its balance.
     foe      (x, z) or None         a person of 75 kg stands there, and gives way when hit.
     power    0 or 1 and up          0: the slam, as it was approved. Otherwise `drive` moves the body, this many times as strong; for quick blows.
+    air      [(second, 0..1), ...]  1 while it is off the ground: the legs hang from the hips and go where those go. 0: the feet stand where they were planned.
     foe_in   (from, to)             the seconds in which that person can be touched.
 
 `carry` is the zombie, `fly` the Warden, who hangs in the air on engines that push only so hard. Set OPENBLAS_NUM_THREADS=1.
@@ -19,6 +20,7 @@ import numpy as np
 import zombie_rig as R
 
 STEP = .0005
+KNEE = .1                                                 # lowest a knee may come, in metres
 UP = {**R.UP, "Hips": None}
 BONES = [b for b in R.BONES if not any(x in b for x in ("Leg", "Foot", "Toe"))]                    # the legs are a push from the floor, see `carry`
 KG = dict(Hips=30, Spine=8, Spine1=9, Spine2=15, Neck=2, Head=6, Shoulder=2.5, Arm=4.2, ForeArm=3.2, Hand=1.8)     # big hands, on a big body
@@ -98,7 +100,7 @@ def drive(m, d, dof, e, v, pull, hold, w, most, still):
     s = np.minimum(1, most / np.maximum(net, 1e-6))[:, None]; m.dof_damping[dof] = brake * s + .5; d.qfrc_applied[:] = 0; d.qfrc_applied[dof] = ahead * s
 
 
-def carry(poses, effort=((0, 1),), help=.5, foe=None, foe_in=(0., 99.), let_go=("Arm", "ForeArm", "Hand", "Shoulder"), trunk=None, power=0):
+def carry(poses, effort=((0, 1),), help=.5, foe=None, foe_in=(0., 99.), let_go=("Arm", "ForeArm", "Hand", "Shoulder"), trunk=None, power=0, air=None):
     """The poses as this body manages them, and what it hit: (poses, [(second, 'foe' or 'floor', newton seconds), ...])."""
     m = model(foe, power > 0); d = mujoco.MjData(m); ids = {b: m.body(b).id for b in BONES}; order = [b for b in BONES if b != "Hips"]
     I, U = np.array([ids[b] for b in order]), np.array([ids[UP[b]] for b in order]); dof = np.array([m.joint(b).dofadr[0] for b in order])[:, None] + np.arange(3)
@@ -143,12 +145,22 @@ def carry(poses, effort=((0, 1),), help=.5, foe=None, foe_in=(0., 99.), let_go=(
                 mujoco.mj_contactForce(m, d, c, push); what = "foe" if held in g else "floor"
                 if t - last > .12 or not blows or blows[-1][1] != what: blows.append([t, what, 0.])
                 blows[-1][2] += push[0] * STEP; last = t
-    done = []
-    for (p, got), was in zip(out, poses):
+    done = []; loose = np.zeros(n) if air is None else R.curve(air, np.arange(n) / F)
+    for (p, got), was, off in zip(out, poses, loose):
         for b in R.BONES:
             if b not in got: got[b] = got["Hips"] @ was.D["Hips"].T @ was.D[b]
         p = R.Pose(p, got)
-        for x in ("Left", "Right"): R.leg(p, x, was.at(x + "Foot")); p.D.update({x + e: was.D[x + e] for e in ("Foot", "ToeBase")})
+        sunk = p.p - was.p; feet = {x: was.at(x + "Foot") + sunk * off for x in ("Left", "Right")}
+        for x in feet: feet[x][1] = max(feet[x][1], min(was.at(x + "Foot")[1], .11))
+        for _ in range(4):                                                                       # it can sink to a deep crouch, never until a knee is in the floor
+            for x in feet: R.leg(p, x, feet[x]); p.D.update({x + e: was.D[x + e] for e in ("Foot", "ToeBase")})
+            low = KNEE - min(p.at(x + "Leg")[1] for x in feet)
+            if low <= 0 or not power: break
+            p.p = p.p + [0, low * 1.1 + .005, 0]
+        if air is not None:                                                                      # nor do toes go through it as it pushes off and lands
+            for i, x in enumerate(("Left", "Right")):
+                under = p.soles()[i*2:i*2+2, 1].min()
+                if under < 0: R.leg(p, x, p.at(x + "Foot") - [0, under, 0]); p.D.update({x + e: was.D[x + e] for e in ("Foot", "ToeBase")})
         done.append(p)
     while len(done) < n: done.append(done[-1].copy())
     return done, [(round(a, 3), b, round(c, 1)) for a, b, c in blows if c > 2]

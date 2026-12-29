@@ -971,6 +971,8 @@ cannot be judged from one still: film it as a strip.
   - **Weight is simulated** (asked for: "an addition of physics to the animations for realistic movement and weight from gravity"; the trial was approved: "yes this is it!!").
     Every zombie blow, bite and leap and every drone attack runs through `choreography/weight.py` (MuJoCo) when the file is built. The keys are what the body wants, the file is what a body
     with mass managed. Rake, chop, backhand and slam have a second ending `<blow>Miss` for when nobody is there; `missed()` in `zombie_character.ts` switches. Nothing is simulated in play.
+  - **Keep the arms the recorded person had** (the wild swings, with arms invented over a recording, "whole animation" had to be redone). They are now a man fighting off a wasp (76_05), only thrown
+    further out. The simulation once let the leap sink until its knees were .3 m under the floor: `air` keeps the legs with the hips in flight, `KNEE` stops the sinking. Look at the last pose of a blow too, it is held.
   - The frenzy is five claws in a second with the whole body in each (asked for: "still needs frenzy"). Do not slow it down again.
   - `modules/zombie_body.ts` adds only what depends on the moment: looking at you, hip weight, leg IK, hits, stumbles. Shots push the
     body from where they landed (`applyEnemyHitFeedback` writes `hitSerial`, `hitDirX/Z`, `hitPower`, `hitHigh`), and the fall is picked by the last hit.
