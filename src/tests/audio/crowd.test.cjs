@@ -6,7 +6,7 @@ const { buildSync } = require("esbuild");
 const { chromium } = require("playwright");
 const fs = require("node:fs");
 
-const FILES = ["bank/ir_street", "bank/ir_hall", "bank/gun_rifle_1", "bank/warden_loop", "bank/warden_attack_1", "bank/zombie_attack_1", "bank/hit_armor_1", "bank/gear_1", "music/menu"];
+const FILES = ["bank/ir_street", "bank/ir_hall", "bank/gun_rifle_1", "bank/warden_loop_out", "bank/warden_attack_out_1", "bank/sprinter_rake_out_1", "bank/struck_warden_out_1", "bank/gear_1", "music/menu"];
 
 test("a crowd leaves the player's sounds alone, and a dead mixer comes back", async t => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ["--autoplay-policy=no-user-gesture-required"] });
@@ -41,12 +41,12 @@ test("a crowd leaves the player's sounds alone, and a dead mixer comes back", as
 
     // Two hundred enemies at once, all of them more important than your own kit.
     const own = audio.play("gear", { loop: true, priority: .2 });
-    for (let i = 0; i < 200; i++) for (const name of ["warden_loop", "warden_attack", "zombie_attack", "hit_armor"]) audio.play(name, { at: at(i), loop: name === "warden_loop", priority: .9, carry: true });
+    for (let i = 0; i < 200; i++) for (const name of ["warden_loop_out", "warden_attack_out", "sprinter_rake_out", "struck_warden_out"]) audio.play(name, { at: at(i), loop: name === "warden_loop_out", priority: .9, carry: true });
     out.crowd = audio.stats().crowd;
     out.gun = !!audio.play("gun_rifle", { priority: 1 });
     await wait(200);
     out.ownAlive = !own.ended && audio.stats().voices.includes("gear");
-    out.nan = [audio.play("hit_armor", { at: { x: NaN, y: 0, z: 0 } }), audio.play("gear", { volume: NaN })];
+    out.nan = [audio.play("struck_warden_out", { at: { x: NaN, y: 0, z: 0 } }), audio.play("gear", { volume: NaN })];
 
     // One bad sample in a filter: silence for good, unless somebody notices.
     const look = () => { const s = audio.stats(); return { rebuilds: s.rebuilds, state: s.state, music: s.music.stems.length, contexts: made.length }; };

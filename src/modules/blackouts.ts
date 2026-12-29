@@ -121,7 +121,7 @@ const STORM: Blackout = {
     marks: [[1.1, "glimmer", 2.4], [2, "glimmer", 1.2], [3.2, "strike"], [6.4, "burst", [0, 1, 2, 3]], [6.4, "level", .8], [6.8, "burst", [4, 7, 8]], [6.8, "level", .6], [7.2, "burst", [5, 6, 9, 10]], [7.2, "level", .42], [7.45, "dark"],
       [8.4, "flash", [-46, 4, .8]], [9.3, "flash", [-40, -7, .9]], [10.35, "flash", [-9, -52, 1]], [11.05, "flash", [2, -58, .8]], [12, "pilot", 13], [13.2, "flash", [-48, 9, .9]]],
     sounds: [[0, "amb_rain", .5], [1.25, "thunder_far", .4, -.2], [3.5, "thunder_near", 1], [3.5, "pw_beamLoop", .45], [6.3, "blast_metal", .55], [6.4, "lamp_flicker", .5, -.2], [6.4, "hit_glass", .7, -.1], [6.8, "hit_glass", .6, .25], [7.2, "hit_glass", .6, -.3], [7.45, "breaker", .6],
-      [8.55, "thunder_far", .55, -.1], [9.2, "cine_hover", .5], [9.45, "thunder_far", .6, .2], [9.6, "cloth", .5], [10.4, "thunder_near", .55, .1], [11.2, "thunder_far", .5], [11.8, "flame_ignite", .4], [12, "flame_pilot", .5], [12.4, "flame_roar", .9], [13.3, "warden_reel", .5, .2], [13.35, "thunder_near", .5]],
+      [8.55, "thunder_far", .55, -.1], [9.2, "cine_hover", .5], [9.45, "thunder_far", .6, .2], [9.6, "cloth", .5], [10.4, "thunder_near", .55, .1], [11.2, "thunder_far", .5], [11.8, "flame_ignite", .4], [12, "flame_pilot", .5], [12.4, "flame_roar", .9], [13.3, "warden_reel_out", .5, .2], [13.35, "thunder_near", .5]],
     key: t => t > 7.6 && t < 9.7 ? { at: [2, 1.7, 2.3], color: 0x9db9d8, power: 9 } : null,
     current: t => [down(t) * 1.02 + span(t, 6.3, 6.65) * .25, span(t, 6.25, 7.05) * 1.5],
     // They are behind the player, nearer each time there is light to see them by.
@@ -163,8 +163,8 @@ const BROUGHT: Blackout = {
     },
     marks: [[reaches(2), "burst", [0, 1, 2, 3]], [reaches(2), "level", .85], [reaches(28), "burst", [6]], [reaches(38.9), "burst", [4]], [reaches(38.9), "level", .74],
       [reaches(50), "burst", [5]], [reaches(71.6), "burst", [7, 8]], [reaches(71.6), "level", .6], [reaches(95.6), "burst", [9, 10]], [5.9, "level", .8], [8.4, "dark"], [9.3, "pilot", 8]],
-    sounds: [[.5, "amb_wind", .6], [1.4, "cine_hover", .4], [reaches(2), "hit_glass", .3, -.1], [3.5, "amb_dust", .6], [reaches(71.6), "hit_glass", .55, .3], [4.7, "warden_move", .7], [reaches(95.6), "hit_glass", .7, -.25], [6, "cine_hover", .6, -.2], [7, "seraph_loop", .35, .3], [8.4, "slow_in", .3],
-      [9.2, "flame_ignite", .4], [9.3, "flame_pilot", .6], [10.3, "flame_roar", 1], [11, "warden_reel", .5, -.4], [11.5, "warden_reel", .4, .4, .85]],
+    sounds: [[.5, "amb_wind", .6], [1.4, "cine_hover", .4], [reaches(2), "hit_glass", .3, -.1], [3.5, "amb_dust", .6], [reaches(71.6), "hit_glass", .55, .3], [4.7, "warden_move_out", .7], [reaches(95.6), "hit_glass", .7, -.25], [6, "cine_hover", .6, -.2], [7, "seraph_loop_out", .27, .3], [8.4, "slow_in", .3],
+      [9.2, "flame_ignite", .4], [9.3, "flame_pilot", .6], [10.3, "flame_roar", 1], [11, "warden_reel_out", .5, -.4], [11.5, "warden_reel_out", .4, .4, .85]],
     drones(t) {
       if (t < 3.5) return { at: [] };
       if (t < 5.9) { const r = front(t), lead = Math.min(100.4, r + mix(-7, 5, span(t, 4.4, 5.6))); return { site: true, at: [[1.5, lead], [-5.6, Math.min(97, r + mix(-9, 1.5, span(t, 4.4, 5.8)))], [7, Math.min(95.5, r + mix(-10, .5, span(t, 4.5, 5.8)))]] }; }

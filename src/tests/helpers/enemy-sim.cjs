@@ -23,10 +23,12 @@ const REAL = `updateEnemies updateEnemyBrain updateZombieCombatState updateClone
   getWaveSpeedScale scaleDamageRange clamp clamp01 dampValue angleDelta yawFromDirection
   enemyRouteTarget steerEnemyVelocity freeBlockedEnemy getEnemyNav enemyNavBlocked
   getSquadAI enemySees solidHeightAt getSolidProps takeStation recoverEnemy
-  updateZombieStrike landEnemyBlow`.split(/\s+/);
+  updateZombieStrike landEnemyBlow
+  updateEnemySounds updateBlowVoice updateDroneSounds newEnemySound silenceEnemy playBodyCue enemyVoiceKind sfxEnemyVoice sfxHit playFoe crewSay`.split(/\s+/);
 const REAL_CONSTS = `SIEGE_SMART_THINK_MIN SIEGE_SMART_THINK_MAX SIEGE_SMART_UNSTUCK_SCAN_INTERVAL
   ANGEL_MAX_DRIFT_MUL formationClock neighbourGrid spareCells ENEMY_TYPES
-  CLONED_GHOST_TYPE_NAME PLAYER_FOOT_CLEARANCE enemyNav enemyNavColliders squadAI solidProps steeredVelocity ENEMY_WALK_RADIUS_MAX`.split(/\s+/);
+  CLONED_GHOST_TYPE_NAME PLAYER_FOOT_CLEARANCE enemyNav enemyNavColliders squadAI solidProps steeredVelocity ENEMY_WALK_RADIUS_MAX
+  HOVER_VOLUME CHARGE_SECONDS LINE_RANK ON_THE_FRAME BADLY_HURT HEAVY_GUNS enemySounds enemySoundTimer nextIdleAt nextScreamAt HUM_RANGE STEP_RANGE`.split(/\s+/);
 
 const stub = new Proxy(function () {}, {
   get: (_, key) => key === Symbol.toPrimitive ? () => 0 : key === Symbol.iterator ? function* () {} : key === "then" ? undefined : stub,
@@ -118,7 +120,7 @@ const TYPE_BODY = {
   "Cloned Ghost": { clonedGhostModel: true, collisionRadius: 0.36, collisionMinY: 0.3, collisionMaxY: 1.65 },
 };
 
-async function createSim({ seed = 1 } = {}) {
+async function createSim({ seed = 1, audio = { play() {} } } = {}) {
   const world = await loadWorld();
   const { env } = world, half = env.CELL / 2;
   const boxes = world.footprints.filter(c => c.hw > 0 && c.hd > 0).map(c => ({ x: c.x, z: c.z, hw: c.hw, hd: c.hd }));
@@ -147,7 +149,8 @@ async function createSim({ seed = 1 } = {}) {
     }),
     yaw: { position: { get x() { return player.x; }, get z() { return player.z; } } },
     getCoopEnemyTarget: () => ({ id: "me", ...player }),
-    ZOMBIE_MOVES: loadZombieMoves().moves, audio: { play() {} }, chestOf: e => e.mesh.position,
+    ZOMBIE_MOVES: loadZombieMoves().moves, audio, chestOf: e => ({ x: e.mesh.position.x, y: e.mesh.position.y + 1.4, z: e.mesh.position.z }), pointAt: (x, y, z) => ({ x, y, z }),
+    ...loadModule("modules/gun_config.ts"),
     tryEnemyTeleport: () => false, updateNullCherubMegaBlast: () => false, blackoutGodMode: () => true,
     applyCoopTargetDamage: (_target, amount) => { blows.push({ time: clock, amount }); return false; },
     liveEnemies: live, enemies: live, setEnemyAlive: (e, alive) => { e.alive = alive; },

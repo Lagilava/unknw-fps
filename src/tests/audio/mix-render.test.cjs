@@ -10,7 +10,7 @@ test("render existing game recordings through the Web Audio mixer", async t => {
   t.after(() => browser.close());
   const page = await browser.newPage();
   const files = {};
-  for (const file of ["bank/ir_street", "bank/ir_hall", "bank/gun_rifle_1", "bank/warden_charge", "bank/amb_wind", "vo/vey_wave_1"]) {
+  for (const file of ["bank/ir_street", "bank/ir_hall", "bank/gun_rifle_1", "bank/warden_charge_out_1", "bank/amb_wind", "vo/vey_wave_1"]) {
     files["../assets/audio/" + file + ".ogg"] = fs.readFileSync("assets/audio/" + file + ".ogg", "base64");
   }
   const bundle = buildSync({ stdin: { resolveDir: process.cwd(), contents:
@@ -47,7 +47,7 @@ test("render existing game recordings through the Web Audio mixer", async t => {
         play("gun_rifle", {at:{x:0,y:0,z:-39.3}, near:40, room:0, ...(mode === "timed" ? {delay:0} : {})});
       } else if (mode === "room") {
         engine.update({position, forward, indoors:0, health:1, roomShape:{left:1,right:0,enclosure:.5}});
-        play("warden_charge", {loop:true, at:{x:0,y:0,z:-3}});
+        play("warden_charge_out", {loop:true, at:{x:0,y:0,z:-3}});
         mid = () => { results.reflections = [engine.stats().reflectionL, engine.stats().reflectionR]; };
       } else if (mode === "pressure") {
         play("amb_wind", {loop:true});
@@ -58,13 +58,13 @@ test("render existing game recordings through the Web Audio mixer", async t => {
       } else if (mode === "burst") {
         for (let i = 0; i < 16; i++) {
           play("gun_rifle", { volume: .9, delay: i / 12 });
-          play("warden_charge", { delay: i / 12, at: {x: i % 2 ? 4 : -4, y: 0, z: -3} });
+          play("warden_charge_out", { delay: i / 12, at: {x: i % 2 ? 4 : -4, y: 0, z: -3} });
         }
         play("vey_wave_1", {delay: .15});
       } else if (mode === "cap") {
-        for (let i = 0; i < 30; i++) play("warden_charge", {loop: true, at: {x: i ? 4 : 75, y: 0, z: 0}});
+        for (let i = 0; i < 30; i++) play("warden_charge_out", {loop: true, at: {x: i ? 4 : 75, y: 0, z: 0}});
         play("gun_rifle", {at: {x: 3, y: 0, z: 0}});
-        results.cap = [engine.stats().voices.length, !!engine.play("warden_charge", {at:{x:80,y:0,z:0}})];
+        results.cap = [engine.stats().voices.length, !!engine.play("warden_charge_out", {at:{x:80,y:0,z:0}})];
         continue;
       } else if (mode === "hold" || mode === "clear") {
         play("amb_wind", {loop:true});
@@ -74,7 +74,7 @@ test("render existing game recordings through the Web Audio mixer", async t => {
         engine.setMono(mode === "mono");
         engine.setOcclusion(() => mode === "wall" && position.z > 0 ? 1 : 0);
         const at = {x:-3,y:0,z:-1};
-        play("warden_charge", {loop:true, at, room: mode === "mute" ? 1 : 0});
+        play("warden_charge_out", {loop:true, at, room: mode === "mute" ? 1 : 0});
         at.x = 50; // pooled caller point must not move the voice
         mid = () => {
           if (mode === "mute") engine.setCategoryVolume("voices", 0);

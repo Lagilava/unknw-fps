@@ -1227,7 +1227,16 @@ Rules:
     `/mnt/project-files/audio/vey-takes/acted`. It is him telling a story to friends: his lines copy its manner too, and a newsreader's sample made all of them stiff.
     New line: write it and its direction, copy `vey.wav` to a folder, `act-vey.py <dir> 3 1 <moment>`, then `check-vey.py score` and `build`. Test: `npm run test:sound`.
 - Keep spells (`playSpell`) restrained: they repeat and carry long tails.
-- **Enemy voices and bodies** are built by `build-enemies.py` from CC0 recordings (ids in CREDITS.md). Moves drive the
+- **Hits on enemies, drone voices and zombie voices** (`build-foes.py`; asked for: "integral in bringing the game together"; the trial: "sounds good"). The gun sounds
+  "are amazing": never touch them. `FOE_VOICES` / `FOE_BODIES` in `sound_bank.ts` list them; the test holds them to the moves.
+  - **Each sound is finished twice, `_in` for the building and `_out` for the street** (asked for: "all sfx should not be generated ingame but be prerecorded for
+    different environments"). Play them with `playFoe`, which picks by where the enemy stands and adds no reverb. New enemy sounds go the same way.
+  - Zombies are people, one performer per strain, and never animals. Drones are machines: Warden steel and horns, Seraph blades and bowed metal, Cherub hollow and electric.
+  - `sfxHit`: a hit comes at least .05 s after its shot, by distance, or the gun covers it. Heavy guns, heads and bodies under 40% health (`Torn`) have their own.
+  - **One mouth per enemy** (`sfxEnemyVoice`, `LINE_RANK`): a higher line cuts the last one off. Only the three nearest zombies pant and scream, and one goes quiet now and then.
+  - A blow's voice starts with the blow (`updateBlowVoice`) and its efforts sit on the seconds in `motion.json.gz`: change a blow's timing and build its strain again.
+    Never pitch it. A miss breaks it off. `npm run test:enemy-voices` runs a whole pack and says how many talk at once.
+- **Enemy bodies** (`body_*`, `step_zombie`, `zombie_swing`, `drone_fizzle`) are built by `build-enemies.py` from CC0 recordings (ids in CREDITS.md; its voices are no longer used). Moves drive the
   sound: a body pushes what it just did onto `mesh.userData.cues` (leap, swing, reel, notice, enter, a habit's name) and
   `playBodyCue` answers it, on hosts and guests alike. Give a new move a cue, never a timer. `sfxBodyFall` waits for the hips to land.
 - **The crew talk** (`crew_<worker>_<line>`, one voice per worker): `act-crew.py` records, `check-crew.py` checks the words and

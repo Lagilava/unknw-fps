@@ -10,6 +10,15 @@ async function manifest(file = "sound_bank") {
   return import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
 }
 
+/** Every blow each strain can strike, as the sounds call it: left and right share a voice, and the pounce is the leap. */
+function zombieMoves() {
+  const source = fs.readFileSync("src/modules/zombie_motion.ts", "utf8"), MOVES = {};
+  for (const [, name, blows] of source.matchAll(/name: "(\w+)"[\s\S]*?blows: \[([^\]]*)\]/g))
+    MOVES[name] = [...blows.matchAll(/"(\w+)"/g)].map(m => m[1] === "pounce" ? "leap" : m[1].replace(/Left$/, ""));
+  assert.equal(Object.keys(MOVES).length, 5, "the five strains could not be read");
+  return { MOVES };
+}
+
 test("every sound in the bank has its file, and every file is in the bank", async () => {
   const { SOUND_BANK, ROOM_URLS } = await manifest();
   const listed = [...[...SOUND_BANK.values()].flatMap(s => s.urls), ...Object.values(ROOM_URLS)].map(u => u.replace("../", ""));
@@ -22,9 +31,14 @@ test("every sound the game plays by name exists", async () => {
   const game = fs.readFileSync("src/three_fps_game.ts", "utf8");
   const wanted = new Set([...game.matchAll(/audio\.play\(\s*"(\w+)"/g)].map(m => m[1]));
   for (const [, name] of game.matchAll(/\bcry\("(\w+)"/g)) wanted.add(name);
-  for (const kind of ["warden", "seraph", "cherub"]) for (const part of ["loop", "move", "charge", "fire", "attack", "enter", "notice", "guard", "reel"]) wanted.add(`${kind}_${part}`);
-  for (const kind of ["warden", "seraph", "cherub", "zombie"]) for (const part of ["idle", "hurt", "death"]) wanted.add(`${kind}_${part}`);
-  for (const part of ["attack", "scream", "chase", "leap", "rise", "sniff", "burn"]) wanted.add(`zombie_${part}`);
+  const films = fs.readFileSync("src/modules/blackouts.ts", "utf8");
+  for (const [, name] of films.matchAll(/\[(?:[\d.]+|reaches\([\d.]+\)), "([a-z]+_\w+)"/g)) wanted.add(name);
+  const { MOVES } = zombieMoves();
+  for (const place of ["in", "out"]) {
+    for (const kind of ["warden", "seraph", "cherub"]) for (const part of ["loop", "move", "charge", "fire", "attack", "enter", "notice", "guard", "reel", "idle", "idleHurt", "hurt", "death", "break"]) wanted.add(`${kind}_${part}_${place}`);
+    for (const [strain, blows] of Object.entries(MOVES)) for (const part of ["idle", "chase", "scream", "hurt", "hurtHeavy", "death", "rise", "sniff", "burn", "miss", ...blows]) wanted.add(`${strain}_${part}_${place}`);
+    for (const body of ["zombie", "clone", "warden", "seraph", "cherub"]) for (const how of ["", "Heavy", "Torn", "Head"]) wanted.add(`struck_${body}${how}_${place}`);
+  }
   const { CREW } = await manifest("site_crew");
   for (const worker of CREW) for (const part of ["spot", "reload", "down", "push", "idle", "hurt", "death"]) wanted.add(`crew_${worker}_${part}`);
   for (const [, name] of game.matchAll(/\bworld\("(\w+)"/g)) wanted.add(name);

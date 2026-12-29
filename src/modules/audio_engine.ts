@@ -273,10 +273,12 @@ export function createAudioEngine() {
     const queue: Array<() => Promise<void>> = [];
     for (const [name, def] of SOUND_BANK) {
       if (def.onDemand) continue;
-      const takes: Array<AudioBuffer | null> = def.urls.map(() => null);
-      def.urls.forEach((url, i) => {
+      // Phones keep two versions of each enemy sound instead of up to five.
+      const urls = lite && def.rate ? def.urls.slice(0, 2) : def.urls;
+      const takes: Array<AudioBuffer | null> = urls.map(() => null);
+      urls.forEach((url, i) => {
         queue.push(async () => {
-          takes[i] = await fetchBuffer(url);
+          takes[i] = await fetchBuffer(url, def.rate);
           if (takes[i]) buffers.set(name, takes);
         });
       });
@@ -399,7 +401,7 @@ export function createAudioEngine() {
     const start = now + delay + travel;
     const voice = connectVoice(name, source, level, options, bus, heard, start);
     if (!loop && (bus === "weapons" || bus === "world" || bus === "voices") &&
-        /^(gun_|far_|explosion|pw_|.+_(attack|fire|charge)$)/.test(name)) {
+        /^(gun_|far_|explosion|pw_|.+_(attack|fire|charge)(_in|_out)?$)/.test(name)) {
       // Short decaying energy estimate, independent of frame rate. A distant
       // exchange must not suppress the listener's whole environment.
       const strength = Math.min(1, volume * busVolume(bus)) *

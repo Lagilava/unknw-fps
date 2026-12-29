@@ -40,6 +40,7 @@
     "test:faces": "node --test src/tests/faces.test.cjs",
     "test:turning": "node --test src/tests/turn-in-place.test.cjs",
     "test:combat": "node --test src/tests/combat/*.test.cjs",
+    "test:enemy-voices": "node --test src/tests/audio/enemy-voices.test.cjs",
     "test:enemies": "node --test src/tests/ai/enemy-navigation.test.cjs src/tests/ai/squad-intelligence.test.cjs src/tests/zombie-moves.test.cjs src/tests/zombie-animation.test.cjs",
     "textures:map": "node src/scripts/build-map-textures.mjs",
     "photos:map": "node src/scripts/photograph-map.cjs"

@@ -9827,7 +9827,7 @@ function createLightningEffect() {
     while (s.landed < s.hits.length && s.time >= s.hits[s.landed]) {
       s.landed++; enemy.attackPulse = 1;
       const yawNow = enemy.mesh.rotation.y, ahead = (-Math.sin(yawNow) * dx - Math.cos(yawNow) * dz) / far;
-      if (far > (s.leap ? 1.4 : 1.5) || (ahead < .25 && far > .5)) { anim.missed(s); continue; }
+      if (far > (s.leap ? 1.4 : 1.5) || (ahead < .25 && far > .5)) { anim.missed(s); s.air = s.landed === s.hits.length; continue; }
       const damage = Math.round((enemy.damage[0] + Math.random() * (enemy.damage[1] - enemy.damage[0])) * s.weight);
       if (landEnemyBlow(enemy, enemyTarget, damage, s.leap ? 7 : s.landed < s.hits.length ? 1.5 : 6.4)) return "killed";
     }
@@ -11531,7 +11531,7 @@ function createLightningEffect() {
     enemy.meleeWindUp = -1;
     enemy.lightningWindUp = 0;
     enemy.hitFlash = 0;
-    enemy.hitSerial = 0;
+    enemy.hitSerial = 0; enemy.mouth = null;
     enemy.stability = newStability(bodyKind(type.name), Math.random());
     enemy.impact = null;
     enemy.deathVisualRemaining = 0;
@@ -12405,7 +12405,8 @@ async function spawnEnemies(wave, options: any = {}) {
     // The magazine rings hollow over its last rounds.
     if (gunState.magSize >= 8 && gunState.mag <= 5) audio.play("dry", { volume: .16 + .06 * (5 - gunState.mag), rate: 1.15 });
     const push = { light: .16, medium: .24, heavy: .4 }[voice.weight];
-    audio.duck(["music", "voices"], push, .04, voice.weight === "heavy" ? .35 : .18);
+    audio.duck(["music"], push, .04, voice.weight === "heavy" ? .35 : .18);
+    audio.duck(["voices"], push * .15, .04, .18); // hardly at all: the one about to hit you must stay audible
   }
   /** Somebody else's gun: the shot up close, the rolling report from far away, both in 3D. */
   function sfxGunAt(gunType: GunType, x, y, z, volume = 1) {
@@ -12431,17 +12432,25 @@ async function spawnEnemies(wave, options: any = {}) {
   function stopReloadSound() { reloadSound?.stop(); reloadSound = null; }
 
   // ── Hits ───────────────────────────────────────────────────────────────────
-  /** Your shot landed: a dry tick for the hand, and the wound where it happened. */
-  function sfxHit(flesh = true, at = null, weapon: ImpactWeapon = currentGun, critical = false) {
-    audio.play("hit_tick", { volume: .3, gap: .03 });
-    if (!flesh && at) return sfxArmourHit(at, weapon, critical);
-    audio.play(flesh ? "hit_flesh" : "hit_armor", { at: at ? pointAt(at.x, at.y, at.z) : undefined, volume: .7, near: 9, gap: .03 });
+  /** An enemy's sound, or a bullet's on one. The recording already holds the place it stands in, so it gets no reverb here. */
+  function playFoe(name: string, at, options: any = {}) {
+    return audio.play(`${name}_${at.z < 121 ? "in" : "out"}`, { at, room: 0, carry: true, ...options });
   }
-  /** A round on a drone, by weapon: the slap of it, and the plate ringing on after a heavy one. */
-  function sfxArmourHit(at, weapon: ImpactWeapon, critical = false) {
-    const p = IMPACT_PROFILES[weapon] || IMPACT_PROFILES.rifle, where = pointAt(at.x, at.y, at.z);
-    audio.play("hit_armor", { at: where, volume: p.volume, rate: p.pitch, near: 9, gap: .035, priority: .6 });
-    if (p.volume > .7 || critical) audio.play("armor_ring", { at: where, volume: .35 + p.volume * .3, rate: p.pitch * (critical ? 1.3 : 1), near: 9, gap: .16, delay: .015, priority: .55 });
+  const HEAVY_GUNS = new Set<string>([GUNS.SHOTGUN, GUNS.SNIPER, GUNS.DMR, GUNS.FLAK]);
+  /** Below this share of its health a body sounds broken: loose plates, bone, a voice that fails. */
+  const BADLY_HURT = .4;
+  /**
+   * Your shot landed. The sound says what was hit, by how big a gun, whether it was the head and how broken it already is.
+   * It comes a moment after the shot, by the bullet's way there and the sound's way back, or the gun would cover it.
+   */
+  function sfxHit(enemy, at, weapon: ImpactWeapon = currentGun, critical = false) {
+    const kind = enemy ? enemyVoiceKind(enemy) : "ghost", body = `struck_${kind === "ghost" ? "clone" : kind}`;
+    const heavy = HEAVY_GUNS.has(weapon), torn = !!enemy && enemy.hp < enemy.maxHp * BADLY_HURT;
+    const where = pointAt(at.x, at.y, at.z), far = Math.hypot(at.x - yaw.position.x, at.z - yaw.position.z);
+    const delay = Math.min(.2, Math.max(.05, far * (1 / 800 + 1 / 340)) + (heavy ? .02 : 0));
+    audio.play("hit_tick", { volume: .45, gap: .03, delay: Math.min(delay, .1), jitter: 0, priority: .9 });
+    playFoe(body + (critical ? "Head" : heavy ? "Heavy" : torn ? "Torn" : ""), where, { volume: .95, near: 9, delay, gap: .03, priority: .8 });
+    if (torn && (critical || heavy)) playFoe(`${body}Torn`, where, { volume: .6, near: 9, delay: delay + .03, gap: .08, priority: .55 });
   }
   /** Three things in this order: the crack, the plate coming away, the current behind it. */
   function sfxArmourBreak(at, stage: number) {
@@ -12454,13 +12463,13 @@ async function spawnEnemies(wave, options: any = {}) {
     audio.play("armor_debris", { at: pointAt(x, y + .1, z), volume: Math.min(.55, .2 + size * 2), rate: 1.25 - size * 1.6, jitter: .12, near: 6, gap: .05, priority: .3 });
   }
   function sfxCoreBurst(at, kind) {
-    audio.play("core_burst", { at: pointAt(at.x, at.y, at.z), volume: 1, rate: kind === "warden" ? .9 : kind === "seraph" ? 1.24 : 1.08, near: 14, carry: true, gap: .06, priority: .85 });
+    audio.play("core_burst", { at: pointAt(at.x, at.y, at.z), volume: .85, rate: kind === "warden" ? .9 : kind === "seraph" ? 1.24 : 1.08, near: 14, carry: true, gap: .06, priority: .85 });
   }
   function sfxWreckLand(at, kind) {
     audio.play("wreck_land", { at: pointAt(at.x, at.y + .2, at.z), volume: kind === "warden" ? .9 : .65, rate: kind === "warden" ? .92 : 1.15, near: 9, carry: true, gap: .06, priority: .6 });
   }
-  function sfxHeadshotPing() { audio.play("headshot", { volume: .5, gap: .06 }); }
-  function sfxKill() { audio.play("kill_tick", { volume: .55, gap: .05, priority: .8 }); }
+  function sfxHeadshotPing() { audio.play("headshot", { volume: .3, gap: .06, delay: .05 }); }
+  function sfxKill() { audio.play("kill_tick", { volume: .55, gap: .05, delay: .07, priority: .8 }); }
   function sfxMelee(hit) {
     audio.play("swing", { volume: .6 });
     if (hit) audio.play("melee_hit", { volume: .85, delay: .04, priority: .9 });
@@ -12557,14 +12566,28 @@ async function spawnEnemies(wave, options: any = {}) {
     return enemy.typeName === "Blink Seraph" ? "seraph" : enemy.typeName === "Null Cherub" ? "cherub" : "warden";
   }
   // Everything an enemy does `carry`s: it must place the enemy for you from across the building.
-  function sfxEnemyVoice(enemy, line: string, volume = .8, extra = {}) {
+  /** What outranks what in one throat: a growl gives way to a scream, a scream to a blow, anything to a death. */
+  const LINE_RANK: Record<string, number> = { idle: 0, idleHurt: 0, chase: 1, hurt: 2, scream: 2, notice: 2, sniff: 2, rise: 2, enter: 2, miss: 4, hurtHeavy: 4, burn: 4, reel: 4, death: 5 };
+  /** Lines whose efforts fall on the frames of the movement: they may not be played faster or slower. */
+  const ON_THE_FRAME = 3;
+  function sfxEnemyVoice(enemy, line: string, volume = .8, extra: any = {}) {
     const kind = enemyVoiceKind(enemy), crew = kind === "ghost";
     // No two of a kind share a throat. A worker already has a voice of his own (act-crew.py).
-    enemy.voicePitch ||= 1 + (Math.random() * 2 - 1) * (crew ? .02 : kind === "zombie" ? .09 : .04);
-    const name = crew ? `crew_${enemy.mesh.userData.clonedGhost.worker || "rigger"}_${line}` : `${kind}_${line}`;
-    const voice = audio.play(name, { at: chestOf(enemy), volume, rate: enemy.voicePitch, jitter: crew ? .01 : .04, near: 6, carry: true, priority: line === "death" ? .8 : .7, ...extra });
-    // The mouth goes with the words; hurt and death have a face of their own.
-    if (voice && crew && line !== "hurt" && line !== "death") enemy.mesh.userData.clonedGhost.body?.face.shout(line === "idle" ? 1.3 : 1.6, line === "idle" ? .5 : 1, (extra as any).delay || 0);
+    enemy.voicePitch ||= 1 + (Math.random() * 2 - 1) * (crew ? .02 : kind === "zombie" ? .05 : .03);
+    const options = { volume, rate: enemy.voicePitch, jitter: crew ? .01 : .02, near: 6, carry: true, priority: line === "death" ? .85 : .7, ...extra };
+    if (crew) {
+      const voice = audio.play(`crew_${enemy.mesh.userData.clonedGhost.worker || "rigger"}_${line}`, { at: chestOf(enemy), ...options });
+      // The mouth goes with the words; hurt and death have a face of their own.
+      if (voice && line !== "hurt" && line !== "death") enemy.mesh.userData.clonedGhost.body?.face.shout(line === "idle" ? 1.3 : 1.6, line === "idle" ? .5 : 1, extra.delay || 0);
+      return voice;
+    }
+    // One mouth each: whatever it was saying stops, or it holds its tongue.
+    const rank = LINE_RANK[line] ?? ON_THE_FRAME, last = enemy.mouth;
+    if (last && !last.voice.ended && (rank < last.rank || (rank === last.rank && rank < 2))) return null;
+    if (rank === ON_THE_FRAME) options.rate = 1 + (enemy.voicePitch - 1) * .3;
+    const who = kind === "zombie" ? enemy.mesh.userData.zombieAnim?.strain.name || "reacher" : kind;
+    const voice = playFoe(`${who}_${line}`, chestOf(enemy), options);
+    if (voice) { last?.voice.stop(.07); enemy.mouth = { voice, rank }; }
     return voice;
   }
   /** The crew talk one at a time, or a wave of them is a crowd. */
@@ -12587,23 +12610,22 @@ async function spawnEnemies(wave, options: any = {}) {
     if (kind === "zombie") {
       if (cue === "rise") voice("rise", .75, .6);
       else if (cue === "scream") voice("scream", .9);
-      else if (cue === "leap") { voice("leap", .9, .8); s.attackAt = now + 1; }
       else if (cue === "swing") world("zombie_swing", 1.3, .6);
       else if (cue === "slam") slamGround(enemy);
       else if (cue === "stumble") world("body_slap", .1, .7, { delay: .16 });
       else if (cue === "crack") world("body_bones", 1.5, .6, { delay: .5 });
       else if (cue === "sniff") voice("sniff", .6);
-      else if (cue === "shudder" && s.distance < 25) voice("chase", .4);
+      else if (cue === "shudder" && s.distance < 25) voice("idle", .45);
     } else if (kind === "ghost") {
       if (cue === "spot") crewSay(enemy, "spot", .85, .12 + Math.random() * .25);
       else if (cue === "radio" && crewSay(enemy, "idle", .6, .7)) s.idleAt = now + 12;
       else if (cue === "dust" || cue === "stretch") world("cloth", 1, .3, { delay: .4 });
     } else if (cue === "enter") voice("enter", .9, 1.6);
     else if (cue === "notice") voice("notice", .85, 1.5);
-    else if (cue === "reel") voice("reel", .85, 1.1);
-    else if (cue === "guard") world(`${kind}_guard`, 1.6, .6);
-    else if (cue === "dodge") world(`${kind}_move`, 1.6, .5);
-    else if (cue === "habit" && now > nextIdleAt) { voice("idle", .5, .3); nextIdleAt = now + .8; }
+    else if (cue === "reel") { if (sfxEnemyVoice(enemy, "reel", .85, { delay: .12 })) s.hurtAt = now + 1.1; }
+    else if (cue === "guard") playFoe(`${kind}_guard`, chestOf(enemy), { volume: .6, near: 4.5, priority: .55 });
+    else if (cue === "dodge") playFoe(`${kind}_move`, chestOf(enemy), { volume: .6, near: 4.5, priority: .55 });
+    else if (cue === "habit" && now > nextIdleAt) { voice(enemy.hp < enemy.maxHp * BADLY_HURT ? "idleHurt" : "idle", .7, .3); nextIdleAt = now + .8; }
   }
   /** The moment a body meets the ground. */
   function sfxBodyFall(enemy) {
@@ -12667,7 +12689,7 @@ async function spawnEnemies(wave, options: any = {}) {
   // Everything an enemy says, treads or casts without being asked: hover drones, idle voices,
   // footfalls, pain, effort, charges. Read off the enemy's own state, so co-op guests hear the same.
   type DroneKind = "warden" | "seraph" | "cherub";
-  const HOVER_VOLUME: Record<DroneKind, number> = { warden: .5, seraph: .38, cherub: .42 };
+  const HOVER_VOLUME: Record<DroneKind, number> = { warden: .5, seraph: .18, cherub: .28 };
   /** How long each charge was built to last; it is stretched to the actual wind-up. */
   const CHARGE_SECONDS: Record<DroneKind, number> = { warden: .85, seraph: .45, cherub: .34 };
   const HUM_RANGE = 90, STEP_RANGE = 50;
@@ -12677,7 +12699,8 @@ async function spawnEnemies(wave, options: any = {}) {
     return {
       hum: null as Voice | null, charge: null as Voice | null, beam: null as Voice | null,
       hp: enemy.hp, pulse: 0, x: p.x, z: p.z, distance: 0, walked: 0, speed: 0,
-      idleAt: now + 1 + Math.random() * 5, hurtAt: 0, attackAt: 0, moveAt: 0, chaseAt: now + 2, burnAt: 0, pushAt: now + 6 + Math.random() * 8,
+      idleAt: now + 1 + Math.random() * 5, hurtAt: 0, attackAt: 0, moveAt: 0, chaseAt: now + 1 + Math.random(), screamAt: now + 1.5, burnAt: 0,
+      blow: "", gone: false, near: 0, pushAt: now + 6 + Math.random() * 8,
       // Last frame's ability state, to hear the edges.
       wind: 0, emp: 0, phase: 0, mega: 0, barrage: false, lift: 0, lunge: 0, aiPhase: enemy.aiPhase,
     };
@@ -12686,20 +12709,36 @@ async function spawnEnemies(wave, options: any = {}) {
     s.hum?.stop(.5); s.charge?.stop(.08); s.beam?.stop(.3);
     s.hum = s.charge = s.beam = null;
   }
-  let enemySoundTimer = 0, nextIdleAt = 0;
+  let enemySoundTimer = 0, nextIdleAt = 0, nextScreamAt = 0;
+  /**
+   * A zombie's blow, from the strike itself (the host keeps it, a guest is told). The recording starts when the blow does and
+   * its efforts fall on the seconds the claws land. When nobody is there it breaks off into the breath of a miss.
+   */
+  function updateBlowVoice(enemy, s: ReturnType<typeof newEnemySound>, now: number) {
+    const strike = enemy.strike, name: string = strike?.name ?? "", gone = !!strike && (strike.air || name.endsWith("Miss"));
+    const blow = name.replace(/Miss$/, "");
+    if (blow !== s.blow) {
+      s.blow = blow; s.gone = gone;
+      if (blow && !gone && strike.time < .2) {
+        sfxEnemyVoice(enemy, blow === "pounce" ? "leap" : blow.replace(/Left$/, ""), .85, { priority: .82 });
+        s.chaseAt = Math.max(s.chaseAt, now + 1.6); s.idleAt = Math.max(s.idleAt, now + 3);
+      }
+    } else if (gone && !s.gone) { s.gone = true; sfxEnemyVoice(enemy, "miss", .75); }
+  }
 
   /** Every frame: a drone's body and its abilities, from the moment each one begins or ends. */
   function updateDroneSounds(enemy, s: ReturnType<typeof newEnemySound>, kind: DroneKind, now: number) {
     const at = chestOf(enemy), p = enemy.mesh.position;
     const cry = (name: string, volume: number, extra = {}) => audio.play(name, { at, volume, near: 6, carry: true, priority: .8, ...extra });
+    const own = (line: string, volume: number, extra = {}) => playFoe(`${kind}_${line}`, at, { volume, near: 6, priority: .85, ...extra });
 
     const wind = enemy.lightningWindUp || 0;
     if (wind > 0 && s.wind <= 0) {
       s.charge?.stop(.05);
-      s.charge = cry(`${kind}_charge`, .7, { rate: CHARGE_SECONDS[kind] / (enemy.lightningWindUpDuration || wind), jitter: 0 });
+      s.charge = own("charge", .8, { rate: CHARGE_SECONDS[kind] / (enemy.lightningWindUpDuration || wind), jitter: 0 });
     } else if (wind <= 0 && s.wind > 0) {
       // It ran out: the cast went off. It was cut short: staggered, or lost sight of you.
-      if (s.wind < (enemy.isProxy ? .25 : .12)) cry(`${kind}_fire`, .75);
+      if (s.wind < (enemy.isProxy ? .25 : .12)) { enemy.mouth?.voice.stop(.05); own("fire", .85); }
       else { s.charge?.stop(.05); cry("drone_fizzle", .5); }
       s.charge = null;
     }
@@ -12735,7 +12774,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const lift = enemy.verticalLift || 0, lunge = enemy.lungeBoost || 0;
     const surged = lift > .04 && s.lift <= .04, lunged = lunge > s.lunge + .15, turned = enemy.aiPhase !== s.aiPhase;
     if ((surged || lunged || turned) && now > s.moveAt && s.distance < 45) {
-      if (cry(`${kind}_move`, lunged ? .55 : .42, { near: 4.5, gap: .18, jitter: .08, priority: .5 })) s.moveAt = now + 1.3 + Math.random() * .8;
+      if (own("move", lunged ? .6 : .45, { near: 4.5, gap: .18, jitter: .08, priority: .5 })) s.moveAt = now + 1.3 + Math.random() * .8;
     }
     s.lift = lift; s.lunge = lunge; s.aiPhase = enemy.aiPhase;
   }
@@ -12752,6 +12791,9 @@ async function spawnEnemies(wave, options: any = {}) {
     enemySoundTimer += dt;
     const slowPass = enemySoundTimer >= .1, elapsed = enemySoundTimer;
     if (slowPass) enemySoundTimer = 0;
+    // Up close you hear breath and spit; across the building one lonely voice. Only the nearest few get the breath.
+    if (slowPass) [...liveEnemies].filter(e => e.alive && enemySounds.has(e)).sort((a, b) => enemySounds.get(a).distance - enemySounds.get(b).distance)
+      .forEach((e, i) => { enemySounds.get(e).near = i; });
     const hovering: Array<{ enemy: any, s: ReturnType<typeof newEnemySound>, kind: DroneKind }> = [];
 
     for (const enemy of liveEnemies) {
@@ -12764,8 +12806,11 @@ async function spawnEnemies(wave, options: any = {}) {
       if (cues?.length) for (const cue of cues.splice(0)) playBodyCue(enemy, s, kind, cue, now);
       const drone = kind in HOVER_VOLUME;
       if (drone) updateDroneSounds(enemy, s, kind as DroneKind, now);
+      else if (kind === "zombie") updateBlowVoice(enemy, s, now);
       if (!slowPass) continue;
 
+      // The voice runs along with the one it belongs to.
+      if (s.near < 4 && enemy.mouth && !enemy.mouth.voice.ended) enemy.mouth.voice.move(chestOf(enemy));
       if (drone) hovering.push({ enemy, s, kind: kind as DroneKind });
       else {
         // On foot: one footfall per stride actually covered.
@@ -12784,23 +12829,33 @@ async function spawnEnemies(wave, options: any = {}) {
       }
 
       const pulse = enemy.attackPulse || 0, hunting = enemy.aggroed && s.speed > 2.4;
+      const badly = enemy.hp < enemy.maxHp * BADLY_HURT;
       if (kind === "zombie" && enemy.burnTimer > 0 && now > s.burnAt) {
-        if (sfxEnemyVoice(enemy, "burn", .75)) { s.burnAt = now + 2.2 + Math.random(); s.hurtAt = s.chaseAt = now + 1.8; }
+        if (sfxEnemyVoice(enemy, "burn", .75)) { s.burnAt = now + 2.4 + Math.random(); s.hurtAt = s.chaseAt = now + 1.8; }
       } else if (kind === "ghost" && hunting && enemy.aiPhase === "close" && now > s.pushAt) {
         crewSay(enemy, "push", .75);
         s.pushAt = now + 10 + Math.random() * 12;
-      } else if (kind !== "ghost" && pulse > .74 && s.pulse < .5 && now > s.attackAt) {
-        if (sfxEnemyVoice(enemy, "attack", .85)) s.attackAt = now + 1.4;
-      } else if (enemy.hp < s.hp - .5 && now > s.hurtAt) {
-        if (sfxEnemyVoice(enemy, "hurt", .7)) s.hurtAt = now + .7 + Math.random() * .6;
-      } else if (kind === "zombie" && hunting && now > s.chaseAt && now > nextIdleAt && s.distance < 40) {
-        // Running you down, it snarls on its breath.
-        if (sfxEnemyVoice(enemy, "chase", .6)) nextIdleAt = now + .25;
-        s.chaseAt = now + 1.5 + Math.random() * 1.8;
+      } else if (drone && pulse > .74 && s.pulse < .5 && now > s.attackAt && !(enemy.lightningWindUp > 0) && enemy.hp >= s.hp - .5) {
+        if (sfxEnemyVoice(enemy, "attack", .75)) s.attackAt = now + 1.6;
+      } else if (enemy.hp < s.hp - .5) {
+        // Pain depends on the shot: a big gun knocks the breath out, a small one gets a grunt or nothing.
+        const heavy = kind !== "ghost" && HEAVY_GUNS.has(enemy.impact?.weapon ?? "");
+        if (kind === "ghost" ? now > s.hurtAt && sfxEnemyVoice(enemy, "hurt", .7)
+          : heavy && !drone ? now > s.hurtAt - .5 && sfxEnemyVoice(enemy, "hurtHeavy", .85, { delay: .08 })
+          : now > s.hurtAt && Math.random() < .7 && sfxEnemyVoice(enemy, "hurt", drone ? .75 : .85, { delay: .08 })) {
+          s.hurtAt = now + .8 + Math.random() * .7; s.chaseAt = Math.max(s.chaseAt, now + (heavy ? 1.3 : .7));
+        }
+      } else if (kind === "zombie" && hunting && !enemy.strike && s.near < 3 && s.distance < 4.8 && now > s.screamAt && now > nextScreamAt) {
+        // The last few metres.
+        if (sfxEnemyVoice(enemy, "scream", .85, { priority: .78 })) { nextScreamAt = now + 1.4; s.screamAt = now + 7 + Math.random() * 5; s.chaseAt = now + 2; }
+      } else if (kind === "zombie" && hunting && !enemy.strike && s.near < 3 && s.distance < 26 && now > s.chaseAt) {
+        // Running you down. Now and then one goes quiet first, so that quiet starts to worry you.
+        sfxEnemyVoice(enemy, "chase", .75);
+        s.chaseAt = now + (Math.random() < .15 ? 3.6 : 1.45 + Math.random() * .5);
       } else if (now > s.idleAt && now > nextIdleAt) {
         // Everything alive is heard now and then, near or far, whether or not it has seen you.
-        const spoke = kind !== "ghost" ? sfxEnemyVoice(enemy, "idle", kind === "zombie" ? .7 : .55) : !enemy.aggroed && crewSay(enemy, "idle", .55);
-        if (spoke) nextIdleAt = now + .5;
+        const spoke = kind !== "ghost" ? sfxEnemyVoice(enemy, drone && badly ? "idleHurt" : "idle", kind === "zombie" ? .7 : .8) : !enemy.aggroed && crewSay(enemy, "idle", .55);
+        if (spoke) nextIdleAt = now + .9;
         s.idleAt = now + (kind === "zombie" ? 4 + Math.random() * 6 : 7 + Math.random() * 8) * (enemy.aggroed ? 1 : 1.5);
       }
       s.hp = enemy.hp; s.pulse = pulse;
@@ -12813,7 +12868,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const p = enemy.mesh.position, at = chestOf(enemy);
       if (rank >= (lowEndMode ? 3 : 7) || s.distance > HUM_RANGE) { s.hum?.stop(.4); s.hum = null; }
       else {
-        if (!s.hum || s.hum.ended) s.hum = audio.play(`${kind}_loop`, { at, loop: true, volume: .001, near: 4.5, carry: true, priority: .6 });
+        if (!s.hum || s.hum.ended) s.hum = playFoe(`${kind}_loop`, at, { loop: true, volume: .001, near: 4.5, priority: .6 });
         // Its engines work harder as it moves, and pitch up as it comes at you.
         const vx = (p.x - s.x) / elapsed, vz = (p.z - s.z) / elapsed;
         const effort = clamp01(Math.hypot(vx, vz) / 4);
@@ -18482,7 +18537,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // Angels (Warden/Seraph/Cherub — angelModel) are metal: their impacts spark
     // per pellet (capped) inside the loop. Flesh gets one burst per shot, at the
     // first fleshy hit (shotEnemyImpactTmp).
-    let shotHitFlesh = false;
+    let shotHitFlesh = false, shotFirstEnemy = null;
     const struckThings = new Map<Thing, import("three").Vector3>(); // set off once the round's own hits are counted
     let armorImpacts = 0;
     const ARMOR_IMPACTS_PER_SHOT = 4;
@@ -18601,6 +18656,7 @@ async function spawnEnemies(wave, options: any = {}) {
         pendingHitNormal.set(enemy, shotBestNormalTmp.clone());
       }
       shotHitEnemy = true;
+      shotFirstEnemy ||= enemy;
       if (isHeadshot) shotHitHead = true;
       if (!enemy.angelModel) {
         if (!shotHitFlesh) shotEnemyImpactTmp.copy(hitPoint);
@@ -18621,7 +18677,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
 
     if (shotHitEnemy) {
-      sfxHit(shotHitFlesh, shotEnemyImpactTmp, currentGun, shotHitHead);
+      sfxHit(shotFirstEnemy, shotEnemyImpactTmp, currentGun, shotHitHead);
       showHitMarker(shotHitHead ? "head" : "body");
       if (shotHitFlesh) {
         impactNormalTmp.copy(raycaster.ray.direction).multiplyScalar(-1);
@@ -18900,7 +18956,9 @@ async function spawnEnemies(wave, options: any = {}) {
   function beginEnemyDeathVisual(enemy) {
     if (enemyRemovalQueue.includes(enemy)) return;
     enemy.deathVisualRemaining = enemy.mesh.userData.wardenAnim ? 3.1 : enemy.mesh.userData.zombieAnim ? ZOMBIE_FALL_SECONDS + 1.6 : 3.2;
-    sfxEnemyVoice(enemy, "death", 0.95);
+    const dying = enemyVoiceKind(enemy), drone = dying in HOVER_VOLUME;
+    if (drone) playFoe(`${dying}_break`, chestOf(enemy), { volume: 1, near: 12, delay: .1, priority: .85 });
+    sfxEnemyVoice(enemy, "death", .9, dying === "ghost" ? {} : { delay: drone ? .3 : .16 });
     enemy.landed = false;
     // Whoever was running keeps going as they fall, and a heavy round carries them its own way.
     const shove = enemy.mesh.userData.clonedGhost ? .9 : enemy.mesh.userData.zombieAnim ? .7 : 0;
@@ -25813,7 +25871,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (hs) dmg *= 2;
       net.send({ t: "pdamage", id: myNetId, seq: nextNetSeq(), sentAt: Math.round(performance.now()), target: best.id, dmg: Math.round(dmg), hs });
       showHitMarker();
-      sfxHit();
+      sfxHit(null, { x: best.root.position.x, y: best.root.position.y + 1.2, z: best.root.position.z }, currentGun, hs);
     }
   }
 
@@ -28320,7 +28378,7 @@ async function spawnEnemies(wave, options: any = {}) {
   const soundCredit = document.createElement("p");
   soundCredit.id = "sound-credit";
   soundCredit.className = "set-diff-note";
-  soundCredit.innerHTML = `Sounds include edited material from <a href="https://developers.meta.com/vr/downloads/package/oculus-audio-pack-1/" target="_blank" rel="noopener" style="color:inherit">"Oculus Audio Pack 01"</a> by Oculus VR, LLC, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:inherit">CC BY 4.0</a>. The faces are moved by actors in <a href="https://github.com/CheyneyComputerScience/CREMA-D" target="_blank" rel="noopener" style="color:inherit">CREMA-D</a>, made available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener" style="color:inherit">Open Database License</a>.`;
+  soundCredit.innerHTML = `Sounds include edited material from <a href="https://developers.meta.com/vr/downloads/package/oculus-audio-pack-1/" target="_blank" rel="noopener" style="color:inherit">"Oculus Audio Pack 01"</a> by Oculus VR, LLC, licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener" style="color:inherit">CC BY 4.0</a>. Zombie voices include edited recordings by enochrooted, l4red0, malexmedia (CC BY 4.0) and jessepash, TRNGLE (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener" style="color:inherit">CC BY 3.0</a>), from Freesound. The faces are moved by actors in <a href="https://github.com/CheyneyComputerScience/CREMA-D" target="_blank" rel="noopener" style="color:inherit">CREMA-D</a>, made available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener" style="color:inherit">Open Database License</a>.`;
   document.getElementById("opt-vol-world")?.closest(".set-page")?.append(soundCredit);
   installIntelRecords();
   installArchive(document.getElementById("intelPanel"), { onMove: sfxMenuMove });
