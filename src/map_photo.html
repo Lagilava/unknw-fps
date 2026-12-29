@@ -46,7 +46,7 @@ const { UnrealBloomPass } = await import('three/examples/jsm/postprocessing/Unre
 const { FXAAShader } = await import('three/examples/jsm/shaders/FXAAShader.js');
 const { createArenaPost, prepareDepth } = await import('./modules/arena_post.ts');
 const composer=new EffectComposer(renderer);prepareDepth(THREE,composer);
-const arena=createArenaPost(THREE,env.atmo,{camera:()=>camera,sunDir:()=>weather.sunDir,shaft:()=>weather.shaft(),glow:()=>weather.glow()},true);
+const arena=createArenaPost(THREE,env.atmo,{camera:()=>camera,sunDir:()=>weather.sunDir,shaft:()=>weather.shaft(),glow:()=>weather.glow(),lamps:()=>weather.lampAir()},true);scene.userData.lampLight=true;
 const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth/2,innerHeight/2),.09,.8,.9);
 const grade=new ShaderPass(createGradeShader(THREE)),fxaa=new ShaderPass(FXAAShader);
 // The default natural look; look(true) shows Cinematic Mode.
