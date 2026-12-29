@@ -202,7 +202,7 @@ const SOFTEN = /* glsl */`
 const JOIN = /* glsl */`
   varying vec2 vUv;
   uniform sampler2D tColor, tRefl, tOcc, tShaft, tLamps;
-  uniform vec3 uGlow; uniform float uLamps;
+  uniform vec3 uGlow; uniform float uLamps; uniform vec2 uReach; // the camera's near and far
   // Slow time. The living picture is a pane of glass, the glass Juno stands behind. It breaks outward from the player, the
   // pieces fly past the eye, and behind them is the world with its time stopped. Some stay in the frame until it runs again,
   // and then the rest come back, close up and bring the colour with them. Nothing here crosses the map: it is all on the lens.
@@ -354,6 +354,9 @@ const JOIN = /* glsl */`
     if (uLamps > 0.) c.rgb += textureLod(tLamps, at, 0.).rgb * uLamps;
     if (uDarkState.x > 0.) c.rgb = theDark(c.rgb);
     if (uBody.w > 0.) c.rgb = mix(stopped(c.rgb), c.rgb * (1. + seen.light) + uAir * seen.cut * .8, seen.glass);
+    // For the lens in the grade (Cinematic Mode): how far out of focus this is. Sharp from an arm's length to well past any fight.
+    float far = uReach.x * uReach.y / (uReach.y - textureLod(tDepth, at, 0.).r * (uReach.y - uReach.x));
+    c.a = max(smoothstep(48., 150., far), 1. - smoothstep(.3, .9, far));
     gl_FragColor = c;
   }`;
 
@@ -383,7 +386,7 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
   const blur = new THREE.ShaderMaterial({ ...twoOut, fragmentShader: SMOOTH,
     uniforms: { tRefl: { value: half.textures[0] }, tOcc: { value: half.textures[1] }, uHalf: { value: new THREE.Vector2(4, 4) } } });
   const join = new THREE.ShaderMaterial({ ...base, fragmentShader: JOIN, defines: { DARK_TAPS: high ? 26 : 16 },
-    uniforms: { tColor: tex(), tRefl: { value: smooth.textures[0] }, tOcc: { value: smooth.textures[1] }, tShaft: tex(), uGlow: { value: new THREE.Color() }, tLamps: { value: lampSoft.texture }, uLamps: { value: 0 },
+    uniforms: { tColor: tex(), tRefl: { value: smooth.textures[0] }, tOcc: { value: smooth.textures[1] }, tShaft: tex(), uGlow: { value: new THREE.Color() }, tLamps: { value: lampSoft.texture }, uLamps: { value: 0 }, uReach: { value: new THREE.Vector2(.1, 480) },
       tDepth: tex(), uInvProj: mat4(), uCam: mat4(), uBody: { value: new THREE.Vector4() }, uStruck: { value: new THREE.Vector2() }, uBreak: { value: new THREE.Vector4() }, uAir: { value: new THREE.Color() },
       uDark: { value: new THREE.Vector4() }, uDarkState: { value: new THREE.Vector4() }, uDarkDay: { value: new THREE.Color() }, uCoreFall: { value: 1 }, uCores: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) } } });
   const soften = new THREE.ShaderMaterial({ ...base, fragmentShader: SOFTEN, uniforms: { tLamps: { value: lampLit.texture } } });
@@ -435,6 +438,7 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
       j.uLamps.value = this.lampGain > 0 && lampLight.draw(renderer, lampLit, readBuffer.depthTexture, cam, source.lamps?.() ?? null) ? this.lampGain : 0;
       if (j.uLamps.value > 0 || !this.softened) { this.softened = true; draw(soften, lampSoft); } // once whatever the hour, so it is linked
       j.tColor.value = readBuffer.texture;
+      j.uReach.value.set(cam.near, cam.far);
       j.tShaft.value = quarter.texture;
       j.uGlow.value.setRGB(0, 0, 0);
       if (strength > 0 && source.glow()) j.uGlow.value.copy(source.glow()!);

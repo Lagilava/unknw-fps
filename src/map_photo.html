@@ -50,7 +50,7 @@ const arena=createArenaPost(THREE,env.atmo,{camera:()=>camera,sunDir:()=>weather
 const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth/2,innerHeight/2),.09,.8,.9);
 const grade=new ShaderPass(createGradeShader(THREE)),fxaa=new ShaderPass(FXAAShader);
 // The default natural look; look(true) shows Cinematic Mode.
-let film=false;function look(on=film){film=on;bloom.enabled=!film;const L=film?env.atmo.film.value??CINEMATIC_LOOK:STANDARD_LOOK;applyLook(grade.uniforms,L,env.atmo.eye.value);grade.uniforms.uExposure.value=1.12*L.exposure;}
+let film=false;function look(on=film){film=on;bloom.enabled=!film;const L=film?env.atmo.film.value??CINEMATIC_LOOK:STANDARD_LOOK;applyLook(grade.uniforms,L,env.atmo.eye.value);grade.uniforms.uExposure.value=1.12*L.exposure;grade.uniforms.uFocusOn.value=1;}
 look(false);
 fxaa.material.uniforms.resolution.value.set(1/innerWidth,1/innerHeight);
 const {createExposurePass}=await import('./modules/camera_exposure.ts');

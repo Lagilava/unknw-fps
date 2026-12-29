@@ -2407,6 +2407,7 @@ declare module "three" {
       shadowTint: [cv("shadowR", L.shadowTint[0]), cv("shadowG", L.shadowTint[1]), cv("shadowB", L.shadowTint[2])],
       highTint: [cv("highR", L.highTint[0]), cv("highG", L.highTint[1]), cv("highB", L.highTint[2])],
       halation: cv("gloss", L.halation), glow: cv("bloomStrength", L.glow), vignette: cv("vignette", L.vignette), grain: cv("grain", L.grain),
+      soft: cv("lensSoftness", L.soft), focus: cv("focusFalloff", L.focus),
       chroma: cv("chromaIntensity", L.chroma), chromaOffset: cv("chromaOffset", L.chromaOffset),
     });
     cinematicCfg.glowKnee   = cv("bloomThreshold", 0.45);
@@ -2493,6 +2494,8 @@ declare module "three" {
     // through the composer when post is on, so every pass is compiled and warm
     // before the first gameplay frame (see cinematicRenderPass).
     const useComposer = wantsComposer() && composer && rendererBackend !== "webgpu";
+    // Aiming at something brings it into focus, however far away it is.
+    if (cinematicPass) cinematicPass.uniforms.uFocusOn.value = arenaPass?.enabled ? 1 - viewState.ads : 0;
     if (menuBackdropActive()) {
       if (menuBackdrop.warmFrames < MENU_WARM_FRAMES) {
         menuBackdrop.warmFrames++;

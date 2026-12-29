@@ -341,7 +341,9 @@ export const DEFAULTS = {
     bloomStrength: 0.75,    // soft bloom (soft_glow.ts)
     bloomThreshold: 0.45,   // brightness at which half of it may spread
     bloomRadius: 0.72,      // how wide it spreads
-    chromaIntensity: 0,     // chromatic aberration amount (edge fringe)
+    lensSoftness: 1,        // softness towards the corners
+    focusFalloff: 1,        // softness of the far city
+    chromaIntensity: 0.8,   // chromatic aberration amount (corners only)
     chromaOffset: 0.0016,   // chromatic aberration RGB split distance
   },
 };
@@ -567,6 +569,8 @@ export function sanitizeCategory(category, raw) {
         bloomStrength: Math.max(0, Math.min(3, num(src.bloomStrength, def.bloomStrength))),
         bloomThreshold: Math.max(0.05, Math.min(2, num(src.bloomThreshold, def.bloomThreshold))),
         bloomRadius: Math.max(0, Math.min(1, num(src.bloomRadius, def.bloomRadius))),
+        lensSoftness: Math.max(0, Math.min(4, num(src.lensSoftness, def.lensSoftness))),
+        focusFalloff: Math.max(0, Math.min(4, num(src.focusFalloff, def.focusFalloff))),
         chromaIntensity: Math.max(0, Math.min(1, num(src.chromaIntensity, def.chromaIntensity))),
         chromaOffset: Math.max(0, Math.min(0.03, num(src.chromaOffset, def.chromaOffset))),
       };

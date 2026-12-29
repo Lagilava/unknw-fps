@@ -1450,6 +1450,10 @@ and density → split tone) with two settings, both working on display-referred 
   place of the standard look's UnrealBloom. Like a mist filter on a lens: soft knee instead of a threshold, light moved more than added, equally wide at every
   resolution, and the sharp picture is never blurred. `glow` per weather (`film`): .75 by day, 1.5 at night; more by day turns to haze. Nothing at 0. The
   recorded films do not have it. Compare in `map_photo.html`: `mapPhoto.look(true)`.
+- **Cinematic Mode draws through a lens** (asked for: "real cameras naturally introduce lens softness, chromatic aberration ... slight focus falloff"): `soft`, `chroma`
+  and `focus` in `CINEMATIC_LOOK`, one ring of 5 reads in the grade. Only the corners go soft and part their colours; only the city past about 50 m, and what
+  nearly touches the lens, is out of focus (`arena_post.ts` leaves that per pixel in alpha, so every pass between must keep alpha). Where enemies fight stays sharp, and
+  aiming brings everything into focus (`uFocusOn`). 0 in the standard look, which the films are recorded in. Compare: `mapPhoto.grade.uniforms.uSoft` / `uFocus`.
 - Bloom, the -4° framing and the composer belong to both looks (`wantsFinish`, `wantsComposer`): off only by graphics level.
 - The cutscene films are recorded in the standard look (`RECORDED_LOOK`, what `?record` draws), so they match the game exactly by default; `CINEMATIC_COLOURS`
   in `recorded_films.ts` turns the arrival into Cinematic Mode. When wave one's grade changes, film the arrival again and fit that again.
