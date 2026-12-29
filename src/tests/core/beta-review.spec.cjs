@@ -51,10 +51,12 @@ test('beta review regressions: downloads, opening, pause, retries, progression a
   await page.waitForFunction(() => window.__rbTest.getState() === 'playing');
   // Forced intro tests the real cleanup; retries must return straight to gameplay.
   expect(await page.evaluate(() => window.__rbTest.startIntroCutscene())).toBe(true);
-  await expect(page.locator('#cutscene-skip-hint')).toBeVisible();
-  await page.keyboard.down('Space');
-  await page.waitForFunction(() => !document.body.classList.contains('rb-cutscene'), null, { timeout: 4000 });
+  // Game cutscenes cannot be skipped: holding a key and clicking change nothing.
+  await page.keyboard.down('Space'); await page.mouse.click(400, 300); await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => document.body.classList.contains('rb-cutscene'))).toBe(true);
   await page.keyboard.up('Space');
+  await page.evaluate(() => window.__rbTest.skipCutscene());
+  await page.waitForFunction(() => !document.body.classList.contains('rb-cutscene'), null, { timeout: 4000 });
   await page.evaluate(() => window.__rbTest.restart());
   expect(await page.evaluate(() => document.body.classList.contains('rb-cutscene'))).toBe(false);
   expect(await page.evaluate(() => window.__rbTest.getBetaState().packCost)).toBe(60);

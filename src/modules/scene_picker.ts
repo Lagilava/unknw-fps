@@ -70,7 +70,7 @@ export function installScenePicker(audio: juno.StoryAudio, ready: () => boolean,
       return;
     }
     event.stopPropagation();
-    // Holding Backspace skips a game cutscene like any key; it also ends a run of them.
+    // A game cutscene plays to its end whatever is pressed; Backspace only stops the next one from starting.
     if (playing) { if (event.code === "Backspace") stopped = true; return; }
     const now = cards.indexOf(document.activeElement as HTMLButtonElement);
     const across = getComputedStyle(cards[0].parentElement!).gridTemplateColumns.split(" ").length;

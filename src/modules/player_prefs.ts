@@ -28,7 +28,7 @@ export const PREF_DEFS: PrefDef[] = [
   { key: "autoReload", tab: "Gameplay", label: "Reload by itself", def: true, hint: "When the magazine is empty." },
   { key: "aimView", tab: "Gameplay", label: "When you aim", def: "sights", hint: "Look through the gun's own sights, or stay behind your shoulder.",
     options: [["sights", "Down the sights"], ["shoulder", "Over the shoulder"]] },
-  { key: "skipIntro", tab: "Gameplay", label: "Skip the intro", def: false, hint: "Go straight into wave one." },
+  { key: "skipIntro", tab: "Gameplay", label: "Skip the story opening", def: false, hint: "A new game starts with the drones arriving." },
   { key: "storyToasts", tab: "Gameplay", label: "Story scenes", def: true, hint: "The opening on the night bus, and Juno's visits between waves." },
 
   { key: "crosshair", tab: "HUD & Crosshair", label: "Crosshair", def: "crossdot",

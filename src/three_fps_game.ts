@@ -1830,7 +1830,7 @@ declare module "three" {
       el = document.createElement("div"); el.id = id; el.className = "beta-notice";
       el.setAttribute("role", "status");
       el.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);z-index:65;width:max-content;max-width:min(650px,calc(100vw - 32px));box-sizing:border-box;text-align:center;pointer-events:none;white-space:pre-line"; // looks: .beta-notice in menu_halo.css
-      el.style.bottom = id === "cutscene-skip-hint" ? "26px" : id === "announcer-subtitle" ? "95px" : "180px";
+      el.style.bottom = id === "announcer-subtitle" ? "95px" : "180px";
       document.body.append(el);
     }
     el.textContent = text; el.hidden = !text;
@@ -17510,6 +17510,7 @@ async function spawnEnemies(wave, options: any = {}) {
   let pausedSince = 0;
   function pauseGame() {
     if (game.state !== "playing") return;
+    if (filmHolds()) { pauseAfterFilm = true; return; } // pausing would cut the film short
     game.state = "paused";
     pausedSince = performance.now();
     vey.hush();
@@ -17680,8 +17681,8 @@ async function spawnEnemies(wave, options: any = {}) {
 
   /** Has the opening ready for whoever presses New game. */
   function prepareOpening() {
-    if (!prefs.skipIntro && !window.location.search.includes("test=1")) void films.prepare("cue_intro");
-    if (prefs.storyToasts) { juno.expectPrologue(); juno.expect(1); }
+    if (!window.location.search.includes("test=1")) void films.prepare("cue_intro");
+    if (prefs.storyToasts) { if (!prefs.skipIntro) juno.expectPrologue(); juno.expect(1); }
   }
 
   function quitToMenu() {
@@ -20013,7 +20014,6 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   function hideTransitionCover() {
     setCutsceneDomActive(false);
-    betaNotice("cutscene-skip-hint", "");
     if (cutscene.blackEl) cutscene.blackEl.style.opacity = "0";
   }
 
@@ -20415,7 +20415,6 @@ async function spawnEnemies(wave, options: any = {}) {
     cutscene.lastFov = camera.fov;
     captureCutsceneBlendFrom(cutscene.lastPos, cutscene.lastQuat, cutscene.lastFov);
     setCutsceneDomActive(true);
-    betaNotice("cutscene-skip-hint", "Hold any key or tap to skip");
     betaNotice("mission-help", "");
     const film = blackoutFor(game.wave).film;
     if (film) startFilm(film); else startCutsceneSound("cue_blackout", blackoutSpots());
@@ -20518,36 +20517,42 @@ async function spawnEnemies(wave, options: any = {}) {
     if (cutscene.titleEl) cutscene.titleEl.style.opacity = "0";
     if (cutscene.subEl) cutscene.subEl.style.opacity = "0";
     setCutsceneDomActive(false);
-    betaNotice("cutscene-skip-hint", "");
   }
 
-  let cutsceneSkipTimer: ReturnType<typeof setTimeout> | null = null;
-  // The last shots of a wave run on into its cutscene: a finger still on the trigger or a key is not somebody asking to skip.
-  const cutsceneStillFighting = () => !cutscene.introMode && cutscene.t < 2;
-  function requestCutsceneSkip() {
+  // The game's cutscenes cannot be skipped (the player's own rule; story scenes can, on their own screen).
+  // No key, click, pause or lost pointer lock may end one: whatever is pressed is swallowed until the player has the controls.
+  const filmHolds = () => cutscene.active && cutscene.phase < 2;
+  /** Somebody pressed Esc or left the window during a cutscene: the game pauses as it hands over. */
+  let pauseAfterFilm = false, filmHeld = false;
+  function updateFilmHold() {
+    const held = filmHolds();
+    if (filmHeld && !held) {
+      syncClickToPlay();
+      if (pauseAfterFilm && !watchingCutscene) pauseGame();
+      pauseAfterFilm = false;
+    }
+    filmHeld = held;
+  }
+  /** For tests and capture scripts only. */
+  function endCutsceneForTest() {
     if (!cutscene.active) return;
     endCutsceneSound(true);
     if (cutscene.introMode) endIntroCutscene();
     else cancelCutscene();
     keys.clear(); mouse.down = false; mouse.aiming = false;
-    betaNotice("cutscene-skip-hint", "");
     hideTransitionCover();
   }
-  // While the opening recording plays, its own screen handles Space and clicks: skipping
-  // the bus must not skip the arrival shots after it.
+  // Key releases are let through, or a key held into the cutscene would still count as held after it.
+  // While the opening story scene plays, its own screen handles the keys: Esc there leads into the arrival.
   window.addEventListener("keydown", e => {
     if (!cutscene.active || storyPrologue) return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    if (!e.repeat && cutsceneSkipTimer === null && !cutsceneStillFighting()) {
-      cutsceneSkipTimer = setTimeout(() => { cutsceneSkipTimer = null; requestCutsceneSkip(); }, 550);
-    }
-  }, true);
-  window.addEventListener("keyup", e => {
-    if (cutsceneSkipTimer !== null) { clearTimeout(cutsceneSkipTimer); cutsceneSkipTimer = null; }
-    if (cutscene.active && !storyPrologue) { e.preventDefault(); e.stopImmediatePropagation(); }
+    if (!/^F\d/.test(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault(); // reload and full screen still work
+    e.stopImmediatePropagation();
   }, true);
   window.addEventListener("mousedown", e => {
-    if (cutscene.active && !storyPrologue) { e.preventDefault(); e.stopImmediatePropagation(); if (!cutsceneStillFighting()) requestCutsceneSkip(); }
+    if (!cutscene.active || storyPrologue) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!mobileMode && !watchingCutscene && !document.pointerLockElement) requestCanvasPointerLock();
   }, true);
 
   // Centroid + spread of live enemies (host: enemies[]; coop guest: proxies).
@@ -20680,7 +20685,6 @@ async function spawnEnemies(wave, options: any = {}) {
       if (cutscene.blackEl) cutscene.blackEl.style.opacity = "1";
       audio.fadeBus("cinema", 0.4);
       setCutsceneDomActive(false);
-      betaNotice("cutscene-skip-hint", "");
     }
     if (cutscene.phase === 0 && cutscene.phaseT >= cutscene.durA) {
       cutscene.phase = 1;
@@ -20699,7 +20703,6 @@ async function spawnEnemies(wave, options: any = {}) {
       audio.fadeBus("cinema", 0.4);
       // Letterbox releases while the screen is still black; input goes live now.
       setCutsceneDomActive(false);
-      betaNotice("cutscene-skip-hint", "");
     }
 
     if (cutscene.phase === 0) {
@@ -21190,7 +21193,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function startIntroCutscene(force = false) {
     if (cutscene.active) return false;
     // Every new game opens from the beginning. Only online matches, one after another, show it once.
-    if (!force && (prefs.skipIntro || (net?.active && introPlayedThisSession))) return false;
+    if (!force && net?.active && introPlayedThisSession) return false;
     if (!force && window.location.search.includes("test=1")) return false; // specs act immediately after start
     // Developer control: a dev-console "cutscenes" preset can disable the intro.
     if (!devVal("cutscenes", "introEnabled", true)) return false;
@@ -21221,16 +21224,14 @@ async function spawnEnemies(wave, options: any = {}) {
     if (intro.wireGroup) { intro.sizeWires(); intro.wireGroup.visible = true; }
     if (intro.frontierSoft) { intro.frontierSoft.visible = true; intro.frontierCore.visible = true; }
     setCutsceneDomActive(true);
-    betaNotice("cutscene-skip-hint", "Hold any key or tap to skip");
     ensureCutsceneDom();
     if (cutscene.blackEl) cutscene.blackEl.style.opacity = "1"; // open from black
     if (cutscene.titleEl) { cutscene.titleEl.textContent = ""; cutscene.titleEl.style.opacity = "0"; }
     if (cutscene.subEl) { cutscene.subEl.textContent = ""; cutscene.subEl.style.opacity = "0"; }
     if (cutscene.subEl) { cutscene.subEl.textContent = ""; cutscene.subEl.style.top = "74%"; } // clear of the street the shot is about
     // Black screen first: your recording, then Vey. The score and the clock start after it.
-    storyPrologue = force || !prefs.storyToasts ? null : juno.prologue(audio);
-    if (storyPrologue) betaNotice("cutscene-skip-hint", "");
-    else startCutsceneSound("cue_intro", introSpots());
+    storyPrologue = force || !prefs.storyToasts || prefs.skipIntro ? null : juno.prologue(audio);
+    if (!storyPrologue) startCutsceneSound("cue_intro", introSpots());
     return true;
   }
 
@@ -21256,7 +21257,6 @@ async function spawnEnemies(wave, options: any = {}) {
     if (cutscene.blackEl) cutscene.blackEl.style.opacity = "0";
     if (cutscene.subEl) { cutscene.subEl.textContent = ""; cutscene.subEl.style.top = ""; }
     setCutsceneDomActive(false);
-    betaNotice("cutscene-skip-hint", "");
     ensureAllLiveEnemiesVisible(); // the wave comes online with the world
     if (watchingCutscene) return;
     vey.say("start", { after: .6 });
@@ -21291,7 +21291,6 @@ async function spawnEnemies(wave, options: any = {}) {
     if (storyPrologue) {
       if (!storyPrologue()) return;
       storyPrologue = null;
-      betaNotice("cutscene-skip-hint", "Hold any key or tap to skip");
       startCutsceneSound("cue_intro", introSpots());
     }
     cutscene.phaseT += dt;
@@ -21688,7 +21687,6 @@ async function spawnEnemies(wave, options: any = {}) {
         for (const m of [intro.beam, intro.beamCore, intro.beamRing, intro.beamPool]) if (m) m.visible = false;
         if (cutscene.subEl) cutscene.subEl.style.opacity = "0";
         setCutsceneDomActive(false);
-        betaNotice("cutscene-skip-hint", "");
       }
       const st = Math.min(1, (t - INTRO_T_D) / INTRO_DUR_D);
       const k = 1 - Math.pow(1 - st, 3);
@@ -26570,6 +26568,7 @@ async function spawnEnemies(wave, options: any = {}) {
       recoverFromFrameHitch(rawDt);
       // Process slightly more pending deaths during wave-clear frames to avoid long tail cleanup
       flushPendingEnemyDeaths(game.killed >= game.totalEnemies ? 4 : 1);
+      updateFilmHold();
       // A capped frame rate is not a slow machine; leave render scale alone.
       if (!frameCap || frameCap >= 60) updateAdaptiveQuality(rawDt);
       frameProfileAccum.pre += performance.now() - _jsStart;
@@ -27267,7 +27266,7 @@ async function spawnEnemies(wave, options: any = {}) {
         renderScene(); return { canvas: renderer.domElement };
       },
       filmFrame: () => { renderScene(); return { picture: renderer.domElement.toDataURL("image/jpeg", .85), black: +(cutscene.blackEl?.style.opacity || 0) }; },
-      skipCutscene: () => { requestCutsceneSkip(); return cutscene.phase; },
+      skipCutscene: () => { endCutsceneForTest(); return cutscene.phase; },
       // Distance between the camera's world position and the expected TP camera
       // world position (resolver local → world via pitch). ~0 after a clean landing.
       getCutsceneLandingDelta: () => {
@@ -28038,7 +28037,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function syncClickToPlay() {
     if (!clickToPlayEl) return;
-    const needsLock = game.state === "playing" && !mouse.locked && !player.pvpDead;
+    const needsLock = game.state === "playing" && !mouse.locked && !player.pvpDead && !filmHolds();
     clickToPlayEl.classList.toggle("active", needsLock);
   }
 
@@ -28048,6 +28047,11 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!mouse.locked) {
       mouse.down = false;
       mouse.aiming = false;
+    } else pauseAfterFilm = false;
+    // The browser takes the first Esc for itself to free the mouse, so a story scene is told about it here.
+    if (wasLocked && !mouse.locked && juno.coversGame()) {
+      if (document.hasFocus()) document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
+      return;
     }
     if (wasLocked && !mouse.locked && game.state === "playing" && !commandPrompt.open && !document.querySelector("dialog[open], #mp-panel.active")) pauseGame();
     syncClickToPlay();

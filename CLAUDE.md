@@ -631,8 +631,8 @@ slots) writes that same checkpoint, so nobody is paid twice for half a wave.
   `nextWave` → `keepRun` (once at the clear, again after a visit); `loadRun` → `resetPlayer`, `restoreRun`, `startWaveAfter`.
 - **Anything new that a run earns must go into `captureRun`, `restoreRun` and `readable`**, or it is lost on loading.
 - Another run's autosave moves to "Previous run" when a new one first saves. Dying offers the wave again; clearing week 52 clears the autosave.
-- **New game is always a whole new run** (asked for): clean arena, every visit, and the opening each time. Only Settings → "Skip the intro"
-  leaves it out. "Go again" and "Restart" are the quick way back to wave one. Per-run state must be reset in `resetPlayer` / `resetStory`.
+- **New game is always a whole new run** (asked for): clean arena, every visit, and the opening each time. Settings → "Skip the story opening"
+  leaves out the story scene, never the arrival. "Go again" and "Restart" are the quick way back to wave one. Per-run state must be reset in `resetPlayer` / `resetStory`.
 - `npm run test:saves` runs the real capture and restore without a browser.
 
 ### Story beats in the world
@@ -1144,12 +1144,14 @@ Plain Web Audio, no library. Five files, each with one job:
 performance"). Only the picture is recorded: sound, bars and fades run live on top, the cutscene code still runs underneath undrawn, and the last
 shot into the wave is live. 4K, 1080p or 720p by graphics level and screen; a missing film is simply drawn live.
 - **A run plays exactly what the F9 list plays** (reported: wave 20 did not). One film per wave for everybody, whatever they carry. Every way into a
-  blackout (played, loaded, jumped to) goes through `films.ready`, which waits and takes the small copy if the big one is late. Clicks and keys in the
-  first two seconds are the end of the fight, not a skip (`cutsceneStillFighting`).
+  blackout (played, loaded, jumped to) goes through `films.ready`, which waits and takes the small copy if the big one is late. 
 - Changed a cutscene, or the map, weather or characters in one? Record it again: `node src/scripts/record-films.cjs cue_blackout_40` (needs a real
   graphics chip and ffmpeg). Its length also stands in `FILM_SECONDS`. Test: `npm run test:films`. The story scenes are not recorded.
 
 Rules:
+- **Game cutscenes cannot be skipped** (asked for, a standing rule): the arrival and the blackout films play to the end whatever is pressed. No
+  skip key, hint or setting. Esc or leaving the window (`filmHolds`, `pauseAfterFilm`) pauses the game only once the player has the controls, because
+  a pause used to end the film. Only story scenes (`juno.ts`) can be skipped, with Esc. `__rbTest.skipCutscene()` is for tests.
 - **The intro (27.1 s) and blackout (17.5 s) cutscenes are paced slowly on request**: `INTRO_DUR_*` (also in
   `dev_engine.ts`) and `BLACKOUT_CUT`. Their look is liked; do not change it.
 - **Intro shot L** (after the grid map, `INTRO_DUR_L`): one documentary-style take over the building site, panning to the
