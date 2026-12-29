@@ -39,13 +39,17 @@ export interface Look {
   glow: number;
   vignette: number;
   grain: number;
+  /** The lens: how soft it draws towards the corners, and how far red and blue part there. The middle stays sharp. */
+  soft: number;
   chroma: number;
   chromaOffset: number;
+  /** How soft the far city gets, and what almost touches the lens. Where enemies fight is always in focus. */
+  focus: number;
   /** Share of the weather's white balance (`eye` in arena_weather.ts) this look takes, 0..1. */
   adapt: number;
 }
 
-const LOOK_OFF = { halation: 0, glow: 0, vignette: 0, grain: 0, chroma: 0, chromaOffset: 0.0016 };
+const LOOK_OFF = { halation: 0, glow: 0, vignette: 0, grain: 0, soft: 0, chroma: 0, chromaOffset: 0.0016, focus: 0 };
 
 export const STANDARD_LOOK: Look = {
   ...LOOK_OFF, exposure: 0.92, warmth: 0, blackPoint: 0.012, whitePoint: 1, gamma: 1, curve: 0.5,
@@ -59,7 +63,7 @@ export const CINEMATIC_LOOK: Look = {
   exposure: 0.88, warmth: 0, blackPoint: 0.02, whitePoint: 0.96, gamma: 1, curve: 0.64,
   saturation: 0.94, vibrance: 0.06, density: 0.2, teal: 0,
   shadowTint: [-0.014, 0, 0.016], highTint: [0.022, 0.008, -0.016],
-  halation: 0.35, glow: 0.75, vignette: 0.34, grain: 0.022, chroma: 0, chromaOffset: 0.0016, adapt: 0.7,
+  halation: 0.35, glow: 0.75, vignette: 0.34, grain: 0.022, soft: 1, chroma: 0.8, chromaOffset: 0.0016, focus: 1, adapt: 0.7,
 };
 /** One weather's own film grade: only what differs from the start above. */
 export type Film = Partial<Look>;
@@ -185,7 +189,8 @@ export function createGradeShader(THREE: any) {
       uShadowTint: { value: new THREE.Vector3() }, uHighTint: { value: new THREE.Vector3() },
       tGlow: { value: null }, uGlow: { value: 0 }, uGlowKnee: { value: 0.45 },
       uHalation: { value: 0 }, uVignette: { value: 0 }, uGrain: { value: 0 },
-      uChroma: { value: 0 }, uChromaOffset: { value: 0.0016 },
+      uSoft: { value: 0 }, uFocus: { value: 0 }, uChroma: { value: 0 }, uChromaOffset: { value: 0.0016 },
+      uFocusOn: { value: 0 }, // arena_post.ts leaves in alpha how far out of focus each pixel is; 0 while it is off or a gun is aimed
       uDrain: { value: 0 }, // slow time, where arena_post.ts is not there to draw it
       uAim: { value: 0 },   // behind the sights: the eye is focused past the gun
     },
@@ -198,7 +203,7 @@ export function createGradeShader(THREE: any) {
     fragmentShader: /* glsl */`
       uniform sampler2D tDiffuse, uMeter, tGlow;
       uniform float time, uExposure, uBlackPoint, uWhitePoint, uGamma, uCurve, uSaturation, uVibrance, uDensity, uTeal;
-      uniform float uGlow, uGlowKnee, uHalation, uVignette, uGrain, uChroma, uChromaOffset, uDrain, uAim;
+      uniform float uGlow, uGlowKnee, uHalation, uVignette, uGrain, uSoft, uFocus, uFocusOn, uChroma, uChromaOffset, uDrain, uAim;
       uniform vec3 uBalance, uEye, uShadowTint, uHighTint;
       varying vec2 vUv;
       ${lookGLSL("rbGrade", {
@@ -215,12 +220,29 @@ export function createGradeShader(THREE: any) {
       }
       void main() {
         exposure = uExposure * exp2(texelFetch(uMeter, ivec2(0), 0).r);
-        vec3 c = texture2D(tDiffuse, vUv).rgb;
+        vec4 seen = texture2D(tDiffuse, vUv);
+        vec3 c = seen.rgb;
         vec2 size = vec2(textureSize(tDiffuse, 0));
         vec2 fromCentre = vUv - 0.5;
-        if (uChroma > 0.0) {
-          vec2 o = fromCentre * uChromaOffset * 2.0;
-          c = mix(c, vec3(texture2D(tDiffuse, vUv + o).r, c.g, texture2D(tDiffuse, vUv - o * 0.6).b), uChroma);
+        if (uSoft + uFocus > 0.0) {
+          // The lens. One ring of five reads does all of it: soft corners, colours parting there (reads further out count
+          // more for red, further in for blue), and what lies out of focus. Radii are pixels of a picture 1080 high.
+          float corner = smoothstep(0.42, 1.0, length(vec2(fromCentre.x * size.x / size.y, fromCentre.y))), focus = uFocus * uFocusOn;
+          float lens = 1.5 * uSoft * corner, away = 1.5 * focus * seen.a, radius = max(lens, away);
+          if (radius > 0.25) {
+            vec2 r = vec2(size.y / size.x, 1.0) * radius / 1080.0, outward = normalize(fromCentre * vec2(size.x / size.y, 1.0) + 1e-5);
+            float part = min(uChroma * uChromaOffset * 625.0, 1.0) * corner;
+            vec3 sum = c, all = vec3(1.0);
+            for (int i = 0; i < 5; i++) {
+              float a = float(i) * 1.256637;
+              vec2 way = vec2(cos(a), sin(a)); vec4 s = texture2D(tDiffuse, vUv + r * 0.8 * way);
+              // Something sharp in front never bleeds into the blur behind it.
+              float reach = max(lens, 1.5 * focus * s.a) / radius, lean = part * dot(way, outward);
+              vec3 w = reach * vec3(1.0 + lean, 1.0, 1.0 - lean);
+              sum += min(s.rgb, vec3(8.0)) * w; all += w;
+            }
+            c = sum / all;
+          }
         }
         if (uAim > 0.0) {
           // Out of focus towards the edges and the bottom, where only the gun and hands are.
@@ -284,6 +306,8 @@ export function applyLook(uniforms: any, look: Look, eye = { x: 1, y: 1, z: 1 })
   uniforms.uHalation.value = look.halation;
   uniforms.uVignette.value = look.vignette;
   uniforms.uGrain.value = look.grain;
+  uniforms.uSoft.value = look.soft;
+  uniforms.uFocus.value = look.focus;
   uniforms.uChroma.value = look.chroma;
   uniforms.uChromaOffset.value = look.chromaOffset;
 }

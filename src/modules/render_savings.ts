@@ -48,6 +48,7 @@ ${hook}`);
 
 /** Frames a caster must hold still before it joins the kept part of the shadow map: a few for
  *  the world, longer for something that has already been seen moving. */
+const SUN_STEP_MS = 45; // how often the still shadows follow a moving sun
 const SETTLE_FRAMES = 10, SETTLE_AFTER_MOVING = 150;
 /** How far a body's surface can stand off its bones (cloaks, plates, hands), in metres. */
 const SKIN_MARGIN = 1.2;
@@ -60,7 +61,8 @@ interface Caster { seen: number; still: number; matrix: Float32Array; stamp: num
  * three redraws every caster every frame. Here the still ones (the building, the street, parked cars)
  * are drawn once into a second map. Each frame then puts that back where bodies were drawn last time
  * and draws the moving casters over it, so the finished map is the same one three would have made.
- * While the sun itself moves (a weather change) three's own path runs untouched.
+ * While the sun itself moves (the 6 s of a weather change) the still ones follow it about twenty times a second;
+ * in between, bodies are drawn every frame under the sun the map was made with, so they never lag.
  */
 export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
   const shadowMap = renderer.shadowMap, drawAll = shadowMap.render, gl: WebGL2RenderingContext = renderer.getContext();
@@ -69,7 +71,7 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
   const sunNow = new Float32Array(35), sunKept = new Float32Array(35);
   const centre = new THREE.Vector3(), sphere = new THREE.Sphere();
   type Box = [number, number, number, number];
-  let kept: any = null, keptFor: any = null, valid = false, frame = 0, stillCount = 0, sunStill = 0;
+  let kept: any = null, keptFor: any = null, valid = false, frame = 0, stillCount = 0, sunAt = -1e9;
   let dirty: Box[] | null = null; // where bodies were drawn last frame; null = everywhere
   const stats = { still: 0, moving: 0, rebuilds: 0, mode: "off" };
 
@@ -102,6 +104,14 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     }
   }
 
+  /** Where the sun stands and what its shadow map covers. */
+  const EDGES = ["left", "right", "top", "bottom", "near", "far"] as const;
+  const place = (light: any, cam: any) => ({ sun: light.matrixWorld.toArray(), aim: light.target.matrixWorld.toArray(), edges: EDGES.map((k) => cam[k] as number) });
+  function put(light: any, cam: any, p: ReturnType<typeof place>) {
+    light.matrixWorld.fromArray(p.sun); light.target.matrixWorld.fromArray(p.aim);
+    EDGES.forEach((k, i) => { cam[k] = p.edges[i]; }); cam.updateProjectionMatrix();
+  }
+  let held: ReturnType<typeof place>;
   const forget = () => { valid = false; };
   renderer.domElement.addEventListener("webglcontextrestored", () => { kept?.dispose(); kept = null; valid = false; });
 
@@ -199,10 +209,20 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     sunNow[32] = cam.left * 3 + cam.right; sunNow[33] = cam.top * 3 + cam.bottom; sunNow[34] = cam.near * 3 + cam.far;
     let sunMoved = false;
     for (let i = 0; i < 35; i++) if (sunNow[i] !== sunKept[i]) { sunMoved = true; break; }
-    if (sunMoved) { sunKept.set(sunNow); sunStill = 0; valid = false; } else sunStill++;
-    // Nothing worth keeping yet, or the sun is on the move: the ordinary way.
-    if (sunStill < 3 || !still.length || !shadow.map) { stats.mode = "all"; dirty = null; return drawAll.call(shadowMap, lights, scene, camera); }
-
+    // Nothing worth keeping yet: the ordinary way.
+    if (!still.length || !shadow.map) { sunKept.set(sunNow); valid = false; stats.mode = "all"; dirty = null; return drawAll.call(shadowMap, lights, scene, camera); }
+    if (sunMoved && valid && keptFor === shadow.map && performance.now() - sunAt < SUN_STEP_MS
+      && Math.hypot(sunNow[12] - sunKept[12], sunNow[13] - sunKept[13], sunNow[14] - sunKept[14]) < 8) { // a sweep, not a cut to another sky
+      const exact = place(light, cam);
+      put(light, cam, held);
+      try { fill(lights, scene, camera, shadow); } finally { put(light, cam, exact); }
+      stats.mode = "held";
+      return;
+    }
+    if (sunMoved) { sunKept.set(sunNow); held = place(light, cam); sunAt = performance.now(); valid = false; }
+    fill(lights, scene, camera, shadow);
+  }
+  function fill(lights: any[], scene: any, camera: any, shadow: any) {
     const map = shadow.map, before = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
     if (!kept || kept.width !== map.width || kept.height !== map.height || keptFor !== map) {
       kept?.dispose();

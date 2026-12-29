@@ -202,7 +202,7 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   - **Lamp light in the air** (asked for; `modules/lamp_light.ts`): cones under the street lamps and before the floodlights, both looks. One instanced draw at half size
     inside ArenaPost, cut off by scene depth and by decks (`atmo.roofs`). Weather sets it in `lampAir()`: none by day or in a blackout. Without ArenaPost the site keeps its
     plain beams. Dust and rain light up in the same light (`LAMP_GLSL` in `rain.ts`). Looking up a beam it is held back, so it never veils the enemies: keep that.
-    Compare with `mapPhoto.arena.lampGain = 0`. The recorded films do not have it.
+    Compare with `mapPhoto.arena.lampGain = 0`. Its grain is taken out while it is small (SOFTEN in `arena_post.ts`), never in the full-size JOIN. The recorded films do not have it.
   - A flat, one-colour wave means sun, haze and sky share a hue: keep `horizon` (the haze) cooler than `sunColor`. Dusk colour belongs to the sun, the clouds and
     what the sun hits; `mid` and `horizon` stay near grey and `glowPower` under .8 (waves 2, 4 and 8 were calmed on request: "cartoony").
   - **Move a building, awning, lit window or floodlight, or change a wave's sun angle, and it must be baked again** (~5 min; 128 rays):
@@ -1252,7 +1252,7 @@ Rules:
 
 - **`modules/render_savings.ts`** (WebGL) skips work without changing a pixel. `keepStillShadows` draws the
   shadows of still casters once and redraws only what moves on top; `window.__rbShadows.stats.mode` should
-  read `kept` in play (`all` while the sun moves). Anything that casts and never stops moving costs a redraw,
+  read `kept` in play. While the sun sweeps to the next weather the still shadows follow it about 20 times a second (`rebuild`, `held` between). Anything that casts and never stops moving costs a redraw,
   anything that starts moving costs one rebuild. `skipIdleLights` skips the maths of lights at zero.
   `skipHiddenSurfaces` draws the depth of still casters before the scene, so covered walls are never shaded
   (street scene pass: 821 -> 452 ms in the software renderer, picture identical). A material whose shader
@@ -1450,6 +1450,10 @@ and density → split tone) with two settings, both working on display-referred 
   place of the standard look's UnrealBloom. Like a mist filter on a lens: soft knee instead of a threshold, light moved more than added, equally wide at every
   resolution, and the sharp picture is never blurred. `glow` per weather (`film`): .75 by day, 1.5 at night; more by day turns to haze. Nothing at 0. The
   recorded films do not have it. Compare in `map_photo.html`: `mapPhoto.look(true)`.
+- **Cinematic Mode draws through a lens** (asked for: "real cameras naturally introduce lens softness, chromatic aberration ... slight focus falloff"): `soft`, `chroma`
+  and `focus` in `CINEMATIC_LOOK`, one ring of 5 reads in the grade. Only the corners go soft and part their colours; only the city past about 50 m, and what
+  nearly touches the lens, is out of focus (`arena_post.ts` leaves that per pixel in alpha, so every pass between must keep alpha). Where enemies fight stays sharp, and
+  aiming brings everything into focus (`uFocusOn`). 0 in the standard look, which the films are recorded in. Compare: `mapPhoto.grade.uniforms.uSoft` / `uFocus`.
 - Bloom, the -4° framing and the composer belong to both looks (`wantsFinish`, `wantsComposer`): off only by graphics level.
 - The cutscene films are recorded in the standard look (`RECORDED_LOOK`, what `?record` draws), so they match the game exactly by default; `CINEMATIC_COLOURS`
   in `recorded_films.ts` turns the arrival into Cinematic Mode. When wave one's grade changes, film the arrival again and fit that again.
