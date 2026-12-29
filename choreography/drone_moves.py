@@ -14,6 +14,14 @@ from drone_rig import CHANNELS
 ZERO = {c: 0 for c in CHANNELS}
 
 
+def heft(kind, after, over, hit, end, slack=.5, sag=.6, drop=.12, kick=None):
+    """A blow with a body behind it (weight.py): `after` is its wind-up and `over` how long that lasts in the game. The arms let go as the blow lands, `hit`
+    seconds in, and the engines sag under it to `sag`, so it overruns, sinks and has to catch itself. The Seraph is light and strong, the Cherub slack."""
+    h = over + hit; end += over; cut = lambda keys: [k for n, k in enumerate(keys) if k[0] <= end and (n == 0 or k[0] > keys[n-1][0])]
+    return dict(after=after, over=over, kick=kick, **dict(warden=dict(power=1.7), seraph=dict(mass=.32, power=2.2), cherub=dict(mass=.36, power=1.5))[kind],
+                engines=cut([(0, 1), (max(.01, h - .03), 1), (h + .05, sag), (h + .05 + drop, sag), (h + .3 + drop, 1), (end, 1)]), arms=cut([(0, 1), (max(.02, h - .02), 1), (h + .05, slack), (h + .16, slack), (h + .42, .9), (end, 1)]))
+
+
 def K(t, **pose): return (t, pose, False)
 def X(t, **pose): return (t, pose, True)
 
@@ -115,8 +123,8 @@ WARDEN = dict(
         K(.95, py=.02, pz=0, cy=-.04, Lx=.14, Ly=-.74), K(1.4)]),
     # The barrage: it holds the sky open with both arms, and pulls every shell down by hand.
     barrage=dict(seconds=1.6, loop=True, stance={**W, **W_UP}, waves=[("py", .05, 2, 0), ("Ly", .05, 2, .1), ("Ry", .05, 2, .4), ("Lx", .05, 1, 0), ("Rx", .04, 1, .3), ("sx", .03, 2, .2), ("cy", .06, 1, 0), ("wl", .12, 2, .3), ("Lf", .12, 2, .5)]),
-    hammer=dict(seconds=.5, stance={**W, **W_UP}, keys=[K(0), X(.09, **W_SLAM), K(.17, py=.02, sx=.34, Ly=-.44, Ry=-.4), K(.36, sx=-.1, Ly=.5, Ry=.45, Lz=.3, Rz=.25), K(.5)]),
-    barrageEnd=dict(seconds=1.6, keys=[X(0, **W_UP), X(.12, **{**W_SLAM, "py": -.12, "hx": .3}), K(.3, py=-.2, sx=.38, Ly=-.7, Lz=.5, Ry=-.62, Rz=.4, nx=.05), K(.62, py=-.18, hx=.16, sx=.32, cx=.18, nx=.42, Lx=.12, Ly=-.9, Lz=.2, Lf=.15, Rx=.1, Ry=-.78, Rz=.16, wo=-.3, wl=-.35, fan=-.5),
+    hammer=dict(seconds=.5, weight=heft("warden", None, 0, .09, .5, slack=.7, sag=.7, drop=.02), stance={**W, **W_UP}, keys=[K(0), X(.09, **W_SLAM), K(.17, py=.02, sx=.34, Ly=-.44, Ry=-.4), K(.36, sx=-.1, Ly=.5, Ry=.45, Lz=.3, Rz=.25), K(.5)]),
+    barrageEnd=dict(seconds=1.6, weight=heft("warden", None, 0, .13, 1.6, slack=.4, sag=.3, drop=.2), keys=[X(0, **W_UP), X(.12, **{**W_SLAM, "py": -.12, "hx": .3}), K(.3, py=-.2, sx=.38, Ly=-.7, Lz=.5, Ry=-.62, Rz=.4, nx=.05), K(.62, py=-.18, hx=.16, sx=.32, cx=.18, nx=.42, Lx=.12, Ly=-.9, Lz=.2, Lf=.15, Rx=.1, Ry=-.78, Rz=.16, wo=-.3, wl=-.35, fan=-.5),
                                        K(.95, py=-.1, nx=.36, sx=.26), K(1.6)]),
     reelL=dict(seconds=1.45, keys=W_REEL), reelR=dict(seconds=1.45, keys=mirror(W_REEL)),
     enter=dict(seconds=2.2, keys=[
@@ -172,15 +180,15 @@ SERAPH = dict(
     quick1=dict(seconds=1.1, keys=[K(0), K(.14, Rx=-.2, Ry=-.36, Rz=.5, Rt=-.6, cy=.1), X(.3, Rx=.46, Ry=.1, Rz=.5, Rt=.6, cy=-.16, wl=.4, fan=.8), K(.46, Rx=.6, Ry=-.42, Rz=.3, Rt=.2), K(.66, Rx=.16, Ry=-.62, Rz=.3, cy=0), K(1.1)]),
     quick2=dict(seconds=1.2, keys=[K(0), X(.14, nz=.3, ny=.08), K(.3, Lf=.05, Lw=.1, Ly=-.26), K(.42, Lf=.6), K(.54, Lf=.08), K(.66, Lf=.65, nz=.32), X(.8, nz=-.04, ny=0), K(1.2)]),
     windA=dict(seconds=1, scrub=True, keys=[K(0), K(.22, py=.05, cy=-.12, Rx=.3, Ry=-.5, Rz=.4, wl=.3), K(.66, **S_DRAW), X(1, **{**S_DRAW, "cy": .52, "py": -.18, "wo": .85, "Rx": -.56})]),
-    releaseA=dict(seconds=1.2, keys=[X(0, **{**S_DRAW, "cy": .52, "py": -.18, "wo": .85, "Rx": -.56}), *S_CUT,
+    releaseA=dict(seconds=1.2, weight=heft("seraph", "windA", .45, .09, 1.2, slack=.6, sag=.7), keys=[X(0, **{**S_DRAW, "cy": .52, "py": -.18, "wo": .85, "Rx": -.56}), *S_CUT,
                                     K(.2, Rx=.7, Ry=.16, Rz=.26, cy=-.54, pz=.3, wl=.62), K(.48, pz=.2, Rx=.68, Ry=.1, Rz=.24, cy=-.48, py=.06), K(.8, pz=.04, hy=-.04, cy=-.12, sy=0, Rx=.3, Ry=-.44, Rz=.34, Rt=0, Lx=.06, Ly=-.5, Lz=.2, wo=-.35, wl=.2, fan=0), K(1.2)]),
     windB=dict(seconds=1, scrub=True, keys=[K(0), K(.22, py=-.06, Lx=-.3, Ly=-.3, Lz=.5, Lf=.6, cy=-.14), K(.66, **S_AIM), X(1, **{**S_AIM, "cy": .56, "Lz": -.2, "pz": -.25, "wl": .6})]),
-    releaseB=dict(seconds=1.2, keys=[
+    releaseB=dict(seconds=1.2, weight=heft("seraph", "windB", .45, .07, 1.2, slack=.7, sag=.75), keys=[
         X(0, **{**S_AIM, "cy": .56, "Lz": -.2, "pz": -.25, "wl": .6}),
-        X(.07, py=.04, pz=.4, hx=.14, hy=-.2, sx=.02, sy=-.18, cx=.02, cy=-.44, nx=0, Lx=-.2, Ly=.0, Lz=.96, Le=.3, Lw=0, Lf=0, uL=.05, Rx=.3, Ry=-.3, Rz=-.4, Re=.8, wo=-.9, wl=.2, wc=.2, fan=-.6),
+        X(.07, py=.04, pz=.4, hx=.14, hy=-.12, sx=.02, sy=-.1, cx=.02, cy=-.32, nx=0, Lx=-.2, Ly=.0, Lz=.96, Le=.3, Lw=0, Lf=0, uL=.05, Rx=.3, Ry=-.3, Rz=-.4, Re=.8, wo=-.9, wl=.2, wc=.2, fan=-.6),
         K(.2, pz=.34, Lz=.93, wl=.5), K(.42, pz=.26, Lx=-.16, Ly=.03, wo=-.6), K(.62, Lf=.8, Lx=-.14, Ly=-.2, Lz=.6, Lt=.5, pz=.1, cy=-.16, sy=0, hy=-.04, uL=0, Rx=.14, Ry=-.6, Rz=.1, fan=0), K(1.2)]),
     vanish=dict(seconds=.36, keys=[K(0), X(.08, py=.06, sx=-.1, Lx=.1, Rx=.2, wl=.3), X(.26, **S_COIL), X(.36, **S_COIL)], ends_open=True),
-    arrive=dict(seconds=1.2, keys=[
+    arrive=dict(seconds=1.2, weight=heft("seraph", None, 0, .09, 1.2, slack=.5, sag=.4), keys=[
         X(0, **S_COIL), X(.09, py=.24, pz=.1, hx=-.18, hy=.1, sx=-.32, cx=-.24, nx=-.08, Lx=.82, Ly=.12, Lz=.24, Le=.8, Lw=-.5, Lf=0, Rx=.68, Ry=.08, Rz=.2, Re=.8, uL=.05, uR=.05, wo=-.5, wl=.75, wc=.45, fan=1.4),
         K(.3, py=.3, Lx=.85, Ly=.02, Rx=.72, Ry=-.02, wl=.45, sx=-.26), K(.55, py=.1, hx=.05, hy=0, sx=-.02, cx=0, Lx=.36, Ly=-.4, Lz=.44, Lf=.4, Rx=.34, Ry=-.46, Rz=.36, uL=0, uR=0, wo=-.2, wl=.05, fan=0), K(1.2)]),
     slipL=dict(seconds=.85, keys=S_SLIP), slipR=dict(seconds=.85, keys=mirror(S_SLIP)),
@@ -236,21 +244,21 @@ CHERUB = dict(
     quick1=dict(seconds=1.2, keys=[K(0), K(.2, **{**C_LIMP, "py": -.14}), K(.4, nx=.75), X(.5, **{**C_SNAP, "py": .14, "Ly": -.1, "Ry": -.1}), K(.66, Ly=-.3, Ry=-.3, nz=.1), K(1.2)]),
     quick2=dict(seconds=1.3, keys=[K(0), X(.1, nz=-.4), K(.26), X(.34, nz=.5), K(.5), X(.58, nz=-.45, nx=.05), K(.8, nz=-.4), X(.9, nz=.2, nx=.2), K(1.3)]),
     windA=dict(seconds=1, scrub=True, keys=[K(0), K(.18, **{**C_LIMP, "py": -.12, "nx": .4}), K(.64, **C_OVER), X(1, **{**C_OVER, "sx": -.28, "Lz": -.16, "Rz": -.12, "py": .24})]),
-    releaseA=dict(seconds=1.3, keys=[
+    releaseA=dict(seconds=1.3, weight=heft("cherub", "windA", .5, .08, 1.3, slack=.3, sag=.35), keys=[
         X(0, **{**C_OVER, "sx": -.28, "Lz": -.16, "Rz": -.12, "py": .24}),
         X(.08, py=.02, pz=.24, hx=.22, sx=.3, cx=.2, nx=0, nz=.2, Lx=-.12, Ly=-.12, Lz=.95, Le=.9, Lw=.8, Lf=0, Rx=-.16, Ry=-.12, Rz=.8, Re=.9, Rw=.6, uL=.02, uR=.02, wo=-.6, wl=-.1, wc=-.2, fan=0),
         K(.2, sx=.42, Ly=-.6, Lz=.7, Ry=-.5, Rz=.6, nx=.4), K(.36, Ly=-.9, Lz=.1, Lx=.1, Lw=.3, Ry=-.78, Rz=.06, Rx=.1, Rw=.1, sx=.36, wo=0, wl=.2), K(.54, Lz=.5, Ly=-.74, Rz=.42, Ry=-.66, pz=.06, nz=-.2), K(.74, Lz=.1, Ly=-.7, Rz=.1, sx=.22), K(1.3)]),
     windB=dict(seconds=1, scrub=True, keys=[K(0), K(.2, Lx=.3, Ly=-.7, Lz=.55, cy=-.16, nz=-.1), K(.42, Lx=.4, Ly=-.62, Lz=-.6), K(.72, **C_MILL), X(1, **{**C_MILL, "cy": .5, "Lz": -.46, "py": .18})]),
-    releaseB=dict(seconds=1.3, keys=[
+    releaseB=dict(seconds=1.3, weight=heft("cherub", "windB", .5, .1, 1.3, slack=.3, sag=.4), keys=[
         X(0, **{**C_MILL, "cy": .5, "Lz": -.46, "py": .18}), X(.06, Lx=.3, Ly=.8, Lz=.45, cy=.1),
-        X(.11, py=-.04, pz=.2, hx=.18, hy=-.2, sx=.26, sy=-.15, cy=-.36, cz=.1, nx=0, nz=-.4, Lx=0, Ly=-.1, Lz=.96, Lw=.7, Lf=0, uL=.02, Rx=.6, Ry=-.2, Rz=-.2, Rw=1, wo=-.45, wl=-.1, fan=.2),
-        K(.24, Lx=-.4, Ly=-.7, Lz=.44, cy=-.5, hy=-.3), K(.42, Lx=-.1, Ly=-.9, Lz=.1, cy=-.2, hy=-.05, sx=.3, nz=.35, Rx=.3, Ry=-.7, Rz=.1), K(.62, Lx=.4, Ly=-.8, Lz=.3, cy=.08, pz=.05), K(.84, Lx=.26, Ly=-.6, Lz=.16, cy=0), K(1.3)]),
+        X(.11, py=-.04, pz=.2, hx=.18, hy=-.1, sx=.26, sy=-.05, cy=-.22, cz=.1, nx=0, nz=-.4, Lx=0, Ly=-.1, Lz=.96, Lw=.7, Lf=0, uL=.02, Rx=.6, Ry=-.2, Rz=-.2, Rw=1, wo=-.45, wl=-.1, fan=.2),
+        K(.24, Lx=-.4, Ly=-.7, Lz=.44, cy=-.36, hy=-.14), K(.42, Lx=-.1, Ly=-.9, Lz=.1, cy=-.2, hy=-.05, sx=.3, nz=.35, Rx=.3, Ry=-.7, Rz=.1), K(.62, Lx=.4, Ly=-.8, Lz=.3, cy=.08, pz=.05), K(.84, Lx=.26, Ly=-.6, Lz=.16, cy=0), K(1.3)]),
     channel=dict(seconds=2.4, loop=True, stance={**C, **C_PULL}, waves=[
         ("py", .05, 2, 0), ("Ly", .08, 3, 0), ("Ry", .08, 3, .45), ("Lx", .06, 2, .2), ("Rx", .05, 2, .6), ("Lz", .05, 5, .1), ("Rz", .05, 5, .4), ("sz", .06, 2, .1), ("cy", .08, 1, 0), ("nz", .14, 2, .3), ("nx", .06, 3, 0),
         ("Lv", .2, 3, .2), ("Lf", .12, 4, 0), ("wl", .1, 2, 0), ("wc", .25, 1, 0), ("hz", .05, 1, .4)]),
-    channelEnd=dict(seconds=1.6, keys=[X(0, **C_PULL), X(.1, pz=-.2, sx=-.3, nx=-.4, Lx=.82, Ly=.4, Lz=.1, Rx=.7, Ry=.34, Rz=.1, Lw=.8), K(.34, **C_LIMP), K(.52, Lz=.05, Rz=.02, py=-.2), K(.7, Lz=.36, Rz=.3, nx=.75, nz=-.1), K(.95, nx=.7, sx=.36), X(1.06, nx=.12, nz=.4, sx=.1, py=.05, Ly=-.56, Ry=-.5), K(1.6)]),
+    channelEnd=dict(seconds=1.6, weight=heft("cherub", None, 0, .14, 1.6, slack=.25, sag=.2, drop=.25), keys=[X(0, **C_PULL), X(.1, pz=-.2, sx=-.3, nx=-.4, Lx=.82, Ly=.4, Lz=.1, Rx=.7, Ry=.34, Rz=.1, Lw=.8), K(.34, **C_LIMP), K(.52, Lz=.05, Rz=.02, py=-.2), K(.7, Lz=.36, Rz=.3, nx=.75, nz=-.1), K(.95, nx=.7, sx=.36), X(1.06, nx=.12, nz=.4, sx=.1, py=.05, Ly=-.56, Ry=-.5), K(1.6)]),
     charge=dict(seconds=1, scrub=True, keys=[K(0), K(.14, py=.06, sx=0, Lx=.6, Rx=.5), K(.7, **C_CURL), X(1, **{**C_CURL, "sx": .56, "py": -.28})]),
-    burst=dict(seconds=1.5, keys=[
+    burst=dict(seconds=1.5, weight=heft("cherub", None, 0, .2, 1.5, slack=.25, sag=.25, drop=.2), keys=[
         X(0, **{**C_CURL, "sx": .56, "py": -.28}), X(.07, **{**C_SNAP, "py": .38, "sx": -.32, "nz": 0, "nx": -.34, "Lx": .9, "Ly": .24, "Rx": .76, "Ry": .2, "Lw": 0, "wl": .9, "wo": -.4}), K(.24, py=.42, Lx=.92, Ly=.14, Rx=.78, Ry=.1, wl=.6),
         K(.5, **{**C_LIMP, "py": -.12}), K(.7, Lz=.06, Rz=.04, nx=.7), K(.88, Lz=.36, Rz=.3, nz=-.2), X(1.02, nx=.15, nz=.35, sx=.12, py=.04, Ly=-.6, Ry=-.52), K(1.5)]),
     reelL=dict(seconds=1.35, keys=C_REEL), reelR=dict(seconds=1.35, keys=mirror(C_REEL)),

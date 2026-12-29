@@ -127,7 +127,7 @@ const MOVES = {
       ['idle:' + s.name, [5, (e) => { e.body.setStrain(i); }]],
       ['fight:' + s.name, [6, (e, t, dt) => { e.body.setStrain(i); e.aggroed = true; chase(e, t, dt, s.pace); }]],
     ])),
-    ...Object.fromEntries('rake rakeLeft rakeTwo chop chopLeft hammer hammerLeft hammerMiss hammerLeftMiss backhand backhandLeft thrash frenzy latch pounce'.split(' ').map(n => ['blow:' + n, [2.4, (e, t) => {
+    ...Object.fromEntries('rake rakeLeft rakeTwo chop chopLeft hammer hammerLeft hammerMiss hammerLeftMiss rakeMiss rakeLeftMiss chopMiss chopLeftMiss backhandMiss backhandLeftMiss backhand backhandLeft thrash frenzy latch pounce'.split(' ').map(n => ['blow:' + n, [2.4, (e, t) => {
       e.targetDist = 1.1; e.strike = t > .25 && t < 2.15 ? { name: n, time: t - .25 } : null; }]])),
     ...Object.fromEntries('roar swept riseFront riseSide riseBack'.split(' ').map(n => ['once:' + n, [1.7, (e, t) => { once(e, 'o', t, 0, () => e.body.playOnce(n, 0)); }]])),
     crawl: [2, (e) => { e.crawling = true; e.vz = .7; }],
@@ -163,13 +163,14 @@ const MOVES = {
     blink: [1.8, (e, t) => { e.phaseOut = t > .4 && t < .75 ? 1 : 0; e.blinkHold = .75 - t; }],
   },
   cherub: {
+    cast: [2, cast(.4, .5)],
     channel: [5, (e, t) => { e.megaBlastTimer = t > .4 && t < 3.6 ? 3.6 - t : 0; }],
     emp: [2.2, (e, t) => { e.empWindUp = t > .4 && t < 1 ? 1 - t : 0; }],
   },
 };
 const movesOf = kind => kind === 'zombie' ? MOVES.zombie : { ...MOVES.drone, ...MOVES[kind], ...BLENDER };
 // One Blender move by itself, whatever the game would do: film('seraph', 'play:habit1').
-const BLENDER = Object.fromEntries('notice habit1 habit2 quick1 quick2 windA releaseA windB releaseB reelL reelR enter barrageEnd arrive slipL slipR channelEnd burst'.split(' ')
+const BLENDER = Object.fromEntries('notice habit1 habit2 quick1 quick2 windA releaseA windB releaseB reelL reelR enter hammer barrageEnd arrive slipL slipR channelEnd burst'.split(' ')
   .map(name => ['play:' + name, [name.startsWith('habit') ? 4.4 : 2, (e, t) => { once(e, 'p', t, .1, () => e.body.perform(name)); }]]));
 
 function start(a) {

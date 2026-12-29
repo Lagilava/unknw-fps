@@ -39,11 +39,12 @@ def author():
             if m.get("weight"): action["weight"] = json.dumps(m["weight"])
 
 
-def weigh(name, wind, release, over, kick, engines, arms):
+def weigh(name, wind, release, over, kick, engines, arms, **body):
     """A wind-up and its release on one clock, handed to a body with mass, and cut in two again. The wind-up lasts `over` seconds in the game."""
     from weight import fly
+    if not wind: fly(release, kick, engines, arms, **body); R.follow(name, release, False); return None, release
     n = round(over * R.FPS); film = [*R.stretch(wind, n + 1), *release[1:]]
-    fly(film, kick and (over + kick[0], kick[1]), engines, arms); R.follow(name, film, False)
+    fly(film, kick and (over + kick[0], kick[1]), engines, arms, **body); R.follow(name, film, False)
     return R.stretch(film[:n+1], len(wind)), film[n:]
 
 
@@ -69,7 +70,8 @@ def export():
         for a in actions:                                                  # these two are one movement, and it is a body that makes it
             if a.get("weight"):
                 then, how = a.name.split(" | ")[1], json.loads(a["weight"]); first = how.pop("after")
-                films[first], films[then] = weigh(name, films[first], films[then], **how); weighed |= {first, then}
+                wind, films[then] = weigh(name, films.get(first), films[then], **how); weighed.add(then)
+                if wind: films[first] = wind; weighed.add(first)
         for action in actions:
             loop = action.use_cyclic
             played = films[action.name.split(" | ")[1]]

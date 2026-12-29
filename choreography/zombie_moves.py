@@ -73,15 +73,58 @@ def build(folder, only=None):
                         jaw=[(0, .2), (.5, .5), (.8, 1), (1., 1), (1.1, .3), (1.5, .5), (1.9, .2)], claw=[(0, .3), (.4, .9), (1.3, .9), (1.9, .3)])
             for p in plan.poses: elbows(p)
             poses, met = weight.carry(plan.poses, effort=onto_["effort"], trunk=onto_["trunk"], help=onto_["help"], foe=foe, foe_in=(.85, 1.2))
-            for m in (played(name, poses, plan, met[0][0]), played(name.replace("hammer", "hammerLeft"), [mirrored(p) for p in poses], plan, met[0][0])): out.append(m)
-    def played(name, poses, plan, lands): m = Move(name, poses, hits=[lands]); m.jaw, m.claw = plan.jaw, plan.claw; return m
+            for m in (played(name, poses, plan, [met[0][0]]), played(name.replace("hammer", "hammerLeft"), [mirrored(p) for p in poses], plan, [met[0][0]])): out.append(m)
+    def played(name, poses, plan, lands): m = Move(name, poses, hits=lands); m.jaw, m.claw = plan.jaw, plan.claw; return m
     # ── blows ──
-    both("rake", "54_02", 1.05, [(0, 8.42), (.3, 8.78), (.44, 8.98), (.62, 9.2), (1.05, 9.5)], hits=[.42], face=8.98, **thrown(.42, 1.05), handR=onto(.42, -.12), jaw=[(0, .2), (.36, .8), (.7, .3)], claw=.15)
-    act("rakeTwo", "54_02", 1.3, [(0, 12.95), (.3, 13.25), (.45, 13.42), (.74, 13.62), (.86, 13.74), (1.3, 14.)], hits=[.43, .84], face=13.45, **thrown(.43, 1.3, lift=34), handR=onto(.43, -.12), handL=onto(.84, .1, 1.45), jaw=[(0, .2), (.4, .8), (.6, .4), (.8, .9), (1.2, .3)], claw=.15)
-    both("chop", "120_02", 1.1, [(0, 1.7), (.34, 1.98), (.5, 2.2), (.64, 2.36), (1.1, 2.62)], hits=[.47], face=2.15, **thrown(.47, 1.1, lift=34), handL=onto(.47, .08, 1.42), jaw=[(0, .3), (.4, .9), (.8, .2)], claw=.2, awayR=[(0, 0), (.4, .1), (.75, .1), (1.1, 0)])
+    # Each is thrown by the same body as the slam: coiled away first, then the hips go, the chest after them, the arm last, and what the arm weighs has
+    # to be caught again. `name` stops on whoever stands there. `nameMiss` finds nobody: the arm drags the whole body round after it.
+    def heavy(name, rec, seconds, warp, hits, face, keys, foe=None, miss=None, both=True, slack=.55, power=1.5, near=.85, rest=.16, elbow=-.3):
+        if only and not any(o in name for o in only): return
+        import weight
+        h = hits[-1]; ease = [(0, 1), *[x for q in hits for x in ((q - .05, 1), (q + .05, slack), (q + .16, slack))], (h + .5, .85), (seconds, 1)]
+        ease = [e for i, e in enumerate(ease) if i == 0 or e[0] > ease[i-1][0]]
+        for tail, end in (("", foe or {}), ("Miss", miss)):
+            if end is None: continue
+            k = {**keys, **{x: [*keys.get(x, []), *v] for x, v in end.items()}}
+            plan = Move(name, take(R(rec), seconds, warp, face), gaze=[(0, .6), (.2, 1), (h, .9), (h + .25, .5), (seconds, .9)], elbowR=(-.8, -.1, elbow), elbowL=(.8, -.1, elbow), **k)
+            for p in plan.poses: elbows(p)
+            at = (0, near) if near and foe and not tail else None
+            poses, met = weight.carry(plan.poses, effort=ease, trunk=[(0, 1), (h + .04, 1), (h + .16, .8), (h + .4, .9), (seconds, 1)], help=1.6, power=power, foe=at, foe_in=(hits[0] - .08, hits[0] + rest))
+            if at: lands = [t for t, what, _ in met if what == "foe"][:1] or hits
+            elif tail: lands = [t for t, what, _ in met if what == "floor" and t > h - .1][:1]        # only a fist in the ground is heard
+            else: lands = hits
+            for m in [played(name + tail, poses, plan, lands)] + ([played(name + "Left" + tail, [mirrored(p) for p in poses], plan, lands)] if both else []): out.append(m)
+            print(f"  {name + tail}: met {met}")
+    def step(foot, lift, down, far, back, end): return {f"foot{foot}z": [(0, 0), (lift, 0), (down, far), (back, far), (end, 0)], f"foot{foot}y": [(0, 0), (lift, 0), ((lift + down) / 2, .13), (down, 0), (back, 0), ((back + end) / 2, .08), (end, 0)]}
+    # A claw from behind its own shoulder, down across you.
+    heavy("rake", "54_02", 1.45, [(0, 8.42), (.42, 8.78), (.6, 8.98), (.8, 9.2), (1.45, 9.5)], [.62], 8.98, dict(
+            handR=[(0, -.4, 1., .25, .3), (.2, -.62, 1.1, -.05, .9), (.38, -.6, 1.72, -.34, 1), (.45, -.5, 1.86, -.2, 1), (.58, -.02, 1.36, .94, 1), (.64, .04, 1.2, .94, 1)], handL=[(0, .4, 1., .3, .3), (.4, .34, 1.25, .56, .9), (.62, .62, 1.05, -.1, .9), (.85, .6, .95, -.25, .9), (1.45, .4, .95, .2, .3)],
+            twist=[(0, 0), (.2, -16), (.42, -36), (.5, -32), (.66, 24)], side=[(0, 0), (.42, 12), (.66, -10)], bend=[(0, 0), (.2, 0), (.44, -36), (.66, -30)], hipY=[(0, 0), (.2, -.1), (.44, -.03), (.66, -.12)], hipZ=[(0, 0), (.42, -.12), (.64, .22)],
+            jaw=[(0, .2), (.45, 1), (.62, 1), (.8, .3), (1.45, .3)], claw=.1, **step("R", .46, .62, .3, 1.1, 1.4)),
+        foe=dict(handR=[(.78, .12, 1.02, .85, 1), (1., .12, .68, .62, .9), (1.45, -.32, .95, .3, .3)], twist=[(.85, 20), (1.1, 8), (1.45, 0)], side=[(1.45, 0)], bend=[(.9, -30), (1.45, -18)], hipY=[(.85, -.14), (1.45, 0)], hipZ=[(.85, .24), (1.45, 0)]),
+        miss=dict(handR=[(.72, .42, .92, .7, 1), (.86, .66, .62, .2, 1), (1.05, .5, .5, .3, 1), (1.45, -.25, .9, .35, .3)], twist=[(.86, 50), (1.05, 46), (1.45, 0)], side=[(.9, -16), (1.45, 0)], bend=[(.9, -14), (1.1, -14), (1.45, -18)], hipY=[(.88, -.24), (1.08, -.2), (1.45, 0)], hipZ=[(.88, .32), (1.45, 0)]))
+    # One arm straight up and straight down, like an axe. With nobody under it, it goes on down and takes the body with it.
+    heavy("chop", "120_02", 1.6, [(0, 1.7), (.46, 1.98), (.6, 2.2), (.8, 2.36), (1.6, 2.62)], [.64], 2.15, dict(
+            handL=[(0, .4, 1., .3, .3), (.2, .5, .75, .1, .9), (.42, .3, 1.95, -.2, 1), (.52, .2, 2.05, -.08, 1), (.64, .04, 1.38, .94, 1)], handR=[(0, -.4, 1., .3, .3), (.42, -.42, 1.1, .55, .8), (.66, -.6, 1.05, -.3, .9), (.95, -.55, .9, -.2, .9), (1.6, -.4, .95, .2, .3)],
+            twist=[(0, 0), (.42, 20), (.66, -16)], side=[(0, 0), (.44, -10), (.66, 6)], bend=[(0, 0), (.2, 12), (.48, -34), (.66, -44)], hipY=[(0, 0), (.2, -.12), (.48, .04), (.66, .02)], hipZ=[(0, 0), (.46, -.1), (.66, .2)], jaw=[(0, .3), (.48, 1), (.64, .9), (1., .2)], claw=.15),
+        foe=dict(handL=[(.71, .07, 1.05, .85, 1), (.82, .12, .7, .75, 1), (1., .15, .52, .6, .9), (1.6, .35, .95, .3, .3)], twist=[(.9, -18), (1.6, 0)], side=[(1.6, 0)], bend=[(.85, -42), (1.1, -40), (1.6, -34)], hipY=[(.85, -.02), (1.6, 0)], hipZ=[(1.6, 0)]), slack=.9, rest=.08,
+        miss=dict(handL=[(.76, .06, .2, .9, 1), (1.02, .1, .1, .86, 1), (1.25, .25, .4, .65, 1), (1.6, .35, .9, .3, .3)], twist=[(.8, -26), (1.05, -24), (1.6, 0)], side=[(1.6, 0)], bend=[(.8, -14), (1.08, -14), (1.6, -34)], hipY=[(.8, -.1), (1.05, -.1), (1.6, 0)], hipZ=[(.8, .24), (1.6, 0)]))
+    # Wound up round its own ribs, then flung open: the arm is a chain with a weight on the end.
+    heavy("backhand", "54_02", 1.35, [(0, 18.88), (.36, 19.05), (.5, 19.22), (.72, 19.4), (1.35, 19.62)], [.54], 19.2, dict(
+            handL=[(0, .35, 1., .35, .3), (.18, .1, 1.1, .5, .9), (.36, -.42, 1.2, .34, 1), (.43, -.38, 1.28, .5, 1), (.54, .06, 1.4, .97, 1)], handR=[(0, -.4, 1., .3, .3), (.36, -.55, .95, -.2, .8), (.6, -.5, 1.05, .35, .9), (.85, -.4, 1.05, .45, .9), (1.35, -.4, .95, .25, .3)],
+            twist=[(0, 0), (.18, -16), (.37, -44), (.43, -36), (.58, 14)], side=[(0, 0), (.37, 8), (.6, -6)], bend=[(0, 0), (.36, -4), (.58, -24)], hipY=[(0, 0), (.34, -.13), (.58, -.05)], hipZ=[(0, 0), (.36, -.08), (.56, .2)], jaw=[(0, .2), (.4, .8), (.9, .2)], claw=.25, **step("L", .4, .56, .26, 1., 1.32)),
+        foe=dict(handL=[(.63, .56, 1.42, .66, 1), (.75, .74, 1.3, .15, 1), (.95, .6, 1., .05, .95), (1.35, .4, .95, .3, .3)], twist=[(.75, 36), (.92, 30), (1.35, 0)], side=[(1.35, 0)], bend=[(1.35, -20)], hipY=[(.8, -.08), (1.35, 0)], hipZ=[(1.35, 0)]), near=None,
+        miss=dict(handL=[(.63, .66, 1.45, .55, 1), (.74, .84, 1.4, -.1, 1), (.92, .7, 1.1, -.35, 1), (1.35, .42, .95, .2, .3)], twist=[(.76, 52), (.92, 46), (1.35, 0)], side=[(.8, -12), (1.35, 0)], bend=[(.8, -26), (1.05, -8), (1.35, -20)], hipY=[(.78, -.04), (1., -.14), (1.35, 0)], hipZ=[(.8, .26), (1.35, 0)]))
     slam()
-    both("backhand", "54_02", .95, [(0, 18.88), (.26, 19.05), (.4, 19.22), (.56, 19.4), (.95, 19.62)], hits=[.38], face=19.2, **thrown(.38, .95, lift=30), handL=onto(.38, -.1, 1.42), jaw=[(0, .2), (.3, .7), (.7, .2)], claw=.2)
-    act("thrash", "zombie attack", 1.35, [(0, .2), (.34, .5), (.62, .78), (.86, 1.04), (1.35, 1.6)], hits=[.4, .86], face=.0, **thrown(.4, 1.35, lift=4), handL=onto(.4, .1, 1.45, w=.7), handR=onto(.86, -.1, 1.45, w=.7), jaw=[(0, .3), (.4, .8), (.6, .4), (.9, .9), (1.3, .2)], claw=.15)
+    # Two in one swing: where the first arm drags the body is where the second one starts from.
+    def two(name, rec, warp, face, seconds, a, b, high, low, wide, up, elbow=-.3):
+        side = lambda m, h, start: [(0, m * .4, 1., .3, .3), *start, (h - .22, m * wide, high, -.32, 1), (h - .13, m * wide * .85, high + .08, -.16, 1), (h, m * .03, 1.36, .93, 1), (h + .1, -m * .3, low + .24, .8, 1), (h + .24, -m * .3, low, .7, 1)]
+        heavy(name, rec, seconds, warp, [a, b], face, dict(handR=[*side(-1, a, [(a - .42, -.55, 1.05, .05, .9)]), (b, -.52, 1., .05, .9), (b + .25, -.62, .95, -.1, .9), (seconds, -.4, .95, .25, .3)], handL=[*side(1, b, [(a - .2, .36, 1.2, .5, .8), (a, .55, 1.1, .1, 1)]), (b + .42, -.05, .72, .68, .95), (b + .56, .25, .82, .55, .9), (seconds, .35, .95, .3, .3)],
+            twist=[(0, 0), (a - .2, -36), (a + .04, 22), (b - .18, 42), (b + .04, -24), (b + .24, -36), (b + .4, -32), (seconds, 0)], side=[(0, 0), (a - .2, 10), (b - .18, -12), (b + .24, 14), (seconds, 0)], bend=[(0, 0), (a - .18, -8 - up), (a + .06, 12 - up), (b - .16, -2 - up), (b + .08, 14 - up), (b + .26, 20 - up), (seconds, -up)],
+            hipY=[(0, 0), (a - .3, -.1), (a - .14, -.02), (a + .06, -.13), (b - .14, -.04), (b + .1, -.18), (b + .28, -.22), (seconds, 0)], hipZ=[(0, 0), (a - .2, -.1), (a, .16), (b, .28), (b + .24, .32), (seconds, 0)],
+            jaw=[(0, .2), (a - .1, 1), (a + .15, .5), (b - .1, 1), (b + .3, .3)], claw=.12, **step("R", a - .16, a, .24, b + .45, seconds - .04), **step("L", b - .16, b, .3, b + .3, b + .55)), both=False, slack=.6, elbow=elbow)
+    two("rakeTwo", "54_02", [(0, 12.95), (.4, 13.25), (.56, 13.42), (.94, 13.62), (1.15, 13.74), (1.75, 14.)], 13.45, 1.75, .56, 1., 1.72, .72, .6, 34)
+    two("thrash", "zombie attack", [(0, .2), (.5, .5), (.75, .78), (1.1, 1.04), (1.9, 1.6)], 0., 1.9, .6, 1.12, 1.4, .86, .78, 14, elbow=.7)
     # Five claws in a second, left, right, left, right, left, thrown with the whole body: a gorilla's windmills at twice the speed. The hand
     # comes down on you over the top and goes back round the outside; the feet stamp forward under it and the head never holds still.
     H = (.32, .54, .75, .96, 1.18)
@@ -103,6 +146,15 @@ def build(folder, only=None):
         **{f"foot{s}z": [(0, 0), (.42, 0), (.6, a), (.74, b), (.82, c), (1.35, c * .3)] for s, a, b, c in (("R", -.5, -.1, .22), ("L", -.62, -.42, -.24))}, **{f"foot{s}y": [(0, 0), (.42, 0), (.6, a), (.8, 0), (1.35, 0)] for s, a in (("R", .22), ("L", .1))},
         handR=[(0, -.3, .7, .1, 0), (.3, -.3, .8, -.1, .4), (.5, -.22, 1.5, .8, 1), (.78, -.16, 1.2, .75, 1), (.95, -.24, .5, .6, .9), (1.35, -.3, .8, .3, 0)], handL=[(0, .3, .7, .1, 0), (.3, .3, .8, -.1, .4), (.5, .22, 1.55, .8, 1), (.78, .16, 1.25, .75, 1), (.95, .3, .3, .5, .9), (1.35, .3, .8, .3, 0)],
         jaw=[(0, .3), (.4, 1), (.8, .2), (1.3, .3)], claw=.1)
+
+    # These three keep their own timing, and only carry their mass: arms whip and overrun, and whatever has jumped has to come down.
+    def weigh(name, **k):
+        import weight
+        for m in out:
+            if m.name == name: m.poses, _ = weight.carry(m.poses, help=1.8, **k)
+    weigh("frenzy", power=1.9)
+    weigh("latch", power=1.2)
+    weigh("pounce", power=1.3, effort=[(0, 1), (.74, 1), (.82, .45), (1., .45), (1.2, 1)], trunk=[(0, 1), (.78, 1), (.88, .6), (1.05, .7), (1.25, 1)])
 
     # ── noticing you ──
     act("roar", "120_02", 1.35, [(0, 4.95), (.4, 5.5), (.62, 5.75), (.95, 5.95), (1.35, 6.3)], face=5.8, nod=lambda t: -20 * smooth(t / .4) + 7 * np.sin(2*np.pi*11*t) * smooth((t-.45)/.1) * smooth((1.2-t)/.2), jaw=[(0, .3), (.4, 1), (1.1, 1), (1.35, .4)], claw=.05)
