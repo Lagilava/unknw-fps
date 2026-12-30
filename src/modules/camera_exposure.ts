@@ -80,7 +80,8 @@ export function createExposurePass(THREE: typeof ThreeTypes, grade: any, state: 
       device = renderer;
       const was = renderer.getRenderTarget(), u = settle.uniforms, s = state(), t = performance.now();
       const step = (m: any, to: any) => { quad.material = m; renderer.setRenderTarget(to); renderer.render(stage, eye); };
-      if (s.free) { shrink.uniforms.tScene.value = read.texture; shrink.uniforms.uSun.value = s.sun; step(shrink, grid); }
+      // The very first frame, behind the loading screen, runs it whatever happens, so its shader is not built in play.
+      if (s.free || fresh) { shrink.uniforms.tScene.value = read.texture; shrink.uniforms.uSun.value = s.sun; step(shrink, grid); }
       u.uKey.value = s.key; u.uFree.value = s.free; u.uDt.value = s.dt ?? Math.min(.25, (t - before) / 1000); before = t;
       u.uCut.value = s.cut || fresh ? 1 : 0; u.tLast.value = last.texture; fresh = false;
       step(settle, next);

@@ -1279,6 +1279,12 @@ Rules:
 - Diagnostics: `__rbTest.getFrameStats()` now returns `jsUpdateMs` (game logic)
   and `jsFrameMs` (logic + render-issue, excludes GPU). Small jsFrameMs + long
   frame ⇒ GPU-bound; large jsFrameMs ⇒ CPU/draw-issue bound.
+- **Nothing may be made or first drawn in a fight** (reported: "when a new wave starts there is frame drop and very bad lag"). Behind the loading screen `fillEnemyPools`
+  builds enough of every type for the largest wave and `drawEverythingOnce` draws one frame with everything in it. A wave start must link no program and upload no shape.
+  Do not switch shadows off in play (`setShadowsEnabled` rebuilds every shader; the governor did, now it only lowers the next start), and set `needsUpdate` on a material only when its shader changes.
+- **Crowds**: `boundEnemyBody` gives skinned bodies a ball so three can leave them out when unseen (new body: same), bodies well outside the picture are posed 15 times a second
+  (`outOfSight`), a body in several materials casts its shadow in one draw (`oneMaterial`, `shadowShape`), and a drone's twenty small glowing parts are one draw (`joinLights`; the parts
+  themselves are on no layer). A full wave went from about 890 draws to 520 with the same picture. Do not go through a live enemy's whole tree every frame.
 - **Never raycast against `wallMeshes` every frame.** The walls are merged into a
   few large meshes, so `raycaster.intersectObjects` tests thousands of triangles.
   The third-person camera's four collision probes cost ~9 ms/frame this way.
@@ -1304,7 +1310,7 @@ Rules:
 
 - **`modules/render_savings.ts`** (WebGL) skips work without changing a pixel. `keepStillShadows` draws the
   shadows of still casters once and redraws only what moves on top; `window.__rbShadows.stats.mode` should
-  read `kept` in play. While the sun sweeps to the next weather the still shadows follow it about 20 times a second (`rebuild`, `held` between). Anything that casts and never stops moving costs a redraw,
+  read `kept` in play. While the sun sweeps to the next weather the still shadows follow it about 20 times a second (`held`), drawn into a third map a share a frame: never whole in one frame again, that was uneven. Anything that casts and never stops moving costs a redraw,
   anything that starts moving costs one rebuild. `skipIdleLights` skips the maths of lights at zero.
   `skipHiddenSurfaces` draws the depth of still casters before the scene, so covered walls are never shaded
   (street scene pass: 821 -> 452 ms in the software renderer, picture identical). A material whose shader

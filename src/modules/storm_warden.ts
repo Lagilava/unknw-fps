@@ -78,6 +78,79 @@ function loosePart(joint: string, vertices: number[]): string | null {
 // Finished body shapes by kind; suits share them.
 const bodies: Record<string, any> = {};
 
+/**
+ * Draws a suit's small glowing shapes in one go. They stay where they are in the rig, moved, scaled and faded as before,
+ * but on no render layer; one mesh carries copies of them all and asks each where it is and how bright. They only add
+ * light, so the order they are drawn in never mattered. WebGL only.
+ */
+const MAX_LIGHTS = 24;
+function joinLights(THREE: any, mergeGeometries: any, parts: any[]) {
+  if (!parts.length || parts.length > MAX_LIGHTS) return null;
+  const geometry = mergeGeometries(parts.map((part, i) => {
+    const from = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry, out = new THREE.BufferGeometry();
+    out.setAttribute("position", from.attributes.position.clone());
+    out.setAttribute("rbPart", new THREE.BufferAttribute(new Float32Array(from.attributes.position.count).fill(i), 1));
+    return out;
+  }), false);
+  const at = { value: new Float32Array(MAX_LIGHTS * 16) }, tint = { value: new Float32Array(MAX_LIGHTS * 4) };
+  const material = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  material.customProgramCacheKey = () => "drone-lights";
+  material.onBeforeCompile = (shader: any) => {
+    shader.uniforms.rbAt = at; shader.uniforms.rbTint = tint;
+    shader.vertexShader = `attribute float rbPart; uniform mat4 rbAt[${MAX_LIGHTS}]; uniform vec4 rbTint[${MAX_LIGHTS}]; varying vec4 vRbTint;\n`
+      + shader.vertexShader.replace("#include <project_vertex>", `int part = int(rbPart + .5); vRbTint = rbTint[part];
+      vec4 mvPosition = rbAt[part] * vec4(transformed, 1.); gl_Position = projectionMatrix * mvPosition;`);
+    shader.fragmentShader = "varying vec4 vRbTint;\n" + shader.fragmentShader.replace("vec4 diffuseColor = vec4( diffuse, opacity );", "vec4 diffuseColor = vRbTint;");
+  };
+  const mesh = new THREE.Mesh(geometry, material), seen = new THREE.Matrix4();
+  mesh.name = "StormWardenLights";
+  mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = false;
+  mesh.onBeforeRender = (_renderer: any, _scene: any, camera: any) => {
+    parts.forEach((part, i) => {
+      seen.multiplyMatrices(camera.matrixWorldInverse, part.matrixWorld).toArray(at.value, i * 16);
+      const { color, opacity } = part.material;
+      tint.value[i * 4] = color.r; tint.value[i * 4 + 1] = color.g; tint.value[i * 4 + 2] = color.b; tint.value[i * 4 + 3] = part.visible ? opacity : 0;
+    });
+  };
+  for (const part of parts) part.layers.disableAll();
+  return mesh;
+}
+
+/**
+ * The same triangles in the same order, with corners that are exactly alike in every one of `names` stored once, so the
+ * graphics chip works each out once instead of once per triangle.
+ */
+function shareCorners(THREE: any, geometry: any, names = Object.keys(geometry.attributes)) {
+  const total = geometry.attributes.position.count, index = new Uint32Array(total), kept: number[] = [];
+  const bits = names.map((name) => {
+    const a = geometry.attributes[name], width = a.itemSize * a.array.BYTES_PER_ELEMENT;
+    return { width, bytes: new Uint8Array(a.array.buffer, a.array.byteOffset, total * width) };
+  });
+  const buckets = new Map<number, number[]>();
+  const alike = (i: number, j: number) => {
+    for (const { width, bytes } of bits) for (let k = 0, x = i * width, y = j * width; k < width; k++) if (bytes[x + k] !== bytes[y + k]) return false;
+    return true;
+  };
+  for (let i = 0; i < total; i++) {
+    let hash = 2166136261;
+    for (const { width, bytes } of bits) for (let k = 0, x = i * width; k < width; k++) hash = Math.imul(hash ^ bytes[x + k], 16777619);
+    const bucket = buckets.get(hash);
+    let found = -1;
+    if (bucket) for (const n of bucket) if (alike(i, kept[n])) { found = n; break; }
+    if (found < 0) { found = kept.length; kept.push(i); if (bucket) bucket.push(found); else buckets.set(hash, [found]); }
+    index[i] = found;
+  }
+  const out = new THREE.BufferGeometry();
+  for (const name of names) {
+    const a = geometry.attributes[name], size = a.itemSize, array = new a.array.constructor(kept.length * size);
+    kept.forEach((from, to) => { for (let k = 0; k < size; k++) array[to * size + k] = a.array[from * size + k]; });
+    out.setAttribute(name, new THREE.BufferAttribute(array, size, a.normalized));
+  }
+  out.setIndex(new THREE.BufferAttribute(kept.length < 65536 ? new Uint16Array(index) : index, 1));
+  for (const g of geometry.groups) out.addGroup(g.start, g.count, g.materialIndex);
+  return out;
+}
+
 export function createStormWarden(THREE: any, mergeGeometries: any, options: any = {}) {
   const palette = options.palette || {};
   const DIAG = !!options.diagnostics; // when true, expose rig.gait for warden_diagnostics.mjs
@@ -566,9 +639,9 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
 
     prepared.sort((a, b) => a.materialIndex - b.materialIndex);
     // Measuring takes a moment, and every suit of one kind is the same shape: do it once.
-    const merged = bodies[kind] ?? mergeGeometries(prepared.map((p) => p.geo), false);
+    let merged = bodies[kind] ?? mergeGeometries(prepared.map((p) => p.geo), false);
     const first = merged && !bodies[kind];
-    if (first) { shadePlates(merged); bodies[kind] = merged; }
+    if (first) shadePlates(merged);
     prepared.forEach((p) => p.geo.dispose?.());
     if (!merged) return null;
     let offset = 0;
@@ -579,6 +652,12 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       else merged.addGroup(offset, count, p.materialIndex);
       offset += count;
     });
+    if (first) {
+      const loose = merged;
+      merged = bodies[kind] = shareCorners(THREE, loose);
+      // In a shadow only the outline counts, and there far more corners are alike (render_savings.ts draws this one).
+      merged.userData.shadowShape = shareCorners(THREE, loose, ["position", "skinIndex", "skinWeight"]);
+    }
     const skinnedMesh = new THREE.SkinnedMesh(merged, uniqueMaterials);
     skinnedMesh.castShadow = true; // per-frame shadow map: Warden casts a sun shadow
     skinnedMesh.receiveShadow = false;
@@ -596,6 +675,9 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     if (o.geometry.index) o.geometry = o.geometry.toNonIndexed();
     measurePlate(THREE, o.geometry, 1);
   });
+  // The core, veins, crown and rod tips are some twenty small shapes: a full wave spent four in ten of its draws on them.
+  const lights = options.joinLights ? joinLights(THREE, mergeGeometries, [...excludeFromSkin].filter((o: any) => o.isMesh && energyMats.includes(o.material))) : null;
+  if (lights) warden.add(lights);
   // Soft emission without adding a per-enemy shadow or light pass.
   const auraMat=new THREE.SpriteMaterial({map:hazeMap,color:accent,transparent:true,
     blending:THREE.AdditiveBlending,depthWrite:false,toneMapped:false});
@@ -810,6 +892,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     if(dead)return;
     if(!_captured)captureParts();
     dead=true;deadTime=0;
+    for(const o of [body,lights])if(o?.boundingSphere)o.boundingSphere.radius*=3; // its parts fly
     warden.updateWorldMatrix(true,true);
     beginBurst();
     // Simulate in metres/world space: enemy variants have different rig scales.
@@ -1157,6 +1240,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
 
     // ── Arc electricity between rod tips (matches the lightning aesthetic) ───
     const arcIntensity = clamp01(smoothstep(clamp01((attackWindUp - 0.25) / 0.75)) * 0.85 + rageBlend * 0.5 + attackFireFlash * 0.6);
+    for (const { arcLine } of rig.arcLines) arcLine.visible = arcIntensity > 0.01;
     if (arcIntensity > 0.01) {
       rig.rods.forEach((r) => { if (!r._wt) r._wt = new THREE.Vector3(); r.tipMesh.getWorldPosition(r._wt); });
       rig.arcLines.forEach(({ arcLine, posArr, nPts, mat }, ai) => {
@@ -1195,6 +1279,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     auraMat.opacity=(.66+.25*glow)*(1-phaseOut);
     aura.scale.set(.58+dialCharge*1.12,.52+dialCharge*.26,1);
     dischargeRing.rotation.x = isSeraph ? 0 : Math.PI/2;
+    dischargeRing.visible = ringPulseOpacity > 0.01;
     if (ringPulseOpacity > 0.01) {
       ringPulseScale += (2.5 + ringPulseScale * 2.8) * dt;
       ringPulseOpacity = damp(ringPulseOpacity, 0, 2.6, dt);
@@ -1299,6 +1384,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
         p.obj.quaternion.copy(p.localQuaternion);
         p.obj.updateMatrix();
       }
+      if(deathParts)for(const o of [body,lights])if(o?.boundingSphere)o.boundingSphere.radius/=3;
       deathParts=null;
       if(trails)trails.visible=smoke.visible=false;
       aura.scale.setScalar(.56);
@@ -1330,7 +1416,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   function dispose() {
     trails?.geometry.dispose();
     warden.traverse((o) => { if (o.isMesh && o !== body) o.geometry?.dispose?.(); });
-    allMaterials.forEach((m) => m.dispose?.());
+    allMaterials.forEach((m) => m.dispose?.()); lights?.material.dispose();
     rig.rods.forEach((r) => r.tipMat?.dispose?.());
     rig.arcLines?.forEach(({ arcLine }) => arcLine.geometry?.dispose?.());
   }

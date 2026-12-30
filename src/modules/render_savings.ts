@@ -48,7 +48,7 @@ ${hook}`);
 
 /** Frames a caster must hold still before it joins the kept part of the shadow map: a few for
  *  the world, longer for something that has already been seen moving. */
-const SUN_STEP_MS = 45; // how often the still shadows follow a moving sun
+const SUN_STEP_MS = 50; // how often the still shadows follow a moving sun: drawn a share a frame, so no frame costs more than its neighbours
 const SETTLE_FRAMES = 10, SETTLE_AFTER_MOVING = 150;
 /** How far a body's surface can stand off its bones (cloaks, plates, hands), in metres. */
 const SKIN_MARGIN = 1.2;
@@ -61,7 +61,8 @@ interface Caster { seen: number; still: number; matrix: Float32Array; stamp: num
  * three redraws every caster every frame. Here the still ones (the building, the street, parked cars)
  * are drawn once into a second map. Each frame then puts that back where bodies were drawn last time
  * and draws the moving casters over it, so the finished map is the same one three would have made.
- * While the sun itself moves (the 6 s of a weather change) the still ones follow it about twenty times a second;
+ * While the sun itself moves (the 6 s of a weather change) the still ones follow it about twenty times a second, in a third
+ * map that is drawn a share a frame and then takes the second one's place;
  * in between, bodies are drawn every frame under the sun the map was made with, so they never lag.
  */
 export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
@@ -71,7 +72,9 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
   const sunNow = new Float32Array(35), sunKept = new Float32Array(35);
   const centre = new THREE.Vector3(), sphere = new THREE.Sphere();
   type Box = [number, number, number, number];
-  let kept: any = null, keptFor: any = null, valid = false, frame = 0, stillCount = 0, sunAt = -1e9;
+  let kept: any = null, keptFor: any = null, valid = false, frame = 0, stillCount = 0;
+  /** The next map of still shadows, on its way while the sun moves. `at` counts the casters already in it. */
+  let next: any = null, coming: { sun: ReturnType<typeof place>; list: any[]; weight: number; at: number; done: number } | null = null, lastAt = 0, frameMs = 16;
   let dirty: Box[] | null = null; // where bodies were drawn last frame; null = everywhere
   const stats = { still: 0, moving: 0, rebuilds: 0, mode: "off" };
 
@@ -113,7 +116,7 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
   }
   let held: ReturnType<typeof place>;
   const forget = () => { valid = false; };
-  renderer.domElement.addEventListener("webglcontextrestored", () => { kept?.dispose(); kept = null; valid = false; });
+  renderer.domElement.addEventListener("webglcontextrestored", () => { kept?.dispose(); next?.dispose(); kept = next = coming = null; valid = false; });
 
   function copyMap(from: any, to: any, boxes: Box[] | null) {
     const w = to.width, h = to.height, handle = (t: any) => renderer.properties.get(t).__webglFramebuffer;
@@ -190,6 +193,30 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     finally { for (const o of hidden) o.castShadow = true; }
   }
 
+  /**
+   * A body in several materials was drawn once per material into the shadow map, where only its shape counts. If all of them
+   * would leave the same depth and together they are the whole body, one of them draws it in one go, in its `shadowShape` if it has one.
+   */
+  const whole = new WeakMap<object, any>();
+  function oneMaterial(o: any) {
+    let m = whole.get(o);
+    if (m === undefined || (m && !o.material.includes(m))) {
+      const list = o.material as any[], groups = o.geometry.groups, first = list[0], size = (o.geometry.index ?? o.geometry.attributes.position).count;
+      const plain = (x: any) => x.visible && !x.alphaTest && !x.alphaMap && !x.wireframe && !x.displacementMap && !x.clippingPlanes?.length
+        && x.side === first.side && x.shadowSide === first.shadowSide;
+      let at = 0;
+      const joined = groups.every((g: any) => { const next = g.start === at; at += g.count; return next; }) && at === size;
+      whole.set(o, m = joined && !o.customDepthMaterial && list.every(plain) ? first : null);
+    }
+    return m;
+  }
+  function drawMoving(lights: any[], scene: any, camera: any) {
+    const changed: any[] = [];
+    for (const o of moving) if (Array.isArray(o.material)) { const one = oneMaterial(o); if (one) { changed.push(o, o.material, o.geometry); o.material = one; o.geometry = o.geometry.userData.shadowShape ?? o.geometry; } }
+    try { drawWithout(still, lights, scene, camera); }
+    finally { for (let i = 0; i < changed.length; i += 3) { changed[i].material = changed[i + 1]; changed[i].geometry = changed[i + 2]; } }
+  }
+
   shadowMap.render = function (lights: any[], scene: any, camera: any) {
     if (lights.length) draw(lights, () => render(lights, scene, camera)); // none: full-screen passes and previews
   };
@@ -202,6 +229,7 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
       return drawAll.call(shadowMap, lights, scene, camera);
     }
     if (still.length !== stillCount) { stillCount = still.length; valid = false; }
+    if (!valid) coming = null;
     stats.still = still.length; stats.moving = moving.length;
 
     const cam = shadow.camera;
@@ -211,16 +239,40 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     for (let i = 0; i < 35; i++) if (sunNow[i] !== sunKept[i]) { sunMoved = true; break; }
     // Nothing worth keeping yet: the ordinary way.
     if (!still.length || !shadow.map) { sunKept.set(sunNow); valid = false; stats.mode = "all"; dirty = null; return drawAll.call(shadowMap, lights, scene, camera); }
-    if (sunMoved && valid && keptFor === shadow.map && performance.now() - sunAt < SUN_STEP_MS
-      && Math.hypot(sunNow[12] - sunKept[12], sunNow[13] - sunKept[13], sunNow[14] - sunKept[14]) < 8) { // a sweep, not a cut to another sky
+    const now = performance.now();
+    frameMs += (Math.min(100, now - lastAt) - frameMs) * .2; lastAt = now;
+    if (sunMoved && valid && keptFor === shadow.map
+      && Math.hypot(sunNow[12] - sunKept[12], sunNow[13] - sunKept[13], sunNow[14] - sunKept[14]) < 30) { // a sweep, not a cut to another sky
       const exact = place(light, cam);
-      put(light, cam, held);
-      try { fill(lights, scene, camera, shadow); } finally { put(light, cam, exact); }
+      try {
+        if (follow(lights, scene, camera, shadow, exact)) { sunKept.set(comingSun); held = coming!.sun; coming = null; [kept, next] = [next, kept]; dirty = null; stats.rebuilds++; }
+        put(light, cam, held);
+        fill(lights, scene, camera, shadow);
+      } finally { put(light, cam, exact); }
       stats.mode = "held";
       return;
     }
-    if (sunMoved) { sunKept.set(sunNow); held = place(light, cam); sunAt = performance.now(); valid = false; }
+    coming = null;
+    if (sunMoved) { sunKept.set(sunNow); held = place(light, cam); valid = false; }
     fill(lights, scene, camera, shadow);
+  }
+  /** Draws the next share of the still casters under the sun the coming map was begun with. True when it is complete. */
+  const comingSun = new Float32Array(35);
+  const cost = (o: any) => 3000 + (o.geometry.index ?? o.geometry.attributes.position).count * (o.isInstancedMesh ? o.count : 1); // a draw has its own price
+  function follow(lights: any[], scene: any, camera: any, shadow: any, exact: ReturnType<typeof place>) {
+    const light = lights[0], cam = shadow.camera, map = shadow.map, before = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    if (!next || next.width !== map.width || next.height !== map.height) { next?.dispose(); next = newMap(map.width, map.height); renderer.initRenderTarget(next); coming = null; }
+    if (!coming) { coming = { sun: exact, list: [...still], weight: still.reduce((sum, o) => sum + cost(o), 0), at: 0, done: 0 }; comingSun.set(sunNow); }
+    const share = coming.weight / Math.min(8, Math.max(3, Math.round(SUN_STEP_MS / frameMs))), first = coming.at, upTo = coming.done + share;
+    while (coming.at < coming.list.length && (coming.at === first || coming.done < upTo)) coming.done += cost(coming.list[coming.at++]);
+    const mine = new Set(coming.list.slice(first, coming.at)), clear = renderer.clear;
+    put(light, cam, coming.sun);
+    shadow.map = next;
+    if (first) renderer.clear = () => {};
+    try { drawWithout([...moving, ...still.filter((o) => !mine.has(o))], lights, scene, camera); }
+    finally { renderer.clear = clear; shadow.map = map; }
+    renderer.setRenderTarget(before, face, mip);
+    return coming.at >= coming.list.length;
   }
   function fill(lights: any[], scene: any, camera: any, shadow: any) {
     const map = shadow.map, before = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
@@ -242,7 +294,7 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     if (moving.length) {
       const clear = renderer.clear;
       renderer.clear = () => {}; // the still shadows are already in the map
-      try { drawWithout(still, lights, scene, camera); } finally { renderer.clear = clear; }
+      try { drawMoving(lights, scene, camera); } finally { renderer.clear = clear; }
     }
     renderer.setRenderTarget(before, face, mip);
   }

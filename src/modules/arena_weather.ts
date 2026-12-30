@@ -438,7 +438,14 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   const bakeScene = new THREE.Scene();
   const bakeMaterial = skyMaterial.clone();
   bakeMaterial.uniforms = bakeU;
-  bakeScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 48, 24), bakeMaterial));
+  const bakeDome = new THREE.Mesh(new THREE.SphereGeometry(10, 48, 24), bakeMaterial);
+  // Every bake makes a background material and throws it away, and its program with it, so each new wave linked that
+  // program again in the middle of play. Counting one more user keeps it.
+  bakeDome.onBeforeRender = (r) => {
+    const program: any = r.info.programs?.find((p: any) => p.name === "PMREM.Background");
+    if (program) { program.usedTimes++; bakeDome.onBeforeRender = () => {}; }
+  };
+  bakeScene.add(bakeDome);
   const aim = (v: ThreeTypes.Vector3, az: number, el: number) => {
     const a = THREE.MathUtils.degToRad(az), e = THREE.MathUtils.degToRad(el);
     return v.set(Math.cos(e) * Math.cos(a), Math.sin(e), Math.cos(e) * Math.sin(a));

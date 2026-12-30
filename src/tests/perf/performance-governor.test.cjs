@@ -28,11 +28,11 @@ function controller({ dev = {}, auto = true, saved = {} } = {}) {
   return context;
 }
 
-test('a slow game on Auto drops shadows now and one level next time, once', () => {
+test('a slow game on Auto goes one level lower next time, once, and changes nothing in the middle of a fight', () => {
   assert.match(source, /updateAdaptiveQuality\(rawDt\)/);
   const c = controller();
   c.tick(40, 22);
-  assert.equal(c.shadows, false); assert.equal(c.lowered, 1); assert.equal(c.notices.length, 1);
+  assert.equal(c.shadows, true); assert.equal(c.lowered, 1); assert.equal(c.notices.length, 1);
 });
 
 test('a level the player chose, and shadows they chose, are left alone', () => {

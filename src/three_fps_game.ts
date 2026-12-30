@@ -2712,8 +2712,7 @@ declare module "three" {
     });
   }
 
-  // Still slow after the upscaler has done what it can? On Auto the next start gets a lower graphics level, and the
-  // shadows go now. A level the player chose is never changed, only pointed out, once.
+  // Still slow after the upscaler has done what it can? On Auto the next start gets a lower graphics level. A level the player chose is never changed, only pointed out, once.
   let governorStrikes = 0, governorDone = false;
   function maybePerfGovernor() {
     if (governorDone || !devVal("quality", "autoPerfGovernor", true)) return;
@@ -2722,9 +2721,9 @@ declare module "three" {
     governorStrikes = quality.lastFps < 40 && shrunk ? governorStrikes + 1 : Math.max(0, governorStrikes - 1);
     if (governorStrikes < 10) return;
     governorDone = true;
+    // Nothing is switched off now: taking the shadows out rebuilds every shader in the scene, seconds of standing still in a fight.
     const next = lowerAuto();
     if (next) {
-      if (devVal("quality", "shadows", "auto") === "auto" && savedSettings?.shadows === undefined) setShadowsEnabled(false);
       flashPerfNotice(`The game is running slowly here. Graphics will be ${levelName(next)} next time you open it. You can change this in Settings.`);
     } else if (deviceProfile.level !== "lowest" && !savedSettings?.performanceHintSeen) {
       flashPerfNotice("The game is running slowly here. A lower graphics level in Settings, Video will help.");
@@ -10859,7 +10858,7 @@ function createLightningEffect() {
       const warden = createStormWarden(THREE, mergeGeometries, {
         plates: celestialPlates[type.name] ?? celestialPlates["Storm Warden"],
         kind: type.variant === "blink" ? "seraph" : type.variant === "null" ? "cherub" : "warden",
-        blocked: (x, z) => wallAtWorldRadius(x, z, .1),
+        blocked: (x, z) => wallAtWorldRadius(x, z, .1), joinLights: rendererBackend === "webgl",
         palette: { accent: type.color || 0x4fc3ff, accent2: type.emissive || 0x66d4ff, accent3: 0xb266ff },
       });
       const siegeModel = warden.root;
@@ -11397,6 +11396,18 @@ function createLightningEffect() {
     }
   }
 
+  /** Skinned bodies were drawn even behind the camera, because their shape at rest says nothing about where they are. A ball
+   *  wide enough for any pose lets three leave them out, of the picture and of the sun's shadow map alike. */
+  function boundEnemyBody(mesh) {
+    mesh.updateMatrixWorld(true);
+    const middle = mesh.getWorldPosition(new THREE.Vector3()); middle.y += 1;
+    mesh.traverse(o => {
+      if (!o.isSkinnedMesh && o.name !== "StormWardenLights") return;
+      o.boundingSphere = new THREE.Sphere(o.worldToLocal(middle.clone()), 5 / Math.max(1e-6, o.matrixWorld.getMaxScaleOnAxis()));
+      o.frustumCulled = true;
+    });
+  }
+
   function captureEnemySpawnState(root) {
     root.traverse(obj => {
       if (!obj.userData.spawnBase) {
@@ -11445,9 +11456,9 @@ function createLightningEffect() {
           if (!mat || !baseMat) continue;
           if (baseMat.color !== null && mat.color) mat.color.setHex(baseMat.color);
           if (typeof baseMat.opacity === "number") mat.opacity = baseMat.opacity;
-          if (typeof baseMat.transparent === "boolean") mat.transparent = baseMat.transparent;
+          // Only this one changes the shader. Asking for a new one anyway made every enemy of a new wave set up all its materials again.
+          if (typeof baseMat.transparent === "boolean" && mat.transparent !== baseMat.transparent) { mat.transparent = baseMat.transparent; mat.needsUpdate = true; }
           if (typeof baseMat.emissiveIntensity === "number") mat.emissiveIntensity = baseMat.emissiveIntensity;
-          mat.needsUpdate = true;
         }
       }
     });
@@ -11472,6 +11483,7 @@ function createLightningEffect() {
 
   function createEnemy(type, pos, wave, hpScale) {
     const body = createDroneMesh(type);
+    boundEnemyBody(body);
     captureEnemySpawnState(body);
     body.position.set(pos.x, body.userData.siegeCharacterModel || body.userData.clonedGhostModel || body.userData.zombieCharacterModel ? 0 : 1.18, pos.z);
     body.visible = true;
@@ -22403,7 +22415,15 @@ async function spawnEnemies(wave, options: any = {}) {
     enemy.avoidTimer = step === "sidestep" ? .45 : step === "backup" ? .7 : 1.1;
   }
 
+  const sightFrustum = new THREE.Frustum(), sightMatrix = new THREE.Matrix4(), sightBall = new THREE.Sphere();
+  /** Is this body well outside the picture? The margin leaves room for its shadow and for a quick turn. */
+  function outOfSight(enemy) {
+    sightBall.center.copy(enemy.mesh.position); sightBall.radius = 9;
+    return !sightFrustum.intersectsSphere(sightBall);
+  }
+
   function updateEnemies(dt) {
+    sightFrustum.setFromProjectionMatrix(sightMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     // Blackout cutscene: freeze enemy AI/attacks in place (still rendered). The
     // co-op host keeps broadcasting these frozen positions, so guests stay in sync.
     if (cutscene.active) {
@@ -22448,7 +22468,8 @@ async function spawnEnemies(wave, options: any = {}) {
     }
 
     for (const enemy of liveEnemies) {
-      ensureLiveEnemyVisible(enemy);
+      // Its parts were shown when it entered: going through every bone and plate again each frame was a visible cost.
+      if (enemy.alive && enemy.mesh) { enemy.mesh.visible = true; if (enemy.hpBar?.mesh) enemy.hpBar.mesh.visible = true; }
       const isCharacterSiege = enemy.mesh.userData.siegeCharacterModel === true;
       const isClonedGhost = enemy.mesh.userData.clonedGhostModel === true;
       const isZombie = enemy.mesh.userData.zombieCharacterModel === true;
@@ -22594,7 +22615,9 @@ async function spawnEnemies(wave, options: any = {}) {
       if (!Number.isFinite(enemy.visualYaw)) enemy.visualYaw = enemy.mesh.rotation.y;
 
       enemy.visualDt = (enemy.visualDt || 0) + dt;
-      const poseInterval = isCharacterEnemy && lod === 2 ? (lowEndMode ? 1/15 : 1/24) : performanceModeEnabled ? (lod === 0 ? 1 / 30 : lod === 1 ? 1 / 15 : 1 / 8) : 1 / 60;
+      const poseInterval = isCharacterEnemy && lod === 2 ? (lowEndMode ? 1/15 : 1/24) : performanceModeEnabled ? (lod === 0 ? 1 / 30 : lod === 1 ? 1 / 15 : 1 / 8)
+        // Nobody sees it move, nor its shadow. A little under 1/60: at 60 a second, frames a hair early used to skip a pose.
+        : outOfSight(enemy) ? 1 / 15 : 1 / 66;
       // In slow time a pose is due as often on screen, or the slowest motion would be the choppiest.
       const updatePose = enemy.visualDt >= poseInterval * slowTime.scale;
       const poseDt = updatePose ? enemy.visualDt : 0;
@@ -27231,6 +27254,8 @@ async function spawnEnemies(wave, options: any = {}) {
       getScene: () => scene,
       /** Sharp pictures, however slow this machine is. */
       fullSize: () => { quality.scale = 1; applyRenderScale(); },
+      getRenderer: () => renderer,
+      getEnemyPools: () => enemyPools,
       pauseForAnimationReview: (paused = true) => { animationReviewPaused = paused; },
       setReloadProgressForTest: (fraction: number) => {
         thirdPerson.reloadTimer = fraction >= 1 ? 0 :
@@ -29079,6 +29104,62 @@ async function spawnEnemies(wave, options: any = {}) {
     setLoadingProgress("Finalizing mission systems", 0.98);
   }
 
+  /** Enough of every kind for the largest wave that sends it, so nobody is ever built in the middle of a fight. */
+  async function fillEnemyPools() {
+    const most = new Map<any, number>();
+    for (let wave = 1; wave <= juno.LAST_WEEK; wave++) {
+      const here = new Map<any, number>();
+      for (let i = getWaveEnemyCount(wave) - 1; i >= 0; i--) { const type = pickEnemyTypeForWave(wave, i); here.set(type, (here.get(type) || 0) + 1); }
+      for (const [type, n] of here) most.set(type, Math.max(most.get(type) || 0, n));
+    }
+    const away = mapToWorld(MAP_W - 2, MAP_H - 2);
+    for (const [type, n] of most) {
+      const pool = enemyPools[type.name];
+      while (pool && pool.length < n) {
+        const enemy = createEnemy(type, away, 2, 1);
+        enemy.mesh.userData.mixer?.update?.(0.016);
+        setEnemyAlive(enemy, false);
+        enemy.mesh.visible = false;
+        scene.remove(enemy.mesh);
+        pool.push(enemy);
+        if (pool.length % 3 === 0) await waitFrame();
+      }
+    }
+  }
+
+  /**
+   * One frame behind the loading screen with every single thing in the picture: pooled enemies, hidden effects, what stands
+   * behind the player. The first time a thing is drawn the graphics chip gets its shader, shape and pictures, and that must
+   * never happen in a fight. Whatever would add a light to the scene stays hidden: the light count is fixed.
+   */
+  function drawEverythingOnce() {
+    if (rendererBackend !== "webgl") return;
+    const added: any[] = [], hidden: any[] = [], culled: any[] = [];
+    for (const pool of Object.values(enemyPools) as any[]) for (const enemy of pool) if (enemy.mesh && !enemy.mesh.parent) { scene.add(enemy.mesh); added.push(enemy.mesh); }
+    const show = (object: any) => {
+      if (!object.visible) {
+        let lit = false;
+        object.traverse((o: any) => { lit ||= o.isLight; });
+        if (lit) return;
+        object.visible = true; hidden.push(object);
+      }
+      if (object.frustumCulled) { object.frustumCulled = false; culled.push(object); }
+      for (const child of object.children) show(child);
+    };
+    try {
+      for (const child of scene.children) show(child);
+      if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+      renderScene();
+    } catch (err) {
+      console.warn("Drawing everything once failed:", err);
+    } finally {
+      for (const o of hidden) o.visible = false;
+      for (const o of culled) o.frustumCulled = true;
+      for (const mesh of added) scene.remove(mesh);
+      if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
   // ── Static draw-call collapse ──────────────────────────────────────────────
   // The world is built from many cloned meshes that share geometry + material
   // (windows, trims, props, building details). Each is its own draw call, and at
@@ -29557,7 +29638,9 @@ async function spawnEnemies(wave, options: any = {}) {
       await prewarmClonedGhostPool({ count: prewarmCount });
       setLoadingProgress("Priming first wave", 0.85);
       await warmFirstWaveEnemyInstances();
+      if (!mobileMode) await fillEnemyPools();
       await compileStartupScene();
+      drawEverythingOnce();
 
       setOverlayMode("main");
       updateHUD(0);

@@ -1,6 +1,6 @@
 // The distant city's shadows. Nothing out there is in the sun's shadow map, so the city keeps one small
 // map of its own: R = the height up to which each spot lies in another tower's shadow, G = how built-up it is.
-// The first is swept across the height field again only when the sun has moved, about a millisecond.
+// The first is swept across the height field again only when the sun has moved, a slice of it per frame.
 import type * as ThreeTypes from "three";
 
 const N = 400, X0 = -470, Z0 = -430, SIZE = 940, CELL = SIZE / N;
@@ -40,17 +40,23 @@ export function createCityShade(THREE: typeof ThreeTypes) {
     texture.needsUpdate = true;
   }
 
-  /** Sweeps the shadows out again when the sun (a unit vector towards it) has moved half a degree. */
-  function follow(sun: { x: number; y: number; z: number }) {
-    if (sun.x * last.x + sun.y * last.y + sun.z * last.z > .99996) return;
-    last.x = sun.x; last.y = sun.y; last.z = sun.z;
+  /** Sweeps the shadows out again when the sun (a unit vector towards it) has moved half a degree. The first time at once,
+   *  then a tenth per frame: a wave change moves the sun for seconds, and the whole map in one frame was a stutter each time. */
+  let row = N;
+  function follow(to: { x: number; y: number; z: number }) {
+    const first = last.y < -1;
+    if (row >= N) {
+      if (to.x * last.x + to.y * last.y + to.z * last.z > .99996) return;
+      last.x = to.x; last.y = to.y; last.z = to.z; row = 0;
+    }
+    const sun = last, end = first ? N : Math.min(N, row + N / 10);
     const flat = Math.hypot(sun.x, sun.z) || 1e-4, alongX = Math.abs(sun.x) >= Math.abs(sun.z);
     const major = alongX ? sun.x : sun.z, minor = alongX ? sun.z : sun.x;
     const lean = minor / (Math.abs(major) || 1e-4), towards = major < 0 ? -1 : 1;
     // Never lower than 17 degrees: a truer sunset would leave only the spires in the light.
     const fall = CELL * Math.hypot(1, lean) * Math.max(sun.y / flat, .3);
     const a = alongX ? 1 : N, b = alongX ? N : 1; // steps along and across the sun's way
-    for (let n = 0; n < N; n++) {
+    for (let n = row; n < end; n++) {
       const i = towards > 0 ? N - 1 - n : n, before = i + towards;
       for (let j = 0; j < N; j++) {
         const at = i * a + j * b;
@@ -64,7 +70,8 @@ export function createCityShade(THREE: typeof ThreeTypes) {
         data[at * 2] = byte(s);
       }
     }
-    texture.needsUpdate = true;
+    row = end;
+    if (row >= N) texture.needsUpdate = true;
   }
 
   return { add, finish, follow, texture, box: new THREE.Vector4(X0, Z0, SIZE, SIZE) };
