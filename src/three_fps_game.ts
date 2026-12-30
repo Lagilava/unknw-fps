@@ -11739,7 +11739,7 @@ function createLightningEffect() {
     enemy.focusId = null;
     getSquadAI().leave(enemy);
     enemy.mind = undefined;
-    enemy.rested = enemy.holdFire = enemy.fleeing = false; enemy.shock = null;
+    enemy.holdFire = enemy.fleeing = false; enemy.shock = null;
     enemy.squadSlot = -1;
     enemy.squadSize = 1;
     enemy.squadAngle = 0;

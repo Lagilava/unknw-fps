@@ -26,7 +26,7 @@ export const newOrder = (role: Role = "assault"): Order => ({ role, since: 0, un
 const FRONT_LINE = 6;
 
 function pickRole(e: Fighter, mind: Mind, s: Situation, taken: Record<Role, number>): Role {
-  const hurt = e.hp / Math.max(1, e.maxHp) < .35, chase = s.habits.leaving > .5 || !s.hot;
+  const chase = s.habits.leaving > .5 || !s.hot;
   if (s.lastOne) return "hunter";
   switch (mind.kind) {
     case "warden": return e === s.leader ? "leader" : "defender";
@@ -34,8 +34,7 @@ function pickRole(e: Fighter, mind: Mind, s: Situation, taken: Record<Role, numb
     case "seraph": return chase ? "hunter" : "flanker";
     case "zombie": return taken.assault < FRONT_LINE ? taken.flanker < 1 + s.members.length / 3 && Math.abs(mind.lane) > .45 ? "flanker" : "assault" : "reserve";
   }
-  // The crew. A hurt one gets out of the fight once, then goes on: nobody hides for good.
-  if (hurt && !e.rested) { e.rested = true; return "defender"; }
+  // The crew. How hurt someone is never changes their role: nobody falls back because of it.
   if (e === s.leader) return "leader";
   if (chase && taken.hunter < 2) return "hunter";
   const flankers = s.habits.still > .55 || s.habits.hidden > .55 ? 2 : 1, off = Math.sin(Math.atan2(e.mesh.position.z - s.target.z, e.mesh.position.x - s.target.x) - s.front);

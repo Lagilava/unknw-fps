@@ -108,6 +108,18 @@ test("the last one left hunts", () => {
   run(ai, [a], target, 3); assert.equal(a.mind.order.role, "hunter"); assert.equal(a.mind.order.point, null);
 });
 
+test("nobody falls back because they are hurt", () => {
+  const fight = hp => {
+    const target = player(0, -14), ai = createSquadDirector(floor([{ x: -4, z: 2 }, { x: 5, z: 4 }])), went = [];
+    const pack = [-6, -2, 3, 7].map(x => Object.assign(enemy("Cloned Ghost", x, 14, target), { hp }));
+    run(ai, pack, target, 20, () => { for (const e of pack) { const o = e.mind.order; went.push(o.role, o.point && o.point.x, o.point && o.point.z); } });
+    return went;
+  };
+  const hurt = fight(10);
+  assert.ok(!hurt.includes("defender"), "a hurt one was sent to the back");
+  assert.deepEqual(hurt, fight(100));
+});
+
 test("cover stands between you and them, one body to a place", () => {
   const world = floor([{ x: 10, z: 0 }]), covers = createCoverResolver(world), threat = { x: 24, z: 0 }, wish = { from: { x: 6, z: 1 }, threat, range: 14, slack: 6, walk: 10, cover: 2, sight: 1 };
   covers.find("a", wish, 0); covers.work(400);
