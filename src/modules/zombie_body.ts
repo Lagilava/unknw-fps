@@ -6,7 +6,6 @@
 // back, the hips can drop or be knocked sideways and the legs take the load instead of sliding.
 // The joint work itself, and the axes, are in body_rig.ts.
 import { clamp, createBodyRig, createSprings, ease, follow } from "./body_rig";
-import type { Grip } from "./zombie_hold";
 
 type V3 = [number, number, number];
 /** Things it does when nobody is near: seconds each. */
@@ -14,6 +13,8 @@ const HABITS = { sniff: 1.7, shudder: .9, crack: 1.2 } as const;
 type Habit = keyof typeof HABITS;
 const HABIT_NAMES = Object.keys(HABITS) as Habit[];
 const STUMBLE_SECONDS = 1;
+/** Metres the body, and a hand, will go after whoever it holds before it lets the grip slip. */
+const REACH = { body: .2, hand: .16 };
 
 export interface BodyInput {
   /** Metres to the target and which way it is, in the body's frame. */
@@ -27,8 +28,8 @@ export interface BodyInput {
   striking: number;
   /** 0..1, how close to dying it is. */
   wounds?: number;
-  /** Who it has hold of: where each wrist goes, right first (zombie_hold.ts). */
-  grips?: Grip[];
+  /** It has hold of somebody: where its head, right wrist and left wrist go in the world, and how firmly (zombie_hold.ts). */
+  grips?: { at: any; weight: number }[];
 }
 
 export function createZombieBody(THREE: any, root: any, model: any) {
@@ -42,14 +43,7 @@ export function createZombieBody(THREE: any, root: any, model: any) {
   const { save, restore } = rig.keeper([hips, ...spine, neck, head, jawDown, jawUp, ...[...legs, ...arms].flatMap(l => l ? [l.a, l.b, l.c] : [])].filter(Boolean), hips);
   const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), T = new THREE.Vector3(), axis = new THREE.Vector3();
   const footAt = [new THREE.Vector3(), new THREE.Vector3()], footQ = [new THREE.Quaternion(), new THREE.Quaternion()];
-  const inverse = new THREE.Matrix4(), handQ = new THREE.Quaternion(), gripQ = new THREE.Quaternion(), restQ = new THREE.Quaternion();
-  /** A turn whose y lies along `f` and whose x is as near `t` as that allows. */
-  const facing = (q: any, f: any, t: any) => { B.copy(f).normalize(); A.copy(t).addScaledVector(B, -B.dot(t)).normalize(); C.crossVectors(A, B); return q.setFromRotationMatrix(inverse.makeBasis(A, B, C)); };
-  /** How each hand lies in its own bone: fingers and thumb. */
-  const palms = arms.map((l, i) => {
-    const s = i ? "Left" : "Right", m = bone(`${s}HandMiddle1`) || bone(`${s}HandIndex1`), t = bone(`${s}HandThumb1`);
-    return l && m && t ? facing(new THREE.Quaternion(), m.position.clone(), t.position.clone()).invert() : null;
-  });
+  const inverse = new THREE.Matrix4(), handQ = new THREE.Quaternion();
   let size = 1;
 
   // ── Springs: what a body does after it is knocked ──────────────────────────
@@ -78,7 +72,7 @@ export function createZombieBody(THREE: any, root: any, model: any) {
   const cue = (name: string) => { if (cues.length < 8) cues.push(name); };
   let detail = 1;
   let lean = 0, bank = 0, lookY = 0, lookX = 0, jaw = 0, clock = Math.random() * 50;
-  let stumble = 0, stumbleSide = 1, atHand = 60;
+  let grasp = 0, stumble = 0, stumbleSide = 1, atHand = 60;
   let habit: Habit | null = null, habitTime = 0, habitIn = 1 + Math.random() * 5;
   const out = new THREE.Vector3(), hint = new THREE.Vector3();
   const limp = Math.random() < .5 ? 1 : -1, limpiness = .4 + Math.random() * .7, stoop = Math.random() * .1, cant = (Math.random() - .5) * .2;
@@ -89,6 +83,8 @@ export function createZombieBody(THREE: any, root: any, model: any) {
     springs(dt);
     const near = !input.crawling && !input.busy;
 
+    // Holding somebody, the whole body is as it was worked out against theirs: nothing of its own goes on top.
+    grasp = follow(grasp, input.grips ? 1 : 0, 16, dt); const free = 1 - grasp;
     const hit = input.striking, calm = 1 - hit;
     // ── Stumble, habits ────────────────────────────────────────────────
     atHand = input.distance;
@@ -103,14 +99,14 @@ export function createZombieBody(THREE: any, root: any, model: any) {
 
     // ── Body targets ─────────────────────────────────────────────────────────
     lean = follow(lean, clamp(input.accel * .035 + input.speed * .012, -.2, .16) * calm, 7, dt);
-    bank = follow(bank, clamp(input.turn * .13 * Math.min(1, input.speed / 2), -.38, .38), 6, dt);
-    const seen = input.hunting && near ? 1 : 0;
+    bank = follow(bank, free * clamp(input.turn * .13 * Math.min(1, input.speed / 2), -.38, .38), 6, dt);
+    const seen = input.hunting && near ? free : 0;
     lookY = follow(lookY, seen * clamp(input.bearing, -1.05, 1.05), 7, dt);
     lookX = follow(lookX, seen * clamp((1.62 - input.targetHeight) / Math.max(.8, input.distance), -.35, .45), 7, dt);
     const run = input.stride, foot = Math.sin(stepPhase), twice = Math.cos(stepPhase * 2);
     const drag = Math.max(0, foot * limp) * limpiness * (input.speed > .1 ? 1 : 0) * .06;
-    const roam = seen ? 0 : 1, breath = Math.sin(clock * 2.1), loll = Math.sin(clock * .53) * .6 + Math.sin(clock * .83 + 1) * .4;
-    const alive = input.busy ? 0 : 1;
+    const roam = seen ? 0 : free, breath = Math.sin(clock * 2.1), loll = Math.sin(clock * .53) * .6 + Math.sin(clock * .83 + 1) * .4;
+    const alive = input.busy ? 0 : free;
 
     // Nothing to put back or reach for at a distance: only the turns, no joint solving.
     detail = input.distance < 24 ? 1 : 0;
@@ -142,21 +138,33 @@ export function createZombieBody(THREE: any, root: any, model: any) {
     // ── Jaw: the clip opens and shuts it; breath and pain work it a little ─────
     jaw = follow(jaw, (.06 * breath + Math.abs(x[NOD]) * .4 + wounds * .25) * alive, 22, dt);
     if (jawDown) { head.updateWorldMatrix(false, true); turn(jawDown, jaw * .6, 0, 0); turn(jawUp, -jaw * .22, 0, 0); }
-    // ── Hands on somebody: laid where that body really is, elbows out and down ──
-    if (detail && input.grips) for (let i = 0; i < 2; i++) {
-      const g = input.grips[i]; if (g.weight <= .004) continue;
-      hint.set(i ? -.75 : .75, -.6, .25).applyQuaternion(rootQ);
-      worldQ(arms[i].c, handQ); rig.reach(arms[i], out.set(g.x, g.y, g.z), hint, g.weight); 
-      if (palms[i]) handQ.slerp(gripQ.copy(facing(restQ, g.finger, g.thumb)).multiply(palms[i]), g.weight);
-      rig.level(arms[i], handQ);
+    // ── Hanging on to somebody ─────────────────────────────────────────────────
+    // They move and it moves with them: the body is shifted until the mouth is back where it was on them, the feet stay,
+    // and the arms take up the rest, the elbows staying as they were bent.
+    if (detail && input.grips) {
+      const [mouth, ...hands] = input.grips;
+      if (mouth.weight > .004) {
+        out.copy(mouth.at).sub(A.setFromMatrixPosition(head.matrixWorld)).multiplyScalar(mouth.weight).clampLength(0, REACH.body);
+        inverse.copy(hips.parent.matrixWorld).invert();
+        hips.position.copy(B.setFromMatrixPosition(hips.matrixWorld).add(out).applyMatrix4(inverse)); hips.updateWorldMatrix(false, true);
+      }
+      for (let i = 0; i < 2; i++) {
+        const g = hands[i], l = arms[i]; if (g.weight <= .004) continue;
+        A.setFromMatrixPosition(l.a.matrixWorld); C.setFromMatrixPosition(l.c.matrixWorld);
+        hint.setFromMatrixPosition(l.b.matrixWorld).sub(out.copy(A).add(C).multiplyScalar(.5));
+        const off = C.distanceTo(g.at); worldQ(l.c, handQ);
+        reach(l, g.at, hint, g.weight * (1 - ease((off - REACH.hand) / REACH.hand))); rig.level(l, handQ);
+      }
     }
-    if (!detail || input.crawling) return;
+    if (!detail || (input.crawling && !input.grips)) return;
 
     // ── Feet back where the clip had them, knees taking the difference ────────
     hint.set(0, 0, -1).applyQuaternion(rootQ);
     for (let i = 0; i < 2; i++) {
+      if (input.crawling && footAt[i].y - root.position.y > .3 * size) continue;                  // still in the air
       const give = clamp(x[i ? LEG_L : LEG_R], 0, .5);                     // a leg shot out from under it slides back
       out.set(0, 0, give * .5).applyQuaternion(rootQ).multiplyScalar(size).add(footAt[i]);
+      if (input.grips) hint.setFromMatrixPosition(legs[i].b.matrixWorld).sub(A.setFromMatrixPosition(legs[i].a.matrixWorld).add(C.setFromMatrixPosition(legs[i].c.matrixWorld)).multiplyScalar(.5));
       reach(legs[i], out, hint, 1);
       rig.level(legs[i], footQ[i]);
     }
@@ -174,7 +182,7 @@ export function createZombieBody(THREE: any, root: any, model: any) {
   /** For the lab: start a move now. */
   function perform(name: string) { if (name === "stumble") stumble = STUMBLE_SECONDS; else if (name in HABITS) act(name as Habit); }
   function reset() {
-    stumble = 0; habit = null; habitIn = 1 + Math.random() * 5;
+    grasp = 0; stumble = 0; habit = null; habitIn = 1 + Math.random() * 5;
     clear(); lean = bank = lookY = lookX = jaw = 0;
   }
   /** Death keeps only the knock: springs on the spine and head while the clip falls. */

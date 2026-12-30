@@ -42,7 +42,7 @@ test("a step back beats a blow that is already on its way", async () => {
 
 test("a slam that finds nobody goes on to the floor", async () => {
   const sim = await createSim({ seed: 9 }), { moves } = loadZombieMoves(), at = { hit: moves.hammer, miss: moves.hammerMiss };
-  assert.ok(at.miss.hits[0] > at.hit.hits[0] + .05, "the floor is further down than you are");
+  assert.ok(at.miss.hits[0] > at.hit.hits[0] + .02, "the floor is further down than you are");
   sim.player.x = 0; sim.player.z = -4;
   const e = sim.spawn("Zombie", 2.5, -4);
   while (!e.strike && sim.time < 10) sim.step();

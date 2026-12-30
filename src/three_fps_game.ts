@@ -87,7 +87,7 @@ import { createSiteCrew } from "./modules/site_crew.js";
 import { createZombieCharacter, ZOMBIE_FALL_SECONDS } from "./modules/zombie_character.js";
 import { prepareZombieClips } from "./modules/zombie_clips";
 import { BLOWS as ZOMBIE_BLOWS, loadZombieMotion, type ZombieMoves } from "./modules/zombie_motion";
-import { apart, HOLD, holding, HOLDS, STAND } from "./modules/zombie_hold";
+import { around, comesAt, coming, HOLD, holding, HOLDS, roomAt, STAND, standAt } from "./modules/zombie_hold";
 import { HELD, HELD_FPS } from "./modules/held_clip";
 import { createCrewBody, RELOAD_SECONDS as CREW_RELOAD_SECONDS } from "./modules/crew_body";
 import { createFace, stillFace } from "./modules/face";
@@ -8658,6 +8658,7 @@ function createLightningEffect() {
   }
 
   function separateBody(e, nx, nz, distance) {
+    if (e.strike?.held && holding(e.strike)) return 0;              // it has somebody: the others go round
     const p = e.mesh.position;
     const x = p.x, z = p.z;
     if (nx && !enemyBlockedAt(e, x + nx*distance, z)) p.x += nx*distance;
@@ -9822,31 +9823,42 @@ function createLightningEffect() {
   }
 
   // ── Being held (modules/zombie_hold.ts) ─────────────────────────────────────
-  const VICTIM_JOINTS = { armL: "LeftArm", armR: "RightArm", legL: "LeftUpLeg", legR: "RightUpLeg", kneeL: "LeftLeg", kneeR: "RightLeg" };
+  const VICTIM_JOINTS = ["Neck", "Spine2", "LeftArm", "LeftUpLeg"];
   const victims = new WeakMap<any, any>();
-  /** Where the shoulders and legs of this target are now, for the hands that go for them. */
+  /** The joints of this target that a zombie hangs on to. */
   function bodyOf(target) {
     const model = target.local === false ? remotePlayers.get(target.id)?.model : thirdPerson.model;
     if (!model) return null;
     let v = victims.get(model);
     if (!v) {
-      v = { bones: {}, body: {} };
-      for (const [k, n] of Object.entries(VICTIM_JOINTS)) { v.bones[k] = model.getObjectByName("mixamorig" + n); v.body[k] = new THREE.Vector3(); if (!v.bones[k]) v.missing = true; }
+      v = {};
+      for (const n of VICTIM_JOINTS) if (!(v[n] = model.getObjectByName("mixamorig" + n))) v.missing = true;
       victims.set(model, v);
     }
-    if (v.missing) return null;
-    for (const k in v.bones) v.body[k].setFromMatrixPosition(v.bones[k].matrixWorld);
-    return v.body;
+    return v.missing ? null : v;
   }
-  /** One at a time, and a moment's peace after it. */
-  function heldAlready(enemy, target) {
+  /** Where this target stands and which way they face. */
+  function frameOf(target) {
+    const root = target.local === false ? remotePlayers.get(target.id)?.root : yaw, f = victimFrame;
+    f.x = root ? root.position.x : target.x; f.z = root ? root.position.z : target.z; f.turn = root ? root.rotation.y : 0;
+    return f;
+  }
+  const victimFrame = { x: 0, z: 0, turn: 0 }, holdStand = { x: 0, z: 0, turn: 0 };
+  /** Can it get round to its place on them from here, and is there room for it to stand? */
+  function canHold(enemy, target, name) {
+    const track = enemy.mesh.userData.zombieAnim?.holdOf(name), f = frameOf(target); if (!track || !comesAt(name, f, enemy.mesh.position.x, enemy.mesh.position.z)) return false;
+    standAt(holdStand, name, track, HOLDS[name].bites[0], f);
+    return !enemyBlockedAt(enemy, holdStand.x, holdStand.z);
+  }
+  /** One at a time, and a moment's peace after it. `trying`: one that is on its way to you counts too, so the next does something else. */
+  function heldAlready(enemy, target, trying = false) {
     if (target.local !== false && (player.grabRest > 0 || blackoutGodMode() || player.waveInvulnerabilityTimer > 0)) return true;
-    for (const other of enemies) if (other !== enemy && other.alive && other.strike && (other.strike.held === target.id || (other.strike.leap && !other.strike.tried))) return true;
+    for (const other of enemies) if (other !== enemy && other.alive && other.strike && (other.strike.held === target.id || (trying && HOLDS[other.strike.name] && !other.strike.tried))) return true;
     return false;
   }
   /** Rolling out of its arms, or past being held. */
   function slipsAway(target) {
-    if (target.local !== false) return moves.safe || moves.rolling || player.hp <= 0 || !!player.pvpDead || benchBusy() || stormWatched();
+    if (target.local !== false) return moves.rolling || moves.sliding || !player.grounded || player.hp <= 0 || !!player.pvpDead || benchBusy() || stormWatched();
     const avatar = remotePlayers.get(target.id);
     return !avatar || avatar.hp <= 0 || avatar.runtime?.move?.kind === "roll";
   }
@@ -9860,9 +9872,11 @@ function createLightningEffect() {
   /** Teeth going in: blood at the neck, or at the leg. */
   function biteFx(enemy) {
     const b = enemy.victim; if (!b) return;
-    const low = HOLDS[enemy.strike.name]?.low && enemy.strike.time < 1, p = low ? b.kneeR : b.armR, q = low ? b.kneeL : b.armL;
-    biteAt.set((p.x + q.x) / 2, (p.y + q.y) / 2 + (low ? .1 : .08), (p.z + q.z) / 2);
-    biteOut.set(p.x - q.x, 0, p.z - q.z).normalize(); biteOut.y = .25;
+    const jaw = enemy.mesh.userData.zombieAnim?.jaw; if (!jaw) return;
+    const leg = enemy.strike.time < (HOLDS[enemy.strike.name]?.leg ?? 0);
+    biteOut.setFromMatrixPosition(b[leg ? "LeftUpLeg" : "Neck"].matrixWorld); if (leg) biteOut.y -= .2;
+    biteAt.setFromMatrixPosition(jaw.matrixWorld); biteOut.subVectors(biteAt, biteOut).normalize();   // where the teeth are, and back out past them
+    biteAt.addScaledVector(biteOut, -.12);
     particleFX?.emit("bulletFlesh", biteAt, biteOut, { scale: .55 });
   }
   const biteAt = new THREE.Vector3(), biteOut = new THREE.Vector3();
@@ -9876,10 +9890,18 @@ function createLightningEffect() {
       if (!enemy.isProxy) { if (s.held === mine && holding(s)) by = enemy; continue; }
       let best = null, near = Math.hypot(p.x - enemy.mesh.position.x, p.z - enemy.mesh.position.z);
       for (const a of remotePlayers.values()) { const d = Math.hypot(a.root.position.x - enemy.mesh.position.x, a.root.position.z - enemy.mesh.position.z); if (d < near) { near = d; best = a; } }
-      enemy.victim = bodyOf(best ? { local: false, id: best.id } : { local: true });
+      const who = enemy.victimOf = best ? { local: false, id: best.id } : { local: true };
+      enemy.victim = bodyOf(who);
       if (!best && near < 1.9 && holding(s)) by = enemy;
+      // It hangs on to the body this player sees, not to where the host last saw it.
+      const track = near < 1.9 && holding(s) && enemy.mesh.userData.zombieAnim?.holdOf(s.name);
+      if (track) {
+        standAt(holdStand, s.name, track, s.time, frameOf(who)); const k = clamp((s.time - HOLDS[s.name].from) / .15, 0, 1);
+        enemy.mesh.position.x += (holdStand.x - enemy.mesh.position.x) * k; enemy.mesh.position.z += (holdStand.z - enemy.mesh.position.z) * k;
+        enemy.mesh.rotation.y += angleDelta(enemy.mesh.rotation.y, holdStand.turn) * k;
+      }
     }
-    if (by && !player.heldBy) { player.heldCount = (player.heldCount || 0) + 1; cameraFX.damageShake = Math.min(1, cameraFX.damageShake + .35); }
+    if (by && !player.heldBy) { moves.stand(); player.heldCount = (player.heldCount || 0) + 1; cameraFX.damageShake = Math.min(1, cameraFX.damageShake + .35); }
     if (player.heldBy && !by) player.grabRest = HOLD.rest;
     player.heldBy = by;
     player.grabRest = by ? 0 : Math.max(0, (player.grabRest || 0) - dt);
@@ -9899,8 +9921,9 @@ function createLightningEffect() {
     if (!s) {
       enemy.leapWait = Math.max(0, (enemy.leapWait || 0) - dt);
       if (!enemy.aggroed || enemy.zombieAnimLocked || enemy.hitStagger > .4) return "";
-      const near = far < 1.55 && enemy.attackCooldown <= 0, taken = heldAlready(enemy, enemyTarget);
-      const leap = !near && !taken && anim.strain.leaps > 0 && enemy.leapWait <= 0 && los && far > 2.7 && far < 4.6 && (enemy.visualSpeed || 0) > 1.8;
+      const near = far < 1.55 && enemy.attackCooldown <= 0, couldLeap = !near && anim.strain.leaps > 0 && enemy.leapWait <= 0 && los && far > 2.7 && far < 4.6 && (enemy.visualSpeed || 0) > 1.8;
+      if (!near && !couldLeap) return "";
+      const taken = heldAlready(enemy, enemyTarget, true) || !canHold(enemy, enemyTarget, couldLeap ? "pounce" : anim.strain.low ? "climb" : "latch"), leap = couldLeap && !taken;
       if (!near && !leap) return "";
       if (!getSquadAI().may(enemy, "melee")) { if (near) enemy.attackCooldown = .1 + Math.random() * .12; else enemy.leapWait = .5; return ""; }
       s = enemy.strike = anim.chooseBlow(leap, taken);
@@ -9919,46 +9942,64 @@ function createLightningEffect() {
     }
     // Both hands close: either it has you from here on, or it has closed them on nothing.
     const hold = HOLDS[s.name];
-    if (hold) enemy.victim = bodyOf(enemyTarget);
+    const track = hold && anim.holdOf(s.name), frame = hold && (s.frame || frameOf(enemyTarget));
+    enemy.strikeTurn = null;
+    if (hold) { enemy.victim = bodyOf(enemyTarget); enemy.victimOf = enemyTarget; }
     if (hold && !s.tried && s.time >= hold.from) {
       s.tried = true;
-      const turn = enemy.mesh.rotation.y, run = Math.hypot(s.vx || 0, s.vz || 0);
-      const ahead = (run > 0 ? s.vx * dx + s.vz * dz : -Math.sin(turn) * dx - Math.cos(turn) * dz) / (run || 1) / far; // a leap only catches what is in its way
-      if (far < (s.leap ? 1.5 : 1.45) && (ahead > (s.leap ? .62 : .25) || far < .5) && !heldAlready(enemy, enemyTarget) && !slipsAway(enemyTarget)) { s.held = enemyTarget.id; s.hp = enemy.hp; }
-      else { anim.missed(s); s.landed = s.hits.length; s.air = true; }
+      standAt(holdStand, s.name, track, hold.from, frame);
+      const offX = at.x - holdStand.x, offZ = at.z - holdStand.z;
+      if (Math.hypot(offX, offZ) < HOLD.caught && !heldAlready(enemy, enemyTarget) && !slipsAway(enemyTarget)) {
+        s.held = enemyTarget.id; s.hp = enemy.hp; s.offX = offX; s.offZ = offZ; s.offTurn = angleDelta(holdStand.turn, enemy.mesh.rotation.y);
+      } else { anim.missed(s); s.landed = s.hits.length; s.air = true; }
     }
-    if (s.held && s.time < hold.to && (far > apart(s.name, s.time) + HOLD.lost - hold.near || slipsAway(enemyTarget) || s.held !== enemyTarget.id || s.hp - enemy.hp > enemy.maxHp * HOLD.hurt)) {
-      letGo(enemy);
-      return "striking";
+    // Its place on you, frame by frame. What it was off by when its hands closed is gone in a moment.
+    const placed = s.held && track, loose = placed ? Math.exp(-11 * (s.time - hold.from)) : 0;
+    if (placed) {
+      standAt(holdStand, s.name, track, s.time, frame);
+      holdStand.x += s.offX * loose; holdStand.z += s.offZ * loose; holdStand.turn += s.offTurn * loose;
+      if (s.time < hold.to && (Math.hypot(at.x - holdStand.x, at.z - holdStand.z) > HOLD.lost || slipsAway(enemyTarget) || s.held !== enemyTarget.id || s.hp - enemy.hp > enemy.maxHp * HOLD.hurt)) {
+        letGo(enemy);
+        return "striking";
+      }
+      if (s.time >= hold.to && !s.frame) s.frame = { x: frame.x, z: frame.z, turn: frame.turn };   // had enough: it goes back off where you were
     }
     let vx = 0, vz = 0;
-    if (s.held && s.time < hold.to) {                                            // it goes where you go
-      const v = clamp((far - apart(s.name, s.time)) * 14, -5, 5);
-      vx = dx / far * v; vz = dz / far * v;
-    } else if (s.held) {                                                         // had enough: it backs off your gun
-      const v = clamp((far - 1.05) * 6, -1.6, 0);
-      vx = dx / far * v; vz = dz / far * v;
+    if (placed) {                                                                // it goes where you go, and turns as you turn
+      vx = (holdStand.x - at.x) / dt; vz = (holdStand.z - at.z) / dt;
+      const v = Math.hypot(vx, vz), most = s.frame ? 3 : 9; if (v > most) { vx *= most / v; vz *= most / v; }
+      enemy.strikeTurn = holdStand.turn;
     } else if (s.leap) {
       // Where it will land is settled as its feet leave the ground, so a step aside beats it. Then it slides on over the floor.
       if (s.time < .42) { const v = 3 * (1 - s.time / .42) ** 1.5; vx = dx / far * v; vz = dz / far * v; }    // running on into the crouch
       else if (s.time < 1.2) {
-        if (!s.vx && !s.vz) { const v = Math.min(10.5, Math.max(2, (far - .75) / .32)); s.vx = dx / far * v; s.vz = dz / far * v; }
+        if (!s.vx && !s.vz) {
+          if (track) standAt(holdStand, s.name, track, hold.from, frame); else { holdStand.x = tx; holdStand.z = tz; }
+          const fx = holdStand.x - at.x, fz = holdStand.z - at.z, f = Math.hypot(fx, fz) || .001, v = Math.min(10.5, Math.max(2, f / (hold ? hold.from - s.time : .32)));
+          s.vx = fx / f * v; s.vz = fz / f * v;
+        }
+        enemy.strikeTurn = yawFromDirection(s.vx, s.vz);
         const k = s.time < .76 ? 1 : Math.exp(-7 * (s.time - .76));
         vx = s.vx * k; vz = s.vz * k;
       }
-    } else if (s.landed < s.hits.length) {
-      const stand = hold ? apart(s.name, s.time) : STAND[s.name] ?? .85, by = hold ? hold.from : s.hits[s.landed];
-      if (far > stand + .05 || far < stand - .08) {
-        const v = clamp((far - stand) / Math.max(.08, by - s.time), -1.6, s.hits[0] > .9 ? 1.5 : 3.6); // in a slow, heavy blow the feet are planted
-        vx = dx / far * v; vz = dz / far * v;
-      }
+    } else if (hold && !s.tried) {                                               // round to your left side, never through you, and no faster than a stride: a step aside beats it
+      s.came ??= coming(track, frame, at.x, at.z, enemy.mesh.rotation.y);
+      standAt(holdStand, s.name, track, s.time, frame, s.came);
+      vx = (holdStand.x - at.x) / dt; vz = (holdStand.z - at.z) / dt;
+      const v = Math.hypot(vx, vz); if (v > 4.4) { vx *= 4.4 / v; vz *= 4.4 / v; }
+      enemy.strikeTurn = holdStand.turn;
+    } else if (anim.roomOf(s.name)) {                                            // at arm's length, and beside the gun
+      const f = frameOf(enemyTarget), way = around(f, at.x, at.z).way, stand = roomAt(anim.roomOf(s.name), s.time + .08, way), going = s.landed < s.hits.length;
+      const v = clamp((far - stand) / .12, -3.4, going ? s.hits[0] > .9 ? 1.5 : 3.6 : 0);       // in a slow, heavy blow the feet are planted
+      const beside = STAND.beside * Math.PI / 180, side = going && way > -.7 && way < beside ? Math.min(1.6, (beside - way) * far * 6) : 0;
+      vx = dx / far * v - dz / far * side; vz = dz / far * v + dx / far * side;
     }
     enemy.smoothVelX = vx; enemy.smoothVelZ = vz;
     if (vx || vz) tryMoveEnemy(enemy, vx * dt, vz * dt);
     while (s.landed < s.hits.length && s.time >= s.hits[s.landed]) {
       s.landed++; enemy.attackPulse = 1;
       const yawNow = enemy.mesh.rotation.y, ahead = (-Math.sin(yawNow) * dx - Math.cos(yawNow) * dz) / far;
-      if (far > (s.leap ? 1.4 : 1.5) || (ahead < .25 && far > .5 && !s.held)) { if (!s.held) anim.missed(s); s.air = s.landed === s.hits.length; continue; }
+      if (far > (s.leap ? 1.4 : s.held ? 1.5 : roomAt(anim.roomOf(s.name), s.time, 0) + STAND.reach) || (ahead < .25 && far > .5 && !s.held)) { if (!s.held) anim.missed(s); s.air = s.landed === s.hits.length; continue; }
       const thump = s.leap && s.landed === 1;                                     // the body arriving; the teeth come after
       const damage = Math.round((enemy.damage[0] + Math.random() * (enemy.damage[1] - enemy.damage[0])) * s.weight * (thump ? .5 : 1));
       if (landEnemyBlow(enemy, enemyTarget, damage, thump ? 4.8 : s.held ? -2.2 : s.landed < s.hits.length ? 1.5 : 6.4)) return "killed";
@@ -22074,7 +22115,7 @@ async function spawnEnemies(wave, options: any = {}) {
   let rollWaits = false;
   function updateMoves(dt, f, s, sprinting, forward, right) {
     const shift = keys.has("ShiftLeft") || keys.has("ShiftRight") || touchInput.sprint;
-    const crouch = keys.has("KeyC") || touchCrouch, space = keys.has("Space");
+    const crouch = (keys.has("KeyC") || touchCrouch) && !player.heldBy, space = keys.has("Space");
     // Straight ahead with Shift is the sprint jump; to a side or back it is a roll.
     const rollKeys = space && shift && (Math.abs(s) > .3 || f < -.3);
     // Pressed a moment before the last move is over, it waits for it instead of turning into a jump.
@@ -23053,10 +23094,14 @@ async function spawnEnemies(wave, options: any = {}) {
       // here would have made the gap *worse*, so this is a fixed contact distance
       // instead. Ranged/lightning types keep the original 1.28 band unchanged
       // (their own retreat logic, unrelated to melee contact).
-      const meleeCloseRange = (enemy.ranged || enemy.lightning) ? 1.28 : enemy.mesh.userData.zombieAnim?.strain?.low ? 1.2 : 0.85;
+      const meleeCloseRange = (enemy.ranged || enemy.lightning) ? 1.28 : enemy.mesh.userData.zombieAnim?.strain?.low ? 1.2 : isZombie ? STAND.near : 0.85;
       const striking = isZombie && !lured && !megaBlasting ? updateZombieStrike(enemy, enemyTarget, trueX, trueZ, los, dt) : "";
       if (striking === "killed") return;
       if (striking) { /* the blow carries it */ }
+      else if (isZombie && dist < STAND.near - .1 && dist > .01) {                  // walk into it and it gives way: nobody goes through anybody
+        const v = Math.min(4, (STAND.near - dist) * 8);
+        tryMoveEnemy(enemy, -dirNormX * v * dt, -dirNormZ * v * dt); enemy.smoothVelX = enemy.smoothVelZ = 0;
+      }
       else if (!megaBlasting && enemy.aggroed && dist > meleeCloseRange) {
         let siegeTooClose = false;
         let target = null;
@@ -23280,6 +23325,7 @@ async function spawnEnemies(wave, options: any = {}) {
         const prevYaw = enemy.visualYaw;
         enemy.visualYaw = dampValue(enemy.visualYaw, enemy.visualYaw + angleDelta(enemy.visualYaw, targetYaw), enemy.fleeing ? 9 : isCharacterEnemy ? 5.2 : 12, dt);
         enemy.visualTurn = angleDelta(prevYaw, enemy.visualYaw) / Math.max(0.001, dt);
+        if (enemy.strike && enemy.strikeTurn != null) enemy.visualYaw += angleDelta(enemy.visualYaw, enemy.strikeTurn) * (enemy.strike.held ? 1 : 1 - Math.exp(-22 * dt)); // a hold says which way it stands
         enemy.mesh.rotation.y = enemy.visualYaw;
       }
 
@@ -28514,7 +28560,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const spike = jump > 500 && jump > lastMouseJump * 8;
     lastMouseJump = jump;
     if (spike) return;
-    const aimScale = adsLookScale * (1 + (prefs.adsSens / 100 - 1) * (viewState.ads || 0));
+    const aimScale = (player.heldBy ? HOLD.turn : 1) * adsLookScale * (1 + (prefs.adsSens / 100 - 1) * (viewState.ads || 0));
     yaw.rotation.y -= e.movementX * lookSens.x * aimScale * (prefs.invertX ? -1 : 1);
     pitch.rotation.x -= e.movementY * lookSens.y * aimScale * (prefs.vertSens / 100) * (invertY ? -1 : 1);
     pitch.rotation.x = Math.max(-1.2, Math.min(1.2, pitch.rotation.x));
@@ -28591,8 +28637,9 @@ async function spawnEnemies(wave, options: any = {}) {
 
     function applyLook(dx, dy) {
       if (game.state !== "playing") return;
-      yaw.rotation.y   -= dx * LOOK_SENS * lookSensMul;
-      pitch.rotation.x -= dy * LOOK_SENS * lookSensMul;
+      const heavy = player.heldBy ? HOLD.turn : 1;                  // something hangs on your arm
+      yaw.rotation.y   -= dx * LOOK_SENS * lookSensMul * heavy;
+      pitch.rotation.x -= dy * LOOK_SENS * lookSensMul * heavy;
       pitch.rotation.x = Math.max(-1.2, Math.min(1.2, pitch.rotation.x));
     }
 

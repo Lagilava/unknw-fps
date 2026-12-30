@@ -293,3 +293,17 @@ class Move:
                 y = p.soles()[i*2:i*2+2, 1].min()
                 if y < 0: keep = {b: p.D[b] for b in (x + "Foot", x + "ToeBase")}; leg(p, x, p.at(x + "Foot") - [0, y, 0]); p.D.update(keep)
         s.low = low - drop
+
+# ── the whole skeleton ──
+FINGERS = [f"{s}Hand{f}{i}" for s in ("Left", "Right") for f in ("Thumb", "Index", "Middle", "Ring", "Pinky") for i in (1, 2, 3)]
+KEYED = [*BONES, *FINGERS, "JawDowm", "JawUp"]
+def whole(pose, jaw, claw):
+    """The pose with jaw and fingers, which follow from two numbers."""
+    D = dict(pose.D)
+    D["JawDowm"], D["JawUp"] = D["Head"] @ about(X, 34 * jaw), D["Head"] @ about(X, -9 * jaw)
+    for b in FINGERS:
+        m = 1 if b.startswith("Left") else -1; j = int(b[-1]); thumb = "Thumb" in b
+        fan = {"Index": 9, "Middle": 2, "Ring": -4, "Pinky": -12}.get(b.replace("Left", "").replace("Right", "")[4:-1], 0) * (1 - claw) if j == 1 else 0
+        curl = (6 + 22 * claw if thumb else (8 if j == 1 else 26) + (46 if j == 1 else 52) * claw)
+        D[b] = D[SKELETON[b][2]] @ about(Y, -m * fan) @ about(Z, -m * curl)
+    return D

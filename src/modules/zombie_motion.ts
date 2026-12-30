@@ -1,12 +1,18 @@
 // The zombie's moves, animated in Blender from recordings of real people (choreography/zombies.py), and who does what.
 // This module only reads the file and deals the parts; zombie_character.ts plays them.
 
+import { readHold, type HoldTrack, type Room } from "./zombie_hold";
+
 export interface ZombieMove {
   clip: any; seconds: number; loop: boolean;
   /** Metres a second the feet of a gait cover at the model's own size. */
   speed: number;
   /** Seconds into a blow at which it lands. */
   hits: number[];
+  /** In a hold: where it stands to whoever it has, and what it hangs on to. */
+  hold?: HoldTrack;
+  /** In any other blow: how near it may stand at each frame, in metres, before somebody's face and to their back. */
+  room?: Room;
 }
 export type ZombieMoves = Record<string, ZombieMove>;
 
@@ -68,7 +74,8 @@ export function readZombieMotion(THREE: any, data: any): ZombieMoves {
     }
     tracks.push(new THREE.VectorKeyframeTrack("mixamorigHips.position", times, unpack(m.hips, 2000)));
     const seconds = (m.frames - 1) / data.fps;
-    moves[name] = { clip: new THREE.AnimationClip(name, seconds, tracks), seconds, loop: m.loop, speed: m.speed, hits: m.hits };
+    moves[name] = { clip: new THREE.AnimationClip(name, seconds, tracks), seconds, loop: m.loop, speed: m.speed, hits: m.hits, hold: m.hold && readHold(m.hold, data.fps, unpack),
+      room: m.room && { fps: data.fps, front: unpack([m.room[0]], 100), back: unpack([m.room[1]], 100) } };
   }
   return moves;
 }

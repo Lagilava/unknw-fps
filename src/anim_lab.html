@@ -17,7 +17,6 @@ import { prepareZombieClips } from './modules/zombie_clips.js';
 import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS } from './modules/zombie_assets.js';
 import { createStormWarden, loadDroneMotion } from './modules/storm_warden.js';
 import { celestialPlates } from './modules/celestial_plates.js';
-import { HOLDS, apart } from './modules/zombie_hold.js';
 import { fitModel } from './modules/model_fit.js';
 import { IMPACT_PROFILES, resolveImpact, newStability, stepStability } from './modules/combat_impact.js';
 
@@ -205,33 +204,11 @@ function look(a, view, zoom) {
   camera.position.copy(at).addScaledVector(v, d); camera.lookAt(at);
   sun.position.set(at.x + 4, 8, at.z + 5); sun.target.position.copy(at);
 }
-/** The player, to be taken hold of: `victim` is the address of a GLB from export-player-hold.cjs. `gap` metres off, facing the zombie turned by `turn`.
- *  Both are carried as the game carries them, so the hands can be judged on a real body. */
-let playerModel;
-async function somebody(address) {
-  playerModel ??= (await loader.loadAsync(url(address))).scene;
-  const root = new THREE.Group(), model = skeletonClone(playerModel); root.add(model);
-  const joint = n => { let b; model.traverse(o => { if (!b && o.name.replace(/:/g, '').replace('mixamorig', '') === n) b = o; }); return b; };
-  const names = { armL: 'LeftArm', armR: 'RightArm', legL: 'LeftUpLeg', legR: 'RightUpLeg', kneeL: 'LeftLeg', kneeR: 'RightLeg' }, body = {}; for (const k in names) body[k] = new THREE.Vector3();
-  const bones = Object.fromEntries(Object.entries(names).map(([k, n]) => [k, joint(n)])), hips = joint('Hips'), at = new THREE.Vector3();
-  model.updateWorldMatrix(true, true); hips.getWorldPosition(at); model.position.x -= at.x; model.position.z -= at.z;
-  return { root, body,
-    start(a, blow, gap, turn) { this.blow = blow; this.z = gap; root.position.set(0, 0, gap); root.rotation.y = turn; },
-    step(a, dt) {
-      const h = HOLDS[this.blow], t = a.e.strike?.time ?? -1, z = a.mesh.position;
-      if (!h) { if (this.blow === 'pounceMiss') { z.z += (t > .42 && t < .76 ? 7 : t >= .76 && t < 1.15 ? 7 * Math.exp(-7 * (t - .76)) : 0) * dt; root.position.x = -1.1; } return; }
-      const fly = this.blow === 'pounce'; a.e.victim = null;
-      if (t > (fly ? .42 : 0) && t < h.from) z.z += (this.z - apart(this.blow, t) - (fly ? .14 : 0) - z.z) * Math.min(1, dt / Math.max(dt, h.from - t));
-      if (t >= h.from && t < h.to) { if (fly) root.position.z = this.z + .7 * (1 - Math.exp(-5 * (t - h.from))); z.z += (root.position.z - apart(this.blow, t) - z.z) * Math.min(1, dt * 14); }
-      root.updateMatrixWorld(true); for (const k in body) bones[k].getWorldPosition(body[k]); if (t >= 0) a.e.victim = body;
-    } };
-}
 /** A strip of `count` pictures evenly spread over the move (or between from/to seconds). */
-async function film(kind, name, { view = 'three', count = 12, cols = 6, w = 260, h = 300, zoom = 1, from = 0, to, foe, victim, gap = 1.3, turn = 0 } = {}) {
+async function film(kind, name, { view = 'three', count = 12, cols = 6, w = 260, h = 300, zoom = 1, from = 0, to, foe } = {}) {
   const a = await actor(kind), [seconds, move] = movesOf(kind)[name];
   scene.add(a.mesh); start(a);
   if (kind === 'zombie' && name !== 'alert') { a.e.aggroed = false; }
-  const prey = victim ? await somebody(victim) : null; if (prey) { scene.add(prey.root); prey.start(a, name.slice(5), gap, turn); }
   const end = to ?? seconds, sheet = document.createElement('canvas'), rows = Math.ceil(count / cols);
   sheet.width = cols * w; sheet.height = rows * h;
   const g = sheet.getContext('2d'); renderer.setPixelRatio(1); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
@@ -245,9 +222,9 @@ async function film(kind, name, { view = 'three', count = 12, cols = 6, w = 260,
       const x = shot % cols * w, y = (shot / cols | 0) * h;
       g.drawImage(renderer.domElement, x, y); g.fillStyle = '#fff'; g.font = '13px monospace'; g.fillText(a.t.toFixed(2) + 's', x + 6, y + 16); shot++;
     }
-    prey?.step(a, 1 / 60); step(a, move, 1 / 60);
+    step(a, move, 1 / 60);
   }
-  if (body) scene.remove(body); if (prey) scene.remove(prey.root);
+  if (body) scene.remove(body);
   scene.remove(a.mesh); a.body.dispose();
   return sheet.toDataURL('image/jpeg', .9);
 }

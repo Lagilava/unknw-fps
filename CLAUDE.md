@@ -1002,11 +1002,18 @@ cannot be judged from one still: film it as a strip.
     with mass managed. Rake, chop, backhand and slam have a second ending `<blow>Miss` for when nobody is there; `missed()` in `zombie_character.ts` switches. Nothing is simulated in play.
   - **Keep the arms the recorded person had** (the wild swings, with arms invented over a recording, "whole animation" had to be redone). They are now a man fighting off a wasp (76_05), only thrown
     further out. The simulation once let the leap sink until its knees were .3 m under the floor: `air` keeps the legs with the hips in flight, `KNEE` stops the sinking. Look at the last pose of a blow too, it is held.
-  - **A zombie takes hold of you** (asked for: "that the zombie actually holds the player"): `latch` (standing), `pounce` (the leap) and `climb` (off the ground: legs, hips, shoulders).
-    `modules/zombie_hold.ts` has the seconds, places and rules; `updateZombieStrike` decides at `hold.from`, `gripOf` finds the shoulders and legs of whoever is there and `zombie_body.ts` lays
-    the hands on them. Held, you walk at a third, cannot sprint or jump, can still shoot. The knife (Q, any distance), a roll or a third of its health in bullets gets it off (`letGo`).
-    One at a time, then 3 s of peace (`grabRest`). If nobody is there the `...Miss` ending plays: the leap skids past on its belly. The body between is measured from `apart(name, time)`:
-    change a hold's distance in Blender and there. The player's own answer is `held_clip.ts` (`bake-held-clip.py`); keep the chest from turning, or the rifle leaves the shoulder.
+  - **Every blow is animated against the player's body, never alone** (reported: "the zombie go through the player / wrong placement of hands and the mouth is not even biting the player /
+    the zombie hands can do 360 movements"; they had been animated in an empty scene and code slid the hands on). `held-player.npz` is the player's real skin (`held_player.py`; make it
+    again when the player's model or rifle hold changes). `zombies.py` measures against it: how near a zombie may stand (`zombie_room.py`, `room` in the file), and `hits` are the seconds a claw really touches.
+  - **Joints have limits** (`zombie_joints.py`, every move, every run): wrist, forearm turn, elbow. A new move goes through it by itself; `zombie-joints.test.cjs` fails on a folded wrist or a forearm that spins.
+  - **A zombie takes hold of you** (asked for: "that the zombie actually holds the player"): `latch` (standing), `pounce` (the leap) and `climb` (off the ground). `zombie_holds.py` says what each hand and
+    the teeth are pinned to and when, `contact.py` solves the whole body against the player's skin (a minute each, kept in `held-moves.npz`; run it, then `zombies.py`). It hangs on your left, past the gun:
+    one arm round the backpack, a hand on the upper arm, teeth in the bare side of the neck. The file carries its path round you and the grips (`hold`).
+    - `modules/zombie_hold.ts` has the path, seconds and rules; `updateZombieStrike` decides at `hold.from`, `updateHeld` keeps it on the path as you move and turn, `grasp` in `zombie_body.ts` only corrects
+      the last centimetres. Never let code carry a hand further: change the hold in Blender's scripts.
+    - It only grabs from your front and left; from your right it claws. Held, you walk at a third, turn slower, cannot sprint, jump or crouch, can still shoot. The knife (Q), or a third of its health in
+      bullets gets it off (`letGo`); a roll, slide or jump slips out. One at a time, then 3 s of peace (`grabRest`). Nobody there: the `...Miss` ending. The player's own answer is `held_clip.ts`
+      (`bake-held-clip.py`); keep the chest from turning, or the rifle leaves the shoulder.
   - The scuttler attacks from all fours (asked for): `lowClaw`, `lowClawLeft`, `climb`. It never stands up to swing. The leap is a flat dive with the face first and the arms open;
     knees up and an upright body looked like hopscotch and was laughed at. Their bar for every zombie move: **does this look scary?** Judge it from the player's own camera too.
   - See any of it in the game: `__rbTest.attackWith(0, "climb", 3)` (zombie, move, strain) paused, then `stepCombat` and `tickMovesForTest` in turn, `held()`. Test: `zombie-hold.test.cjs`.

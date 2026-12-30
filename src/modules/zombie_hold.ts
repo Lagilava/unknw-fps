@@ -1,36 +1,44 @@
-// A zombie that has hold of somebody: in which seconds of a blow, with which hand and where, and what gets you out of it.
-// Rules and places only. The poses are animated in Blender (choreography/zombie_moves.py, "taking hold of you") against
-// somebody standing `near` away; zombie_body.ts lays the hands on the points this file finds on whoever is really there.
+// A zombie that has hold of somebody: in which seconds of a blow, where it stands to them, and what gets you out of it.
+// Rules and places only. The poses are worked out against the player's own body (choreography/zombie_holds.py), and with
+// them come, frame by frame, where the zombie stands as the player sees it (`path`) and where its head and wrists are as
+// the bone each of them holds sees it (`grips`). Whoever is really there, it is put in the same place on them.
 
-type Site = "shoulder" | "leg";
 interface Hold {
-  /** Seconds into the blow at which the hands close, and let go. */
+  /** Seconds into the blow at which it has you, and lets go. */
   from: number; to: number;
-  /** Metres between the two bodies meanwhile. `low`: until the second `low[0]` it lies at your feet, `low[1]` away. */
-  near: number; low?: [number, number];
-  /** Where each hand is: [from, to, place]. Between two places it is on its way. */
-  right: [number, number, Site][]; left: [number, number, Site][];
-  /** The seconds the teeth go in. */
-  bites: number[];
+  /** The seconds the teeth go in. `leg`: until this second it is at your leg. */
+  bites: number[]; leg?: number;
+  /** It is slower to get round you: this far at most, in degrees (`HOLD.side`). */
+  round?: number;
 }
 export const HOLDS: Record<string, Hold> = {
-  latch: { from: .42, to: 1.88, near: .66, right: [[.42, 1.88, "shoulder"]], left: [[.42, 1.88, "shoulder"]], bites: [.7, 1.52] },
-  pounce: { from: .74, to: 2.34, near: .66, right: [[.78, 2.34, "shoulder"]], left: [[.8, 2.34, "shoulder"]], bites: [1.2, 2] },
-  // Up from the ground: a leg first, then hand over hand to the shoulders.
-  climb: { from: .38, to: 2.82, near: .7, low: [1.15, 1.04], right: [[.38, 1, "leg"], [1.26, 2.82, "shoulder"]], left: [[.36, 1.24, "leg"], [1.52, 2.82, "shoulder"]], bites: [.62, 1.86, 2.5] },
+  latch: { from: .42, to: 1.88, bites: [.7, 1.52] },
+  pounce: { from: .74, to: 2.34, bites: [1.2, 2] },
+  climb: { from: .38, to: 2.82, bites: [.62, 1.86, 2.5], leg: 1.1, round: 100 },              // a leg first, then hand over hand to the neck
 };
 export const HOLD = {
-  /** Farther than this from each other and it has lost you, in metres. */
-  lost: 1.25,
-  /** How fast you still walk, dragging it along. */
-  speed: .3,
+  /** Closer than this to its place when its hands close, and it has you; farther off it than `lost` later, and it has lost you. Metres. */
+  caught: .5, lost: .65,
+  /** It hangs on your left, past the gun. Coming from here (degrees round you, 0 ahead, left counts up) it gets there without going through you or the barrel. */
+  side: [-25, 168] as [number, number],
+  /** How fast you still walk, dragging it along, and how fast you still turn, with all that on your arm. */
+  speed: .3, turn: .45,
   /** The share of its health that has to be shot off to make it let go. */
   hurt: .3,
   /** Seconds in which nobody takes hold of you again. */
   rest: 3,
 };
-/** Blows that keep farther off than arm's length, in metres: on all fours its head is well ahead of its hips. */
-export const STAND: Record<string, number> = { lowClaw: 1.15, lowClawLeft: 1.15, climbMiss: 1.1 };
+/** Every other blow: it claws you from arm's length (`Room`, choreography/zombie_room.py), and beside the barrel, not through
+ *  it. `beside`: degrees to your left that clear the gun; `near`: no closer than this between blows; `reach`: how much
+ *  farther off you have to be for it to miss. */
+export const STAND = { beside: 20, near: 1.1, reach: .3 };
+export interface Room { fps: number; front: Float32Array; back: Float32Array }
+/** How near it may stand at this second of the blow, `way` round you (radians, 0 ahead). A back has no arms and no gun in the way. */
+export function roomAt(r: Room, time: number, way: number) {
+  const last = r.front.length - 1, f = Math.max(0, Math.min(last, time * r.fps)), i = Math.floor(f), j = Math.min(last, i + 1), k = f - i, b = ease((Math.abs(way) * 180 / Math.PI - 90) / 60);
+  const at = (a: Float32Array) => a[i] * (1 - k) + a[j] * k;
+  return at(r.front) * (1 - b) + at(r.back) * b;
+}
 const ease = (n: number) => { const c = Math.max(0, Math.min(1, n)); return c * c * (3 - 2 * c); };
 
 /** Is this blow, at this second, one that has somebody? */
@@ -39,43 +47,56 @@ export const holding = (strike: { name: string; time: number; held?: boolean } |
   return !!h && strike!.time >= h.from && strike!.time < h.to;
 };
 
-/** How far apart the two bodies stand at this second of the blow. */
-export function apart(name: string, time: number) {
-  const h = HOLDS[name]; if (!h) return 0;
-  return h.low ? h.low[1] + (h.near - h.low[1]) * ease((time - h.low[0]) / .5) : h.near;
+// ── Where it stands ──────────────────────────────────────────────────────────
+export interface Grip { part: "Head" | "LeftHand" | "RightHand"; bone: string; from: number; to: number; first: number; at: Float32Array }
+export interface HoldTrack { fps: number; path: Float32Array; grips: Grip[] }
+/** Out of the motion file: numbers per move, three a frame. */
+export function readHold(m: any, fps: number, unpack: (columns: number[][], scale: number) => Float32Array): HoldTrack {
+  const [x, z, turn] = m.path, place = unpack([x, z], 1000), yaw = unpack([turn], 100), path = new Float32Array(yaw.length * 3);
+  for (let i = 0; i < yaw.length; i++) { path[i * 3] = place[i * 2]; path[i * 3 + 1] = place[i * 2 + 1]; path[i * 3 + 2] = yaw[i] * Math.PI / 180; }
+  return { fps, path, grips: m.grips.map((g: any) => ({ ...g, at: unpack(g.at, 1000) })) };
 }
-
-type V = { x: number; y: number; z: number };
-/** The joints a hand can go for, in the world. */
-export interface Body { armL: V; armR: V; legL: V; legR: V; kneeL: V; kneeR: V }
-/** Where a wrist goes, how much of the way there it is, and how the hand lies: which way the fingers point and which way the thumb. */
-export interface Grip { x: number; y: number; z: number; weight: number; finger: V; thumb: V }
-export const newGrip = (): Grip => ({ x: 0, y: 0, z: 0, weight: 0, finger: { x: 0, y: 0, z: 1 }, thumb: { x: 0, y: 1, z: 0 } });
-
-/** Where a hand goes on this body, seen from (x, z). It is worked out from where the zombie stands, not from which way you face:
- *  turn round in its arms and the hands stay on the near sides of you. `side` is 1 for its right hand. */
-function place(out: Grip, body: Body, site: Site, side: number, x: number, z: number) {
-  const a = site === "shoulder" ? body.armL : body.legL, b = site === "shoulder" ? body.armR : body.legR;
-  let mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, mz = (a.z + b.z) / 2;
-  if (site === "leg") { const k = .45; mx += ((body.kneeL.x + body.kneeR.x) / 2 - mx) * k; my += ((body.kneeL.y + body.kneeR.y) / 2 - my) * k; mz += ((body.kneeL.z + body.kneeR.z) / 2 - mz) * k; }
-  const d = Math.hypot(mx - x, mz - z) || 1, fx = (mx - x) / d, fz = (mz - z) / d;       // the way it reaches
-  const rx = -fz, rz = fx;                                                              // its right hand's side
-  const wide = Math.abs((b.x - a.x) * rx + (b.z - a.z) * rz) / 2 + (site === "shoulder" ? .03 : .1), back = site === "shoulder" ? .1 : .06;
-  out.x = mx + rx * side * wide - fx * back; out.y = my + (site === "shoulder" ? .1 : 0); out.z = mz + rz * side * wide - fz * back;
-  const f = out.finger, t = out.thumb;
-  if (site === "shoulder") { f.x = fx - rx * side * .15; f.y = -.62; f.z = fz - rz * side * .15; t.x = -rx * side; t.y = 0; t.z = -rz * side; }   // over the top, fingers down the back of it
-  else { f.x = fx - rx * side * .5; f.y = -.1; f.z = fz - rz * side * .5; t.x = 0; t.y = 1; t.z = 0; }                                            // round the outside of the leg
-}
-/** Where the hand on `side` should be now, and how much of the way there it is. */
-export function gripOf(out: Grip, name: string, time: number, side: number, body: Body, x: number, z: number): Grip {
-  out.weight = 0; const spans = HOLDS[name]?.[side > 0 ? "right" : "left"]; if (!spans) return out;
-  for (let i = 0; i < spans.length; i++) {
-    const [from, to, site] = spans[i], next = spans[i + 1];
-    if (time < from - .12) break;
-    if (time >= to && next && time >= next[0] - .12) continue;
-    place(out, body, site, side, x, z);
-    out.weight = ease((time - from + .12) / .14) * (1 - ease((time - to) / .14));
-    break;
-  }
+function sample(out: number[], from: Float32Array, frame: number) {
+  const last = from.length / 3 - 1, f = Math.max(0, Math.min(last, frame)), i = Math.floor(f), j = Math.min(last, i + 1), k = f - i;
+  for (let c = 0; c < 3; c++) out[c] = from[i * 3 + c] * (1 - k) + from[j * 3 + c] * k;
   return out;
+}
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** Somebody's place and which way they face, as the game turns them (0 looks along -z). */
+export interface Frame { x: number; z: number; turn: number }
+export interface Stand { x: number; z: number; turn: number }
+const spot = [0, 0, 0];
+/** Where round somebody a point is: metres off, and radians from straight ahead, their left counting up. */
+export function around(f: Frame, x: number, z: number) {
+  const dx = x - f.x, dz = z - f.z, s = Math.sin(f.turn), c = Math.cos(f.turn);
+  return { far: Math.hypot(dx, dz), way: Math.atan2(-dx * c + dz * s, -dx * s - dz * c) };
+}
+/** Can it get to its place on your left from there? */
+export const comesAt = (name: string, f: Frame, x: number, z: number) => { const d = around(f, x, z).way * 180 / Math.PI; return d > HOLD.side[0] && d < (HOLDS[name].round ?? HOLD.side[1]); };
+
+/** How it came: what is left between where it was and where the move begins, as distance and as the way round you. */
+export interface Coming { far: number; way: number; turn: number }
+export function coming(track: HoldTrack, f: Frame, x: number, z: number, turn: number): Coming {
+  sample(spot, track.path, 0); const a = around(f, x, z);
+  return { far: a.far - Math.hypot(spot[0], spot[1]), way: wrap(a.way - Math.atan2(spot[0], spot[1])), turn: wrap(turn - f.turn - spot[2]) };
+}
+/** Where it should be at this second. It comes round you, never through you: what `from` is off by melts away until the hands close. */
+export function standAt(out: Stand, name: string, track: HoldTrack, time: number, f: Frame, from?: Coming): Stand {
+  sample(spot, track.path, time * track.fps);
+  let far = Math.hypot(spot[0], spot[1]), way = Math.atan2(spot[0], spot[1]), turn = spot[2];
+  if (from) {
+    const by = HOLDS[name].from, first = 1 - ease(time / (by * .8)), later = 1 - ease(time / by);
+    far = Math.max(far + from.far * later, Math.min(1, first * 1.1)); way += from.way * first; turn += from.turn * first;
+  }
+  const s = Math.sin(f.turn + way), c = Math.cos(f.turn + way);
+  out.x = f.x - s * far; out.z = f.z - c * far; out.turn = f.turn + turn;
+  return out;
+}
+
+/** How much this grip holds at this second, and where it is on the bone it holds (`out`, metres, in the bone's own directions). */
+export function gripAt(out: number[], g: Grip, time: number, fps: number) {
+  const w = ease((time - g.from) / .14) * (1 - ease((time - g.to + .12) / .12));
+  if (w > 0) sample(out, g.at, time * fps - g.first);
+  return w;
 }

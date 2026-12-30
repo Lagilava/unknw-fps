@@ -10,7 +10,7 @@
 
 import { createBlendLayer, measureGait } from "./anim_blend";
 import { createZombieBody } from "./zombie_body";
-import { gripOf, HOLDS, newGrip } from "./zombie_hold";
+import { gripAt, HOLDS } from "./zombie_hold";
 import { dealStrain, STRAINS, type ZombieMoves } from "./zombie_motion";
 
 // Measured clip ground speeds, shared by every zombie built from the same clip set.
@@ -88,7 +88,19 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   const part = (role: "chase" | "prowl" | "idle", stock: string) => has(strain[role]) ? strain[role] : stock;
   const pick = (from: string[]) => from[Math.floor(Math.random() * from.length)];
   const body = createZombieBody(THREE, root, model);
-  const grips = [newGrip(), newGrip()];   // right hand, left hand
+  // What it hangs on to, in the world: its head, right wrist and left wrist, and how firmly.
+  const grips = [0, 1, 2].map(() => ({ at: new THREE.Vector3(), weight: 0 })), GRIP = { Head: 0, RightHand: 1, LeftHand: 2 };
+  const onBone = [0, 0, 0], gripTmp = new THREE.Vector3(), boneTurn = new THREE.Quaternion(), boneSize = new THREE.Vector3();
+  function takeHold(track: any, time: number, victim: any) {
+    for (const g of grips) g.weight = 0;
+    for (const g of track.grips) {
+      const w = gripAt(onBone, g, time, track.fps), to = grips[GRIP[g.part]], bone = victim[g.bone];
+      if (w <= to.weight || !bone) continue;
+      bone.matrixWorld.decompose(gripTmp, boneTurn, boneSize);
+      to.weight = w; to.at.fromArray(onBone).applyQuaternion(boneTurn).add(gripTmp);
+    }
+    return grips;
+  }
   const home = model.position.clone();
   const gaitPhase = Math.random() * Math.PI * 2;   // random clip start, so footfalls never line up in a crowd
   const speedJitter = 0.9 + Math.random() * 0.2;   // ±10% personal cadence
@@ -369,10 +381,9 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
       distance = Math.hypot(tx, tz);
       bearing = Math.atan2(-(tx * c - tz * s), -(tx * s + tz * c));
     }
-    const victim = swinging && mesh && enemyRef.victim;                       // the joints of whoever it has hold of
-    if (victim) for (let i = 0; i < 2; i++) gripOf(grips[i], swinging, strike.time, i ? -1 : 1, victim, mesh.position.x, mesh.position.z);
+    const track = swinging && moves[swinging]?.hold, victim = track && enemyRef.victim;       // the joints of whoever it has hold of
     body.update(dt, {
-      grips: victim ? grips : undefined,
+      grips: victim ? takeHold(track, strike.time, victim) : undefined,
       distance, bearing, targetHeight: 1.5, hunting: aggroed, speed: visualSpeed, accel, turn: enemyRef?.visualTurn || 0,
       stride: clamp(visualSpeed / 4, 0, 1), crawling: crawling || activeName === "scuttle" || OWN_BODY.has(swinging), busy: elapsed < onceLockUntil, striking,
       wounds: enemyRef?.maxHp > 0 ? clamp(1 - (enemyRef.hp / enemyRef.maxHp) / .45, 0, 1) : 0,
@@ -390,7 +401,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   }
 
   /** A blow for the game to time: its name and when it lands. Never the same twice running. Null without the Blender moves. */
-  /** `barred`: somebody has hold of you already, or just had. */
+  /** `barred`: somebody has hold of you already, or just had, or it could not get round to its place. */
   function chooseBlow(leap = false, barred = false) {
     const from = leap ? ["pounce"] : strain.blows.filter(n => n !== lastBlow && moves[n] && !(barred && HOLDS[n])), name = pick(from), m = moves[name];
     if (!m) return null;
@@ -411,7 +422,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   return {
     /** Stops where it is and lifts its head. The strains that run on all fours come up onto their feet for it. */
     lift() { if (dead || !has("lift")) return; playOnce("lift", .16); body.cue("lift"); },
-    perform: body.perform, chooseBlow, missed, setStrain,
+    perform: body.perform, holdOf: (name: string) => moves[name]?.hold, roomOf: (name: string) => moves[name]?.room, jaw: model.getObjectByName("mixamorigJawUp"), chooseBlow, missed, setStrain,
     get strain() { return strain; }, get prowlSpeed() { return nativeSpeed[part("prowl", "walk")]; }, get strainIndex() { return STRAINS.indexOf(strain); },
     root, model, mixer, actions, update, playOnce, setDead, dispose,
     visualSize, scale,
