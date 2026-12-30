@@ -1503,6 +1503,16 @@ and density → split tone) with two settings, both working on display-referred 
   the canvas filter is `none` unless the player moves the contrast/saturation sliders.
 - Cinematic FOV offset: `-4°`.
 
+### The colour grading room (`?grade`)
+
+Asked for: a panel to grade both looks on every wave, "not to play but just to see the game with the players and enemies frozen". Open the game with `?grade`
+(live: `play/?grade`). It is the game itself at the High level, without anybody's saved settings (`GRADING` in `settings.ts`), sound or menu.
+- `modules/grade_sheet.ts` is the values (`FIELDS`, `npm run test:grading`), `modules/grade_panel.ts` the panel, neutral grey so it does not colour the eye. The game's part is
+  "Colour grading room" in `three_fps_game.ts`: one cast on every wave, `GRADE_PLACES`, and `gradeRoom`, which `showLook`, `renderScene` and the meter ask first.
+- Lagilava grades there and sends the copied text. `finished` holds the final numbers per wave, `shifts` how far each scope was moved. Put `default` → "all" into `STANDARD_LOOK`,
+  cinematic waves into `film` in `arena_weather.ts`, blackouts into `blackoutLook`. `bloom` is the strength of `bloomPass`. The default look has no grade per wave yet: build it if one is sent.
+- A new number in `Look` needs a `FIELDS` entry. `COLOUR` is applied after all of it and has no slider.
+
 ## Common Gotchas
 
 1. **`captureWeaponAnimationBases` must be called on clean rotation.** The function resets `weapon.gun.rotation` to `{0, π/2, 0}` before saving. Never call it while recoil/pack-a-punch animations are mid-flight or the gun permanently drifts.

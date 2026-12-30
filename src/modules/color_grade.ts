@@ -18,6 +18,8 @@ export interface Look {
   exposure: number;
   /** White balance: + is warmer, - is cooler. */
   warmth: number;
+  /** Across that: + is pinker, - is greener. */
+  tint: number;
   blackPoint: number;
   whitePoint: number;
   gamma: number;
@@ -52,7 +54,7 @@ export interface Look {
 const LOOK_OFF = { halation: 0, glow: 0, vignette: 0, grain: 0, soft: 0, chroma: 0, chromaOffset: 0.0016, focus: 0 };
 
 export const STANDARD_LOOK: Look = {
-  ...LOOK_OFF, exposure: 0.92, warmth: 0, blackPoint: 0.012, whitePoint: 1, gamma: 1, curve: 0.5,
+  ...LOOK_OFF, exposure: 0.92, warmth: 0, tint: 0, blackPoint: 0.012, whitePoint: 1, gamma: 1, curve: 0.5,
   saturation: 0.96, vibrance: 0, density: 0.12, teal: 0,
   shadowTint: [-0.006, 0, 0.006], highTint: [0.006, 0.002, -0.004],
   halation: 0.12, vignette: 0.16, grain: 0.016, adapt: 1,
@@ -60,7 +62,7 @@ export const STANDARD_LOOK: Look = {
 
 /** What every weather's film grade starts from. */
 export const CINEMATIC_LOOK: Look = {
-  exposure: 0.88, warmth: 0, blackPoint: 0.02, whitePoint: 0.96, gamma: 1, curve: 0.64,
+  exposure: 0.88, warmth: 0, tint: 0, blackPoint: 0.02, whitePoint: 0.96, gamma: 1, curve: 0.64,
   saturation: 0.94, vibrance: 0.06, density: 0.2, teal: 0,
   shadowTint: [-0.014, 0, 0.016], highTint: [0.022, 0.008, -0.016],
   halation: 0.35, glow: 0.75, vignette: 0.34, grain: 0.022, soft: 1, chroma: 0.8, chromaOffset: 0.0016, focus: 1, adapt: 0.7,
@@ -87,7 +89,7 @@ export function mixLook(a: Look, b: Look, t: number): Look {
 export function blackoutLook(look: Look): Look {
   const film = look !== STANDARD_LOOK && look !== RECORDED_LOOK;
   return {
-    ...look, exposure: 1, warmth: 0, blackPoint: 0, whitePoint: 1, gamma: 1, curve: film ? 0.35 : 0.12,
+    ...look, exposure: 1, warmth: 0, tint: 0, blackPoint: 0, whitePoint: 1, gamma: 1, curve: film ? 0.35 : 0.12,
     saturation: 1, vibrance: 0, density: 0, teal: 0, adapt: 0,
     // On film the dark is cold and whatever burns is warm.
     shadowTint: film ? [-0.055, 0.002, 0.045] : [0, 0, 0.001], highTint: film ? [0.05, 0.012, -0.04] : [0, 0, 0],
@@ -99,7 +101,7 @@ export function blackoutLook(look: Look): Look {
 const LUMA = "vec3(0.2126, 0.7152, 0.0722)";
 const f = (n: number) => { const s = String(+n.toFixed(5)); return /[.e]/.test(s) ? s : `${s}.0`; };
 const v3 = (a: number[]) => `vec3(${a.map(f).join(", ")})`;
-const balance = (warmth: number): [number, number, number] => [1 + warmth * 0.8, 1, 1 - warmth * 1.3];
+const balance = ({ warmth, tint }: Look): [number, number, number] => [1 + warmth * 0.8 + tint * 0.4, 1 - tint * 0.6, 1 - warmth * 1.3 + tint * 0.4];
 
 /** Colour kept at the very end of either look, blackouts too: about a tenth less overall (asked for,
  *  "when the game is too saturated, it looks cartoony"). The player's own slider stays at 100%. */
@@ -157,7 +159,7 @@ function lookGLSL(name: string, x: Record<string, string>) {
 export function installStandardToneMapping(THREE: any) {
   const L = STANDARD_LOOK;
   const body = lookGLSL("rbStandardLook", {
-    balance: v3(balance(L.warmth)), blackPoint: f(L.blackPoint), whitePoint: f(L.whitePoint), gamma: f(L.gamma),
+    balance: v3(balance(L)), blackPoint: f(L.blackPoint), whitePoint: f(L.whitePoint), gamma: f(L.gamma),
     curve: f(L.curve), saturation: f(L.saturation), vibrance: f(L.vibrance), density: f(L.density), teal: f(L.teal),
     shadowTint: v3(L.shadowTint), highTint: v3(L.highTint),
   });
@@ -291,7 +293,7 @@ export function createGradeShader(THREE: any) {
 export function applyLook(uniforms: any, look: Look, eye = { x: 1, y: 1, z: 1 }) {
   const take = (v: number) => 1 + (v - 1) * look.adapt;
   uniforms.uEye.value.set(take(eye.x), take(eye.y), take(eye.z));
-  uniforms.uBalance.value.set(...balance(look.warmth));
+  uniforms.uBalance.value.set(...balance(look));
   uniforms.uBlackPoint.value = look.blackPoint;
   uniforms.uWhitePoint.value = look.whitePoint;
   uniforms.uGamma.value = look.gamma;
