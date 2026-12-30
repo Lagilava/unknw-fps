@@ -757,6 +757,7 @@ once per enemy per frame returns its `mind`; `update` once per frame runs one sq
   Relay rushes and blackouts are `informed`.
 - **Roles** (`tactical_roles.ts`) last seconds and send people to a place (`cover_resolver.ts`: places are surveyed once, a row
   a frame, with a bit per side for cover). `takeStation` lays that over the type's own brain. `station()` is the peek and duck cycle.
+- **Nobody falls back because they are hurt** (a standing rule). Health may not change where an enemy goes. Running when the Warden falls is something else, and stays.
 - **Attacks take turns** (`attack_coordinator.ts`): ask `may(enemy, type)` before starting anything new, and wait a moment on a no.
 - **When the Warden falls** (`warden_fall.ts`; stage one of making enemy decisions visible: a tell, one big act readable at 20 m without sound, then an opening).
   Everyone it was leading answers within half a second, `mind.shock`: a drone is `cut` (jerks, drifts, casts nothing), of the crew the nearest one shouts (`call`), one fires over
