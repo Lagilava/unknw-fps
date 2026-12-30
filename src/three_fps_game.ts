@@ -29104,6 +29104,7 @@ async function spawnEnemies(wave, options: any = {}) {
             o.frustumCulled = true;
           }
         });
+        (def as any).dress?.(THREE, obj); // its own finish (modules/landmarks.ts), before soakWorld wraps it
         mergeLoadedModel(obj); // collapse the model's shared-material sub-meshes → fewer draws
         group.add(obj);
         if (def.collider && typeof window.__extAddCollider === "function") {
