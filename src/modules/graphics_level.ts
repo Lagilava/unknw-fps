@@ -105,6 +105,9 @@ function lookAtMachine(): Machine {
   return { chip, weak, cores: nav.hardwareConcurrency || 4, memory: typeof nav.deviceMemory === "number" ? nav.deviceMemory : null, mobile: /Mobi|Android|iPhone|iPad/.test(nav.userAgent) };
 }
 
+/** Everything switched on, whatever this machine is set to: for looking at the picture, not for playing. */
+export const fullProfile = (): DeviceProfile => ({ level: "high", mobile: false, ...DESKTOP.high });
+
 /** Read once, before anything is built. `returning` = this browser has settings from an earlier visit. */
 export function deviceProfileNow(returning: boolean): DeviceProfile {
   const mobile = /Mobi|Android|iPhone|iPad/.test(navigator.userAgent);

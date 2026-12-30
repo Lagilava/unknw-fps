@@ -596,10 +596,11 @@
       const wall = plaster || [M.brick, M.brickDark, M.concrete, M.stone].includes(material);
       const paving = material === M.sidewalk, marking = material === M.white || material === M.yellow;
       const grain = plaster || paving || material === M.concrete || material === M.stone;
-      material.customProgramCacheKey = () => "street-v6-" + (road ? "road" : paint ? "paint" : plaster ? "plaster" : wall ? "wall" : paving ? "paving" : marking ? "marking" : "base") + (grain ? "-g" : "");
+      material.customProgramCacheKey = () => "street-v7-" + (road ? "road" : paint ? "paint" : plaster ? "plaster" : wall ? "wall" : paving ? "paving" : marking ? "marking" : "base") + (grain ? "-g" : "");
       material.onBeforeCompile = shader => {
         ARENA.use(shader); ARENA.useNoise(THREE, shader);
         if (grain) ARENA.useGrain(THREE, shader);
+        if (paint) window.RoomBreachEnvironment.useWearSheet(THREE, shader);
         if (marking) shader.uniforms.roadMap = { value: M.asphalt.map };
         shader.vertexShader = 'varying vec3 vPhotoWorld;\n' + shader.vertexShader;
         shader.vertexShader = shader.vertexShader.replace('#include <worldpos_vertex>', `
@@ -614,6 +615,7 @@
           ${ARENA.lines}
           ${grain ? ARENA.grain : ''}
           ${marking ? 'uniform sampler2D roadMap;' : ''}
+          ${paint ? 'uniform sampler2D propSheet;' : ''}
           float photoHash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
           ${ARENA.noise}
           #define photoNoise rbNoise
@@ -679,13 +681,17 @@
             diffuseColor.rgb *= 1. + .2 * (1. - smoothstep(.0, .9, abs(abs(rp.x) - 8.6))) - .16 * (1. - smoothstep(.1, .5, lane));
           }`}
           ${paint ? `
-          // Fine paint loss clustered around runnels and ground splash.
-          vec2 coatUV=vec2(vPhotoWorld.x+vPhotoWorld.z,vPhotoWorld.y);
-          float run=photoNoise(coatUV*vec2(14.,1.6)+photoMottle);
-          float pits=photoNoise(coatUV*69.);
-          float rust=smoothstep(.72,.86,.38*run+.46*pits+.16*photoMottle+.16*photoDamp);
-          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.073,.023),.82*rust);
-          diffuseColor.rgb*=.76+.35*run+.15*pits;
+          // Sound paint, chalked by the weather. It has gone in small sharp flakes, most of them low down, each with a stain
+          // of rust round it and a thin run under it.
+          vec2 coatUV = vec2(vPhotoWorld.x + vPhotoWorld.z, vPhotoWorld.y);
+          float coatFine = texture2D(propSheet, coatUV * 2.6).g, coatMid = texture2D(propSheet, coatUV.yx * .9 + .3).g, coatWide = photoNoise(coatUV * vec2(1.3, .7) + 11.);
+          float coatLow = 1. - smoothstep(.25, 1.5, vPhotoWorld.y);
+          float coatLoss = coatFine * .40 + coatMid * .34 + coatWide * .24 + coatLow * .05;
+          float coatRun = texture2D(propSheet, vec2(coatUV.x * 1.7, coatUV.y * .13) + .4).g;
+          vec3 coatRust = mix(vec3(.080, .040, .024), vec3(.150, .076, .040), coatFine);
+          diffuseColor.rgb *= .82 + .22 * coatMid * coatWide + .10 * photoNoise(coatUV * vec2(9., .8));
+          diffuseColor.rgb = mix(diffuseColor.rgb, coatRust, max(.42 * smoothstep(.74, .87, coatLoss), .20 * smoothstep(.70, .95, coatRun) * smoothstep(.5, .85, coatWide)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, coatRust, .9 * smoothstep(.825, .84, coatLoss));
           ` : ''}
           ${plaster ? `
           {
@@ -1743,45 +1749,105 @@
       for (let i = 0; i <= N; i++) for (const side of [0, 1]) { const k = at(i, side, ROWS - 1), l = Math.hypot(n.getX(k), n.getY(k)) || 1; n.setXYZ(k, n.getX(k) / l, n.getY(k) / l, 0); }
       const uv = new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2);
       const cut = (index) => { const g = new THREE.BufferGeometry(); g.setAttribute("position", whole.attributes.position); g.setAttribute("normal", n); g.setAttribute("uv", uv); g.setIndex(index); return g; };
-      return (_carShell = { body: cut(body), glass: cut(glass) });
+      // The body is a skin with nothing behind it: over each wheel goes a tub, a wall behind the wheel, a roof out to the
+      // edge of the arch, and a lip up behind the skin so that no chink is left between them.
+      const tub = [], tubIndex = [], STEPS = 26;
+      for (const wx of [1.32, -1.32]) for (const s of [1, -1]) {
+        const base = tub.length / 3;
+        for (let k = 0; k <= STEPS; k++) {
+          const a = -.215 + (Math.PI + .43) * k / STEPS, c = Math.cos(a), h = Math.sin(a);
+          const edge = r => { const x = Math.abs(wx + c * r) / L; return .925 * lerp(1, .965, smooth(.3, .9, x)) * .955 - .006; };
+          for (const [r, z] of [[0, .56], [.42, .56], [.42, edge(.42)], [.475, edge(.475)]]) tub.push(wx + c * r, Math.max(.255, .34 + h * r), s * z);
+          if (k) for (let r = 0; r < 3; r++) {
+            const p = base + (k - 1) * 4 + r, q = p + 4;
+            tubIndex.push(...(s > 0 ? [p, p + 1, q, q, p + 1, q + 1] : [p, q, p + 1, q, q + 1, p + 1]));
+          }
+        }
+      }
+      let arches = new THREE.BufferGeometry();
+      arches.setAttribute("position", new THREE.Float32BufferAttribute(tub, 3)); arches.setIndex(tubIndex);
+      arches = arches.toNonIndexed(); arches.computeVertexNormals(); arches.setIndex([...Array(arches.attributes.position.count).keys()]);
+      arches.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(arches.attributes.position.count * 2), 2));
+      return (_carShell = { body: cut(body), glass: cut(glass), arches });
     }
 
-    // Reflected street elevations share one mipmapped panorama. Only the
-    // reflection direction changes with the camera. No live cube render.
-    let streetProbe;
-    function coachFinish(material, glass) {
+    // Vehicle paint and glass reflect what is really round them: the weather's own sky (the scene's environment), with the
+    // six house fronts and the site wall standing in it where they stand on the street. No windows are drawn on them: that
+    // was a street that is not there. Behind the glass the view ray goes into a box with seats and the windows opposite.
+    // `room`: [centre x, y, z, 0], [half x, y, z, seat pitch], [sill, top, seat top, aisle axis z = 1 / x = 0].
+    const NO_ROOM = [new THREE.Vector4(0, -99, 0, 0), new THREE.Vector4(1, 1, 1, 1), new THREE.Vector4(0, 1, 0, 1)];
+    function coachFinish(material, glass, rooms = []) {
       if (renderer.isWebGPURenderer) return;
-      if (!streetProbe) {
-        const cv=document.createElement("canvas"); cv.width=1024; cv.height=256;
-        const ctx=cv.getContext("2d"), rnd=seededRandom("crossing-reflection");
-        const sky=ctx.createLinearGradient(0,0,0,256);
-        sky.addColorStop(0,"#6286a8"); sky.addColorStop(.48,"#e2e6e5");
-        sky.addColorStop(.51,"#565250"); sky.addColorStop(1,"#241f1d");
-        ctx.fillStyle=sky; ctx.fillRect(0,0,1024,256);
-        for(let x=0;x<1024;){
-          const w=37+Math.floor(rnd()*67), h=22+Math.floor(rnd()*64);
-          if (Math.abs(Math.cos(x*Math.PI/512))>.27) {
-            ctx.fillStyle=rnd()>.5?"#726761":"#3e4549"; ctx.fillRect(x,136-h,w,h);
-            ctx.fillStyle="#272e30"; ctx.fillRect(x,135-h,w,3);ctx.fillRect(x+5,130-h,9,6);
-            for(let a=x+4;a<x+w-6;a+=9)for(let b=141-h;b<130;b+=12){
-              ctx.fillStyle=rnd()>.82?"#9ca3a3":"#252c32";ctx.fillRect(a,b,5,8);
-            }
-          }
-          x+=w+3;
-        }
-        streetProbe=new THREE.CanvasTexture(cv);
-        streetProbe.wrapS=THREE.RepeatWrapping; streetProbe.colorSpace=THREE.SRGBColorSpace;
-      }
-      material.customProgramCacheKey=()=>glass?"saloon-glazing":"saloon-enamel";
+      const boxes = [...rooms, NO_ROOM, NO_ROOM, NO_ROOM].slice(0, 3).flat();
+      material.customProgramCacheKey=()=>glass?"saloon-glazing-2":"saloon-enamel-2";
       material.onBeforeCompile=shader=>{
-        ARENA.use(shader);
-        shader.uniforms.streetProbe={value:streetProbe};
-        shader.fragmentShader="uniform sampler2D streetProbe; uniform vec4 rbState;\n"+shader.fragmentShader.replace("#include <opaque_fragment>",`
-          vec3 carRay = inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix);
-          vec2 carUV = vec2(atan(carRay.z,carRay.x)*.159155+.5, .5+.49*carRay.y);
-          float carEdge=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
-          vec3 streetLight=texture2D(streetProbe,carUV,${glass?'0.4':'2.2'}).rgb*(1.-.88*rbState.w);
-          outgoingLight += streetLight * ${glass?'(.205+.38*carEdge)':'(.045+.21*carEdge)'};
+        ARENA.use(shader); ARENA.useNoise(THREE, shader);
+        if (glass) shader.uniforms.coachBox = { value: boxes };
+        shader.vertexShader = "varying vec3 vCoachAt;\n" + shader.vertexShader.replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\n vCoachAt = (modelMatrix * vec4(transformed, 1.)).xyz;");
+        shader.fragmentShader=`varying vec3 vCoachAt; uniform vec4 rbState; ${ARENA.noise}
+          ${glass ? "uniform vec4 coachBox[9];" : ""}
+          // How much of a front stands in the way of this ray (x), and how high up it the ray lands (y).
+          vec2 coachStreet(vec3 p, vec3 r) {
+            float west = step(r.x, 0.), t = ((west > .5 ? -44. : 44.) - p.x) / (abs(r.x) < 1e-3 ? 1e-3 : r.x), z = p.z + r.z * t, y = p.y + r.y * t;
+            float soft = .5 + t * .012;
+            vec3 h = west > .5 ? vec3(15.5, 24., 18.5) : vec3(19., 16.5, 25.);
+            vec3 on = smoothstep(vec3(12., 14., 11.) + soft, vec3(12., 14., 11.) - soft, abs(z - vec3(140., 177., 211.))) * (1. - smoothstep(h - soft, h + soft, vec3(y)));
+            float front = max(on.x, max(on.y, on.z)) * step(0., t) * exp(-t * .006);
+            float s = (121. - p.z) / min(r.z, -1e-3), wy = p.y + r.y * s;   // the building site's wall, across the north end
+            float site = step(r.z, -1e-3) * (1. - smoothstep(4.6, 5.4, wy)) * step(0., s);
+            return front > site ? vec2(front, y) : vec2(site * exp(-s * .006), wy + 6.);
+          }\n`+shader.fragmentShader.replace("#include <lights_fragment_maps>",`#include <lights_fragment_maps>
+          vec3 coachRay = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix), coachSky = vec3(0.), coachIn = vec3(0.);
+          float coachEdge = pow(1. - clamp(dot(geometryNormal, geometryViewDir), 0., 1.), 5.);
+          #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular ) && defined( RE_IndirectDiffuse )
+          {
+            vec2 cs = coachStreet(vCoachAt, coachRay);
+            // Masonry in the light there is: paler towards the roof line, floors barely told apart.
+            vec3 masonry = (iblIrradiance * .16 + radiance * .10) * vec3(1.06, .97, .88) * (.72 + .022 * min(cs.y, 18.)) * (.93 + .07 * sin(cs.y * 1.85));
+            masonry += vec3(1., .66, .34) * rbState.w * .09 * (1. - smoothstep(2.5, 5., cs.y)) * step(0., cs.y); // shop light after dark
+            // Below the horizon: the road.
+            float road = smoothstep(.03, -.06, coachRay.y);
+            coachSky = mix(mix(radiance, masonry, cs.x), iblIrradiance * .07, road);
+            radiance = coachSky;
+            coachIn = iblIrradiance;
+          }
+          #endif
+        `).replace("#include <opaque_fragment>",glass ? `
+          {
+            vec3 V = normalize(vCoachAt - cameraPosition), inside = vec3(.016, .017, .018);
+            for (int k = 0; k < 9; k += 3) {
+              vec3 q = vCoachAt - coachBox[k].xyz, h = coachBox[k + 1].xyz;
+              if (any(greaterThan(abs(q), h + .12))) continue;
+              q = clamp(q, -h + .002, h - .002);
+              vec4 lay = coachBox[k + 2];
+              vec3 far = (sign(V) * h - q) / (V + sign(V) * 1e-4);
+              float t = min(far.x, min(far.y, far.z)); vec3 e = q + V * t; float y = e.y + coachBox[k].y;
+              // The far side: panels, and daylight through the windows there. Above it the lining, below it the floor.
+              vec3 trim = vec3(.20, .17, .13);
+              inside = trim * .10;
+              if (t < far.y) {
+                float along = t == far.x ? (lay.w > .5 ? e.z : e.x) : 0., post = abs(fract(along / coachBox[k + 1].w + .5) - .5) * coachBox[k + 1].w;
+                float pane = smoothstep(lay.x, lay.x + .03, y) * (1. - smoothstep(lay.y - .03, lay.y, y)) * (t == far.x ? smoothstep(.04, .07, post) : 1.);
+                inside = mix(inside, vec3(.38, .36, .33), pane);
+              } else inside = V.y > 0. ? trim * .32 : trim * .05;
+              // Seats: a row a little way in, seen against that light.
+              vec2 flat2 = lay.w > .5 ? vec2(q.x, V.x) : vec2(q.z, V.z);
+              float half2 = lay.w > .5 ? h.x : h.z, row = (flat2.y > 0. ? -.42 : .42) * half2, st = (row - flat2.x) / (abs(flat2.y) < 1e-3 ? 1e-3 : flat2.y);
+              if (st > 0. && st < t) {
+                vec3 s = q + V * st; float sy = s.y + coachBox[k].y, a = lay.w > .5 ? s.z : s.x, c = abs(fract(a / coachBox[k + 1].w) - .5) * coachBox[k + 1].w;
+// low backs with round shoulders; with a head rest on top they read as somebody sitting there
+                float back = (1. - smoothstep(.27, .29, c)) * (1. - smoothstep(lay.z - .01, lay.z + .01, sy + pow(c * 3.5, 6.) * .09));
+                inside = mix(inside, vec3(.022, .020, .019), back * .92);
+              }
+            }
+            float F = .085 + .9 * coachEdge;
+            // Greenish tinted glass, dust in the corners of it, and the street on top.
+            float dust = .010 * (.4 + rbNoise(vCoachAt.xy * 3. + vCoachAt.z * 3.)) * (1. - .8 * rbState.x);
+            outgoingLight = inside * vec3(.80, .92, .88) * coachIn * .42 * (1. - F) + dust * coachIn + coachSky * F + reflectedLight.directSpecular + totalEmissiveRadiance;
+          }
+          #include <opaque_fragment>
+        ` : `
+          outgoingLight += coachSky * (.03 + .30 * coachEdge); // the lacquer over the colour
           #include <opaque_fragment>
         `);
       };
@@ -1791,10 +1857,11 @@
     function buildCar(cx, cz, ry, bodyColor) {
       const bodyMat = std({ color:bodyColor, roughness:0.24, metalness:0.35 });
       bodyMat.color.lerp(new THREE.Color(0x707579), .18);
-      const glassMat = std({ color:0x0a0e12, roughness:0.05, metalness:0.2, emissive:new THREE.Color(0x0a1020), emissiveIntensity:0.12 });
+      const glassMat = std({ color:0x0a0e12, roughness:0.05, metalness:0, emissive:new THREE.Color(0x0a1020), emissiveIntensity:0.12 });
       const { chromeMat, darkMat, tireMat, rimMat } = getSharedCarMats();
       coachFinish(bodyMat,false);
-      coachFinish(glassMat,true);
+      const flip = Math.cos(ry);
+      coachFinish(glassMat,true,[[new THREE.Vector4(cx - .28 * flip, 1.12, cz, 0), new THREE.Vector4(1.25, .34, .84, .86), new THREE.Vector4(.93, 1.36, 1.13, 0)]]);
       contact(cx,.04,cz,5.5,2.64,ry);
       glassMat.userData.impactSurface = "glass";
       const lightMat  = std({ color:0xcfd6da, roughness:0.05, metalness:0, emissive:new THREE.Color(0xffd9a8), emissiveIntensity:0.7 });
@@ -1821,6 +1888,7 @@
       const shell = carShell();
       part(shell.body.clone(), bodyMat);
       part(shell.glass.clone(), glassMat);
+      part(shell.arches.clone(), darkMat);
       part(new THREE.BoxGeometry(3.5, 0.34, 1.3), darkMat, 0, 0.42, 0); // underbody, seen through the arches
       part(new THREE.BoxGeometry(0.05, 0.15, 1.0), darkMat, 2.2, 0.42, 0);
       part(new THREE.BoxGeometry(0.05, 0.10, 0.9), darkMat, -2.2, 0.36, 0);
@@ -2016,8 +2084,10 @@
       return s;
     }
     const queuePlan = (shape, h, x, y, z, mat, bevel = 0) => queueGeo(new THREE.ExtrudeGeometry(shape, { depth: h, curveSegments: 6, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelOffset: -bevel, bevelSegments: 2 }), mat, x, y, z, -Math.PI / 2);
-    const carGlass = std({ color: 0x10181d, roughness: .06, metalness: .35 });
-    coachFinish(carGlass, true);
+    const carGlass = std({ color: 0x10181d, roughness: .06, metalness: 0 });
+    // The two trams and the cab of the broadcast truck (buildTram, buildBroadcastTruck).
+    coachFinish(carGlass, true, [...[[14.5, 204], [-14.5, 268]].map(([x, z]) => [new THREE.Vector4(x, 1.85, z, 0), new THREE.Vector4(1.24, 1.05, 6.68, 1.22), new THREE.Vector4(1.70, 2.74, 1.98, 1)]),
+      [new THREE.Vector4(-6.5, 1.75, 207.4, 0), new THREE.Vector4(1.18, .8, 1.05, 1.5), new THREE.Vector4(1.46, 2.32, 1.78, 1)]]);
     carGlass.name = 'Exterior / vehicle glass'; layer(carGlass, 2); carGlass.userData.impactSurface = 'glass';
     const redLamp = std({ color: 0x300406, roughness: .3, emissive: 0xff2430, emissiveIntensity: 1.2 });
     redLamp.name = 'Exterior / red lamp'; redLamp.userData.impactSurface = 'glass';
@@ -2150,6 +2220,7 @@
     // material (two for paint and metal, one for each end of the street). Without the file (phones, low end) the
     // plain shapes further down stand in: `furniture` is null and every builder asks for it.
     let furniture = null;
+    const WASHING = { WashA: 0xd3d1c9, WashB: 0x8f9ea8, WashC: 0x4a5568, WashD: 0xa8aba2, WashE: 0xc9c2b2 }; // sheet, shirt, trousers, towel, shirt
     async function furnitureModels() {
       if (window.__mobileMode || profile.tier === "low") return null;
       try {
@@ -2167,6 +2238,10 @@
           out.setIndex(new THREE.BufferAttribute(new Uint32Array(from.index.array), 1));
           out.applyMatrix4(part.matrixWorld);
           const [, piece, material] = /([A-Za-z]+)_([A-Za-z]+)$/.exec(part.name);
+          if (material === "Cloth") { // the shade baked into so few points came out as square stains
+            const c = new THREE.Color(WASHING[piece] ?? 0xc9c5ba);
+            for (let i = 0; i < n; i++) out.attributes.color.setXYZ(i, c.r, c.g, c.b);
+          }
           (pieces[piece] ||= []).push([material, out]);
         });
         return pieces;
@@ -2174,6 +2249,34 @@
         console.warn("[Exterior] Using basic street furniture", err);
         return null;
       }
+    }
+    // Washing on a line: folds that hang from the pegs, creases, a hem, and daylight coming through the cotton.
+    function cottonSurface(material) {
+      if (renderer.isWebGPURenderer) return;
+      material.customProgramCacheKey = () => "alley-cotton";
+      material.onBeforeCompile = shader => {
+        ARENA.use(shader); ARENA.useNoise(THREE, shader);
+        shader.vertexShader = "varying vec3 vCottonAt;\n" + shader.vertexShader.replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\n vCottonAt = (modelMatrix * vec4(transformed, 1.)).xyz;");
+        shader.fragmentShader = `varying vec3 vCottonAt; ${ARENA.lines} ${ARENA.noise}
+          float cottonFold(vec2 p) { // height of the cloth, in metres
+            float sway = rbNoise(p * vec2(1.6, 1.1)) * .22;
+            float hang = rbNoise(vec2((p.x + sway) * 7.5, p.y * .55)), fine = rbNoise(vec2((p.x + sway * .6) * 19., p.y * 1.3 + 7.));
+            return hang * .034 + fine * .009 + rbNoise(p * vec2(4.1, 4.7) + 21.) * .006;
+          }\n` + shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
+          vec2 cottonP = vec2(vCottonAt.z + vCottonAt.x * 1.7, vCottonAt.y);
+          float cottonH = cottonFold(cottonP);
+          diffuseColor.rgb *= .80 + .24 * smoothstep(.008, .036, cottonH);
+          diffuseColor.rgb *= 1. - .05 * rbNoise(cottonP * vec2(1.7, 1.3) + 40.);
+          `).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+          {
+            float e = .012; vec2 slope = vec2(cottonFold(cottonP + vec2(e, 0.)) - cottonH, cottonFold(cottonP + vec2(0., e)) - cottonH) / e;
+            normal = normalize(normal - mat3(viewMatrix) * vec3(0., slope.y, slope.x) * .8 * min(1., 14. / length(vViewPosition)));
+          }`).replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+          #if NUM_DIR_LIGHTS > 0
+            reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * max(-dot(normal, directionalLights[0].direction), 0.) * .16;
+          #endif
+          reflectedLight.indirectDiffuse *= 1.7; // and the sky, from the other side`);
+      };
     }
     const kitSurfaces = {}, kitParts = new Map();
     function kitSurface(name) {
@@ -2188,6 +2291,7 @@
       m.name = `Exterior / furniture ${name}`; m.userData.impactSurface = hit;
       if (name === "Timber") m.color.multiply(new THREE.Color(.86, 1.05, 1.16)); // years outside take the red out
       if (finish) window.RoomBreachEnvironment.dressProp(THREE, m, finish);
+      if (name === "Cloth") cottonSurface(m);
       return kitSurfaces[name] = m;
     }
     function placeKit(piece, x, y, z, ry = 0, size = 1) {
@@ -2330,7 +2434,7 @@
       try {
         const loader = await createExteriorGLTFLoader();
         const { scene: kit } = await loader.loadAsync("../assets/world/district.glb");
-        if (["Flight", "Spool", "Shelter", "Bistro", "Market", "Lime", "Tomato", "Lemon"].every(name => kit.getObjectByName(name))) return window.RoomBreachEnvironment.dressProps(THREE, kit, /^(Lime|Tomato|Lemon)$/);
+        if (["Flight", "Spool", "Shelter", "Bistro", "Market", "Lime", "Tomato", "Lemon"].every(name => kit.getObjectByName(name))) return window.RoomBreachEnvironment.dressProps(THREE, kit, /^(Lime|Tomato|Lemon)$/, { Market: "timber", Bistro: "timber", Flight: "laminate", Spool: "timber" });
       } catch (err) {
         console.warn("[Exterior] Using basic district props", err);
       }
@@ -2397,10 +2501,13 @@
       }
       // Kit for the broadcast: cases, cable drums, cables run to the truss.
       buildBroadcastTruck(-6.5, 210.5);
+      const laminate = std({ color: 0x24344a, roughness: .5 }); // the cases' plywood has a plastic skin
+      laminate.name = "Exterior / flight case laminate"; laminate.userData.impactSurface = "wood"; layer(laminate, 1);
+      window.RoomBreachEnvironment.dressProp(THREE, laminate, "laminate");
       for (const [cx, cz, size, y] of [[-2.9,212.6,1.1,.11], [-1.7,212.7,1.1,.11], [-2.9,214,.9,.1], [-2.3,212.6,.85,1.06]]) {
         if (kit) {
           pieces.Flight.push({cx, cz, size, y, ry:0});
-          queueBox(size, size*.8, size, cx, y+size*.4, cz, PAINT.navy, 0);
+          queueBox(size, size*.8, size, cx, y+size*.4, cz, laminate, 0);
           for (const s of [-1,1]) sign('kit-4', cx, y+.445*size, cz+s*.506*size, .24*size, s>0 ? 0 : Math.PI);
         } else crate(cx, y < 1 ? .05 : .93, cz, size, PAINT.black);
         if (y < 1) {
@@ -2651,6 +2758,42 @@
       m.map = map;
     }
 
+    // Bark, drawn once at boot: long plates between deep upright cracks that run into each other, 42 x 84 cm, and it repeats.
+    function barkSurface() {
+      const W = 256, H = 512, NX = 11, NY = 4, rnd = seededRandom("bark"), seeds = [], height = new Float32Array(W * H), tone = new Float32Array(W * H);
+      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) seeds.push([(i + .5 * (j % 2) + .15 + rnd() * .7) / NX, (j + rnd()) / NY, rnd()]);
+      const grid = Array.from({ length: 128 * 128 }, rnd);
+      const noise = (x, y, px, py) => { const at = (i, j) => grid[(j % py) * 128 + i % px], i = Math.floor(x), j = Math.floor(y); let u = x - i, v = y - j; u *= u * (3 - 2 * u); v *= v * (3 - 2 * v); return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v; };
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        // `u` and `v` wander so that no crack is straight; the wander repeats with the tile.
+        const u = x / W + (noise(x / 16, y / 32, 16, 16) - .5) * .03 + (noise(x / 4, y / 16, 64, 32) - .5) * .022, v = y / H + (noise(x / 8 + 9, y / 64, 32, 8) - .5) * .10;
+        let a = 9, b = 9, id = 0;
+        for (const [sx, sy, sid] of seeds) {
+          let dx = Math.abs(u - sx) % 1, dy = Math.abs(v - sy) % 1; if (dx > .5) dx = 1 - dx; if (dy > .5) dy = 1 - dy;
+          const d = Math.hypot(dx * NX, dy * NY * .34);
+          if (d < a) { b = a; a = d; id = sid; } else if (d < b) b = d;
+        }
+        const crack = Math.min(1, (b - a) / .30), rise = crack * crack * (3 - 2 * crack), fibre = noise(x / 2, y / 32, 128, 16) * .6 + noise(x, y / 8, 128, 64) * .4;
+        height[y * W + x] = rise * (.74 + .16 * id) + fibre * .26 * (.35 + .65 * rise);
+        tone[y * W + x] = id;
+      }
+      const picture = put => { const cv = document.createElement("canvas"); cv.width = W; cv.height = H; const c = cv.getContext("2d"), img = c.createImageData(W, H); for (let i = 0; i < W * H; i++) { put(img.data, i * 4, i % W, (i / W) | 0); img.data[i * 4 + 3] = 255; } c.putImageData(img, 0, 0); const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; };
+      const h = (x, y) => height[((y + H) % H) * W + (x + W) % W];
+      const map = picture((d, o, x, y) => {
+        const k = h(x, y), id = tone[y * W + x], l = .56 + .44 * Math.min(1, k * 1.05);
+        d[o] = (94 + 12 * id) * l; d[o + 1] = (87 + 12 * id) * l; d[o + 2] = (78 + 14 * id) * l;
+      });
+      map.colorSpace = THREE.SRGBColorSpace;
+      const normalMap = picture((d, o, x, y) => {
+        const nx = (h(x - 1, y) - h(x + 1, y)) * 1.9, ny = (h(x, y + 1) - h(x, y - 1)) * 1.9, l = Math.hypot(nx, ny, 1);
+        d[o] = 127.5 + 127.5 * nx / l; d[o + 1] = 127.5 + 127.5 * ny / l; d[o + 2] = 127.5 + 127.5 / l;
+      });
+      const m = std({ map, normalMap, roughness: .95, metalness: 0 });
+      m.name = "Exterior / bark"; m.userData.impactSurface = "wood";
+      weatherSurface(m, false);
+      return m;
+    }
+
     // Street trees: a forked trunk and a crown of leaf sprays, all six in one draw. The sprays
     // are lit as one round crown (normals point out from its middle) and move with the wind.
     function buildLeafTrees() {
@@ -2681,12 +2824,27 @@
       const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), leaf, PER * TREE_SPOTS.length);
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), n = new THREE.Vector3();
       const normals = new Float32Array(PER * TREE_SPOTS.length * 3); let k = 0;
-      const up = new THREE.Vector3(0, 1, 0);
+      const up = new THREE.Vector3(0, 1, 0), bark = barkSurface(), grown = seededRandom("bark-shape");
       const limb = (from, to, r0, r1) => {
-        const d = to.clone().sub(from), geo = new THREE.CylinderGeometry(r1, r0, d.length(), 9, 1);
+        const d = to.clone().sub(from), len = d.length(), root = from.y < .01, SIDES = root ? 18 : 9, RINGS = root ? 12 : 5;
+        const geo = new THREE.CylinderGeometry(r1, r0, len, SIDES, RINGS, true), v = geo.attributes.position, uv = geo.attributes.uv;
+        const turn = grown() * 6.283, wide = Math.max(1, Math.round((r0 + r1) * Math.PI / .42)); // the bark goes round a whole number of times
+        for (let i = 0; i < v.count; i++) {
+          const t = v.getY(i) / len + .5, a = Math.atan2(v.getZ(i), v.getX(i)), y = t * len;
+          // Never a turned post: ribs run up from the roots, the foot flares out in toes (the soil lies 28 cm up it), the stem sways and swells under the fork.
+          let k = 1 + .05 * Math.sin(a * 3 + turn + y * 1.1) + .035 * Math.sin(a * 5 - y * 2.3 + turn * 2);
+          if (root) { const foot = Math.exp(-Math.max(0, y - .28) / .16); k += foot * (.55 + .28 * Math.sin(a * 5 + turn)) + .16 * Math.pow(t, 7); }
+          const bend = Math.sin(t * Math.PI) * (root ? .045 : .05), s = Math.sin(t * 5 + turn);
+          v.setX(i, v.getX(i) * k + bend * Math.cos(turn) * s); v.setZ(i, v.getZ(i) * k + bend * Math.sin(turn) * s);
+          uv.setXY(i, uv.getX(i) * wide, (y + turn) / .84);
+        }
+        geo.computeVertexNormals();
+        // The seam's two edges are one line on the tree: give both the same normal.
+        const n = geo.attributes.normal;
+        for (let j = 0; j <= RINGS; j++) { const p = j * (SIDES + 1), q = p + SIDES, x = n.getX(p) + n.getX(q), y = n.getY(p) + n.getY(q), z = n.getZ(p) + n.getZ(q), l = Math.hypot(x, y, z); for (const i of [p, q]) n.setXYZ(i, x / l, y / l, z / l); }
         copyUvToUv2(geo);
         geo.applyMatrix4(_m4.compose(from.clone().add(to).multiplyScalar(.5), _q.setFromUnitVectors(up, d.normalize()), new THREE.Vector3(1, 1, 1)));
-        bucket(M.wood).push(geo);
+        bucket(bark).push(geo);
       };
       for (const { cx, cz, h, cr } of TREE_SPOTS) {
         const fork = new THREE.Vector3(cx + (rnd() - .5) * .3, h * .36, cz + (rnd() - .5) * .3), blobs = [];
@@ -2762,7 +2920,7 @@
     function buildBoundaryDressing() {
       // Side walls enclose the service alleys; visible railings close the rear walks.
       for (const side of [-1, 1]) {
-        queueBox(0.8, 2.4, 110, side * 71.5, 1.2, 175, M.brickDark);
+        queueBox(0.8, 2.4, 110, side * 71.5, 1.2, 175, M.brick);
         addCollider(side * 71.5, 175, 0.8, 110);
         queueBox(1, 0.16, 110, side * 71.5, 2.48, 175, M.concrete);
         for (let z = 123; z <= 230; z += 9) queueBox(1.2, 2.65, 1.2, side * 71.5, 1.325, z, M.stone);

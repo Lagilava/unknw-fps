@@ -95,7 +95,8 @@ vec2 rings(vec2 p) {
     float puddle = slab ? textureLod(tSite, s, 0.).a : 0.;
     if (max(uState.x * open, puddle) < .05) return; // dry, whatever the pattern says
     float pool = smoothstep(.5 - .09 * uState.y, .66 - .07 * uState.y, fbm(W.xz * .13 + 3.));
-    float wet = max(uState.x * open * mix(.3 + .35 * uState.y, 1., pool), puddle);
+    // Ground that is merely damp (wave 1) is dark in places but mirrors nothing: only the baked puddles do.
+    float wet = max(uState.x * smoothstep(.22, .55, uState.x) * open * mix(.3 + .35 * uState.y, 1., pool), puddle);
     if (wet < .05) return;
     vec2 wk = (W.xz - uWake.xy) * uWake.z, lean = vec2(0.);
     if (uWake.w > .5 && min(wk.x, wk.y) > .01 && max(wk.x, wk.y) < .99) {

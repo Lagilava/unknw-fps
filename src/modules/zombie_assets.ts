@@ -32,3 +32,25 @@ export const ZOMBIE_ANIMATION_GLTF_PATHS: Record<string, string> = Object.fromEn
 
 // Animation states that play once and clamp on the last frame (not looped).
 export const ZOMBIE_ONCE_ANIMATIONS = new Set(["scream", "dying", "death"]);
+
+/**
+ * The model came with one shine for the whole body, half metal, so dead skin looked like polished plastic. What each spot is made
+ * of is read off its own colour: raw flesh stays wet, skin is dull with a little grease, the shorts are plain cloth.
+ */
+export function deadSkin(material: any) {
+  material.metalness = 0;
+  material.roughness = .72;
+  material.customProgramCacheKey = () => "dead-skin";
+  material.onBeforeCompile = (shader: any) => {
+    shader.fragmentShader = shader.fragmentShader.replace("#include <roughnessmap_fragment>", `
+      #include <roughnessmap_fragment>
+      {
+        float light = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) + .003;
+        float raw = smoothstep(.45, .8, (diffuseColor.r - diffuseColor.g) / light) * smoothstep(.01, .05, light); // blood and flesh
+        float cloth = smoothstep(.12, .35, (diffuseColor.b - diffuseColor.r) / light);                            // the denim
+        // Without the false metal the scan is a healthy pink: take blood out of the skin, keep it in the wounds.
+        diffuseColor.rgb = mix(mix(vec3(dot(diffuseColor.rgb, vec3(.3, .6, .1))) * vec3(1.04, 1., .9), diffuseColor.rgb, .62) * .56, diffuseColor.rgb * .8, max(raw, cloth));
+        roughnessFactor = mix(mix(roughnessFactor + .10 * smoothstep(.25, .02, light), .40, raw), .95, cloth);
+      }`);
+  };
+}

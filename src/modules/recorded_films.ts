@@ -2,6 +2,11 @@
 // Only the picture is recorded (src/scripts/record-films.cjs): sound, black bars and fades still run live on top, and
 // the last shot into the wave is always live. No film, or not downloaded in time: the cutscene is drawn as before.
 import type { GraphicsLevel } from "./graphics_level";
+import { RECORDED_DARK, RECORDED_LOOK, type Look } from "./color_grade";
+import { filmFilterSVG, matchFilm } from "./film_colours";
+
+/** What the game would draw this moment of the cutscene in: its grade, the weather's white balance, and whether the lights are out. */
+export interface LiveColours { look: Look; eye: { x: number; y: number; z: number }; dark: boolean }
 
 /** Seconds each film covers from the start of its cutscene. A cutscene cut differently since then is drawn live. */
 export const FILM_SECONDS: Record<string, number> = {
@@ -18,24 +23,6 @@ export function filmSize(m: { level: GraphicsLevel; mobile: boolean; screen: num
 }
 async function plays4k() {
   try { const can = await navigator.mediaCapabilities.decodingInfo(AV1_4K); return can.supported && can.smooth && can.powerEfficient; } catch (_) { return false; }
-}
-
-/** The films are recorded in the standard look (RECORDED_LOOK in color_grade.ts). For players in Cinematic Mode this turns the arrival's
- *  colours into wave one's film grade: a curve per channel, then a matrix, fitted on pictures of wave one in both looks. Fit again when
- *  either grade changes. The blackout films need none: the looks are nearly the same in the dark. */
-const CINEMATIC_COLOURS = {
-  r: "0 .162 .399 .645 .888 1", g: "0 .178 .402 .635 .857 1", b: "0 .198 .41 .618 .824 1",
-  mix: ".878 .143 -.028 0 0  .002 .998 .001 0 0  -.008 -.023 1.032 0 0  0 0 0 1 0",
-};
-function cinematicFilter() {
-  const id = "film-cinematic";
-  if (!document.getElementById(id)) {
-    const { r, g, b, mix } = CINEMATIC_COLOURS;
-    document.body.insertAdjacentHTML("beforeend", `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="${id}" color-interpolation-filters="sRGB">
-      <feComponentTransfer><feFuncR type="table" tableValues="${r}"/><feFuncG type="table" tableValues="${g}"/><feFuncB type="table" tableValues="${b}"/></feComponentTransfer>
-      <feColorMatrix values="${mix}"/></filter></svg>`);
-  }
-  return `url(#${id})`;
 }
 
 /** How the video follows the game's clock: keep it, nudge its speed, or jump. */
@@ -107,12 +94,31 @@ export function createRecordedFilms(canvas: HTMLCanvasElement, device: { level: 
   /** Pausing a video that has only just been told to play is no failure. */
   const play = (v: HTMLVideoElement) => { v.play().catch(error => { if (error?.name !== "AbortError") stop(); }); };
 
+  // The film is shown in the grade the game has now (film_colours.ts). The lights go out in the middle of some: the filter then
+  // changes on the film's own frame, not the game's, or one frame would flash.
+  let colours: { dark: boolean; now: string; next: string; at: number } | null = null;
+  const defs = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  defs.setAttribute("style", "position:absolute;width:0;height:0"); defs.setAttribute("aria-hidden", "true");
+  function filterFor({ look, eye, dark }: LiveColours) {
+    const match = matchFilm(dark ? RECORDED_DARK : RECORDED_LOOK, look, eye), own = canvas.style.filter === "none" ? "" : canvas.style.filter;
+    if (!match) return own || "none";
+    const id = dark ? "film-dark" : "film-day";
+    if (!defs.isConnected) document.body.append(defs);
+    defs.querySelector(`#${id}`)?.remove(); defs.insertAdjacentHTML("beforeend", filmFilterSVG(id, match));
+    return `url(#${id}) ${own}`; // then the player's own contrast and colour
+  }
+  function showColours(live: LiveColours) {
+    if (!video) return;
+    if (!colours) { const first = filterFor(live); colours = { dark: live.dark, now: first, next: first, at: 0 }; video.style.filter = first; }
+    else if (live.dark !== colours.dark) { colours.dark = live.dark; colours.next = filterFor(live); colours.at = clock; }
+    if (colours.now !== colours.next && video.currentTime >= colours.at - .02) video.style.filter = colours.now = colours.next;
+  }
+
   /** The cutscene begins. `seconds` is how long its recorded part lasts as the game would draw it now. */
-  function start(name: string, seconds: number, cinematic = false) {
+  function start(name: string, seconds: number) {
     if (api.off || held !== name || !video || video.readyState < 2 || Math.abs(seconds - FILM_SECONDS[name]) > .05) return false;
     playing = true; clock = 0; seen = -1; lateSince = 0;
-    const own = canvas.style.filter; // the player's own contrast and colour
-    video.style.filter = cinematic && name === "cue_intro" ? `${cinematicFilter()} ${own === "none" ? "" : own}` : own;
+    colours = null; // the first covers() sets them, once the cutscene has put its own weather up
     video.currentTime = 0; video.playbackRate = 1; video.hidden = false;
     play(video);
     return true;
@@ -124,9 +130,10 @@ export function createRecordedFilms(canvas: HTMLCanvasElement, device: { level: 
     requestAnimationFrame(() => requestAnimationFrame(() => { if (!playing && video) { video.pause(); video.hidden = true; } }));
   }
   /** Called once a frame before drawing: true while the film is the picture. */
-  function covers(now: number) {
+  function covers(now: number, live?: LiveColours) {
     if (!playing || !video) return false;
     if (clock >= FILM_SECONDS[held]) { stop(); return false; }
+    if (live) showColours(live);
     if (clock !== seen) { seen = clock; seenAt = now; if (video.paused) play(video); }
     else if (now - seenAt > 200) { video.pause(); return true; } // the game is paused
     const { rate, seek } = follow(video.currentTime, clock);

@@ -145,6 +145,7 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
       and a rare speck jumps off the hat, the pack or the gun (`burst` in `modules/wet_bodies.ts`). Never bring back sparks or tufts. Water drips off low edges.
       The balls of `listRainBodies` only keep rain off what is under a body.
     - **Wet ground**: pools widen while it rains, the film between them mirrors too, smeared upright (SMOOTH in `arena_post.ts`). Rings only where water stands, up to a
+      A day that is only damp (`wet` .22, wave 1) must not mirror: `arena_post.ts` fades reflections in from .22 to .55.
       forearm across and running through one another. `atmo.siteSky` is shared with ArenaPost: never replace the object, only its value, or the whole site stops mirroring.
       Dust, chalk and paint lying on the slab carry `RB_LAID`, so they soak through.
     - **Underfoot** (asked for: walking and sliding must move the water): `RoomBreachEnvironment.waterAt(x, z, open)` says how much film and pool lies
@@ -190,6 +191,11 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   paving, stone and plaster). `weatherSurface` turns the paving scan's moss to dirt, wears the road paint and patches the plaster.
   - Blender kits and cars have flat vertex colours: `dressProps(THREE, root)` paints wear on any material named `Enamel*` / `Alloy*`,
     `dressProp(THREE, material, 'coach')` does car paint. Call it when a new kit loads, before it is cloned or lit.
+    Rust only on steel (`enamel`: small flakes at edges and low down). Say what else is: `dressProps(THREE, kit, skip, { Market: "timber", Flight: "laminate" })`.
+  - Vehicle glass and paint (`coachFinish`) reflect the weather's own sky, with the real house fronts standing in it and no windows drawn on them; behind
+    the glass the view ray goes into a box with seats (`rooms`). Seats have no head rests: those read as people sitting there. A moved tram, truck or front moves these numbers too.
+  - Trunks are `barkSurface` (drawn at boot, one draw), washing is `cottonSurface` with its colours in `WASHING`, plywood lies in 1.22 x 2.44 m sheets (`RB_KIND == 2`).
+    A landmark's own finish is `dress` in `landmarks.ts`: the statue is `weatherBronze`.
 - **The map's baked light** (`modules/street_light.ts`, `assets/world/street-light.bin`): three volumes
   over the street and the building site hold open sky per spot, shop-window glow, and sunlight coming back off the walls (one per
   wave, blended on a wave change). `useStreet` in `environment.js` reads them, for the world
@@ -449,6 +455,7 @@ Earned the hard way on the flamethrower:
       `grid_storm` in `build-things.py` is cut to the same times. It kills everybody. Alone, the camera leaves the player, who cannot be hurt meanwhile (`stormWatched`); in co-op it does not.
       The camera answers to the electricity (asked for): blown out by each strike, shut fast, opened slowly (`createIris`). The day goes dark that way, never by lights. `nextWave` waits for it. Test hook: `__rbTest.grid(true)` starts everything, then `setOff(switch id)` and `stepCombat`.
   - Models: `src/scripts/build-map-objects.py`, then `pack-weapons.mjs`. Sounds: `src/scripts/audio/build-things.py`. No lights: blasts borrow the strike's.
+  - Parts called `Alloy` in that kit (copper, brass, steel) carry a `bare` attribute, and `bareMetal` gives them a metal's shine inside the one painted material.
   - In co-op the host decides what is hurt; guests ask with the `mapThing` effect message. A new place must pass `npm run test:things` (walls, routes, spawns).
   - Look: `mapPhoto.things` in `map_photo.html`; in game `__rbTest.things()`, `setOff(i)`, `photographSpot(from, to, fov)`.
 - **Perks** (asked for: E pauses the game and shows them all to choose from, and XP that keeps players interested). `modules/perks.ts` is every
@@ -899,6 +906,7 @@ camera from the shoulder to an eye point behind the third-person gun (`blendToSi
   Copper, silver, then gold inlays in the gun's own shader: rings on the barrel and marks where the aiming eye looks, one per
   level, and a line on each flank. `PLACES` keeps them off the printed names, ports and vents. See one with
   `__rbTest.setGunLevel(5)`. WebGPU shows the plain gun.
+  - The same shader brightens the baked steel (`STEEL_LIFT`): it was as dark as the plastic, so every gun read as one black lump. Plastic and brass are left alone.
 - **Recoil per gun** is `modules/recoil_feel.ts`: the climb is real aim, and what the player pulls down by hand is not returned twice.
 - To step it without real time: `__rbTest.pauseForAnimationReview()`, `fireForTest()`, `tickHandlingForTest()`.
 
@@ -996,6 +1004,7 @@ cannot be judged from one still: film it as a strip.
   - `modules/zombie_body.ts` adds only what depends on the moment: looking at you, hip weight, leg IK, hits, stumbles. Shots push the
     body from where they landed (`applyEnemyHitFeedback` writes `hitSerial`, `hitDirX/Z`, `hitPower`, `hitHigh`), and the fall is picked by the last hit.
   - Co-op guests get the strain and the blow (`zs`, `zb`). Lab: `run:scuttler`, `walk:`, `idle:`, `fight:` per strain, `blow:hammer`, `once:riseFront`. Roots of zombies and clones face -z.
+  - Their surface is `deadSkin` (`zombie_assets.ts`): no metal, dull grey skin, wet wounds, cloth shorts. The model came with one plastic shine for everything.
 - **Clones are a site crew** (`modules/site_crew.ts`, `assets/models/crew/`): six workers, each with a height,
   build, clothes and kit, dealt from a shuffled deck. `fitClip` turns the player's clips to their skeleton.
   They are GENERATED by `src/scripts/build-site-crew.py` (`--only welder` for one), then packed with
@@ -1008,6 +1017,7 @@ cannot be judged from one still: film it as a strip.
 - **Real cloth** (`REAL` in `build-site-crew.py`, all six workers; the foreman was the approved sample): shirt, trousers and what goes over them are simulated in Blender
   (`cloth_folds.py`) instead of the sine `folds`, painted with the `*_real` functions, and the red channel of the roughness map says what each
   texel wears so `wearThread` in `site_crew.ts` can add thread close up. Muted, worn colours; the hex dome and the glow stay, they are the show's set.
+  - The painted creases were far too dark ("camouflage"): `wearThread` brings them back to the cloth's own tone, on clothes only.
 - **The crew's acting** (`modules/crew_body.ts`) sits on the player's clips the way `zombie_body.ts` sits on the zombie's:
   kneeling to fire (`enemy.kneels`), spotting you, recoil, flinches, reloads, a trade's habits on patrol. Order each frame:
   `restore` → mixer → `save` → `update` → weapon fit → `hands`. While `body.free`, the weapon fit leaves the left hand
@@ -1487,8 +1497,8 @@ and density → split tone) with two settings, both working on display-referred 
   nearly touches the lens, is out of focus (`arena_post.ts` leaves that per pixel in alpha, so every pass between must keep alpha). Where enemies fight stays sharp, and
   aiming brings everything into focus (`uFocusOn`). 0 in the standard look, which the films are recorded in. Compare: `mapPhoto.grade.uniforms.uSoft` / `uFocus`.
 - Bloom, the -4° framing and the composer belong to both looks (`wantsFinish`, `wantsComposer`): off only by graphics level.
-- The cutscene films are recorded in the standard look (`RECORDED_LOOK`, what `?record` draws), so they match the game exactly by default; `CINEMATIC_COLOURS`
-  in `recorded_films.ts` turns the arrival into Cinematic Mode. When wave one's grade changes, film the arrival again and fit that again.
+- The cutscene films keep the colours they were recorded in (`RECORDED_LOOK`, `RECORDED_DARK`, what `?record` draws; never change those). `modules/film_colours.ts` works out a
+  filter from there to the look the game has now, both looks, by day and in the dark, so a new grade needs no new film. It repeats the grade in plain code: change `lookGLSL` and change it too.
 - **The light is kept soft** (players: "artificial brightness"; the softer version was chosen from pictures): low `env` on sunny waves so shade is shade, thin haze and
   glow, light lines dim in daylight, bloom .09, quieter floodlights, a vest that is not fluorescent. Do not raise them again. Enemies must still read on every wave.
 - **The camera meters the light** (`modules/camera_exposure.ts`; asked for: "our game camera does not capture exposure realistically"): with the sun in view
@@ -1507,6 +1517,19 @@ and density → split tone) with two settings, both working on display-referred 
 - WebGPU has neither: ACES plus a CSS filter, and `#cinematic-overlay` as a vignette. On WebGL
   the canvas filter is `none` unless the player moves the contrast/saturation sliders.
 - Cinematic FOV offset: `-4°`.
+
+### The colour grading room (`?grade`)
+
+Asked for: a panel to grade both looks on every wave, "not to play but just to see the game with the players and enemies frozen". Open the game with `?grade`
+(live: `play/?grade`). It is the game itself at the High level, without anybody's saved settings (`GRADING` in `settings.ts`), sound or menu.
+- `modules/grade_sheet.ts` is the values (`FIELDS`, `npm run test:grading`), `modules/grade_panel.ts` the panel, neutral grey so it does not colour the eye. The game's part is
+  "Colour grading room" in `three_fps_game.ts`: one cast on every wave, `GRADE_PLACES`, and `gradeRoom`, which `showLook`, `renderScene` and the meter ask first.
+- Lagilava grades there and sends the copied text. `finished` holds the final numbers per wave, `shifts` how far each scope was moved. Put `default` → "all" into `STANDARD_LOOK`,
+  `cinematic` → "all" into `CINEMATIC_LOOK` and every `film` in `arena_weather.ts` that sets that number itself, blackouts into `blackoutLook`, and mirror `CINEMATIC_LOOK` in
+  `dev_engine.ts`. **Then change `GRADES_SINCE`** in `grade_sheet.ts`, or their saved shifts are added a second time, and put the numbers in the test. First set: 2026-12-30; those
+  levels, contrasts and exposures are theirs, do not change them unasked. `bloom` is the strength of `bloomPass`. The default look has no grade per wave yet.
+- The lower graphics levels have no grade pass: the materials' tone map holds the default look for day and blackout, told apart by a negative exposure (`drawPlain`).
+- A new number in `Look` needs a `FIELDS` entry. `COLOUR` is applied after all of it and has no slider.
 
 ## Common Gotchas
 

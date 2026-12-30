@@ -232,6 +232,7 @@
     material.userData.impactSurface = kind === "plywood" ? "wood" : "concrete";
     applyPhotographicMaterial(THREE, renderer, material,
       kind === 'plywood' ? 'wood' : kind === 'block' ? 'block' : 'concrete', repeatX, repeatY);
+    if (kind === "plywood") material.normalScale.setScalar(.06); // its own coordinates no longer follow the grain you see
     patchConstructionSurface(THREE, material, kind);
     return material;
   }
@@ -425,10 +426,11 @@
   }
   const RB_SKY_UNIFORMS = "uniform sampler2D rbSky;\nuniform float rbLamp;\nuniform vec2 rbSkyOrigin;\nuniform vec2 rbSkySize;\n";
   // Interior-set meshes carry their own visibility in vertex alpha; grid walls
-  // read the slab's, a metre out from the face, fading out towards the wall head.
+  // read the slab's, a metre out from the face, fading out towards the wall head. The hoarding stands in the middle
+  // of its cells, 2 m back, and has to look further or it is as dark as the inside of a wall.
   const RB_SKY_FRAGMENT = `
     #include <aomap_fragment>
-    vec2 rbSite2 = texture2D(rbSky, (vRbWorld.xz + normalize(vRbNormal).xz * .9 - rbSkyOrigin) / rbSkySize).rg;
+    vec2 rbSite2 = texture2D(rbSky, (vRbWorld.xz + normalize(vRbNormal).xz * RB_SKY_OUT - rbSkyOrigin) / rbSkySize).rg;
     #ifdef USE_COLOR_ALPHA
       float rbSkyVis = vColor.a;
     #else
@@ -442,9 +444,9 @@
     #define RB_AIR_SHADE mix(1., .72 + .28 * rbSite2.r, rbUnder) // the haze is only as bright as the sky it can see
     reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1., .72, .45) * (rbSite2.g * rbLamp * rbUnder * 4.4);
   `;
-  function patchSky(shader, faceGain) {
+  function patchSky(shader, faceGain, out = .9) {
     shader.uniforms.rbSky = siteSky; shader.uniforms.rbLamp = siteLamp; shader.uniforms.rbSkyOrigin = siteSkyOrigin; shader.uniforms.rbSkySize = siteSkySize;
-    shader.fragmentShader = `#define RB_SKY_FACE ${faceGain.toFixed(2)}\n${RB_SKY_UNIFORMS}` +
+    shader.fragmentShader = `#define RB_SKY_FACE ${faceGain.toFixed(2)}\n#define RB_SKY_OUT ${out.toFixed(2)}\n${RB_SKY_UNIFORMS}` +
       shader.fragmentShader.replace("#include <aomap_fragment>", RB_SKY_FRAGMENT);
   }
 
@@ -911,6 +913,17 @@
         `);
       };
     }
+    // The waistband stood a millimetre proud of the vest at the hip and showed as a black patch: tuck it in under there.
+    const trousers = root.getObjectByName("Ch17_Pants")?.geometry;
+    if (trousers && !trousers.userData.tucked) {
+      const p = trousers.attributes.position, n = trousers.attributes.normal;
+      trousers.userData.tucked = true;
+      for (let i = 0; i < p.count; i++) {
+        const by = .014 * Math.min(1, Math.max(0, (p.getY(i) - .955) / .03));
+        if (by) p.setXYZ(i, p.getX(i) - n.getX(i) * by, p.getY(i), p.getZ(i) - n.getZ(i) * by);
+      }
+      p.needsUpdate = true;
+    }
     const hair = root.getObjectByName("Ch17_Hair")?.material;
     if (hair) { hair.transparent = false; hair.alphaTest = .36; }
     vest.userData.siteFabric = true;
@@ -919,10 +932,10 @@
   // The Blender kits (yard-kit, yard-press, fleet, street, transit, district) and the cars carry flat vertex colours
   // and no texture. This paints wear on them: brushed or chipped paint, scratches, worn corners, road dirt. It is laid on in
   // metres in the part's own space, so it moves with the part. The sheet is the drones' (bake-drone-plate.py).
+  // Kinds: coach (car paint), alloy (bare metal), gear (things you hold), laminate (flight cases: plywood under a plastic
+  // skin, nothing on it rusts), timber (painted wood; its dark legs and brackets are iron), and enamel, painted steel.
   const propSheet = { value: null };
-  function dressProp(THREE, material, kind) {
-    if (material.userData.propFinish) return;
-    material.userData.propFinish = kind;
+  function useWearSheet(THREE, shader) {
     if (!propSheet.value) {
       propSheet.value = new THREE.DataTexture(new Uint8Array([128, 128, 0, 255]), 1, 1); // plain until it loads
       propSheet.value.needsUpdate = true;
@@ -930,11 +943,16 @@
         t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 2; t.name = "Prop wear"; propSheet.value = t;
       });
     }
+    shader.uniforms.propSheet = propSheet;
+  }
+  function dressProp(THREE, material, kind) {
+    if (material.userData.propFinish) return;
+    material.userData.propFinish = kind;
     const prev = material.onBeforeCompile, key = (prev === THREE.Material.prototype.onBeforeCompile ? "" : material.customProgramCacheKey() + "|") + "prop-" + kind;
     material.customProgramCacheKey = () => key;
     material.onBeforeCompile = function (shader, renderer) {
       prev.call(this, shader, renderer);
-      shader.uniforms.propSheet = propSheet;
+      useWearSheet(THREE, shader);
       shader.vertexShader = "varying vec3 vPropPos, vPropNor; varying float vPropY;\n" + shader.vertexShader.replace("#include <worldpos_vertex>", `
         #include <worldpos_vertex>
         {
@@ -964,6 +982,40 @@
         diffuseColor.rgb *= (.7 + .42 * propBroad.g) * (1. + (propFine.r - .5) * .7) * (1. + propWorn * .35);
         float propFilm = clamp(propLow * .5 * propFine.g + smoothstep(.72, .9, propBroad.g) * .3, 0., .7);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.13, .085, .05), propFilm);
+      ` : kind === "laminate" ? `
+        // Loaded in and out of trucks for years: scuffs that show pale, corners rubbed through, dust.
+        diffuseColor.rgb *= .84 + .26 * propBroad.g;
+        vec3 propLong = texture2D(propSheet, propUv.yx * .83 + .61).rgb; // the same scratches again, lying down
+        float propRub = smoothstep(.44, .86, propBroad.g) * .55 + .12;
+        float propScuff = smoothstep(.60, .74, propLong.r) * propRub + smoothstep(.62, .78, propFine.r) * propRub * .6;
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * .5 + vec3(.155, .155, .15), clamp(propScuff + propWorn * .5, 0., .75));
+        float propFilm = clamp(propLow * (.05 + .28 * propFine.g) + propUp * .28 * propBroad.g + .03, 0., .5);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.17, .15, .125), propFilm);
+      ` : kind === "timber" ? `
+        // Brushed-on paint: thin along the grain, flaked off to grey wood at the edges and where hands and feet go.
+        float propIron = 1. - smoothstep(.02, .05, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)));
+        diffuseColor.rgb *= .80 + .30 * propBroad.g;
+        float propGrain = texture2D(propSheet, propUv.yx * vec2(5.5, .9)).g * .6 + propFine.g * .4; // stretched into streaks along the plank
+        float propFlake = smoothstep(.70, .75, propGrain * .62 + propBroad.g * .42 + propLow * .03 + propWorn * .22);
+        vec3 propBare = mix(vec3(.30, .235, .165), vec3(.22, .195, .165), propBroad.g) * (.7 + .5 * propGrain);
+        diffuseColor.rgb = mix(diffuseColor.rgb, propIron > .5 ? diffuseColor.rgb + .05 : propBare, propFlake * .9);
+        float propFilm = clamp(propLow * (.25 + .35 * propFine.g) + propUp * .16 * propBroad.g, 0., .6);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.17, .145, .115), propFilm);
+      ` : kind === "enamel" ? `
+        // Painted steel. Paint goes first at the edges and low down, in small sharp flakes; each has a rim of rust
+        // and a faint run below it. Between them the coat is sound, only chalked.
+        diffuseColor.rgb *= .80 + .32 * propBroad.g;
+        vec3 propTiny = texture2D(propSheet, propUv * 3.9 + .17).rgb;
+        float propLoss = propTiny.g * .42 + propFine.g * .28 + propBroad.g * .30 + propLow * .055 + propWorn * .17;
+        float propStain = smoothstep(.73, .85, propLoss), propChip = smoothstep(.80, .815, propLoss);
+        float propRun = texture2D(propSheet, vec2(propUv.x * 2.3, propUv.y * .22) + .4).g;
+        propRun = smoothstep(.72, .95, propRun) * smoothstep(.45, .8, propBroad.g) * (1. - propUp);
+        vec3 propRust = mix(vec3(.052, .032, .022), vec3(.090, .058, .040), propTiny.g);
+        diffuseColor.rgb = mix(diffuseColor.rgb, propRust, max(propStain * .5, propRun * .28));
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(propRust, vec3(.17, .165, .16), step(.86, propLoss + propWorn * .06)), propChip * .92);
+        diffuseColor.rgb *= 1. - .22 * smoothstep(.6, .72, propFine.r);
+        float propFilm = clamp(propLow * (.35 + .4 * propFine.g) + propUp * .2 * propBroad.g, 0., .7);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.16, .13, .10), propFilm);
       ` : `
         diffuseColor.rgb *= .72 + .46 * propBroad.g;
         float propChip = ${kind === "gear" ? ".6 * " : ""}smoothstep(.75, .79, propBroad.g * .55 + propFine.g * .5 + propLow * .06);
@@ -982,13 +1034,15 @@
     };
     material.needsUpdate = true;
   }
-  /** Dress a whole loaded kit by its Blender material names. */
-  function dressProps(THREE, root, skip = /^$/) {
+  /** Dress a whole loaded kit by its Blender material names. `made` says what the paint of a piece is on, where that is not
+   *  steel: { Market: "timber" }. */
+  function dressProps(THREE, root, skip = /^$/, made = {}) {
     root?.traverse((o) => {
       if (!o.isMesh) return;
-      for (let a = o; a; a = a.parent) if (skip.test(a.name)) return;
+      let on = "enamel";
+      for (let a = o; a; a = a.parent) { if (skip.test(a.name)) return; on = made[a.name] ?? on; }
       for (const m of Array.isArray(o.material) ? o.material : [o.material])
-        if (/^(Enamel|Alloy)/.test(m.name)) dressProp(THREE, m, m.name.startsWith("Alloy") ? "alloy" : "enamel");
+        if (/^(Enamel|Alloy)/.test(m.name)) dressProp(THREE, m, m.name.startsWith("Alloy") ? "alloy" : on);
     });
     return root;
   }
@@ -1012,7 +1066,7 @@
   const RB_KIND_ID = { formwork: 0, block: 1, plywood: 2 };
   function patchConstructionSurface(THREE, material, kind) {
     const kindId = RB_KIND_ID[kind] ?? 0;
-    material.customProgramCacheKey = () => `rb-construction-4-${kindId}`;
+    material.customProgramCacheKey = () => `rb-construction-5-${kindId}`;
     material.onBeforeCompile = (shader) => {
       patchWorldVertex(shader);
       useLattice(THREE, shader);
@@ -1033,9 +1087,16 @@
             float rbRow = floor(vRbWorld.y / .25);
             vec2 rbCell = vec2(floor((rbU - mod(rbRow + 1., 2.) * .2) / .4), rbRow);
             float rbAmp = .13;
+          #elif RB_KIND == 2
+            // Plywood comes in sheets of 1.22 x 2.44 m, stood on end, the upper row staggered.
+            vec2 rbPly = rbSide > .5 ? rbP : vRbWorld.xz;
+            float rbCourse = floor((rbPly.y - .06) / 2.44);
+            vec2 rbOnSheet = vec2(rbPly.x + rbCourse * .61, rbPly.y - .06);
+            vec2 rbCell = floor(rbOnSheet / vec2(1.22, 2.44));
+            float rbAmp = .10;
           #else
             vec2 rbCell = vec2(floor(rbU), floor(vRbWorld.y / 2.));
-            float rbAmp = RB_KIND == 2 ? .2 : .14;
+            float rbAmp = .14;
           #endif
           // Whole numbers only: a hash of the exact normal is a different number at every pixel of a
           // round pipe, and it crawls as the camera moves.
@@ -1048,6 +1109,24 @@
           vec3 rbGr = rbGrainAt(vRbWorld + rbHash12(rbCell) * (RB_KIND == 1 ? 3. : 0.), rbN, 1.7);
           #if RB_KIND != 2
             diffuseColor.rgb *= 1. + rbGr.r * 1.7;
+          #else
+          {
+            // The scan's grain at its real size, running the long way of the sheet; another cut of it on every sheet.
+            vec2 rbCut = vec2(rbOnSheet.y * .62 + rbHash12(rbCell + 3.1) * 7., rbOnSheet.x * .62 + rbHash12(rbCell.yx + 9.4) * 5.);
+            float rbGrain1 = dot(texture2D(map, rbCut).rgb, vec3(.333)) / .136;
+            // Birch veneer: pale, the figure soft. A year outside has greyed it, unevenly.
+            vec3 rbVeneer = mix(vec3(.43, .315, .195), vec3(.36, .315, .25), smoothstep(.3, .75, rbNoise(rbPly * vec2(1.1, .5) + rbCell * 3.7)));
+            diffuseColor.rgb = rbVeneer * (.60 + .40 * min(rbGrain1, 1.8));
+            // Joints: a dark gap, the edge beside it knocked pale and furry; screws 9 mm across every 30 cm along it.
+            vec2 rbIn = (.5 - abs(fract(rbOnSheet / vec2(1.22, 2.44)) - .5)) * vec2(1.22, 2.44);
+            float rbEdge = min(rbIn.x, rbIn.y), rbPx = max(fwidth(rbPly.x), fwidth(rbPly.y)) + 1e-4;
+            diffuseColor.rgb *= 1. + .16 * (1. - smoothstep(.006, .02 + rbPx, rbEdge)) * (1. - smoothstep(.006, .03, rbPx));
+            diffuseColor.rgb *= 1. - .88 * (1. - smoothstep(.0022, .0022 + rbPx, rbEdge)) * min(1., .0035 / rbPx + .25);
+            vec2 rbScrew = vec2(rbIn.x - .035, (fract(rbOnSheet.y / .305) - .5) * .305);
+            float rbHead = length(rbScrew);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.085, .07, .055), (1. - smoothstep(.0045, .0045 + rbPx, rbHead)) * (1. - smoothstep(.004, .012, rbPx)));
+            diffuseColor.rgb *= 1. - .35 * (1. - smoothstep(.0, .011, abs(rbScrew.x + (rbFine - .5) * .01))) * step(rbScrew.y, 0.) * (1. - smoothstep(.0, .11, -rbScrew.y)) * (1. - smoothstep(.004, .012, rbPx));
+          }
           #endif
           vec3 rbC = diffuseColor.rgb * rbTint * rbTone * (.86 + .28 * rbMott) * (.95 + .1 * rbFine);
           // Rain streaks: run down from the wall head, only on some columns.
@@ -1068,10 +1147,6 @@
           // Efflorescence: salt bloom wicking up the lower wall in patches.
           float rbEff = smoothstep(.6, .8, rbFbm(rbP * vec2(.8, 1.3) + rbFace + 41.)) * (1. - smoothstep(.25, 1.7, vRbWorld.y)) * rbSide;
           rbC = mix(rbC, vec3(.62, .61, .57), rbEff * (RB_KIND == 2 ? .08 : .3));
-          #if RB_KIND == 2
-            // Shutter ply is pale birch: keep the scan's grain, drop its dark stain.
-            rbC = mix(rbC, vec3(.50, .35, .19) * rbTone * (.55 + 3.2 * dot(rbC, vec3(.33))), .72);
-          #endif
           #if RB_KIND == 0
             // Rust below the shutter ties: pick a different leak length per
             // fixing, then let the existing mottling break up its edges.
@@ -1139,7 +1214,7 @@
           }
           #endif
         `);
-      patchSky(shader, 1.7);
+      patchSky(shader, 1.7, kind === "plywood" ? 3 : .9);
     };
   }
 
@@ -3286,6 +3361,7 @@
     shadeActor,
     layerSurface,
     dressProp,
+    useWearSheet,
     dressProps,
     lightStreet,
     soakWorld,

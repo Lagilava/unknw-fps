@@ -9,7 +9,7 @@ import { loadInteriorSet } from "./modules/interior_set";
 import { loadStreetLight } from "./modules/street_light";
 import { createGpuClock, createSmartResolution, createUpscalePass, installTextureDetail, setTextureDetail } from "./modules/upscale";
 import { createRecordedFilms } from "./modules/recorded_films";
-import { chooseGraphics, deviceProfileNow, installLiteShading, levelName, lowerAuto } from "./modules/graphics_level";
+import { chooseGraphics, deviceProfileNow, fullProfile, installLiteShading, levelName, lowerAuto } from "./modules/graphics_level";
 import { installSteadyFetch, installSteadyPictures } from "./modules/steady_fetch";
 import { installPictureBudget, leaveWebGL, pictureShows, takeWholeScreen } from "./modules/phone";
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
@@ -21,13 +21,13 @@ import { createMapObjectProps, createThingEffects, type MapObjectProps, type Thi
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { BLACK, blackoutFor, flashAt, LATER_FILMS, WAKE } from "./modules/blackouts";
 import { createLightning, createPowerBox } from "./modules/blackout_props";
-import { createArenaWeather, installArenaFog, type ArenaWeather } from "./modules/arena_weather";
+import { createArenaWeather, installArenaFog, weatherFor, type ArenaWeather } from "./modules/arena_weather";
 import { createWaterWake } from "./modules/water_wake";
 import { createWetBodies, type WetBody } from "./modules/wet_bodies";
 import { createArenaPost, prepareDepth } from "./modules/arena_post";
 import { createExposurePass } from "./modules/camera_exposure";
 import { createSoftGlow } from "./modules/soft_glow";
-import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, installStandardToneMapping, mixLook, RECORDED_LOOK, STANDARD_LOOK } from "./modules/color_grade";
+import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, filmLook, installStandardToneMapping, mixLook, RECORDED_LOOK, STANDARD_LOOK } from "./modules/color_grade";
 import { createFlameJet, FLAMETHROWER_CONFIG } from "./modules/flame_jet";
 import { blastDebris, createMuzzleFlashFX, defineBlastDebris, type MuzzleFlashFX } from "./modules/muzzle_flash";
 ﻿import { createBoltCore, createAbilityImpacts } from "./modules/ability_fx";
@@ -95,7 +95,7 @@ import { createBlendLayer, measureGait } from "./modules/anim_blend";
 import { createFootfalls, footPoints, measureFootfalls } from "./modules/footfalls";
 import { groundClip, measureFootRest } from "./modules/anim_grounding";
 import { inPlaceClip, trackNode } from "./modules/anim_inplace";
-import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS } from "./modules/zombie_assets.js";
+import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS, deadSkin } from "./modules/zombie_assets.js";
 import { LANDMARKS } from "./modules/landmarks.js";
 import { buildSkyline } from "./modules/skyline.js";
 import { bodyKind, IMPACT_PROFILES, newStability, resolveImpact, stepStability, WEAPON_IDS } from "./modules/combat_impact";
@@ -127,7 +127,8 @@ import { audio, type Voice, type VolumeCategory } from "./modules/audio_engine";
 import { createAmbience } from "./modules/ambience";
 import { GUN_VOICES, type StepSurface } from "./modules/sound_bank";
 import { createVey } from "./modules/vey";
-import { KEY_LAYOUT, SETTINGS_STORAGE_KEY, loadSettings, savedKeybindings, saveSettings } from "./modules/settings.js";
+import { flatten, isDark, ROOM_WAVES, unflatten } from "./modules/grade_sheet";
+import { GRADING, KEY_LAYOUT, SETTINGS_STORAGE_KEY, loadSettings, savedKeybindings, saveSettings } from "./modules/settings.js";
 import { createGLTFLoader as createConfiguredGLTFLoader } from "./modules/three_loaders.js";
 import {
   fitModel,
@@ -218,7 +219,7 @@ declare module "three" {
   }
 
   // What the machine gets, or what the player asked for (modules/graphics_level.ts).
-  const deviceProfile = deviceProfileNow(!!loadSettings());
+  const deviceProfile = GRADING ? fullProfile() : deviceProfileNow(!!loadSettings());
   (window as any).__rbLite = deviceProfile.lite; // environment.js writes its surfaces by it
   if (deviceProfile.longestPicture) installPictureBudget(THREE, deviceProfile.longestPicture, deviceProfile.halvePictures);
   const lowEndMode = deviceProfile.tier === "low";
@@ -255,7 +256,7 @@ declare module "three" {
   // Only categories a developer explicitly activated are present. Absent
   // categories fall through to the game's own constants, so default behavior is
   // unchanged unless a preset is applied. See modules/dev_engine.js + dev.html.
-  const DEV: any = loadDevActive();
+  const DEV: any = GRADING ? {} : loadDevActive();
   const devHas = (cat) => !!(DEV && DEV[cat]);
   const devVal = (cat, key, fallback) =>
     (devHas(cat) && DEV[cat][key] != null && DEV[cat][key] !== "" ? DEV[cat][key] : fallback);
@@ -2202,9 +2203,12 @@ declare module "three" {
   // The camera meters the picture in play only. Cutscenes keep the exposure they were lit and filmed for, blackouts and the
   // menu theirs, and play starts from there, so the last shot of a cutscene runs into the wave without a jump.
   let exposurePass: any = null, guessedStops = 0;
+  /** The colour grading room (?grade): which look and values to draw with, and from where. */
+  let gradeRoom: any = null;
+  const pictureWidth = () => gradeRoom?.width ?? window.innerWidth, pictureHeight = () => gradeRoom?.height ?? window.innerHeight;
   let storm: any = null; // the main switch has been thrown (updateStorm)
-  const meterFree = () => (game.state === "playing" || game.state === "transition") && !darkWaveActive && !cutscene.active && !menuBackdropActive() && !storm;
-  const meterState = () => ({ key: arenaWeather?.meter() ?? -3, sun: arenaWeather?.sunLevel() ?? 99, free: arenaWeather && meterFree() ? 1 : 0, cut: cutscene.active || menuBackdropActive() });
+  const meterFree = () => gradeRoom ? !darkWaveActive : (game.state === "playing" || game.state === "transition") && !darkWaveActive && !cutscene.active && !menuBackdropActive() && !storm;
+  const meterState = () => ({ key: arenaWeather?.meter() ?? -3, sun: arenaWeather?.sunLevel() ?? 99, free: arenaWeather && meterFree() ? 1 : 0, cut: cutscene.active || menuBackdropActive() || gradeRoom?.settling > 0 });
   /** The lower graphics levels have no picture to meter: there the camera only opens up under a deck by day. */
   function guessExposure(dt: number) {
     const day = 1 - Math.min(1, Math.max(0, (arenaWeather?.night() ?? 1) - .15) / .6);
@@ -2235,16 +2239,16 @@ declare module "three" {
     // basis keeps the bloom/main-render ratio constant across DPI and render scale.
     const effRatio = basePixelRatio * quality.scale;
     bloomPass.setSize(
-      Math.max(1, Math.round(window.innerWidth * effRatio * BLOOM_RES_SCALE)),
-      Math.max(1, Math.round(window.innerHeight * effRatio * BLOOM_RES_SCALE))
+      Math.max(1, Math.round(pictureWidth() * effRatio * BLOOM_RES_SCALE)),
+      Math.max(1, Math.round(pictureHeight() * effRatio * BLOOM_RES_SCALE))
     );
   }
   function applyFxaaResolution() {
     if (!fxaaPass) return;
     const effRatio = basePixelRatio * quality.scale;
     fxaaPass.material.uniforms["resolution"].value.set(
-      1 / Math.max(1, window.innerWidth * effRatio),
-      1 / Math.max(1, window.innerHeight * effRatio)
+      1 / Math.max(1, pictureWidth() * effRatio),
+      1 / Math.max(1, pictureHeight() * effRatio)
     );
   }
   function applyAntialiasSettings() {
@@ -2382,7 +2386,8 @@ declare module "three" {
     if (darkWaveActive) dawn = 1;
     else if (lookDark && game.wave > 0 && (game.state === "playing" || game.state === "transition") && !cutscene.active) { dawnFrom = lookNow; dawn = 0; }
     lookDark = darkWaveActive;
-    lookNow = dawn < 1 ? mixLook(dawnFrom, target, dawn * dawn * (3 - 2 * dawn)) : target;
+    if (gradeRoom) { dawn = 1; lookNow = unflatten(gradeRoom.values, target); if (bloomPass) bloomPass.strength = gradeRoom.values.bloom; }
+    else lookNow = dawn < 1 ? mixLook(dawnFrom, target, dawn * dawn * (3 - 2 * dawn)) : target;
     if (cinematicPass) applyLook(cinematicPass.uniforms, lookNow, eye.value);
     applyGrain();
   }
@@ -2462,6 +2467,13 @@ declare module "three" {
     }
   }
 
+  /** Without the composer the materials grade themselves, and an exposure below zero tells them it is a blackout (color_grade.ts). */
+  function drawPlain(eye) {
+    const exposure = renderer.toneMappingExposure;
+    if (darkWaveActive && rendererBackend !== "webgpu") renderer.toneMappingExposure = -exposure;
+    renderer.render(scene, eye);
+    renderer.toneMappingExposure = exposure;
+  }
   function renderScene() {
     if (rendererBackend === "webgpu" && webgpuMaterialSanitizeNextRender) {
       sanitizeWebGPUMaterials(scene);
@@ -2488,7 +2500,7 @@ declare module "three" {
       debugOrbitCam.lookAt(tx, ty, tz);
       debugOrbitCam.aspect = window.innerWidth / window.innerHeight;
       debugOrbitCam.updateProjectionMatrix();
-      renderer.render(scene, debugOrbitCam);
+      drawPlain(debugOrbitCam);
       return;
     }
     // The menu backdrop swaps the CAMERA, never the pipeline: it still goes
@@ -2497,11 +2509,16 @@ declare module "three" {
     const useComposer = wantsComposer() && composer && rendererBackend !== "webgpu";
     // Aiming at something brings it into focus, however far away it is.
     if (cinematicPass) cinematicPass.uniforms.uFocusOn.value = arenaPass?.enabled ? 1 - viewState.ads : 0;
+    if (gradeRoom) {
+      if (useComposer && cinematicRenderPass) { cinematicRenderPass.camera = gradeRoom.eye; composer.render(); }
+      else drawPlain(gradeRoom.eye);
+      return;
+    }
     if (menuBackdropActive()) {
       if (menuBackdrop.warmFrames < MENU_WARM_FRAMES) {
         menuBackdrop.warmFrames++;
         if (useComposer) composer.render();
-        else renderer.render(scene, camera);
+        else drawPlain(camera);
         return;
       }
       if (useComposer && cinematicRenderPass) {
@@ -2510,12 +2527,12 @@ declare module "three" {
         composer.render();
         cinematicRenderPass.camera = prev;
       } else {
-        renderer.render(scene, menuCam);
+        drawPlain(menuCam);
       }
       return;
     }
     if (useComposer) composer.render();
-    else renderer.render(scene, camera);
+    else drawPlain(camera);
   }
 
   /** Is the 3D drawn smaller than the canvas and enlarged by the upscaler? Needs the composer. */
@@ -2530,13 +2547,13 @@ declare module "three" {
     setTextureDetail(upscale ? quality.scale : 1);
     applyGrain();
     renderer.setPixelRatio(upscale ? basePixelRatio : renderPixelRatio);
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.setSize(pictureWidth(), pictureHeight(), false);
     if (composer) {
       // Cinematic used to force an extra -12% cut here on low-end tier — beta
       // feedback was that players don't want cinematic to look softer, they'd
       // rather it just cost a bit of framerate (see updateAdaptiveQuality).
       composer.setPixelRatio(renderPixelRatio);
-      composer.setSize(window.innerWidth, window.innerHeight);
+      composer.setSize(pictureWidth(), pictureHeight());
       // composer.setSize() just reset bloom back to full resolution — reassert
       // its cheaper internal size (see applyBloomResolution).
       applyBloomResolution();
@@ -9016,12 +9033,14 @@ function createLightningEffect() {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
           if (!m) continue;
+          const torn = m.transparent; // the shorts: their picture's alpha is only the ragged hem
           m.transparent = false;
           m.opacity = 1;
-          m.alphaTest = 0;
+          m.alphaTest = torn ? .5 : 0;
           m.depthWrite = true;
           m.side = THREE.FrontSide;
           if (m.map) m.map.colorSpace = THREE.SRGBColorSpace;
+          deadSkin(m);
           m.needsUpdate = true;
         }
       });
@@ -16709,6 +16728,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function damagePlayer(amount, options: any = {}) {
+    if (gradeRoom) return;
     if (amount <= 0) return false;
     if (player.pvpDead) return false;
     if (cutscene.active || stormWatched()) return false; // invulnerable while the camera is elsewhere
@@ -17744,6 +17764,152 @@ async function spawnEnemies(wave, options: any = {}) {
       hideTransitionCover();
       quitToMenu();
     }
+  }
+
+  // -- Colour grading room (?grade) --------------------------------------------
+  // The game itself, frozen: the player and one cast of every kind of enemy, the same on every wave, so waves can be compared.
+  // The panel and its values are modules/grade_panel.ts and grade_sheet.ts. Nothing moves: `frame` only draws.
+  const GRADE_PLACES: { name: string; x: number; z: number; facing: number }[] = [
+    { name: "Yard", x: 3, z: 34, facing: 0.25 },
+    { name: "Under the deck", x: -34, z: -14, facing: 1 },
+    { name: "Street", x: 8, z: 150, facing: 1.67 },
+    { name: "Street, other way", x: -8, z: 158, facing: -1.5 },
+  ];
+  /** Who stands where: metres to the right of the player, and ahead. */
+  const GRADE_CAST: [string, number, number][] = [
+    ["Siege Drone", -3.5, 10], ["Blink Seraph", .8, 12], ["Null Cherub", 5.2, 10.5], ["Cloned Ghost", 3, 7], ["Cloned Ghost", -6.5, 12.5],
+    ["Zombie", 1.3, 4.8], ["Zombie", 6.2, 6.8], ["Zombie", -2.6, 7],
+  ];
+  async function openGradeRoom() {
+    const eye = new THREE.PerspectiveCamera(), pivot = new THREE.Vector3(), arm = new THREE.Vector3(), aim = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const swing = new THREE.Quaternion(), nod = new THREE.Quaternion(), side = new THREE.Vector3(), walked = new THREE.Vector3();
+    const view = { turn: 0, tilt: 0, zoom: 1 }, still = { f: 0, s: 0, sprinting: false, jumping: false }, step = 1 / 60;
+    const shipped = (look: string, wave: number) => {
+      const plain = look === "cinematic" ? filmLook(weatherFor(wave).film) : STANDARD_LOOK;
+      return flatten(isDark(wave) ? blackoutLook(plain) : plain, 0.09);
+    };
+    const place = () => {
+      side.set(1, 0, 0).applyQuaternion(aim); side.y = 0; side.normalize();
+      swing.setFromAxisAngle(up, view.turn).multiply(nod.setFromAxisAngle(side, view.tilt));
+      eye.position.copy(arm).multiplyScalar(view.zoom).applyQuaternion(swing).add(pivot).add(walked);
+      eye.position.y = Math.max(.15, eye.position.y);
+      eye.quaternion.copy(swing).multiply(aim);
+      eye.aspect = pictureWidth() / pictureHeight(); eye.updateProjectionMatrix(); eye.updateMatrixWorld(true);
+    };
+    const home = () => { Object.assign(view, { turn: 0, tilt: 0, zoom: 1 }); walked.set(0, 0, 0); };
+    const cast: { enemy: any; x: number; z: number }[] = [];
+    const free = (x, z) => !physicsBlocksAt(x, z, .7, 1) && !propBlocksAt(x, z, .7, .1, 1.9) && !cast.some(c => Math.hypot(c.x - x, c.z - z) < 1.5);
+
+    async function stage(wave: number, at: number) {
+      const spot = GRADE_PLACES[at], dark = isDark(wave);
+      clearArenaEffects(); lightingState.shootFlash = 0; flameState.throttle = 0; flameState.lightActive = false;
+      game.wave = wave || 1;
+      if (!dark || !darkWaveActive) { if (darkWaveActive) applyWaveLighting(1); arenaWeather?.setWave(dark ? 9 : wave, true); }
+      applyWaveLighting(wave);
+      if (!dark) arenaWeather?.setWave(wave, true);
+      if (dark) await loadIncineratorAsset();
+      syncIncineratorModel();
+
+      yaw.position.set(spot.x, PLAYER_H, spot.z); yaw.rotation.y = spot.facing; pitch.rotation.x = -.04;
+      Object.assign(player, { velX: 0, velZ: 0, jumpOffset: 0, grounded: true, hp: player.maxHp });
+      const ahead = [-Math.sin(spot.facing), -Math.cos(spot.facing)], right = [Math.cos(spot.facing), -Math.sin(spot.facing)];
+      const members = cast.splice(0).map(c => c.enemy);
+      for (const [i, [name, across, far]] of GRADE_CAST.entries()) {
+        const x = spot.x + right[0] * across + ahead[0] * far, z = spot.z + right[1] * across + ahead[1] * far;
+        let to = { x, z };
+        search: for (let out = 0; out < 6; out += .5) for (let k = 0; k < 12; k++) {
+          const p = { x: x + Math.sin(k * .5236) * out, z: z + Math.cos(k * .5236) * out };
+          if (free(p.x, p.z)) { to = p; break search; }
+        }
+        let enemy = members[i];
+        if (!enemy) {
+          const type = ENEMY_TYPES.find(t => t.name === name), spare = enemyPools[name]?.pop();
+          enemy = spare ? prepareEnemyForSpawn(spare, type, to, 2, 1) : createEnemy(type, to, 2, 1);
+          scene.add(enemy.mesh); setEnemyAlive(enemy, true); enemies.push(enemy); registerEnemy(enemy);
+        }
+        cast.push({ enemy, ...to });
+      }
+      // A second of the real thing, everyone held on their spot and nobody allowed an attack, so all stand in a living pose.
+      const hold = () => { for (const { enemy, x, z } of cast) {
+        enemy.mesh.position.x = x; enemy.mesh.position.z = z; enemy.hp = enemy.maxHp = 1e6; if (!dark) enemy.burnTimer = 0;
+        for (const wait of ["attackCooldown", "rangedCooldown", "teleportCooldown", "empCooldown", "megaBlastCooldown"]) enemy[wait] = 99;
+      } };
+      getSquadAI().reset();
+      game.state = "playing"; mouse.down = mouse.aiming = false;
+      for (let i = 0; i < 70; i++) {
+        game.frame++; hold(); updateEnemies(step); hold();
+        updateWeaponSwitch(step); updateThirdPersonCharacter(step, still); updateWeapon(step); updateCameraFX(step);
+      }
+      clearArenaEffects();
+      yaw.updateMatrixWorld(true);
+      if (dark) {
+        // The fire is what a blackout is seen by.
+        mouse.down = true;
+        for (let i = 0; i < 70; i++) { hold(); updateFlamethrower(step); updateParticles(step); updateThirdPersonCharacter(step, still); updateWeapon(step); updateCameraFX(step); yaw.updateMatrixWorld(true); }
+        mouse.down = false;
+      }
+      game.state = "transition"; // nothing of the game answers to keys, focus or time in here
+      for (const { enemy } of cast) if (enemy.hpBar?.mesh) scene.remove(enemy.hpBar.mesh);
+      for (const dn of damageNumbers.splice(0)) recycleDamageNumber(dn);
+
+      camera.updateWorldMatrix(true, false);
+      eye.fov = camera.fov; eye.near = camera.near; eye.far = camera.far; eye.layers.mask = camera.layers.mask;
+      pivot.set(yaw.position.x, yaw.position.y - .1, yaw.position.z);
+      camera.getWorldPosition(arm).sub(pivot); camera.getWorldQuaternion(aim);
+      home(); place();
+      arenaWeather?.hush(60);
+      for (let i = 0; i < 40; i++) arenaWeather?.update(step, eye.position, eye);
+      if ((window as any).__rbWeather?.rain > .05) arenaWeather?.setBodies(rainBodies, listRainBodies());
+      gradeRoom.settling = 3;
+    }
+
+    grantWeapon(GUNS.RIFLE); switchGun(GUNS.RIFLE, { fromBox: true });
+    emptyArena();
+    player.unlimitedHealth = true; player.pvpDead = false;
+    audio.setMasterVolume(0);
+    document.body.classList.remove("gameplay-view"); document.body.classList.add("grading");
+    if (arenaPass) { arenaPass.enabled = true; scene.userData.lampLight = true; }
+    quality.scale = 1; applyRenderScale();
+    let panel: any = null, last = performance.now();
+    gradeRoom = {
+      eye, values: shipped("default", 1), settling: 3,
+      frame(now: number) {
+        const dt = Math.min(.1, (now - last) / 1000); last = now;
+        panel?.update(dt); place();
+        arenaWeather?.update(0, eye.position, eye);
+        renderer.toneMappingExposure = getBaseExposure() + (flameState.lightActive ? FLAMETHROWER_CONFIG.lighting.exposureBump : 0);
+        renderScene();
+        if (gradeRoom.settling > 0) gradeRoom.settling--;
+      },
+    };
+    const names: Record<number, string> = {};
+    for (const wave of ROOM_WAVES) {
+      const sky = weatherFor(wave).name.toLowerCase();
+      names[wave] = wave === 0 ? "The main menu's sky" : isDark(wave) ? `Wave ${wave}: blackout` : `Wave ${wave}: ${sky}. The same sky comes back on waves ${wave + 10}, ${wave + 20}, ${wave + 30} and ${wave + 40}.`;
+    }
+    const { openGradePanel } = await import("./modules/grade_panel");
+    panel = openGradePanel({
+      names, places: GRADE_PLACES.map(p => p.name), shipped, stage, home,
+      /** The picture fills what the panel leaves free, so its corners and its metering are the game's. */
+      fit(width, height) {
+        Object.assign(gradeRoom, { width: Math.max(1, width), height: Math.max(1, height), settling: 3 });
+        Object.assign(canvas.style, { width: width + "px", height: height + "px" });
+        applyRenderScale();
+      },
+      show(look, values) {
+        gradeRoom.values = values;
+        cinematicState.enabled = look === "cinematic";
+        applyCinematicSettings();
+      },
+      look(turn, tilt, zoom) {
+        view.turn += turn; view.tilt = clamp(view.tilt + tilt, -1.1, 1.1); view.zoom = clamp(view.zoom * zoom, .35, 6);
+      },
+      walk(right, high, ahead) {
+        const x = new THREE.Vector3(1, 0, 0).applyQuaternion(eye.quaternion), z = new THREE.Vector3(0, 0, -1).applyQuaternion(eye.quaternion);
+        walked.addScaledVector(x, right).addScaledVector(z, ahead); walked.y += high;
+      },
+    });
+    await panel.ready;
   }
 
   /** Has the opening ready for whoever presses New game. */
@@ -19938,7 +20104,7 @@ async function spawnEnemies(wave, options: any = {}) {
     cutsceneSound.cue = cue;
     cutsceneSound.spots = spots.sort((a, b) => a[0] - b[0]);
     cutsceneSound.next = 0;
-    films.start(cue, cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB, cinematicState.enabled);
+    films.start(cue, cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB);
   }
   function updateCutsceneSound(t: number) {
     films.at(t);
@@ -26652,6 +26818,7 @@ async function spawnEnemies(wave, options: any = {}) {
   let labClipOverride = "", labMeasureSkin = false;
   let animationReviewPaused = false;
   function animate(now) {
+    if (gradeRoom) { try { gradeRoom.frame(now); } catch (error) { console.error("Grading room", error); } requestAnimationFrame(animate); return; }
     if (animationReviewPaused) { game.lastTime = now; requestAnimationFrame(animate); return; }
     // Skip rendering while the WebGL context is lost (handler will resume us).
     if (canvas.parentElement && document.getElementById("rb-context-lost-msg")) {
@@ -26847,7 +27014,7 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       const _preRender = performance.now();
       if ((game.state === "playing" || game.state === "transition") && !menuBackdropActive() && !films.covers(now) && !(isCoopGuest() && hostCoopPaused)) updateWater(dt * steps * worldScale);
-      if (!juno.coversGame() && !films.covers(now)) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
+      if (!juno.coversGame() && !films.covers(now, { look: lookNow, eye: window.RoomBreachEnvironment.atmo.eye.value, dark: darkWaveActive })) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
       // CPU-side timing: total JS work (update + render-command issue) this frame.
       // If jsMs is small but the frame is long, the frame is GPU-bound; if jsMs is
       // large, it's CPU/draw-issue bound. Read via __rbTest.getFrameStats().
@@ -29010,6 +29177,7 @@ async function spawnEnemies(wave, options: any = {}) {
             o.frustumCulled = true;
           }
         });
+        (def as any).dress?.(THREE, obj); // its own finish (modules/landmarks.ts), before soakWorld wraps it
         mergeLoadedModel(obj); // collapse the model's shared-material sub-meshes → fewer draws
         group.add(obj);
         if (def.collider && typeof window.__extAddCollider === "function") {
@@ -29204,8 +29372,7 @@ async function spawnEnemies(wave, options: any = {}) {
       await loadExteriorCityScene();
       await loadWorldLandmarks();
       // Sound comes after the world, so that a slow line is not shared. Nothing waits for it, and anything not here yet is just silent.
-      void audio.load({ lite: lowEndMode });
-      void audio.music.preload();
+      if (!GRADING) { void audio.load({ lite: lowEndMode }); void audio.music.preload(); }
       // Phase 3: mirror the exterior AABB footprints (buildings, boundary walls,
       // cars, statue) into Rapier — after landmarks so the statue is included.
       try { buildExteriorColliders(window.__extMapFootprints); } catch (e) { console.warn("physics ext colliders:", e); }
@@ -29272,9 +29439,9 @@ async function spawnEnemies(wave, options: any = {}) {
       getEnemyNav().survey(); // look at the whole map now, not in the middle of the first chase
       bootComplete = true;
       document.body.dataset.rbReady = "1";
-      prepareOpening();
+      if (GRADING) await openGradeRoom(); else prepareOpening();
       setTimeout(hideLoadingScreen, 180);
-      if (chip.weak && !mobileMode && !window.location.search.includes("test=1")) showGraphicsChipNotice(chip.weak, chip.name);
+      if (chip.weak && !GRADING && !mobileMode && !window.location.search.includes("test=1")) showGraphicsChipNotice(chip.weak, chip.name);
       requestAnimationFrame(animate);
     } catch (err) {
       console.error("UNKNW startup failed:", err);
@@ -29296,6 +29463,6 @@ async function spawnEnemies(wave, options: any = {}) {
 
   // The menu score is the first thing fetched, so it plays over the loading screen. A browser holds
   // it until the first click or key press; from then on it is already waiting.
-  if (!animationLabMode) audio.music.setScene("menu");
+  if (!animationLabMode && !GRADING) audio.music.setScene("menu");
   bootGame();
 })();

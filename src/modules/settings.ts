@@ -1,6 +1,10 @@
 export const SETTINGS_STORAGE_KEY = "room-breach-settings-v2";
 
+/** The colour grading room (?grade, grade_panel.ts). It shows the game as shipped, so nobody's own settings count there or are changed. */
+export const GRADING = typeof location !== "undefined" && new URLSearchParams(location.search).has("grade");
+
 export function loadSettings(key = SETTINGS_STORAGE_KEY) {
+  if (GRADING) return null;
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return null;
@@ -12,6 +16,7 @@ export function loadSettings(key = SETTINGS_STORAGE_KEY) {
 }
 
 export function saveSettings(next, key = SETTINGS_STORAGE_KEY) {
+  if (GRADING) return;
   try {
     localStorage.setItem(key, JSON.stringify({ ...(loadSettings(key) || {}), ...next }));
   } catch (_) {}

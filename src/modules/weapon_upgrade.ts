@@ -27,6 +27,8 @@ const PLACES: Record<GunType, Place> = {
   sniper: { rings: [.72, .024], top: -.2, line: [-.042, -.3, .25] },
 };
 const NOWHERE = 99;
+/** How much more light dark gun metal sends back than what was baked. */
+const STEEL_LIFT = 5.2;
 
 /** level now, level before, sweep (0 = none, else the flash runs 0..1 down the gun), seconds */
 export interface UpgradeMark { value: { x: number; y: number; z: number; w: number } }
@@ -124,7 +126,12 @@ export function engraveMaterial(THREE: any, material: any, gun: any, gunType: Gu
       .replace('#include <map_fragment>', `#include <map_fragment>
         diffuseColor.rgb = mix(diffuseColor.rgb * (1. - .75 * gGroove), gMetal, gInlay);`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .3, gInlay);')
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor = mix(metalnessFactor, .9, gInlay);')
+      // The baked steel is as dark as the plastic beside it (it reflected 5%), so both read as one black lump. Bare and
+      // parkerised metal gets a real metal's reflection here; plastic, rubber, brass and worn edges stay as they are.
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        float gSteel = smoothstep(.12, .7, metalnessFactor) * exp(-6. * max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)));
+        diffuseColor.rgb *= 1. + vec3(1.05, 1., .9) * ${STEEL_LIFT.toFixed(2)} * gSteel * (1. - gInlay); // a touch warm: it mirrors a blue sky
+        metalnessFactor = mix(metalnessFactor, .9, gInlay);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += gMetal * gInlay * .06;
         // The top level keeps a slow glint travelling through the gold.

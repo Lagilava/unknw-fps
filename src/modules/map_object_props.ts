@@ -31,6 +31,7 @@ async function loadKit(THREE: Three, GLTFLoader: any) {
     out.setIndex(new THREE.BufferAttribute(new Uint32Array(from.index.array), 1));
     out.applyMatrix4(part.matrixWorld);
     const [, piece, material] = /([A-Za-z]+)_([A-Za-z]+)$/.exec(part.name)!;
+    out.setAttribute("bare", new THREE.BufferAttribute(new Float32Array(count).fill(material === "Alloy" ? 1 : 0), 1));
     ((kit[piece] ??= {})[material === "Lit" ? "Lit" : "Painted"] ??= []).push(out);
   });
   return kit;
@@ -39,13 +40,28 @@ async function loadKit(THREE: Three, GLTFLoader: any) {
 function join(THREE: Three, parts: ThreeTypes.BufferGeometry[]) {
   const out = new THREE.BufferGeometry(), index: number[] = []; let base = 0;
   for (const g of parts) { for (const i of g.index!.array) index.push(i + base); base += g.attributes.position.count; }
-  for (const name of ["position", "normal", "uv", "color"]) {
+  for (const name of ["position", "normal", "uv", "color", "bare"]) {
+    if (!parts[0].attributes[name]) continue;
     const size = parts[0].attributes[name].itemSize, all = new Float32Array(base * size); let at = 0;
     for (const g of parts) { all.set(g.attributes[name].array, at); at += g.attributes[name].array.length; }
     out.setAttribute(name, new THREE.BufferAttribute(all, size));
   }
   out.setIndex(index); out.computeBoundingBox(); out.computeBoundingSphere();
   return out;
+}
+
+/** Copper, brass and steel parts share the painted material but keep a metal's own shine: `bare` says which they are. */
+function bareMetal(material: ThreeTypes.MeshStandardMaterial) {
+  material.customProgramCacheKey = () => "things-bare";
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = "attribute float bare; varying float vBare;\n" + shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvBare = bare;");
+    shader.fragmentShader = "varying float vBare;\n" + shader.fragmentShader
+      .replace("#include <color_fragment>", "#include <color_fragment>\nvec3 thingMetal = pow(vColor.rgb, vec3(.56));")
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+              diffuseColor.rgb = mix(diffuseColor.rgb, mix(thingMetal * (.7 + .5 * propBroad.g), vec3(.16, .13, .10), propFilm * .5), vBare); // tarnish, never paint chips
+        roughnessFactor = mix(roughnessFactor, .44, vBare);`)
+      .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, .78, vBare);");
+  };
 }
 
 /** Take the crane's load out of the building-site set, so that it can move. */
@@ -82,6 +98,7 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
   const group = new THREE.Group(); group.name = "Things to use";
   const painted = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .12, name: "Things / painted" });
   painted.userData.impactSurface = "metal";
+  bareMetal(painted);
   env.dressProp(THREE, painted, "enamel");
   const leather = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .48, metalness: 0, name: "Things / leather" });
   // The machines' own light is in their colours. It never lights anything else.
