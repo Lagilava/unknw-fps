@@ -5,7 +5,7 @@ drunk or lame); a name is one of the zombie's own captured files in this folder.
 the head that stays on you while the body breaks up under it, arms that are dead weight, stillness and then too much speed.
 """
 import numpy as np
-from zombie_rig import FPS, Move, arm, blend, curve, elbows, mirrored, recording, take, loop, smooth
+from zombie_rig import FPS, X, Y, Move, about, arm, blend, curve, elbows, heading, leg, mirrored, recording, sample, take, loop, smooth, turned
 
 def build(folder, only=None):
     R = lambda n: recording(str(n), folder); out = []
@@ -156,19 +156,109 @@ def build(folder, only=None):
         footRz=[(0, 0), (.16, 0), (.34, .26), (.76, .26), (.96, .4), (1.24, .4), (1.45, 0)], footRy=[(0, 0), (.16, 0), (.25, .13), (.34, 0), (.76, 0), (.86, .11), (.96, 0), (1.24, 0), (1.35, .08), (1.45, 0)],
         footLz=[(0, 0), (.37, 0), (.55, .28), (1.02, .28), (1.18, .34), (1.28, .34), (1.5, 0)], footLy=[(0, 0), (.37, 0), (.46, .13), (.55, 0), (1.02, 0), (1.1, .1), (1.18, 0), (1.28, 0), (1.39, .08), (1.5, 0)],
         nod=shudder(.2, 1.15, 10, 8.), turn=shudder(.2, 1.15, 13, 6.5, 1.), tilt=sway(16), jaw=[(0, .3), (.2, 1), (.44, .5), (.56, 1), (.67, .5), (.78, 1), (.9, .5), (1.2, 1), (1.5, .4)], claw=.12)
-    act("latch", "zombie neck bite", 1.9, [(0, .2), (.42, .8), (.6, 1.1), (1.3, 2.4), (1.6, 3.2), (1.9, 3.6)], hits=[.5, 1.2], face=0., jaw=[(0, .3), (.4, 1), (.55, .1), (.9, .7), (1.2, 0), (1.6, .6)], nod=shudder(.62, .75, 11, 6.), turn=shudder(.62, .75, 13, 5., 1.), travel=.45, hipZ=[(0, 0), (.5, .12), (1.3, .12), (1.9, 0)], claw=.6)
-    def pounce():
-        """Off both feet and at your throat. In the air the legs trail together; they land one ahead of the other and stay where they land."""
-        P = take(R("13_11"), 1.35, [(0, 1.35), (.3, 1.78), (.42, 1.95), (.78, 2.3), (.92, 2.5), (1.35, 2.9)], 1.8); t = np.arange(len(P)) / FPS
-        feet = np.array([(p.at("LeftFoot")[2] + p.at("RightFoot")[2]) / 2 for p in P]); down = .87
-        for i, p in enumerate(P): p.p[2] += (.1 - feet[i] if t[i] >= down else (.1 - feet[int(down * FPS + .5)]) * smooth((t[i] - .45) / (down - .45)))      # the recording comes back to where it began: not on planted feet
-        trail = lambda ahead, end: [(0, 0), (.42, 0), (.6, -.3 + ahead), (.68, -.26 + ahead), (.85, end), (1.35, end)]
-        return Move("pounce", P, hits=[.76], floor=None, gaze=1, nod=[(0, 4), (.5, -4), (.8, 8), (1.35, 4)],
-            hipPitch=[(0, 0), (.3, 14), (.5, 34), (.7, 26), (.9, 12), (1.35, 0)], bend=[(0, 10), (.3, 24), (.6, 10), (.9, 34), (1.1, 38), (1.35, 26)], hipY=[(0, 0), (.3, -.1), (.5, -.05), (.76, -.04), (.98, -.2), (1.35, -.06)],
-            footRz=trail(.05, .16), footLz=trail(-.05, -.16), footRy=[(0, 0), (.42, 0), (.6, .1), (.82, 0), (1.35, 0)], footLy=[(0, 0), (.42, 0), (.6, .08), (.82, 0), (1.35, 0)],
-            handR=[(0, -.3, .7, .1, 0), (.3, -.3, .8, -.1, .4), (.5, -.3, 1.62, .7, 1), (.78, -.14, 1.15, .75, 1), (.95, -.26, .7, .55, .9), (1.35, -.4, .85, .3, .6)], handL=[(0, .3, .7, .1, 0), (.3, .3, .8, -.1, .4), (.5, .34, 1.45, .6, 1), (.74, .3, 1.5, .7, 1), (.86, .12, 1.05, .75, 1), (1.05, .3, .62, .5, .9), (1.35, .42, .9, .25, .6)],
-            jaw=[(0, .3), (.4, 1), (.8, .2), (1.3, .3)], claw=.1)
-    add("pounce", pounce)
+    # ── taking hold of you ──
+    # In these the zombie has you. The poses are made against somebody 1.65 m tall standing `near` away (HOLDS in src/modules/zombie_hold.ts), and in the
+    # game the hands are then laid on the shoulders or legs of whoever really stands there. Each one has an ending for when it closes on nothing.
+    def flat(rec, seconds, warp, when):
+        """`take`, for somebody lying in the air or on the floor: which way he faces says nothing there, so his head is put ahead of his feet."""
+        P = take(R(rec), seconds, warp); q = sample(R(rec), when); q0 = sample(R(rec), warp[0][1]); v = q.at("Head") - (q.at("LeftFoot") + q.at("RightFoot")) / 2
+        a = -np.degrees(np.arctan2(v[0], v[2])) + heading(q0); return [turned(p, a, p.p * [1, 0, 1]) for p in P]
+    def join(a, b, at, fade):
+        """Poses `a`, melting into `b` from the second `at` on; `b` starts there."""
+        i0, n = int(round(at * FPS)), max(1, int(round(fade * FPS))); out = []
+        for i in range(i0 + len(b)):
+            j = i - i0
+            out.append(a[i].copy() if j < 0 else blend(a[min(i, len(a) - 1)], b[j], smooth(j / n)))
+        return out
+    def bitten(a, b, end, tear=22):
+        """The head from the bite at `a` to the end of the second at `b`: in to the side of the neck, shaken like a dog with a rat, torn back, in again."""
+        return dict(turn=lambda t: -24 * smooth((t - a + .2) / .16) * smooth((end - t) / .25) + float(shudder(a + .06, .5, 15, 5.5)(t)) + float(shudder(b + .05, .42, 19, 6.2, 1.)(t)) + tear * 1.3 * smooth((t - b + .34) / .1) * smooth((b - .04 - t) / .12),
+                    tilt=lambda t: 26 * smooth((t - a + .2) / .16) * smooth((end - t) / .25) + float(shudder(a + .06, .5, 13, 5.5, 1.4)(t)) + float(shudder(b + .05, .42, 13, 6.2)(t)),
+                    nod=lambda t: 16 * smooth((t - a + .16) / .14) * smooth((end - t) / .25) - (tear + 26) * smooth((t - b + .36) / .1) * smooth((b - .02 - t) / .12) - 26 * smooth((t - a + .34) / .12) * smooth((a - .04 - t) / .12))
+    def latch(miss):
+        rec = "zombie neck bite"
+        if not miss:                                                                                # both hands, then the teeth
+            k = bitten(.68, 1.5, 1.95)
+            return Move("latch", take(R(rec), 2.3, [(0, .3), (.4, .84), (.56, 1.1), (1.2, 1.9), (1.88, 2.4), (2.08, 3.15), (2.3, 3.5)], 0., travel=.4), hits=[.7, 1.52], gaze=[(0, .6), (.2, 1), (1.9, 1), (2.3, .7)], **k,
+                handR=[(0, -.35, 1., .3, .2), (.18, -.5, 1.2, .1, .9), (.4, -.27, 1.6, .56, 1), (.52, -.24, 1.5, .36, 1), (1.86, -.24, 1.46, .36, 1), (2.05, -.5, 1.2, .5, .7), (2.3, -.4, 1., .3, .2)],
+                handL=[(0, .35, 1., .3, .2), (.18, .5, 1.25, .1, .9), (.36, .27, 1.62, .56, 1), (.52, .24, 1.5, .36, 1), (1.86, .24, 1.46, .36, 1), (2.05, .5, 1.25, .45, .7), (2.3, .4, 1., .3, .2)],
+                bend=[(0, 10), (.18, -6), (.42, 16), (.68, 26), (1.12, 14), (1.3, 4), (1.5, 28), (1.85, 20), (2.05, -8), (2.3, 6)], twist=[(0, 0), (.68, 8), (1.15, -10), (1.3, 12), (1.52, -4), (1.7, -10), (1.9, 6), (2.3, 0)],
+                hipZ=[(0, 0), (.18, -.08), (.44, .06), (.7, .1), (1.3, .02), (1.52, .12), (2.3, 0)], hipY=[(0, 0), (.18, -.1), (.42, 0), (.7, -.04), (1.3, -.1), (1.52, -.02), (2.3, 0)],
+                jaw=[(0, .3), (.3, 1), (.6, 1), (.69, .12), (1.1, .1), (1.2, .9), (1.44, 1), (1.53, .1), (1.86, .1), (2.05, .9), (2.3, .4)], claw=[(0, .15), (.36, .1), (.46, .75), (1.86, .75), (2., .1), (2.3, .3)])
+        return Move("latchMiss", take(R(rec), 1.9, [(0, .3), (.4, .84), (.56, 1.1), (.95, 1.5), (1.4, 2.9), (1.9, 3.6)], 0., travel=.4), hits=[], gaze=[(0, .6), (.2, 1), (.6, .6), (1.3, 1), (1.9, .8)],      # shut on nothing, and it falls after its own arms
+            handR=[(0, -.35, 1., .3, .2), (.18, -.5, 1.2, .1, .9), (.4, -.27, 1.6, .56, 1), (.54, .06, 1.38, .5, 1), (.8, .12, 1.1, .5, .8), (1.2, -.3, .8, .3, .3), (1.9, -.4, 1., .3, 0)],
+            handL=[(0, .35, 1., .3, .2), (.18, .5, 1.25, .1, .9), (.36, .27, 1.62, .56, 1), (.54, -.04, 1.5, .52, 1), (.8, -.1, 1.2, .54, .8), (1.2, .3, .85, .3, .3), (1.9, .4, 1., .3, 0)],
+            bend=[(0, 10), (.18, -6), (.42, 16), (.66, 40), (.95, 46), (1.4, 14), (1.9, 6)], hipZ=[(0, 0), (.18, -.08), (.44, .08), (.7, .3), (1., .34), (1.9, 0)], hipY=[(0, 0), (.18, -.1), (.42, 0), (.75, -.16), (1.1, -.1), (1.9, 0)],
+            footRz=[(0, 0), (.45, 0), (.68, .42), (1.3, .42), (1.7, 0)], footRy=[(0, 0), (.45, 0), (.56, .14), (.68, 0), (1.3, 0), (1.5, .08), (1.7, 0)], nod=shudder(.7, .4, 8, 7.), jaw=[(0, .3), (.3, 1), (.55, 1), (.6, 0), (.72, .8), (.78, 0), (1.2, .5), (1.9, .3)], claw=[(0, .15), (.4, .1), (.52, .9), (.9, .6), (1.9, .3)])
+    for miss in (False, True): add("latch" + "Miss" * miss, lambda miss=miss: latch(miss))
+
+    def pounce(miss):
+        """Thrown flat out through the air at your throat, claws first, like something that does not mind how it lands. A man diving over a bar, then
+        falling on his face, are the recordings. It hits you with its whole body and hangs on; or it hits the ground, and comes on over it on its hands."""
+        fly = join(take(R("128_10"), .75, [(0, .1), (.22, .36), (.3, .4), (.42, .53), (.52, .6), (.75, .64)], .4, 0.), flat("90_16", .45, [(0, 3.4), (.2, 3.5), (.45, 3.58)], 3.5), .42, .16); hit = .74
+        air = Move("fly", fly, floor=None, gaze=1, nod=[(0, 0), (.25, 8), (.42, -20), (.56, -40), (.74, -34)], hipPitch=[(0, 0), (.42, 0), (.6, -20), (.87, -16)])
+        up = curve([(0, .86), (.24, .62), (.32, .64), (.44, .92), (.6, 1.1), (.74, 1.08), (.9, .98)], np.arange(len(fly)) / FPS)
+        for i, p in enumerate(air.poses): p.p = np.array([0, float(up[i]), 0])
+        reachR = [(0, -.35, .8, .3, .5), (.24, -.34, .32, .34, 1), (.32, -.38, .4, .2, 1), (.46, -.46, 1., .75, 1), (.6, -.3, 1.36, 1.24, 1)]; reachL = [(0, .35, .8, .3, .5), (.24, .34, .32, .34, 1), (.32, .38, .4, .2, 1), (.46, .58, 1.2, .5, 1), (.62, .5, 1.62, .78, 1)]
+        air = air.poses
+        if not miss:
+            k = bitten(1.18, 1.98, 2.4)
+            P = join(air, take(R("zombie neck bite"), 2.02, [(0, .9), (.3, 1.1), (.8, 1.9), (1.6, 2.4), (1.8, 3.15), (2.02, 3.6)], 0., travel=.4), hit, .3); n = int(hit * FPS)
+            return Move("pounce", P, hits=[hit, 1.2, 2.], floor=None, gaze=[(0, 1), (2.76, 1)], **k,
+                handR=[*reachR, (.74, -.3, 1.6, .8, 1), (.86, -.26, 1.52, .4, 1), (2.32, -.24, 1.46, .36, 1), (2.52, -.5, 1.2, .5, .7), (2.76, -.4, 1., .3, .2)], handL=[*reachL, (.74, .3, 1.66, .78, 1), (.86, .26, 1.56, .4, 1), (2.32, .24, 1.46, .36, 1), (2.52, .5, 1.25, .45, .7), (2.76, .4, 1., .3, .2)],
+                hipX=[(0, 0), (.74, 0), (1.05, .1), (2.4, .06), (2.76, 0)], hipY=[(0, 0), (.74, 0), (.9, .02), (1.02, -.1), (1.3, -.02), (1.75, -.1), (2., -.02), (2.76, 0)], bend=[(0, 0), (.74, 0), (.95, 12), (1.2, 16), (1.6, 10), (1.78, 4), (1.98, 28), (2.3, 20), (2.5, -8), (2.76, 6)], twist=[(0, 0), (.8, 0), (1.18, 8), (1.6, -10), (1.78, 12), (2., -4), (2.76, 0)],
+                hipZ=[(0, 0), (.74, 0), (.95, .08), (2., .1), (2.76, 0)], jaw=[(0, .4), (.4, 1), (1.1, 1), (1.19, .12), (1.6, .1), (1.7, .9), (1.92, 1), (2.01, .1), (2.34, .1), (2.5, .9), (2.76, .4)], claw=[(0, .3), (.4, .05), (.76, .05), (.88, .75), (2.32, .75), (2.46, .1), (2.76, .3)])
+        fall = flat("90_16", .5, [(0, 3.56), (.16, 3.72), (.3, 3.86), (.5, 4.05)], 3.9); rise = take(R("140_01"), 1.25, [(0, .9), (.2, 1.3), (.45, 2.4), (.75, 3.6), (1., 4.35), (1.25, 4.75)], 4.75)
+        for q in (fall, rise):
+            for p in q: p.p[1] -= max(0, min(p.p[1], 0)); 
+        P = join(join(air, fall, hit, .1), rise, hit + .46, .22)
+        return Move("pounceMiss", P, hits=[.96], floor=None, gaze=[(0, 1), (.9, .8), (1.2, 1), (2.45, 1)], nod=shudder(1.2, .9, 9, 12.), tilt=[(0, 0), (1.2, 0), (1.45, 24), (1.8, -18), (2.2, 8), (2.45, 0)],
+            handR=[*reachR, (.8, -.4, 1.2, 1., 1), (.95, -.42, .12, .85, 1), (1.1, -.4, .06, .8, .8), (1.35, -.4, .06, .7, 0)], handL=[*reachL, (.8, .4, 1.15, .95, 1), (.93, .4, .12, .8, 1), (1.1, .38, .06, .7, .8), (1.3, .4, .06, .6, 0)], jaw=[(0, .4), (.4, 1), (.9, 1), (1., .2), (1.3, 1), (2., .8), (2.45, .4)], claw=[(0, .3), (.4, .05), (.9, .05), (1.1, .7), (1.5, .2), (2.45, .3)])
+    for miss in (False, True): add("pounce" + "Miss" * miss, lambda miss=miss: pounce(miss))
+
+    # ── on all fours ──
+    # It fights where it runs: down there. One hand holds the ground while the other comes for your legs; or both take a leg, and it comes up you hand
+    # over hand to your face. The stance is its own run on all fours, the climb is somebody getting up from a body they were kneeling over.
+    def crouched(phase):
+        """A moment of the run on all fours, stopped, and up off its knees onto its toes: on its knees it looked like somebody looking for a coin."""
+        poses, _ = R("running crawl"); p = poses[int(phase * (len(poses) - 1))].copy(); p.p[1] += .07
+        for s, m, back in (("Left", 1, .5), ("Right", -1, .28)):
+            leg(p, s, p.p * [1, 0, 1] + [m * .27, .15, -back])
+            for b, lift in (("Foot", 30), ("ToeBase", 0)): p.D[s + b] = about(Y, m * 14) @ about(X, lift)
+        return p
+    def held(p, n): return [p.copy() for _ in range(n)]
+    def lowClaw():
+        base = crouched(.0); n = int(1.35 * FPS) + 1; P = held(base, n); mid = base.p * [1, 0, 1]
+        for p in P: p.p = p.p - mid
+        # Right, then left, each off the other hand, the chest thrown up behind it and dropped again.
+        a, b = .4, .82
+        return Move("lowClaw", P, hits=[a, b], floor=None, gaze=[(0, 1), (1.35, 1)], nod=[(0, 4), (.2, 12), (a, -14), (.6, 6), (b, -14), (1.35, 4)], tilt=[(0, 0), (.22, 22), (a, -16), (.62, -24), (b, 16), (1.35, 0)],
+            handR=[(0, -.22, .06, .56, 1), (.1, -.24, .1, .5, 1), (.25, -.62, .72, .2, 1), (a, .02, .62, 1., 1), (a + .1, .16, .2, .82, 1), (a + .2, .0, .06, .72, 1), (b + .08, -.1, .06, .72, 1), (1.15, -.18, .14, .66, 1), (1.35, -.22, .06, .56, 1)],
+            handL=[(0, .22, .06, .62, 1), (a + .06, .2, .06, .7, 1), (a + .16, .34, .2, .6, 1), (.66, .62, .86, .26, 1), (b, -.04, .76, 1.04, 1), (b + .1, -.18, .26, .86, 1), (b + .2, -.02, .06, .74, 1), (1.12, .1, .12, .68, 1), (1.35, .22, .06, .62, 1)],
+            hipZ=[(0, 0), (.2, -.2), (a, .16), (.62, .06), (b, .26), (1.05, .18), (1.35, 0)], hipY=[(0, 0), (.2, -.12), (a, .06), (.62, -.08), (b, .1), (1.05, -.04), (1.35, 0)],
+            bend=[(0, 0), (.2, 14), (a, -34), (.62, -4), (b, -42), (1.05, -4), (1.35, 0)], twist=[(0, 0), (.24, -30), (a, 26), (.64, 34), (b, -28), (1.05, -8), (1.35, 0)],
+            jaw=[(0, .4), (.24, 1), (a, .9), (.56, .4), (.68, 1), (b, 1), (1.1, .3), (1.35, .4)], claw=.12)
+    add("lowClaw", lowClaw)
+    def lowClawLeft(): m = lowClaw(); m.name = "lowClawLeft"; m.poses = [mirrored(p) for p in m.poses]; return m
+    add("lowClawLeft", lowClawLeft)
+    def climb(miss):
+        base = crouched(.0); mid = base.p * [1, 0, 1]; start = held(base, 40)
+        for p in start: p.p = p.p - mid
+        side = lambda m, k: [(t, m * x, y, z, w) for t, x, y, z, w in k]
+        if miss:                                                                                       # both hands slap down on nothing and it goes flat after them
+            keys = [(0, .22, .06, .58, 1), (.18, .4, .3, .1, 1), (.36, .2, .7, 1.05, 1), (.5, .1, .08, .98, 1), (.8, .14, .06, .9, 1), (1.05, .3, .12, .7, 1), (1.3, .22, .06, .58, 1)]
+            return Move("climbMiss", start, hits=[.48], floor=None, gaze=1, nod=[(0, 4), (.2, 10), (.38, -14), (.55, 14), (.8, -10), (1.3, 4)], handR=side(-1, keys), handL=side(1, keys), hipZ=[(0, 0), (.18, -.24), (.4, .3), (.6, .4), (.85, .32), (1.3, 0)], hipY=[(0, 0), (.18, -.14), (.4, 0), (.56, -.16), (.85, -.12), (1.3, 0)],
+                bend=[(0, 0), (.18, 16), (.38, -30), (.56, 12), (.85, 0), (1.3, 0)], tilt=[(0, 0), (.6, 0), (.8, 24), (1.3, 0)], jaw=[(0, .4), (.3, 1), (.5, 1), (.56, 0), (.75, .9), (1.3, .4)], claw=[(0, .15), (.38, .05), (.5, .9), (.8, .3), (1.3, .2)])
+        up = take(R("zombie biting"), 1.1, [(0, 4.5), (.35, 5.1), (.7, 5.75), (1.1, 6.3)], 6.3); bite = take(R("zombie neck bite"), 1.5, [(0, 1.2), (.5, 1.9), (1.1, 2.4), (1.28, 3.15), (1.5, 3.6)], 0., travel=.4)
+        down = held(start[0], 20); P = join(join(join(start[:34], up, .86, .3), bite, 1.7, .3), down, 2.95, .4); a, b, c = .62, 1.86, 2.5; k = bitten(b, c, 2.85)
+        turn = lambda t: float(shudder(a + .05, .4, 20, 6.)(t)) + k["turn"](t); tilt = lambda t: 30 * smooth((t - .4) / .15) * smooth((1.15 - t) / .2) + k["tilt"](t)
+        return Move("climb", P, hits=[a, b, c], floor=None, gaze=[(0, 1), (3.6, 1)], turn=turn, tilt=tilt, nod=lambda t: 14 * smooth((t - .4) / .15) * smooth((1. - t) / .2) - 26 * smooth((t - .95) / .2) * smooth((1.6 - t) / .2) + k["nod"](t),
+            handR=[(0, -.22, .06, .58, 1), (.2, -.42, .34, .1, 1), (.38, -.2, .82, .62, 1), (1., -.2, .82, .5, 1), (1.14, -.36, 1.2, .5, 1), (1.26, -.24, 1.5, .42, 1), (2.8, -.24, 1.46, .36, 1), (3., -.4, 1.1, .5, 1), (3.24, -.22, .08, .62, 1), (3.6, -.22, .06, .58, 1)],
+            handL=[(0, .22, .06, .62, 1), (.2, .42, .34, .1, 1), (.36, .2, .82, .62, 1), (1.24, .2, .86, .46, 1), (1.4, .36, 1.25, .5, 1), (1.52, .24, 1.5, .4, 1), (2.8, .24, 1.46, .36, 1), (3., .4, 1.1, .5, 1), (3.24, .22, .08, .66, 1), (3.6, .22, .06, .62, 1)],
+            twist=[(0, 0), (.3, 0), (.62, 10), (.9, -8), (1.1, 14), (1.45, -12), (b, 8), (2.15, 4), (2.3, 12), (c, -4), (2.85, 4), (3.1, 0), (3.6, 0)],
+            hipX=[(0, 0), (1.5, 0), (1.85, .13), (2.85, .13), (3.1, 0), (3.6, 0)], hipZ=[(0, 0), (.18, -.24), (.4, .0), (.62, .04), (1., -.12), (1.5, -.06), (1.86, .08), (3., 0), (3.6, 0)], hipY=[(0, 0), (.18, -.14), (.4, 0), (.8, -.04), (1.05, -.04), (1.3, 0), (3.6, 0)], bend=[(0, 0), (.18, 16), (.38, -26), (.62, -16), (1.1, -30), (1.45, -24), (b, 26), (2.3, 6), (c, 28), (2.85, 14), (3.1, 0), (3.6, 0)],
+            jaw=[(0, .4), (.3, 1), (.56, 1), (.63, .1), (.95, .1), (1.05, 1), (1.8, 1), (1.87, .12), (2.2, .1), (2.3, .9), (2.44, 1), (2.51, .1), (2.8, .1), (2.95, .9), (3.6, .4)], claw=[(0, .15), (.34, .05), (.44, .8), (1., .8), (1.12, .1), (1.28, .8), (2.78, .8), (2.95, .1), (3.6, .15)])
+    for miss in (False, True): add("climb" + "Miss" * miss, lambda miss=miss: climb(miss))
 
     # These keep their own timing, and only carry their mass: arms whip and overrun, and whatever has jumped has to come down.
     def weigh(name, help=1.8, **k):
@@ -179,9 +269,7 @@ def build(folder, only=None):
         if m.name == "frenzy":                                                                      # spent, the arms drop as arms do: palms in, elbows back
             for i, p in enumerate(m.poses): q = p.copy(); elbows(q); m.poses[i] = blend(p, q, smooth((i / FPS - 1.12) / .22))
     weigh("frenzy", power=1.9)
-    weigh("latch", power=1.2)
     weigh("thrash", power=2.2)
-    weigh("pounce", power=1.8, help=[(0, 1.8), (.8, 1.8), (.9, 3), (1.35, 4)], effort=[(0, 1), (.74, 1), (.82, .5), (1., .5), (1.2, 1)], trunk=[(0, 1), (.8, 1), (.9, .8), (1.05, .85), (1.25, 1)], air=[(0, 0), (.42, 0), (.5, 1), (.76, 1), (.86, 0), (1.35, 0)])
 
     # ── noticing you ──
     act("roar", "120_02", 1.35, [(0, 4.95), (.4, 5.5), (.62, 5.75), (.95, 5.95), (1.35, 6.3)], face=5.8, nod=lambda t: -20 * smooth(t / .4) + 7 * np.sin(2*np.pi*11*t) * smooth((t-.45)/.1) * smooth((1.2-t)/.2), jaw=[(0, .3), (.4, 1), (1.1, 1), (1.35, .4)], claw=.05)

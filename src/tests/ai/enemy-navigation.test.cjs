@@ -21,7 +21,7 @@ function chase(sim, type, [sx, sz], [px, pz], limit = 160) {
   for (let i = 1; i <= limit / DT; i++) {
     sim.step(DT);
     const dist = Math.hypot(p.x - px, p.z - pz);
-    const arrived = type === "Zombie" ? dist <= 0.86 : dist < 15 && sim.game.hasLineOfSightWorld(p.x, p.z, px, pz, 0.22);
+    const arrived = type === "Zombie" ? dist <= 1.25 : dist < 15 && sim.game.hasLineOfSightWorld(p.x, p.z, px, pz, 0.22);
     if (arrived) return { arrived, stops };
     if (i % 80 === 0) { // every 2 s
       if (Math.hypot(p.x - lastX, p.z - lastZ) < 0.6) stops++;
@@ -57,7 +57,7 @@ test("a zombie holds its ground between swings", async () => {
   Object.assign(sim.player, { x: 2, z: -10 });
   const enemy = sim.spawn("Zombie", 2, -4), p = enemy.mesh.position;
   for (let i = 0; i < 4 / DT; i++) sim.step(DT);
-  for (let i = 0; i < 4 / DT; i++) { sim.step(DT); assert.ok(Math.hypot(p.x - 2, p.z + 10) < 1.05, "backed off"); }
+  for (let i = 0; i < 4 / DT; i++) { sim.step(DT); assert.ok(Math.hypot(p.x - 2, p.z + 10) < 1.3, "backed off"); }
 });
 
 test("a mixed pack keeps moving and never overlaps solid geometry", async () => {

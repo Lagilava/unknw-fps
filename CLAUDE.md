@@ -88,6 +88,8 @@ Room breach fps11/
 │   │   ├── crew_body.ts                       ← The clones' acting on top of the player's clips
 │   │   ├── face.ts / face_clips.ts            ← Moving faces, played from recordings of real people
 │   │   ├── zombie_character.ts                 ← Skinned zombie controller (clip layering)
+│   │   ├── zombie_hold.ts                      ← A zombie taking hold of you: when, where the hands go, what gets it off
+│   │   ├── held_clip.ts                        ← How the player's body answers meanwhile, baked from a recording
 │   │   ├── zombie_motion.ts                    ← The zombies' Blender moves, and the five strains that share them out
 │   │   ├── zombie_assets.ts                    ← Zombie model/animation asset list
 │   │   ├── arena_weather.ts                    ← Weather per wave: sky dome, fog, rain, env light, lightning
@@ -995,6 +997,14 @@ cannot be judged from one still: film it as a strip.
     with mass managed. Rake, chop, backhand and slam have a second ending `<blow>Miss` for when nobody is there; `missed()` in `zombie_character.ts` switches. Nothing is simulated in play.
   - **Keep the arms the recorded person had** (the wild swings, with arms invented over a recording, "whole animation" had to be redone). They are now a man fighting off a wasp (76_05), only thrown
     further out. The simulation once let the leap sink until its knees were .3 m under the floor: `air` keeps the legs with the hips in flight, `KNEE` stops the sinking. Look at the last pose of a blow too, it is held.
+  - **A zombie takes hold of you** (asked for: "that the zombie actually holds the player"): `latch` (standing), `pounce` (the leap) and `climb` (off the ground: legs, hips, shoulders).
+    `modules/zombie_hold.ts` has the seconds, places and rules; `updateZombieStrike` decides at `hold.from`, `gripOf` finds the shoulders and legs of whoever is there and `zombie_body.ts` lays
+    the hands on them. Held, you walk at a third, cannot sprint or jump, can still shoot. The knife (Q, any distance), a roll or a third of its health in bullets gets it off (`letGo`).
+    One at a time, then 3 s of peace (`grabRest`). If nobody is there the `...Miss` ending plays: the leap skids past on its belly. The body between is measured from `apart(name, time)`:
+    change a hold's distance in Blender and there. The player's own answer is `held_clip.ts` (`bake-held-clip.py`); keep the chest from turning, or the rifle leaves the shoulder.
+  - The scuttler attacks from all fours (asked for): `lowClaw`, `lowClawLeft`, `climb`. It never stands up to swing. The leap is a flat dive with the face first and the arms open;
+    knees up and an upright body looked like hopscotch and was laughed at. Their bar for every zombie move: **does this look scary?** Judge it from the player's own camera too.
+  - See any of it in the game: `__rbTest.attackWith(0, "climb", 3)` (zombie, move, strain) paused, then `stepCombat` and `tickMovesForTest` in turn, `held()`. Test: `zombie-hold.test.cjs`.
   - The frenzy is five claws in a second with the whole body in each (asked for: "still needs frenzy"). Do not slow it down again.
   - `modules/zombie_body.ts` adds only what depends on the moment: looking at you, hip weight, leg IK, hits, stumbles. Shots push the
     body from where they landed (`applyEnemyHitFeedback` writes `hitSerial`, `hitDirX/Z`, `hitPower`, `hitHigh`), and the fall is picked by the last hit.

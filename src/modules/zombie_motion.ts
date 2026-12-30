@@ -33,8 +33,8 @@ export const STRAINS: Strain[] = [
   { name: "reacher", chase: "reach", prowl: "drag", idle: "idle", pace: 1, blows: ["latch", "chop", "rakeLeft", "frenzy"], leaps: 10, notice: ["scream", ""], rises: ["riseBack", "riseSide"] },
   // Bent double and quick.
   { name: "stooper", chase: "stoop", prowl: "stalk", idle: "lurk", pace: 1.07, blows: ["rakeTwo", "backhand", "chopLeft", "latch"], leaps: 5, notice: ["", "roar"], rises: ["riseFront", "riseBack"] },
-  // On all fours.
-  { name: "scuttler", chase: "scuttle", prowl: "stalk", idle: "lurk", pace: .89, blows: ["chop", "hammer", "hammerLeft", "latch"], leaps: 4.5, notice: ["roar", ""], rises: ["riseFront"], low: true },
+  // On all fours, and it fights down there: claws at your legs, or takes hold of them and climbs.
+  { name: "scuttler", chase: "scuttle", prowl: "stalk", idle: "lurk", pace: .89, blows: ["lowClaw", "climb", "lowClawLeft"], leaps: 4.5, notice: ["roar", ""], rises: ["riseFront"], low: true },
   // Upright and heavy.
   { name: "brute", chase: "run", prowl: "walk", idle: "idle", pace: .92, blows: ["hammer", "chop", "thrash", "hammerLeft", "backhandLeft"], leaps: 0, notice: ["roar", "scream"], rises: ["riseBack", "riseSide"] },
 ];

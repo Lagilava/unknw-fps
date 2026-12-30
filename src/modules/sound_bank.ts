@@ -73,7 +73,7 @@ export const FOE_VOICES: Record<string, Record<string, number>> = {
   sprinter: { ...zombieLines({ rake: 2, backhand: 2, latch: 2, frenzy: 2, leap: 2 }), chase: 5, scream: 4, hurtHeavy: 3, burn: 2, miss: 3 },
   reacher: zombieLines({ latch: 2, chop: 2, rake: 2, frenzy: 2, leap: 2 }),
   stooper: zombieLines({ rakeTwo: 2, backhand: 2, chop: 2, latch: 2, leap: 2 }),
-  scuttler: zombieLines({ chop: 2, hammer: 2, latch: 2, leap: 2 }),
+  scuttler: zombieLines({ lowClaw: 2, climb: 2, leap: 2 }),
   brute: zombieLines({ hammer: 2, chop: 2, thrash: 2, backhand: 2 }),
   warden: droneLines, seraph: droneLines, cherub: droneLines,
 };

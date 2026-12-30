@@ -6,6 +6,7 @@
 // back, the hips can drop or be knocked sideways and the legs take the load instead of sliding.
 // The joint work itself, and the axes, are in body_rig.ts.
 import { clamp, createBodyRig, createSprings, ease, follow } from "./body_rig";
+import type { Grip } from "./zombie_hold";
 
 type V3 = [number, number, number];
 /** Things it does when nobody is near: seconds each. */
@@ -26,6 +27,8 @@ export interface BodyInput {
   striking: number;
   /** 0..1, how close to dying it is. */
   wounds?: number;
+  /** Who it has hold of: where each wrist goes, right first (zombie_hold.ts). */
+  grips?: Grip[];
 }
 
 export function createZombieBody(THREE: any, root: any, model: any) {
@@ -39,7 +42,14 @@ export function createZombieBody(THREE: any, root: any, model: any) {
   const { save, restore } = rig.keeper([hips, ...spine, neck, head, jawDown, jawUp, ...[...legs, ...arms].flatMap(l => l ? [l.a, l.b, l.c] : [])].filter(Boolean), hips);
   const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), T = new THREE.Vector3(), axis = new THREE.Vector3();
   const footAt = [new THREE.Vector3(), new THREE.Vector3()], footQ = [new THREE.Quaternion(), new THREE.Quaternion()];
-  const inverse = new THREE.Matrix4();
+  const inverse = new THREE.Matrix4(), handQ = new THREE.Quaternion(), gripQ = new THREE.Quaternion(), restQ = new THREE.Quaternion();
+  /** A turn whose y lies along `f` and whose x is as near `t` as that allows. */
+  const facing = (q: any, f: any, t: any) => { B.copy(f).normalize(); A.copy(t).addScaledVector(B, -B.dot(t)).normalize(); C.crossVectors(A, B); return q.setFromRotationMatrix(inverse.makeBasis(A, B, C)); };
+  /** How each hand lies in its own bone: fingers and thumb. */
+  const palms = arms.map((l, i) => {
+    const s = i ? "Left" : "Right", m = bone(`${s}HandMiddle1`) || bone(`${s}HandIndex1`), t = bone(`${s}HandThumb1`);
+    return l && m && t ? facing(new THREE.Quaternion(), m.position.clone(), t.position.clone()).invert() : null;
+  });
   let size = 1;
 
   // ── Springs: what a body does after it is knocked ──────────────────────────
@@ -132,6 +142,14 @@ export function createZombieBody(THREE: any, root: any, model: any) {
     // ── Jaw: the clip opens and shuts it; breath and pain work it a little ─────
     jaw = follow(jaw, (.06 * breath + Math.abs(x[NOD]) * .4 + wounds * .25) * alive, 22, dt);
     if (jawDown) { head.updateWorldMatrix(false, true); turn(jawDown, jaw * .6, 0, 0); turn(jawUp, -jaw * .22, 0, 0); }
+    // ── Hands on somebody: laid where that body really is, elbows out and down ──
+    if (detail && input.grips) for (let i = 0; i < 2; i++) {
+      const g = input.grips[i]; if (g.weight <= .004) continue;
+      hint.set(i ? -.75 : .75, -.6, .25).applyQuaternion(rootQ);
+      worldQ(arms[i].c, handQ); rig.reach(arms[i], out.set(g.x, g.y, g.z), hint, g.weight); 
+      if (palms[i]) handQ.slerp(gripQ.copy(facing(restQ, g.finger, g.thumb)).multiply(palms[i]), g.weight);
+      rig.level(arms[i], handQ);
+    }
     if (!detail || input.crawling) return;
 
     // ── Feet back where the clip had them, knees taking the difference ────────

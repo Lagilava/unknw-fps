@@ -23,7 +23,7 @@ const REAL = `updateEnemies updateEnemyBrain updateZombieCombatState updateClone
   getWaveSpeedScale scaleDamageRange clamp clamp01 dampValue angleDelta yawFromDirection
   enemyRouteTarget steerEnemyVelocity freeBlockedEnemy getEnemyNav enemyNavBlocked
   getSquadAI enemySees solidHeightAt getSolidProps takeStation recoverEnemy
-  updateZombieStrike landEnemyBlow
+  updateZombieStrike landEnemyBlow heldAlready slipsAway letGo bodyOf
   updateEnemySounds updateBlowVoice updateDroneSounds newEnemySound silenceEnemy playBodyCue enemyVoiceKind sfxEnemyVoice sfxHit playFoe crewSay`.split(/\s+/);
 const REAL_CONSTS = `SIEGE_SMART_THINK_MIN SIEGE_SMART_THINK_MAX SIEGE_SMART_UNSTUCK_SCAN_INTERVAL
   ANGEL_MAX_DRIFT_MUL formationClock neighbourGrid spareCells ENEMY_TYPES
@@ -102,8 +102,8 @@ function loadModule(name) {
 let zombieMotion;
 function zombieActs() {
   const { STRAINS, dealStrain, readZombieMotion } = zombieMotion.code, strain = STRAINS[dealStrain()], moves = zombieMotion.moves;
-  return { strain, setDead() {}, missed(strike) { const m = moves[strike.name + "Miss"]; if (m) { strike.name += "Miss"; strike.seconds = m.seconds; } }, prowlSpeed: moves[strain.prowl]?.speed ?? .5, chooseBlow(leap) {
-    const name = leap ? "pounce" : strain.blows[Math.floor(Math.random() * strain.blows.length)];
+  return { strain, setDead() {}, missed(strike) { const m = moves[strike.name + "Miss"]; if (m) { strike.name += "Miss"; strike.seconds = m.seconds; } }, prowlSpeed: moves[strain.prowl]?.speed ?? .5, chooseBlow(leap, barred) {
+    const from = leap ? ["pounce"] : strain.blows.filter(n => !(barred && ["latch", "climb"].includes(n))), name = from[Math.floor(Math.random() * from.length)];
     return { name, time: 0, hits: moves[name].hits, seconds: moves[name].seconds, landed: 0 };
   } };
 }
@@ -135,7 +135,7 @@ async function createSim({ seed = 1, audio = { play() {} } } = {}) {
   const player = { x: 0, z: 0, vx: 0, vz: 0 };
   const live = [], blows = [];
   const scope = Object.assign(Object.create(null), {
-    ...loadModule("modules/enemy_nav.ts"), ...loadModule("modules/combat_impact.ts"),
+    ...loadModule("modules/enemy_nav.ts"), ...loadModule("modules/combat_impact.ts"), ...loadModule("modules/zombie_hold.ts"),
     ...loadModule("modules/ai/squad_director.ts"), ...loadModule("modules/ai/navigation_recovery.ts"),
     THREE, Math: math, Number, Object, Array, Map, Set, Infinity, NaN, undefined, Float32Array, Int16Array, console,
     performance: { now: () => clock * 1000 }, slowTime: { get clock() { return clock; }, scale: 1 },
@@ -148,10 +148,10 @@ async function createSim({ seed = 1, audio = { play() {} } } = {}) {
       return dx * dx + dz * dz < r * r;
     }),
     yaw: { position: { get x() { return player.x; }, get z() { return player.z; } } },
-    getCoopEnemyTarget: () => ({ id: "me", ...player }),
+    getCoopEnemyTarget: () => ({ id: "local", ...player }),
     ZOMBIE_MOVES: loadZombieMoves().moves, audio, chestOf: e => ({ x: e.mesh.position.x, y: e.mesh.position.y + 1.4, z: e.mesh.position.z }), pointAt: (x, y, z) => ({ x, y, z }),
     ...loadModule("modules/gun_config.ts"),
-    tryEnemyTeleport: () => false, updateNullCherubMegaBlast: () => false, blackoutGodMode: () => true,
+    tryEnemyTeleport: () => false, updateNullCherubMegaBlast: () => false, blackoutGodMode: () => false, moves: { safe: false, rolling: false },
     applyCoopTargetDamage: (_target, amount) => { blows.push({ time: clock, amount }); return false; },
     liveEnemies: live, enemies: live, setEnemyAlive: (e, alive) => { e.alive = alive; },
     cutscene: { active: false }, darkWaveActive: false, remotePlayers: new Map(), soundLure: { until: 0 }, game: { state: "playing", wave: 1, frame: 0 },

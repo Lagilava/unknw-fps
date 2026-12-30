@@ -10,6 +10,7 @@
 
 import { createBlendLayer, measureGait } from "./anim_blend";
 import { createZombieBody } from "./zombie_body";
+import { gripOf, HOLDS, newGrip } from "./zombie_hold";
 import { dealStrain, STRAINS, type ZombieMoves } from "./zombie_motion";
 
 // Measured clip ground speeds, shared by every zombie built from the same clip set.
@@ -18,6 +19,8 @@ const gaitCache = new WeakMap<object, Record<string, Record<string, number>>>();
 /** Both falls are captured a little slow for a game; this is as fast as they go before they look sped up. */
 const DEATH_SPEED = 1.3;
 const RISE_SECONDS = 1.55;
+/** Blows in which the clip owns the whole body: in the air, on the ground, or on all fours. */
+const OWN_BODY = new Set(["pounce", "pounceMiss", "climb", "climbMiss", "lowClaw", "lowClawLeft"]);
 /** Lies there, heaves itself half up, sags, and gets to its feet. 0 is on the ground, 1 is standing. */
 const riseCurve = (u: number) => {
   const s = (a: number, b: number) => { const c = Math.max(0, Math.min(1, (u - a) / (b - a))); return c * c * (3 - 2 * c); };
@@ -85,6 +88,7 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   const part = (role: "chase" | "prowl" | "idle", stock: string) => has(strain[role]) ? strain[role] : stock;
   const pick = (from: string[]) => from[Math.floor(Math.random() * from.length)];
   const body = createZombieBody(THREE, root, model);
+  const grips = [newGrip(), newGrip()];   // right hand, left hand
   const home = model.position.clone();
   const gaitPhase = Math.random() * Math.PI * 2;   // random clip start, so footfalls never line up in a crowd
   const speedJitter = 0.9 + Math.random() * 0.2;   // ±10% personal cadence
@@ -365,9 +369,12 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
       distance = Math.hypot(tx, tz);
       bearing = Math.atan2(-(tx * c - tz * s), -(tx * s + tz * c));
     }
+    const victim = swinging && mesh && enemyRef.victim;                       // the joints of whoever it has hold of
+    if (victim) for (let i = 0; i < 2; i++) gripOf(grips[i], swinging, strike.time, i ? -1 : 1, victim, mesh.position.x, mesh.position.z);
     body.update(dt, {
+      grips: victim ? grips : undefined,
       distance, bearing, targetHeight: 1.5, hunting: aggroed, speed: visualSpeed, accel, turn: enemyRef?.visualTurn || 0,
-      stride: clamp(visualSpeed / 4, 0, 1), crawling: crawling || activeName === "scuttle" || swinging === "pounce", busy: elapsed < onceLockUntil, striking,
+      stride: clamp(visualSpeed / 4, 0, 1), crawling: crawling || activeName === "scuttle" || OWN_BODY.has(swinging), busy: elapsed < onceLockUntil, striking,
       wounds: enemyRef?.maxHp > 0 ? clamp(1 - (enemyRef.hp / enemyRef.maxHp) / .45, 0, 1) : 0,
     }, gaitClock);
   }
@@ -383,8 +390,9 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   }
 
   /** A blow for the game to time: its name and when it lands. Never the same twice running. Null without the Blender moves. */
-  function chooseBlow(leap = false) {
-    const from = leap ? ["pounce"] : strain.blows.filter(n => n !== lastBlow && moves[n]), name = pick(from), m = moves[name];
+  /** `barred`: somebody has hold of you already, or just had. */
+  function chooseBlow(leap = false, barred = false) {
+    const from = leap ? ["pounce"] : strain.blows.filter(n => n !== lastBlow && moves[n] && !(barred && HOLDS[n])), name = pick(from), m = moves[name];
     if (!m) return null;
     lastBlow = name;
     return { name, time: 0, hits: m.hits, seconds: m.seconds, landed: 0 };

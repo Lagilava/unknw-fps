@@ -69,7 +69,7 @@ test("on the street everything comes from the street", async () => {
 test("a blow is voiced as it starts, at its own speed, and a miss breaks it off", async () => {
   let hold = false;
   const { log } = await fight([["Zombie", 2, -12]], 14, { x: 2, z: -16 }, (sim, t) => { if (t > 7 && !hold) { hold = true; sim.player.x = 14; } });
-  const blows = log.filter(e => /_(rake|latch|backhand|frenzy|chop|rakeTwo|hammer|thrash|leap)_in$/.test(e.name));
+  const blows = log.filter(e => /_(rake|latch|backhand|frenzy|chop|rakeTwo|hammer|thrash|leap|lowClaw|climb)_in$/.test(e.name));
   assert.ok(blows.length >= 2, `only ${blows.length} blows heard`);
   for (const e of blows) assert.ok(Math.abs(e.options.rate - 1) <= .02, `${e.name} at ${e.options.rate}: its efforts miss the frames`);
 });

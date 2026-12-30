@@ -87,6 +87,8 @@ import { createSiteCrew } from "./modules/site_crew.js";
 import { createZombieCharacter, ZOMBIE_FALL_SECONDS } from "./modules/zombie_character.js";
 import { prepareZombieClips } from "./modules/zombie_clips";
 import { BLOWS as ZOMBIE_BLOWS, loadZombieMotion, type ZombieMoves } from "./modules/zombie_motion";
+import { apart, HOLD, holding, HOLDS, STAND } from "./modules/zombie_hold";
+import { HELD, HELD_FPS } from "./modules/held_clip";
 import { createCrewBody, RELOAD_SECONDS as CREW_RELOAD_SECONDS } from "./modules/crew_body";
 import { createFace, stillFace } from "./modules/face";
 import { actingAt } from "./modules/player_acting";
@@ -7064,6 +7066,25 @@ function createLightningEffect() {
     if (trackPlayer) recordAimOffset(bone, _aimOffsetQuat);
   }
 
+  /** Something has the player: the body is pulled about and pulls back (held_clip.ts, a recorded person). The arms are aimed after it. */
+  const heldQ = new THREE.Quaternion(), heldTo = new THREE.Quaternion(), heldYaw = new THREE.Quaternion(), heldBack = new THREE.Quaternion(), heldUp = new THREE.Vector3(0, 1, 0), heldSide = new THREE.Vector3(1, 0, 0), heldLean = new THREE.Quaternion();
+  function applyHeldBody(dt) {
+    const tp = thirdPerson, w = tp.heldWeight = THREE.MathUtils.damp(tp.heldWeight || 0, player.heldBy ? 1 : 0, player.heldBy ? 14 : 7, dt);
+    if (w < .01) { tp.heldTime = 0; return; }
+    tp.heldTime = (tp.heldTime || 0) + dt * 1.15;
+    const f = tp.heldTime * HELD_FPS, a = HELD[Math.floor(f) % HELD.length], b = HELD[(Math.floor(f) + 1) % HELD.length], k = f % 1;
+    heldBack.copy(heldYaw.setFromAxisAngle(heldUp, yaw.rotation.y + Math.PI)).invert();
+    tp.heldJoints ??= ["Spine", "Spine1", "Spine2", "Neck", "Head"].map(n => tp.model.getObjectByName("mixamorig" + n));
+    for (let i = 0; i < 5; i++) {
+      const o = i < 3 ? 0 : 4, share = w * 1.25 / (i < 3 ? 3 : 2);                    // a zombie pulls harder than their friend did
+      heldQ.set(a[o], a[o + 1], a[o + 2], a[o + 3]).slerp(heldTo.set(b[o], b[o + 1], b[o + 2], b[o + 3]), k);
+      if (i < 3) { heldQ.y *= .25; heldQ.z *= .5; heldQ.normalize(); }                        // the chest may not turn from behind the gun
+      heldTo.identity().slerp(heldQ, share);
+      if (i < 3) heldTo.premultiply(heldLean.setFromAxisAngle(heldSide, -.035 * w)); // and hangs its weight on them, so they lean away
+      applyWorldQuatToBone(tp.heldJoints[i], heldQ.copy(heldYaw).multiply(heldTo).multiply(heldBack));
+    }
+  }
+
   // Point the upper arm (shoulder→hand direction) at `point`, scaled by `weight`
   // (0..1) and clamped to MAX_ARM_AIM_ANGLE. Requires fresh world matrices.
   function aimArmAtPoint(upperArm, hand, point, weight) {
@@ -8139,7 +8160,7 @@ function createLightningEffect() {
     const firing = (gunState?.muzzleTimer || 0) > 0;
     thirdPerson.faceFire = clamp((thirdPerson.faceFire || 0) + (firing ? 5 : -2.2) * dt, 0, 1);
     const spent = player.maxStamina > 0 ? clamp01(1 - player.stamina / player.maxStamina * 1.6) : 0;
-    face.update(dt, { aim: Math.max(viewState.ads, .25), strain: Math.max(thirdPerson.faceFire * .8, moveState?.sprinting ? .3 : 0), breath: spent * .8,
+    face.update(dt, { aim: Math.max(viewState.ads, .25), strain: Math.max(player.heldBy ? 1 : 0, thirdPerson.faceFire * .8, moveState?.sprinting ? .3 : 0), breath: spent * .8,
       wounds: clamp01(1 - player.hp / Math.max(1, player.maxHp || 100) / .4), dead: player.hp <= 0 || player.pvpDead });
   }
 
@@ -8439,6 +8460,7 @@ function createLightningEffect() {
     // Apply procedural arm raise/lower on top of whatever the clip set.
     // Must run after mixer.update so we layer on top of the animation frame,
     // and before updateThirdPersonWeaponPose so hand bone world-positions are correct.
+    applyHeldBody(dt);
     applySlowGestureBody(dt);
     applyThirdPersonArmPose(dt);
 
@@ -9770,7 +9792,7 @@ function createLightningEffect() {
       enemy.strafeDir = enemy.orbitDir;
     }
     const weaving = enemy.zombieWeaveTimer > 0;
-    const atMelee = dist <= .85;
+    const atMelee = dist <= (enemy.mesh.userData.zombieAnim?.strain?.low ? 1.2 : .85);
     enemy.aiLateralMul = weaving ? 4.2 : 0;
     enemy.aiRetreat = false;
     const own = enemy.mesh.userData.zombieAnim;   // each strain hunts at its own pace, and prowls no faster than it can walk
@@ -9787,7 +9809,7 @@ function createLightningEffect() {
     if (shove) {
       const dx = yaw.position.x - at.x, dz = yaw.position.z - at.z, d = Math.hypot(dx, dz), k = d > 0.05 ? shove / d : 0;
       player.impactVelX = dx * k; player.impactVelZ = dz * k;
-      if (shove > 5 && player.grounded && player.jumpOffset <= 0.02) { player.jumpVel = Math.max(player.jumpVel || 0, 1.35); player.grounded = false; }
+      if (shove > 5 && player.grounded && player.jumpOffset <= 0.02) { player.jumpVel = Math.max(player.jumpVel || 0, 1.35); player.grounded = false; player.knocked = true; } // off their heels, but no jump
     }
     cameraFX.damageShake = Math.min(1, cameraFX.damageShake + 0.55);
     player.killStreak = 0;
@@ -9797,6 +9819,71 @@ function createLightningEffect() {
     if (player.hp > 0 || player.unlimitedHealth) return false;
     endGame("dead");
     return true;
+  }
+
+  // ── Being held (modules/zombie_hold.ts) ─────────────────────────────────────
+  const VICTIM_JOINTS = { armL: "LeftArm", armR: "RightArm", legL: "LeftUpLeg", legR: "RightUpLeg", kneeL: "LeftLeg", kneeR: "RightLeg" };
+  const victims = new WeakMap<any, any>();
+  /** Where the shoulders and legs of this target are now, for the hands that go for them. */
+  function bodyOf(target) {
+    const model = target.local === false ? remotePlayers.get(target.id)?.model : thirdPerson.model;
+    if (!model) return null;
+    let v = victims.get(model);
+    if (!v) {
+      v = { bones: {}, body: {} };
+      for (const [k, n] of Object.entries(VICTIM_JOINTS)) { v.bones[k] = model.getObjectByName("mixamorig" + n); v.body[k] = new THREE.Vector3(); if (!v.bones[k]) v.missing = true; }
+      victims.set(model, v);
+    }
+    if (v.missing) return null;
+    for (const k in v.bones) v.body[k].setFromMatrixPosition(v.bones[k].matrixWorld);
+    return v.body;
+  }
+  /** One at a time, and a moment's peace after it. */
+  function heldAlready(enemy, target) {
+    if (target.local !== false && (player.grabRest > 0 || blackoutGodMode() || player.waveInvulnerabilityTimer > 0)) return true;
+    for (const other of enemies) if (other !== enemy && other.alive && other.strike && (other.strike.held === target.id || (other.strike.leap && !other.strike.tried))) return true;
+    return false;
+  }
+  /** Rolling out of its arms, or past being held. */
+  function slipsAway(target) {
+    if (target.local !== false) return moves.safe || moves.rolling || player.hp <= 0 || !!player.pvpDead || benchBusy() || stormWatched();
+    const avatar = remotePlayers.get(target.id);
+    return !avatar || avatar.hp <= 0 || avatar.runtime?.move?.kind === "roll";
+  }
+  /** Thrown off: it goes back on its heels and needs a moment. */
+  function letGo(enemy) {
+    const dx = enemy.mesh.position.x - yaw.position.x, dz = enemy.mesh.position.z - yaw.position.z, d = Math.hypot(dx, dz) || 1;
+    enemy.strike = null; enemy.attackCooldown = 1.1; enemy.hitStagger = Math.max(enemy.hitStagger || 0, .7);
+    enemy.hitKnockX = (enemy.hitKnockX || 0) + dx / d * 3; enemy.hitKnockZ = (enemy.hitKnockZ || 0) + dz / d * 3;
+    enemy.hitSerial = (enemy.hitSerial || 0) + 1; enemy.hitDirX = dx / d; enemy.hitDirZ = dz / d; enemy.hitPower = 1.3; enemy.hitHigh = false; enemy.hitX = enemy.hitZ = 0; enemy.hitY = 1.4;
+  }
+  /** Teeth going in: blood at the neck, or at the leg. */
+  function biteFx(enemy) {
+    const b = enemy.victim; if (!b) return;
+    const low = HOLDS[enemy.strike.name]?.low && enemy.strike.time < 1, p = low ? b.kneeR : b.armR, q = low ? b.kneeL : b.armL;
+    biteAt.set((p.x + q.x) / 2, (p.y + q.y) / 2 + (low ? .1 : .08), (p.z + q.z) / 2);
+    biteOut.set(p.x - q.x, 0, p.z - q.z).normalize(); biteOut.y = .25;
+    particleFX?.emit("bulletFlesh", biteAt, biteOut, { scale: .55 });
+  }
+  const biteAt = new THREE.Vector3(), biteOut = new THREE.Vector3();
+  /** Every frame, on hosts and guests: does anybody have the player? A guest reads it off the blow it is told of. */
+  function updateHeld(dt) {
+    let by = null;
+    const mine = myNetId || "local", p = yaw.position;
+    for (const enemy of enemies) {
+      const s = enemy.strike;
+      if (!enemy.alive || !s || !HOLDS[s.name]) { if (enemy.victim) enemy.victim = null; continue; }
+      if (!enemy.isProxy) { if (s.held === mine && holding(s)) by = enemy; continue; }
+      let best = null, near = Math.hypot(p.x - enemy.mesh.position.x, p.z - enemy.mesh.position.z);
+      for (const a of remotePlayers.values()) { const d = Math.hypot(a.root.position.x - enemy.mesh.position.x, a.root.position.z - enemy.mesh.position.z); if (d < near) { near = d; best = a; } }
+      enemy.victim = bodyOf(best ? { local: false, id: best.id } : { local: true });
+      if (!best && near < 1.9 && holding(s)) by = enemy;
+    }
+    if (by && !player.heldBy) { player.heldCount = (player.heldCount || 0) + 1; cameraFX.damageShake = Math.min(1, cameraFX.damageShake + .35); }
+    if (player.heldBy && !by) player.grabRest = HOLD.rest;
+    player.heldBy = by;
+    player.grabRest = by ? 0 : Math.max(0, (player.grabRest || 0) - dt);
+    if (by) cameraFX.damageShake = Math.max(cameraFX.damageShake, .3);          // it shakes you
   }
 
   /**
@@ -9812,15 +9899,15 @@ function createLightningEffect() {
     if (!s) {
       enemy.leapWait = Math.max(0, (enemy.leapWait || 0) - dt);
       if (!enemy.aggroed || enemy.zombieAnimLocked || enemy.hitStagger > .4) return "";
-      const near = far < 1.55 && enemy.attackCooldown <= 0;
-      const leap = !near && anim.strain.leaps > 0 && enemy.leapWait <= 0 && los && far > 2.7 && far < 4.6 && (enemy.visualSpeed || 0) > 1.8;
+      const near = far < 1.55 && enemy.attackCooldown <= 0, taken = heldAlready(enemy, enemyTarget);
+      const leap = !near && !taken && anim.strain.leaps > 0 && enemy.leapWait <= 0 && los && far > 2.7 && far < 4.6 && (enemy.visualSpeed || 0) > 1.8;
       if (!near && !leap) return "";
       if (!getSquadAI().may(enemy, "melee")) { if (near) enemy.attackCooldown = .1 + Math.random() * .12; else enemy.leapWait = .5; return ""; }
-      s = enemy.strike = anim.chooseBlow(leap);
+      s = enemy.strike = anim.chooseBlow(leap, taken);
       if (!s) return "";
       s.leap = leap;
       // Longer blows hit harder, so every strain is as dangerous a second as the next.
-      s.weight = leap ? 1.5 : Math.min(2, (s.seconds * .88 + .15) / .69 / s.hits.length);
+      s.weight = leap ? 1 : Math.min(2, (s.seconds * .88 + .15) / .69 / s.hits.length);
       if (leap) enemy.leapWait = anim.strain.leaps * (.7 + Math.random() * .8);
       enemy.attackPulse = Math.max(enemy.attackPulse, .85);
       audio.play("swing", { at: chestOf(enemy), volume: .8, rate: leap ? .7 : .85, near: 4, priority: .8 }); // the audible telegraph
@@ -9830,27 +9917,54 @@ function createLightningEffect() {
       s.swung = s.landed;
       audio.play("swing", { at: chestOf(enemy), volume: .65, rate: .95 + Math.random() * .2, near: 4, priority: .7 });
     }
+    // Both hands close: either it has you from here on, or it has closed them on nothing.
+    const hold = HOLDS[s.name];
+    if (hold) enemy.victim = bodyOf(enemyTarget);
+    if (hold && !s.tried && s.time >= hold.from) {
+      s.tried = true;
+      const turn = enemy.mesh.rotation.y, run = Math.hypot(s.vx || 0, s.vz || 0);
+      const ahead = (run > 0 ? s.vx * dx + s.vz * dz : -Math.sin(turn) * dx - Math.cos(turn) * dz) / (run || 1) / far; // a leap only catches what is in its way
+      if (far < (s.leap ? 1.5 : 1.45) && (ahead > (s.leap ? .62 : .25) || far < .5) && !heldAlready(enemy, enemyTarget) && !slipsAway(enemyTarget)) { s.held = enemyTarget.id; s.hp = enemy.hp; }
+      else { anim.missed(s); s.landed = s.hits.length; s.air = true; }
+    }
+    if (s.held && s.time < hold.to && (far > apart(s.name, s.time) + HOLD.lost - hold.near || slipsAway(enemyTarget) || s.held !== enemyTarget.id || s.hp - enemy.hp > enemy.maxHp * HOLD.hurt)) {
+      letGo(enemy);
+      return "striking";
+    }
     let vx = 0, vz = 0;
-    if (s.leap) {
-      // Where it will land is settled as its feet leave the ground, so a step aside beats it.
-      if (s.time >= .42 && s.time < .8) {
-        if (!s.vx && !s.vz) { const v = Math.min(9, Math.max(2, (far - .6) / .36)); s.vx = dx / far * v; s.vz = dz / far * v; }
-        vx = s.vx; vz = s.vz;
-      }
-    } else if (s.landed < s.hits.length && far > .9) {
-      const v = Math.min(s.hits[0] > .9 ? 1.5 : 3.6, (far - .85) / Math.max(.08, s.hits[s.landed] - s.time)); // in a slow, heavy blow the feet are planted
+    if (s.held && s.time < hold.to) {                                            // it goes where you go
+      const v = clamp((far - apart(s.name, s.time)) * 14, -5, 5);
       vx = dx / far * v; vz = dz / far * v;
+    } else if (s.held) {                                                         // had enough: it backs off your gun
+      const v = clamp((far - 1.05) * 6, -1.6, 0);
+      vx = dx / far * v; vz = dz / far * v;
+    } else if (s.leap) {
+      // Where it will land is settled as its feet leave the ground, so a step aside beats it. Then it slides on over the floor.
+      if (s.time < .42) { const v = 3 * (1 - s.time / .42) ** 1.5; vx = dx / far * v; vz = dz / far * v; }    // running on into the crouch
+      else if (s.time < 1.2) {
+        if (!s.vx && !s.vz) { const v = Math.min(10.5, Math.max(2, (far - .75) / .32)); s.vx = dx / far * v; s.vz = dz / far * v; }
+        const k = s.time < .76 ? 1 : Math.exp(-7 * (s.time - .76));
+        vx = s.vx * k; vz = s.vz * k;
+      }
+    } else if (s.landed < s.hits.length) {
+      const stand = hold ? apart(s.name, s.time) : STAND[s.name] ?? .85, by = hold ? hold.from : s.hits[s.landed];
+      if (far > stand + .05 || far < stand - .08) {
+        const v = clamp((far - stand) / Math.max(.08, by - s.time), -1.6, s.hits[0] > .9 ? 1.5 : 3.6); // in a slow, heavy blow the feet are planted
+        vx = dx / far * v; vz = dz / far * v;
+      }
     }
     enemy.smoothVelX = vx; enemy.smoothVelZ = vz;
     if (vx || vz) tryMoveEnemy(enemy, vx * dt, vz * dt);
     while (s.landed < s.hits.length && s.time >= s.hits[s.landed]) {
       s.landed++; enemy.attackPulse = 1;
       const yawNow = enemy.mesh.rotation.y, ahead = (-Math.sin(yawNow) * dx - Math.cos(yawNow) * dz) / far;
-      if (far > (s.leap ? 1.4 : 1.5) || (ahead < .25 && far > .5)) { anim.missed(s); s.air = s.landed === s.hits.length; continue; }
-      const damage = Math.round((enemy.damage[0] + Math.random() * (enemy.damage[1] - enemy.damage[0])) * s.weight);
-      if (landEnemyBlow(enemy, enemyTarget, damage, s.leap ? 7 : s.landed < s.hits.length ? 1.5 : 6.4)) return "killed";
+      if (far > (s.leap ? 1.4 : 1.5) || (ahead < .25 && far > .5 && !s.held)) { if (!s.held) anim.missed(s); s.air = s.landed === s.hits.length; continue; }
+      const thump = s.leap && s.landed === 1;                                     // the body arriving; the teeth come after
+      const damage = Math.round((enemy.damage[0] + Math.random() * (enemy.damage[1] - enemy.damage[0])) * s.weight * (thump ? .5 : 1));
+      if (landEnemyBlow(enemy, enemyTarget, damage, thump ? 4.8 : s.held ? -2.2 : s.landed < s.hits.length ? 1.5 : 6.4)) return "killed";
+      if (s.held && !thump) biteFx(enemy);
     }
-    if (s.time >= s.seconds * .88) { enemy.strike = null; enemy.attackCooldown = .08 + Math.random() * .25; }
+    if (s.time >= s.seconds * (s.name === "pounceMiss" || hold ? .97 : .88)) { enemy.strike = null; enemy.attackCooldown = .08 + Math.random() * .25; }
     return "striking";
   }
 
@@ -12156,6 +12270,7 @@ async function spawnEnemies(wave, options: any = {}) {
       enemy.hitZ = point ? point.z - enemy.mesh.position.z : 0;
       enemy.hitY = point ? point.y - enemy.mesh.position.y : 1.25;
     }
+    if (!enemy.isProxy && weapon === "melee" && enemy.strike?.held) letGo(enemy);     // a knife in it is the sure way out
     if (impact.broke) staggerEnemy(enemy);
     if (!enemy.isProxy) {
       const shooter = options.by ? remotePlayers.get(options.by)?.root?.position : yaw.position;
@@ -18945,7 +19060,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (game.state !== "playing" || hostCoopPaused) return;
     if (player.pvpDead) return;
     if (player.meleeCooldown > 0) return;
-    if (gunState.reloadTimer > 0) return;
+    if (gunState.reloadTimer > 0 && !player.heldBy) return;
     player.meleeCooldown = 0.5;
     player.meleeTimer = 0.34;
     weaponAnim.meleeSwing = 1;
@@ -18973,10 +19088,10 @@ async function spawnEnemies(wave, options: any = {}) {
       getEnemyHitCenter(enemy, enemyHitCenterTmp);
       meleeToEnemyTmp.copy(enemyHitCenterTmp).sub(cameraWorldTmp);
       const dist = meleeToEnemyTmp.length();
-      if (dist > MELEE_RANGE || dist < 0.0001) continue;
+      if (enemy !== player.heldBy && (dist > MELEE_RANGE || dist < 0.0001)) continue;
       meleeToEnemyTmp.multiplyScalar(1 / dist);
       // Only enemies inside a ~70-degree frontal cone are struck.
-      if (meleeToEnemyTmp.dot(enemyShotDirTmp) < 0.55) continue;
+      if (enemy !== player.heldBy && meleeToEnemyTmp.dot(enemyShotDirTmp) < 0.55) continue;
       hitAny = true;
       // Co-op guest: forward to host AND apply optimistic local feedback.
       if (isCoopGuest() && enemy.isProxy) {
@@ -22002,7 +22117,7 @@ async function spawnEnemies(wave, options: any = {}) {
     player.nullLockTimer = Math.max(0, (player.nullLockTimer || 0) - dt);
     const wantsSprintInput =
       ((keys.has("ShiftLeft") || keys.has("ShiftRight")) || touchInput.sprint) && (f || s) &&
-      player.nullLockTimer <= 0;
+      player.nullLockTimer <= 0 && !player.heldBy;
 
     if (player.unlimitedSprint) {
       player.stamina = player.maxStamina;
@@ -22030,7 +22145,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const aimSpeedMul = 1 - adsPenalty * viewState.ads;
     // Per-gun weight: heavy weapons (LMG/railgun) slow the carrier, sidearms speed up.
     const heldWeightMul = Number.isFinite(GUN_SPECS[currentGun]?.moveSpeedMul) ? GUN_SPECS[currentGun].moveSpeedMul : 1;
-    const speed = (sprinting ? player.sprintSpeed : moves.crouched ? MOVES.crouch.speed : player.speed) * aimSpeedMul * player.effectSpeedMul * heldWeightMul * (player.perkSpeedMul || 1);
+    const speed = (sprinting ? player.sprintSpeed : moves.crouched ? MOVES.crouch.speed : player.speed) * aimSpeedMul * player.effectSpeedMul * heldWeightMul * (player.perkSpeedMul || 1) * (player.heldBy && !moves.kind ? HOLD.speed : 1);
     const len = Math.hypot(f, s) || 1;
     // Keyboard is always full-speed in its direction; analog joystick scales speed
     // by how far the stick is pushed (clamped to 1).
@@ -22109,7 +22224,7 @@ async function spawnEnemies(wave, options: any = {}) {
     player.jumpBuffer = Math.max(0, player.jumpBuffer - dt);
     player.coyote = player.grounded ? COYOTE_S : Math.max(0, player.coyote - dt);
     const canLeaveGround = player.grounded || (player.coyote > 0 && !player.jumpTakeoff && player.jumpVel <= 0);
-    if (((spaceDown && !player.spaceSpent) || player.jumpBuffer > 0) && !moves.rolling && canLeaveGround && player.jumpCooldown <= 0) {
+    if (((spaceDown && !player.spaceSpent) || player.jumpBuffer > 0) && !moves.rolling && !player.heldBy && canLeaveGround && player.jumpCooldown <= 0) {
       moves.stand();
       player.jumpBuffer = 0;
       player.coyote = 0;
@@ -22168,7 +22283,8 @@ async function spawnEnemies(wave, options: any = {}) {
     // the aim origin, which should not rise and fall with every step.
     yaw.position.y = PLAYER_H + player.jumpOffset;
 
-    return { f, s, sprinting, jumping: !player.grounded };
+    if (player.grounded || player.jumpTakeoff) player.knocked = false;
+    return { f, s, sprinting, jumping: !player.grounded && !player.knocked };
   }
 
   /**
@@ -22859,7 +22975,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // here would have made the gap *worse*, so this is a fixed contact distance
       // instead. Ranged/lightning types keep the original 1.28 band unchanged
       // (their own retreat logic, unrelated to melee contact).
-      const meleeCloseRange = (enemy.ranged || enemy.lightning) ? 1.28 : 0.85;
+      const meleeCloseRange = (enemy.ranged || enemy.lightning) ? 1.28 : enemy.mesh.userData.zombieAnim?.strain?.low ? 1.2 : 0.85;
       const striking = isZombie && !lured && !megaBlasting ? updateZombieStrike(enemy, enemyTarget, trueX, trueZ, los, dt) : "";
       if (striking === "killed") return;
       if (striking) { /* the blow carries it */ }
@@ -23746,6 +23862,11 @@ async function spawnEnemies(wave, options: any = {}) {
     return "NEW: SLOW TIME";
   }
 
+  /** The first few times something has you: what gets it off. */
+  function heldPrompt() {
+    return player.heldBy && player.heldCount < 5 ? `${(inputBindings.KeyQ || "KeyQ").replace("Key", "")}: KNIFE IT OFF` : "";
+  }
+
   function updateInteractPrompt(raw) {
     const el = hud.packPrompt;
     if (!el || raw === lastInteractPrompt) return;
@@ -23953,7 +24074,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // Combined interaction prompt: pack station + the exterior stations all
       // share this one HUD line (they're spaced apart, so at most one is ever
       // active at a time). Priority order matches tryInteract().
-      const combinedPrompt = packState.prompt || perkMachineState.prompt || mysteryBoxState.prompt || carAlarmState.prompt || thingPrompt() || storyBeats?.prompt || slowTimePrompt();
+      const combinedPrompt = heldPrompt() || packState.prompt || perkMachineState.prompt || mysteryBoxState.prompt || carAlarmState.prompt || thingPrompt() || storyBeats?.prompt || slowTimePrompt();
       updateInteractPrompt(combinedPrompt);
     }
     if (hud.ammoVal && !flameHud) {
@@ -25847,7 +25968,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (Number.isInteger(s.zs)) proxy.mesh.userData.zombieAnim?.setStrain(s.zs);
       const blow = Array.isArray(s.zb) && Number.isFinite(s.zb[1]) ? ZOMBIE_BLOWS[s.zb[0]] : null;
       if (!blow) proxy.strike = null;
-      else if (proxy.strike?.name !== blow || Math.abs(proxy.strike.time - s.zb[1]) > .15) proxy.strike = { name: blow, time: clamp(s.zb[1], 0, 3) };
+      else if (proxy.strike?.name !== blow || Math.abs(proxy.strike.time - s.zb[1]) > .15) proxy.strike = { name: blow, time: clamp(s.zb[1], 0, 4) };
       proxy.lungeBoost = Math.max(proxy.lungeBoost || 0, s.lb || 0);
       proxy.verticalLift = s.vl || 0;
       proxy.netMegaBlast = s.mb || null;
@@ -26827,6 +26948,7 @@ async function spawnEnemies(wave, options: any = {}) {
           updatePerkEffects(worldDt);
           updateBench(dt);
           if (mouse.down && gunState.fireCooldown <= 0 && !stormWatched() && !benchBusy() && !(cutscene.active && cutscene.phase < 2)) fireGun();
+          updateHeld(dt);
           const moveState = updateMovement(dt);
           const _pfm = performance.now(); frameProfileAccum.movement += _pfm - _pf0;
           // Skeleton/mixer + HUD are visual only: on a slow frame's catch-up steps run them
@@ -27049,6 +27171,8 @@ async function spawnEnemies(wave, options: any = {}) {
       getAudioContextForTest: () => audio.context,
       getAudioStats: () => audio.stats(),
       getScene: () => scene,
+      /** Sharp pictures, however slow this machine is. */
+      fullSize: () => { quality.scale = 1; applyRenderScale(); },
       pauseForAnimationReview: (paused = true) => { animationReviewPaused = paused; },
       setReloadProgressForTest: (fraction: number) => {
         thirdPerson.reloadTimer = fraction >= 1 ? 0 :
@@ -27382,6 +27506,7 @@ async function spawnEnemies(wave, options: any = {}) {
           game.frame++;
           flushPendingEnemyDeaths(1); updatePerkEffects(dt); updateThings(dt); updateBurningEnemies(dt); flameJetFX?.updateResidue(dt); updateArenaWeather(dt);
           updateLightningEffects(dt); updateTelegraphRings(dt);
+          updateHeld(dt);
           if (isCoopGuest()) updateCoopProxies(dt, dt); else updateEnemies(dt);
           updateParticles(dt); updateDamageNumbers(dt); processEnemyRemovals(1, dt); updateTracers(dt); updateCameraFX(dt); aimStormCamera();
         }
@@ -27408,6 +27533,16 @@ async function spawnEnemies(wave, options: any = {}) {
         return impact && { ...impact, point: point.toArray(), hp: enemy.hp, stability: { ...enemy.stability } };
       },
       enemyMesh: (index: number) => enemies.filter(e => e.alive)[index]?.mesh ?? null,
+      /** Makes zombie `index` start this blow now ("latch", "climb", "pounce", "lowClaw"...). Then stepCombat and tickMovesForTest in turn. */
+      attackWith: (index: number, name: string, strain?: number) => {
+        const enemy = enemies.filter(e => e.alive)[index], m = ZOMBIE_MOVES?.[name];
+        if (!enemy || !m) return false;
+        if (strain !== undefined) enemy.mesh.userData.zombieAnim.setStrain(strain);
+        enemy.aggroed = true; player.grabRest = 0; player.waveInvulnerabilityTimer = 0;
+        enemy.strike = { name, time: 0, hits: m.hits, seconds: m.seconds, landed: 0, weight: 1, leap: name === "pounce" };
+        return true;
+      },
+      held: () => ({ by: player.heldBy?.strike?.name ?? null, rest: player.grabRest || 0, count: player.heldCount || 0, strikes: enemies.filter(e => e.alive).map(e => e.strike && [e.strike.name, +e.strike.time.toFixed(2), !!e.strike.held]) }),
       enemyMaxHp: (index: number) => enemies.filter(e => e.alive)[index]?.maxHp ?? 0,
       cameraWorld: () => camera.getWorldPosition(new THREE.Vector3()).toArray(),
       /** A picture through the game's own pipeline from any spot. */

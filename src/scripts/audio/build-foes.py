@@ -98,8 +98,9 @@ def sprinter():
   out('sprinter_rake_2',place(1.3,draw(.42,1),eff(.62,175,0,.55,1),(ex(2,0),-12,1.0)),-12)
   out('sprinter_backhand_1',place(1.2,draw(.4),eff(.54,885,.0,.32,1),(T(660,.4,.95),-8,.72)),-12)
   out('sprinter_backhand_2',place(1.2,draw(.36,2),eff(.54,272,s=1),(T(218,.1,.6),-9,.75)),-12)
-  out('sprinter_latch_1',place(1.9,draw(.34),eff(.5,885,0,.32,0,-2),(T(660,.3,.9,-1,.6),-7,.68),eff(1.2,885,.36,.9,1),(ex(3,0),-11,1.55)),-12)
-  out('sprinter_latch_2',place(1.9,draw(.34,1),eff(.5,817,.3,None,1,-2),(T(142,.85,1.3,-1,.6),-7,.68),eff(1.2,816,0,.8,0),(ex(4,0),-11,1.6)),-12)
+  L=HITS['latch']
+  out('sprinter_latch_1',place(2.3,draw(.34),eff(.44,272,0,.3,0,-4),eff(L[0],885,0,.32,0,-1),(T(660,.3,.9,-1,.6),-6,.86),eff(L[1],885,.36,.9,1),(ex(3,0),-11,1.9)),-12)
+  out('sprinter_latch_2',place(2.3,draw(.34,1),eff(.44,62,0,.3,0,-4),eff(L[0],817,.3,None,1,-1),(T(142,.85,1.3,-1,.6),-6,.86),eff(L[1],816,0,.8,0),(ex(4,0),-11,1.95)),-12)
   # Nobody there: the push runs on into nothing and the breath falls out of it. It starts as the claw goes past.
   for i,(n,a,b) in enumerate(((816,.1,.6),(175,0,.45),(142,.85,1.4))):
     out(f'sprinter_miss_{i+1}',place(1.4,(pitch(fade(T(n,a,b,-1,.4,4),.02,.25),-1.5),-5,0),(T(218,.1,.7,-2,.4,4),-3,.3),(ex(4-i,-1),-4,.62)),-14)
@@ -109,7 +110,7 @@ def sprinter():
     for q,(t,k) in enumerate(zip(F,ks)): x=T(*k,**{'s':.3*q,'r':.35,'d':7}); x=x if q==4 else fade(x[:int(.24*SR)],.003,.07); it.append((x,-1.5 if q<4 else 0,onto(x,t)))
     bed=np.tile(T((218,660)[j],(.1,.05)[j],(.7,.85)[j],-2,.6,9),(4,1))[:int(1.15*SR)]; it.append((fade(bed,.12,.2),-6,.22))
     out(f'sprinter_frenzy_{j+1}',place(2.6,*it,(inh(j,1),-4,1.72),(ex(j,0),-5,2.02)),-12)
-  for i,(n,a,b) in enumerate(((108,.1,1.15),(175,0,.95))): out(f'sprinter_leap_{i+1}',place(1.6,(inh(i,2),-6,.14),(T(n,a,b,1,.3,6),0,.42)),-11,window=.2)
+  for i,(n,a,b) in enumerate(((108,.1,1.15),(175,0,.95))): out(f'sprinter_leap_{i+1}',place(2.75,(inh(i,2),-6,.14),(T(n,a,b,1,.3,6),0,.42),(T(660,.2,.8,-1,.6,8),-6,1.32),*[eff(t,*k) for t,k in zip(HITS['pounce'][1:],((885,0,.32,0,-2),(817,.3,None,1,-1)))]),-11,window=.2)
   for i,(n,a,b,s) in enumerate(((126,0,None,0),(62,0,None,1),(272,0,.36,2),(885,.36,.7,1))): out(f'sprinter_hurt_{i+1}',place(.65,(T(n,a,b,s,.3,5),0,0),(ex(i,2),-12,.22)),-15)
   for i,(n,a,b,s) in enumerate(((142,.05,.8,-1),(272,0,None,-2),(816,0,.7,-1))): out(f'sprinter_hurtHeavy_{i+1}',place(1.25,(ex(i,-3),-1,0),(T(n,a,b,s,.5,8),0,.06),(T(218,2.55,3.1,-1,.5),-7,.72)),-13)
   for i,(n,a,b,s) in enumerate(((142,.05,1.2,-2),(108,.15,.85,-3),(536,.2,1.3,-3))):
@@ -391,7 +392,7 @@ def person(name,voice,air,chase,idle,scream,effort,heave,hurt,winded,death,blows
       else: it.append((ex(q,-1),-11,H_[-1]+.38))
       out(f'{name}_{b}_{take}',place(H_[-1]+(1.3 if len(H_)>=5 else .85),*it),-12)
   for i in range(2): x=E(i+1); out(f'{name}_miss_{i+1}',place(1.3,(pitch(fade(x[:int(.4*SR)],.02,.25),-2),-5,0),(T(idle[i%len(idle)])[:int(.7*SR)],-5,.26),(ex(i,-2),-5,.6)),-14)
-  for i,c in enumerate(leap): out(f'{name}_leap_{i+1}',place(1.7,(inh(i),-6,.14),(T(c),0,.42)),-11,window=.2)
+  for i,c in enumerate(leap): out(f'{name}_leap_{i+1}',place(2.8,(inh(i),-6,.14),(T(c),0,.42),(growl(i,.6),-5,1.3),*[hit(E(i+k),t,-1.5) for k,t in enumerate(HITS['pounce'][1:])]),-11,window=.2)   # the scream in the air, then its teeth
   for i,c in enumerate(hurt): x=T(c); out(f'{name}_hurt_{i+1}',place(len(x)/SR+.3,(x,0,0),(ex(i,1),-13,len(x)/SR*.8)),-15)
   for i,c in enumerate(winded): out(f'{name}_hurtHeavy_{i+1}',place(1.4,(ex(i,-3),-1,0),(T(c,dirt=9),0,.06),*[(a,g_-3,.5) for a,g_,_ in wet(.8,i)]),-13)
   for i,c in enumerate(death): x=T(c); y=T(idle[(i+1)%len(idle)]); y=rise(y,(0,-2),(len(y)/SR*.9,-7)); out(f'{name}_death_{i+1}',place(3.0,(x,0,0),(fade(y,.05,.5),-3,len(x)/SR*.8),*[(a,g_+2,len(x)/SR) for a,g_,_ in wet(1.4,i)]),-13)
@@ -433,7 +434,7 @@ def scuttler():
     for i in range(4): yield place(1.6,(rattle(.5,i,5+i%2),0,0),(hiss(i,.4),-3,.36),(rattle(.62,i+3,6-i%2),0,.7),(hiss(i+1,.36),-3,1.2))
   person('scuttler',V,4,chase,idle=[(276,.1,1.1,3),(276,.05,1.45,5),(276,.5,1.45,2),(369,.3,1.4,0)],scream=[(803,.05,1.0,2),(642,.05,1.0,1),(803,.3,1.35,0)],
     effort=[(276,.05,.5,5),(803,.2,.75,1),(276,.6,1.1,6),(803,.05,.5,0),(276,.3,.8,7),(642,.35,.75,0)],heave=[(276,.1,1.2,3),(867,.2,1.1,2)],
-    hurt=[(276,.05,.35,6),(205,0,None,0),(276,.7,1.05,7),(803,.25,.6,0)],winded=[(369,.2,1.1,0),(276,.3,1.2,1)],death=[(707,.05,1.8,1),(642,.05,1.7,0),(867,.05,1.6,0)],blows=['chop','hammer','latch'],leap=[(803,.05,1.1,3),(276,.05,1.0,6)])
+    hurt=[(276,.05,.35,6),(205,0,None,0),(276,.7,1.05,7),(803,.25,.6,0)],winded=[(369,.2,1.1,0),(276,.3,1.2,1)],death=[(707,.05,1.8,1),(642,.05,1.7,0),(867,.05,1.6,0)],blows=['lowClaw','climb'],leap=[(803,.05,1.1,3),(276,.05,1.0,6)])
 @g
 def brute():
   """A very big chest: slow heavy breath, then one short bark (enochrooted's growls, CC BY; Voice_AdultMale, CC0)."""
