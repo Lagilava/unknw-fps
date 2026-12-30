@@ -14395,8 +14395,10 @@ async function spawnEnemies(wave, options: any = {}) {
         if (aura.auraLight) aura.auraLight.intensity = 0.35 + pulse * 0.75 + enemy.attackPulse * 1.4;
       }
     }
-    if (ghost.body) updateCrewBody(enemy, ghost, dt, dist, los, lateralSpeed, forwardSpeed, jumping);
-    updateClonedGhostWeaponPose(enemy, dt, dist, los);
+    // Running from the player he looks where he is going, gun down.
+    const watches = los && !(enemy.shock === "flee" && enemy.visualSpeed > 1.5);
+    if (ghost.body) updateCrewBody(enemy, ghost, dt, dist, watches, lateralSpeed, forwardSpeed, jumping);
+    updateClonedGhostWeaponPose(enemy, dt, dist, watches);
   }
 
   /** Everything the worker's body answers to, read off the enemy, so a co-op guest sees the same acting. */
@@ -22959,11 +22961,11 @@ async function spawnEnemies(wave, options: any = {}) {
       }
 
       if (lod === 0 || lodUpdate) {
-        // Drones always face the player, a clone does while it can see them, and a melee
+        // Drones always face the player, a clone does while it can see them and is not running away, and a melee
         // body does at arm's length. Everyone else faces where they are walking: the
         // smoothed velocity, not this frame's displacement, which crowd nudges and wall
         // slides flick around. Too slow to have a heading = keep the last one.
-        const facesMove = isCharacterEnemy && !angelFrontFlip && !(isClonedGhost && los) && dist > 1.5 && !enemy.strike;
+        const facesMove = isCharacterEnemy && !angelFrontFlip && !(isClonedGhost && los && !enemy.fleeing) && dist > 1.5 && !enemy.strike;
         if (!facesMove) {
           enemy.faceYaw = yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z) + (angelFrontFlip ? Math.PI : 0);
         } else if (Math.hypot(enemy.smoothVelX || 0, enemy.smoothVelZ || 0) > 0.5) {
@@ -22971,7 +22973,7 @@ async function spawnEnemies(wave, options: any = {}) {
         }
         const targetYaw = enemy.faceYaw ?? enemy.visualYaw;
         const prevYaw = enemy.visualYaw;
-        enemy.visualYaw = dampValue(enemy.visualYaw, enemy.visualYaw + angleDelta(enemy.visualYaw, targetYaw), isCharacterEnemy ? 5.2 : 12, dt);
+        enemy.visualYaw = dampValue(enemy.visualYaw, enemy.visualYaw + angleDelta(enemy.visualYaw, targetYaw), enemy.fleeing ? 9 : isCharacterEnemy ? 5.2 : 12, dt);
         enemy.visualTurn = angleDelta(prevYaw, enemy.visualYaw) / Math.max(0.001, dt);
         enemy.mesh.rotation.y = enemy.visualYaw;
       }
