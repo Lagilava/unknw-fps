@@ -913,6 +913,17 @@
         `);
       };
     }
+    // The waistband stood a millimetre proud of the vest at the hip and showed as a black patch: tuck it in under there.
+    const trousers = root.getObjectByName("Ch17_Pants")?.geometry;
+    if (trousers && !trousers.userData.tucked) {
+      const p = trousers.attributes.position, n = trousers.attributes.normal;
+      trousers.userData.tucked = true;
+      for (let i = 0; i < p.count; i++) {
+        const by = .014 * Math.min(1, Math.max(0, (p.getY(i) - .955) / .03));
+        if (by) p.setXYZ(i, p.getX(i) - n.getX(i) * by, p.getY(i), p.getZ(i) - n.getZ(i) * by);
+      }
+      p.needsUpdate = true;
+    }
     const hair = root.getObjectByName("Ch17_Hair")?.material;
     if (hair) { hair.transparent = false; hair.alphaTest = .36; }
     vest.userData.siteFabric = true;

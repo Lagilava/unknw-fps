@@ -95,7 +95,7 @@ import { createBlendLayer, measureGait } from "./modules/anim_blend";
 import { createFootfalls, footPoints, measureFootfalls } from "./modules/footfalls";
 import { groundClip, measureFootRest } from "./modules/anim_grounding";
 import { inPlaceClip, trackNode } from "./modules/anim_inplace";
-import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS } from "./modules/zombie_assets.js";
+import { ZOMBIE_MODEL_GLB_PATH, ZOMBIE_ANIMATION_PATHS, ZOMBIE_ANIMATION_GLTF_PATHS, ZOMBIE_ONCE_ANIMATIONS, deadSkin } from "./modules/zombie_assets.js";
 import { LANDMARKS } from "./modules/landmarks.js";
 import { buildSkyline } from "./modules/skyline.js";
 import { bodyKind, IMPACT_PROFILES, newStability, resolveImpact, stepStability, WEAPON_IDS } from "./modules/combat_impact";
@@ -9025,12 +9025,14 @@ function createLightningEffect() {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
           if (!m) continue;
+          const torn = m.transparent; // the shorts: their picture's alpha is only the ragged hem
           m.transparent = false;
           m.opacity = 1;
-          m.alphaTest = 0;
+          m.alphaTest = torn ? .5 : 0;
           m.depthWrite = true;
           m.side = THREE.FrontSide;
           if (m.map) m.map.colorSpace = THREE.SRGBColorSpace;
+          deadSkin(m);
           m.needsUpdate = true;
         }
       });

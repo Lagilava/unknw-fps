@@ -17,7 +17,15 @@ export interface CrewBody { model: any; name: string; tall: number; girth: numbe
 function wearThread(material: any) {
   material.customProgramCacheKey = () => "crew-thread";
   material.onBeforeCompile = (shader: any) => {
-    shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>", `
+    shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `
+      #include <map_fragment>
+      { // The creases are painted in far too dark: next to the cloth round them they read as camouflage. Bring them back to
+        // the cloth's own tone, and leave the folds to the light. Clothes only: faces, gloves and kit lie elsewhere on the sheet.
+        const vec3 grey = vec3(.3, .6, .1);
+        float clothes = max(step(.52, vMapUv.y), step(.365, vMapUv.x) * step(vMapUv.x, .5) * step(.31, vMapUv.y));
+        float around = dot(textureLod(map, vMapUv, 6.).rgb, grey), here = dot(diffuseColor.rgb, grey) + .002;
+        diffuseColor.rgb *= pow(clamp(around / here, 1., 4.), .8 * clothes);
+      }`).replace("#include <normal_fragment_maps>", `
       #include <normal_fragment_maps>
       {
         float worn = texture2D(roughnessMap, vRoughnessMapUv).r;
@@ -52,7 +60,7 @@ export function createSiteCrew(THREE: any, skeletonClone: (o: any) => any) {
         let body: any = null;
         scene.traverse((o: any) => { if (o.isMesh) { body = o; o.frustumCulled = false; } });
         const { tall = 1.75, stands = 1.79, girth = 1, real = 0 } = body.userData;
-        if (real) wearThread(body.material);
+        if (real) { wearThread(body.material); body.material.normalScale?.multiplyScalar(.7); } // the simulated folds, a little calmer
         scene.scale.setScalar(tall / stands);
         bodies.push({ model: scene, name, tall, girth });
       } catch (err) { console.warn(`${name} did not turn up for work.`, err); }
