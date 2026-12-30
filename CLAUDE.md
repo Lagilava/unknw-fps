@@ -190,6 +190,11 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   paving, stone and plaster). `weatherSurface` turns the paving scan's moss to dirt, wears the road paint and patches the plaster.
   - Blender kits and cars have flat vertex colours: `dressProps(THREE, root)` paints wear on any material named `Enamel*` / `Alloy*`,
     `dressProp(THREE, material, 'coach')` does car paint. Call it when a new kit loads, before it is cloned or lit.
+    Rust only on steel (`enamel`: small flakes at edges and low down). Say what else is: `dressProps(THREE, kit, skip, { Market: "timber", Flight: "laminate" })`.
+  - Vehicle glass and paint (`coachFinish`) reflect the weather's own sky, with the real house fronts standing in it and no windows drawn on them; behind
+    the glass the view ray goes into a box with seats (`rooms`). Seats have no head rests: those read as people sitting there. A moved tram, truck or front moves these numbers too.
+  - Trunks are `barkSurface` (drawn at boot, one draw), washing is `cottonSurface` with its colours in `WASHING`, plywood lies in 1.22 x 2.44 m sheets (`RB_KIND == 2`).
+    A landmark's own finish is `dress` in `landmarks.ts`: the statue is `weatherBronze`.
 - **The map's baked light** (`modules/street_light.ts`, `assets/world/street-light.bin`): three volumes
   over the street and the building site hold open sky per spot, shop-window glow, and sunlight coming back off the walls (one per
   wave, blended on a wave change). `useStreet` in `environment.js` reads them, for the world
