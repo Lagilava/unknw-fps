@@ -1492,8 +1492,8 @@ and density → split tone) with two settings, both working on display-referred 
   nearly touches the lens, is out of focus (`arena_post.ts` leaves that per pixel in alpha, so every pass between must keep alpha). Where enemies fight stays sharp, and
   aiming brings everything into focus (`uFocusOn`). 0 in the standard look, which the films are recorded in. Compare: `mapPhoto.grade.uniforms.uSoft` / `uFocus`.
 - Bloom, the -4° framing and the composer belong to both looks (`wantsFinish`, `wantsComposer`): off only by graphics level.
-- The cutscene films are recorded in the standard look (`RECORDED_LOOK`, what `?record` draws), so they match the game exactly by default; `CINEMATIC_COLOURS`
-  in `recorded_films.ts` turns the arrival into Cinematic Mode. When wave one's grade changes, film the arrival again and fit that again.
+- The cutscene films keep the colours they were recorded in (`RECORDED_LOOK`, `RECORDED_DARK`, what `?record` draws; never change those). `modules/film_colours.ts` works out a
+  filter from there to the look the game has now, both looks, by day and in the dark, so a new grade needs no new film. It repeats the grade in plain code: change `lookGLSL` and change it too.
 - **The light is kept soft** (players: "artificial brightness"; the softer version was chosen from pictures): low `env` on sunny waves so shade is shade, thin haze and
   glow, light lines dim in daylight, bloom .09, quieter floodlights, a vest that is not fluorescent. Do not raise them again. Enemies must still read on every wave.
 - **The camera meters the light** (`modules/camera_exposure.ts`; asked for: "our game camera does not capture exposure realistically"): with the sun in view
@@ -1520,7 +1520,10 @@ Asked for: a panel to grade both looks on every wave, "not to play but just to s
 - `modules/grade_sheet.ts` is the values (`FIELDS`, `npm run test:grading`), `modules/grade_panel.ts` the panel, neutral grey so it does not colour the eye. The game's part is
   "Colour grading room" in `three_fps_game.ts`: one cast on every wave, `GRADE_PLACES`, and `gradeRoom`, which `showLook`, `renderScene` and the meter ask first.
 - Lagilava grades there and sends the copied text. `finished` holds the final numbers per wave, `shifts` how far each scope was moved. Put `default` → "all" into `STANDARD_LOOK`,
-  cinematic waves into `film` in `arena_weather.ts`, blackouts into `blackoutLook`. `bloom` is the strength of `bloomPass`. The default look has no grade per wave yet: build it if one is sent.
+  `cinematic` → "all" into `CINEMATIC_LOOK` and every `film` in `arena_weather.ts` that sets that number itself, blackouts into `blackoutLook`, and mirror `CINEMATIC_LOOK` in
+  `dev_engine.ts`. **Then change `GRADES_SINCE`** in `grade_sheet.ts`, or their saved shifts are added a second time, and put the numbers in the test. First set: 2026-12-30; those
+  levels, contrasts and exposures are theirs, do not change them unasked. `bloom` is the strength of `bloomPass`. The default look has no grade per wave yet.
+- The lower graphics levels have no grade pass: the materials' tone map holds the default look for day and blackout, told apart by a negative exposure (`drawPlain`).
 - A new number in `Look` needs a `FIELDS` entry. `COLOUR` is applied after all of it and has no slider.
 
 ## Common Gotchas

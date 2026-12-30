@@ -1,7 +1,7 @@
 // The colour grading room: open the game with ?grade. One frozen picture per wave with the player and every kind of enemy in
 // it, drawn by the game itself, and all numbers of both looks (color_grade.ts) on sliders. Nothing here changes the game:
 // the values are copied out as text and put into the code by hand. The game's part is "Colour grading room" in three_fps_game.ts.
-import { emptySheet, fieldsFor, fromWheel, graded, GROUPS, isDark, isEmpty, parseSheet, readSheet, ROOM_WAVES, scopeKey, setValue, sheetText, touched, toWheel, type Flat, type LookName, type Sheet } from "./grade_sheet";
+import { GRADES_SINCE, emptySheet, fieldsFor, fromWheel, graded, GROUPS, isDark, isEmpty, parseSheet, readSheet, ROOM_WAVES, scopeKey, setValue, sheetText, touched, toWheel, type Flat, type LookName, type Sheet } from "./grade_sheet";
 
 export interface GradeRoom {
   names: Record<number, string>;
@@ -20,7 +20,7 @@ export interface GradeRoom {
   home(): void;
 }
 
-const KEEP = "rb-grade-room-v1";
+const KEEP = `rb-grade-room-v1-${GRADES_SINCE}`;
 const CSS = /* css */`
 /* Neutral greys on purpose: a coloured panel would change how the eye sees the picture beside it. */
 #grade-room { position: fixed; inset: 0; z-index: 90; font: 500 14px/1.3 var(--grot); color: #e4e4e4; display: grid; grid-template: 1fr auto / 1fr 340px; --card: #262626; --dim: #a8a8a8; --rule: #3a3a3a; }
@@ -204,7 +204,7 @@ export function openGradePanel(room: GradeRoom) {
     paste: () => openDialog("Paste values you copied before. They replace what is set now.", "", true),
     use() {
       const found = parseSheet(text.value);
-      if (!found) { $("dialog strong").textContent = "That text holds no colour values. Paste everything that was copied."; return; }
+      if (!found) { $("dialog strong").textContent = "These are no values for the grades the game has now. Paste everything that was copied; values from before the last change are already in the game."; return; }
       remember(); sheet = found; dialog.close(); refresh();
     },
   };

@@ -5,6 +5,10 @@
 // Blackouts have their own "every": they are graded for the dark and share nothing with daylight.
 import type { Look } from "./color_grade";
 
+/** Values are shifts from the grades in the game. Put new grades in the game and this must change, or everybody's old shifts are
+ *  added a second time. */
+export const GRADES_SINCE = "2026-12-30";
+
 export type LookName = "default" | "cinematic";
 export type Flat = Record<string, number>;
 export interface Field { key: string; label: string; hint: string; min: number; max: number; step: number; group: string; only?: LookName }
@@ -16,7 +20,7 @@ export const FIELDS: Field[] = [
   f("Light", "exposure", "Exposure", "Overall brightness", .3, 2, .01),
   f("Light", "curve", "Contrast", "Darker darks, a little brighter brights", 0, 1.4, .01),
   f("Light", "gamma", "Midtones", "Right is darker, left is lighter", .5, 1.8, .01),
-  f("Light", "blackPoint", "Black level", "Right crushes the blacks, left fades them", -.1, .15, .001),
+  f("Light", "blackPoint", "Black level", "Right crushes the blacks, left fades them", -.2, .2, .001),
   f("Light", "whitePoint", "White level", "Left makes whites brighter", .7, 1.3, .01),
   f("Colour", "warmth", "Temperature", "Left is cooler, right is warmer", -.3, .3, .005),
   f("Colour", "tint", "Tint", "Left is greener, right is pinker", -.3, .3, .005),
@@ -97,7 +101,7 @@ export function readSheet(data: any): Sheet | null {
 /** Text that was copied from the room, also with words round it. */
 export function parseSheet(text: string): Sheet | null {
   const a = text.indexOf("{"), b = text.lastIndexOf("}");
-  try { return a < 0 ? null : readSheet(JSON.parse(text.slice(a, b + 1))); } catch (_) { return null; }
+  try { const data = JSON.parse(text.slice(a, b + 1)); return data.since === GRADES_SINCE ? readSheet(data) : null; } catch (_) { return null; }
 }
 
 /** What gets copied: the shifts, and for every wave that changed the finished numbers. */
@@ -108,7 +112,7 @@ export function sheetText(sheet: Sheet, shippedFor: (look: LookName, wave: numbe
     for (const { key } of fieldsFor(look)) if (Math.abs(now[key] - shipped[key]) > 1e-5) row[key] = now[key];
     if (Object.keys(row).length) (finished[look] ??= {})[wave === 0 ? "menu" : `wave ${wave}`] = row;
   }
-  return "UNKNW colour grades\n" + JSON.stringify({ shifts: sheet, finished }, null, 1).replace(/\n\s{3,}/g, " ").replace(/\n\s*\}/g, " }");
+  return "UNKNW colour grades\n" + JSON.stringify({ since: GRADES_SINCE, shifts: sheet, finished }, null, 1).replace(/\n\s{3,}/g, " ").replace(/\n\s*\}/g, " }");
 }
 
 // The colour wheel: red, green and blue sit a third of a turn apart, and the middle is no tint.

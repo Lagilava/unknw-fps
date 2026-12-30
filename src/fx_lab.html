@@ -401,9 +401,9 @@ function setLook(isCinematic, isDay = day) {
   cinematic = isCinematic; day = isDay; bloom.enabled = !cinematic;
   const base = cinematic ? CINEMATIC_LOOK : STANDARD_LOOK;
   const look = day ? base : blackoutLook(base);
-  renderer.toneMappingExposure = 1.12 * look.exposure * (day ? 1 : 1.12);
+  renderer.toneMappingExposure = 1.12 * look.exposure * (day ? 1 : -1.12); // below zero: the blackout grade
   applyLook(grade.uniforms, look);
-  grade.uniforms.uExposure.value = renderer.toneMappingExposure;
+  grade.uniforms.uExposure.value = Math.abs(renderer.toneMappingExposure);
 }
 setLook(false);
 let pipeline = "game";

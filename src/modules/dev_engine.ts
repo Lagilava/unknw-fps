@@ -324,13 +324,13 @@ export const DEFAULTS = {
   // in step), the start of every weather's own grade; once applied it is the same in all of them. The standard look, which is
   // always on, is never touched.
   cinematic: {
-    exposureMul: 0.88,      // scene exposure multiplier while Cinematic Mode is on
+    exposureMul: 0.65,      // scene exposure multiplier while Cinematic Mode is on
     warmth: 0,           // white balance: + warmer, - cooler
-    contrast: 0.64,         // S-curve amount, 0 = none
+    contrast: 0.15,         // S-curve amount, 0 = none
     desaturate: 0.06,       // pull toward grey; 0 = full colour
-    blackCrush: 0.02,      // black point
-    whitePoint: 0.96,       // display level that becomes white
-    gamma: 1,               // midtone gamma (above 1 darkens)
+    blackCrush: -0.013,     // black point
+    whitePoint: 0.9,       // display level that becomes white
+    gamma: 1.28,            // midtone gamma (above 1 darkens)
     density: 0.2,          // strong colours get darker, like a film print
     teal: 0,             // pull blues and cyans toward teal
     gloss: 0.35,            // red-orange halation around bright pixels
@@ -556,7 +556,7 @@ export function sanitizeCategory(category, raw) {
         warmth: Math.max(-0.5, Math.min(0.5, num(src.warmth, def.warmth))),
         contrast: Math.max(0, Math.min(1, num(src.contrast, def.contrast))),
         desaturate: Math.max(-0.5, Math.min(1, num(src.desaturate, def.desaturate))),
-        blackCrush: Math.max(0, Math.min(0.15, num(src.blackCrush, def.blackCrush))),
+        blackCrush: Math.max(-0.2, Math.min(0.15, num(src.blackCrush, def.blackCrush))),
         whitePoint: Math.max(0.6, Math.min(1, num(src.whitePoint, def.whitePoint))),
         gamma: Math.max(0.6, Math.min(1.8, num(src.gamma, def.gamma))),
         density: Math.max(0, Math.min(1, num(src.density, def.density))),

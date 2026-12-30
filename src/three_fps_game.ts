@@ -2466,6 +2466,13 @@ declare module "three" {
     }
   }
 
+  /** Without the composer the materials grade themselves, and an exposure below zero tells them it is a blackout (color_grade.ts). */
+  function drawPlain(eye) {
+    const exposure = renderer.toneMappingExposure;
+    if (darkWaveActive && rendererBackend !== "webgpu") renderer.toneMappingExposure = -exposure;
+    renderer.render(scene, eye);
+    renderer.toneMappingExposure = exposure;
+  }
   function renderScene() {
     if (rendererBackend === "webgpu" && webgpuMaterialSanitizeNextRender) {
       sanitizeWebGPUMaterials(scene);
@@ -2492,7 +2499,7 @@ declare module "three" {
       debugOrbitCam.lookAt(tx, ty, tz);
       debugOrbitCam.aspect = window.innerWidth / window.innerHeight;
       debugOrbitCam.updateProjectionMatrix();
-      renderer.render(scene, debugOrbitCam);
+      drawPlain(debugOrbitCam);
       return;
     }
     // The menu backdrop swaps the CAMERA, never the pipeline: it still goes
@@ -2503,14 +2510,14 @@ declare module "three" {
     if (cinematicPass) cinematicPass.uniforms.uFocusOn.value = arenaPass?.enabled ? 1 - viewState.ads : 0;
     if (gradeRoom) {
       if (useComposer && cinematicRenderPass) { cinematicRenderPass.camera = gradeRoom.eye; composer.render(); }
-      else renderer.render(scene, gradeRoom.eye);
+      else drawPlain(gradeRoom.eye);
       return;
     }
     if (menuBackdropActive()) {
       if (menuBackdrop.warmFrames < MENU_WARM_FRAMES) {
         menuBackdrop.warmFrames++;
         if (useComposer) composer.render();
-        else renderer.render(scene, camera);
+        else drawPlain(camera);
         return;
       }
       if (useComposer && cinematicRenderPass) {
@@ -2519,12 +2526,12 @@ declare module "three" {
         composer.render();
         cinematicRenderPass.camera = prev;
       } else {
-        renderer.render(scene, menuCam);
+        drawPlain(menuCam);
       }
       return;
     }
     if (useComposer) composer.render();
-    else renderer.render(scene, camera);
+    else drawPlain(camera);
   }
 
   /** Is the 3D drawn smaller than the canvas and enlarged by the upscaler? Needs the composer. */
@@ -20085,7 +20092,7 @@ async function spawnEnemies(wave, options: any = {}) {
     cutsceneSound.cue = cue;
     cutsceneSound.spots = spots.sort((a, b) => a[0] - b[0]);
     cutsceneSound.next = 0;
-    films.start(cue, cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB, cinematicState.enabled);
+    films.start(cue, cutscene.introMode ? INTRO_T_GRAB : cutscene.film?.out ?? cutscene.durA + cutscene.durB);
   }
   function updateCutsceneSound(t: number) {
     films.at(t);
@@ -26949,7 +26956,7 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       const _preRender = performance.now();
       if ((game.state === "playing" || game.state === "transition") && !menuBackdropActive() && !films.covers(now) && !(isCoopGuest() && hostCoopPaused)) updateWater(dt * steps * worldScale);
-      if (!juno.coversGame() && !films.covers(now)) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
+      if (!juno.coversGame() && !films.covers(now, { look: lookNow, eye: window.RoomBreachEnvironment.atmo.eye.value, dark: darkWaveActive })) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
       // CPU-side timing: total JS work (update + render-command issue) this frame.
       // If jsMs is small but the frame is long, the frame is GPU-bound; if jsMs is
       // large, it's CPU/draw-issue bound. Read via __rbTest.getFrameStats().
