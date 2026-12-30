@@ -1,6 +1,8 @@
 // What the squad AI passes around. The modules in this folder decide; three_fps_game.ts moves, shoots and draws.
 // They know nothing of three.js: an enemy is anything with a position, a heading and a name, so all of it runs in Node.
 
+import type { Shock } from "./warden_fall";
+
 export interface Point { x: number; z: number }
 export interface Target extends Point { id: string; vx: number; vz: number }
 
@@ -36,7 +38,12 @@ export interface Mind {
   stuck: Recovery;
   /** Until when it goes to look for itself instead of holding a place. */
   pushUntil: number;
+  /** Its part in the moment a Warden falls (warden_fall.ts). */
+  shock: Shock | null;
+  /** It is being told the way (relay rush, blackout): nothing shakes it. */
+  driven: boolean;
 }
+export type { Shock };
 export interface Recovery { x: number; z: number; time: number; step: number; stuckFor: number; until: number; dirX: number; dirZ: number }
 
 export interface Fighter {

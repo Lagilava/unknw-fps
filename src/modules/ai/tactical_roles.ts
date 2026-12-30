@@ -5,6 +5,7 @@ import type { Fighter, Mind, Order, Point, Role, Target, World } from "./types";
 import type { Habits } from "./player_habits";
 import type { createCoverResolver, Wish } from "./cover_resolver";
 import { flat } from "./types";
+import { shocked } from "./warden_fall";
 
 export interface Situation {
   now: number; target: Point; velocity: Point; habits: Habits;
@@ -49,6 +50,7 @@ export function dealRoles(s: Situation, again: boolean, world: World): void {
   const taken = { leader: 0, assault: 0, flanker: 0, suppressor: 0, defender: 0, disruptor: 0, hunter: 0, reserve: 0 } as Record<Role, number>, due: Fighter[] = [];
   for (const e of s.members) {
     const o = e.mind!.order;
+    if (shocked(e.mind!.shock, s.now)) { taken[o.role]++; continue; }                         // still taking in what happened
     if (again && o.role !== "defender" || s.now >= o.until || (e === s.leader) !== (o.role === "leader")) due.push(e); else taken[o.role]++;
   }
   for (const e of due) {

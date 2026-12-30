@@ -758,6 +758,10 @@ once per enemy per frame returns its `mind`; `update` once per frame runs one sq
 - **Roles** (`tactical_roles.ts`) last seconds and send people to a place (`cover_resolver.ts`: places are surveyed once, a row
   a frame, with a bit per side for cover). `takeStation` lays that over the type's own brain. `station()` is the peek and duck cycle.
 - **Attacks take turns** (`attack_coordinator.ts`): ask `may(enemy, type)` before starting anything new, and wait a moment on a no.
+- **When the Warden falls** (`warden_fall.ts`; stage one of making enemy decisions visible: a tell, one big act readable at 20 m without sound, then an opening).
+  Everyone it was leading answers within half a second, `mind.shock`: a drone is `cut` (jerks, drifts, casts nothing), of the crew the nearest one shouts (`call`), one fires over
+  your head (`wild`) and the rest run (`flee`, always away from you), zombies stop and lift their heads (`lift`), then all come at once (`rush`). `shake` deals it, `playShock` /
+  `beginShock` in the game carry it out, guests get it in the snapshot (`sh`). Not in relay rushes or blackouts. Damage, health and top speed never change.
 - `enemy_morale.ts`: a dead Warden cuts its squad's link for 5.5 s. `player_habits.ts`: what the player is seen to do, fading. It may
   change where they go and when, never damage, accuracy or health.
 - `navigation_recovery.ts`: steps for someone going nowhere. Nobody is moved by hand where a player could see.
@@ -985,6 +989,7 @@ cannot be judged from one still: film it as a strip.
 - **The zombies are animated in Blender from recordings of real people** (players: "corny and not scary enough", "the same animations over and over").
   `choreography/zombie_moves.py` is every move: which recording it stands on (a zombie, a gorilla, a bear, someone stumbling), then keys over it. `zombies.py`
   writes `Zombie-Motion.blend` and `assets/zombies/motion.json.gz` (seconds to run; see `choreography/README.md`). Never pose a zombie in code.
+  - One new move: `zombies.py <clips> --only lift` remakes just that one in seconds and leaves the others untouched.
   - No hand may go through the body (reported in the frenzy): `zombie_touch.py` measures it on the skin and corrects it on every run. Check a new move with it.
   - `modules/zombie_motion.ts` reads the file and holds `STRAINS`: five ways of being a zombie (sprinter, reacher, stooper, scuttler on all fours,
     brute), each with its own run, walk, idle, blows, leap, rise and pace, dealt like cards. A new strain needs its own `chase` and `blows`; paces average 1.
@@ -1260,7 +1265,7 @@ Rules:
   sound: a body pushes what it just did onto `mesh.userData.cues` (leap, swing, reel, notice, enter, a habit's name) and
   `playBodyCue` answers it, on hosts and guests alike. Give a new move a cue, never a timer. `sfxBodyFall` waits for the hips to land.
 - **The crew talk** (`crew_<worker>_<line>`, one voice per worker): `act-crew.py` records, `check-crew.py` checks the words and
-  picks takes. One speaks at a time (`crewSay`). They are site workers at work: no line may explain the clones or hint at a way out.
+  picks takes. Later lines: `act-crew-more.py`, then `build-enemies.py <clips> <takes> crew_calls` (reads `picks.json`; the takes are in `/mnt/project-files/audio/crew-takes`). One speaks at a time (`crewSay`). They are site workers at work: no line may explain the clones or hint at a way out.
 - New sound: build it in `src/scripts/audio/build-sfx.py`, list it in `TAKES`, credit its source in
   `assets/audio/CREDITS.md`, run `npm run test:sound`. Diagnose in-game with `window.__rbAudio()`.
 

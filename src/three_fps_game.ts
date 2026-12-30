@@ -107,6 +107,7 @@ import { createSlowGlass, type SlowGlass } from "./modules/slow_glass";
 import { createRelayGrove, RELAY_RADIUS } from "./modules/relay_grove.js";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
 import { createSquadDirector, type SquadDirector } from "./modules/ai/squad_director";
+import { SHOCK_ACTS } from "./modules/ai/warden_fall";
 import { watchProgress, wayOut } from "./modules/ai/navigation_recovery";
 import { createAiDebug } from "./modules/ai/ai_debug";
 import { createEnemyNav } from "./modules/enemy_nav";
@@ -9726,7 +9727,7 @@ function createLightningEffect() {
 
     const preferRange = enemy.tactics?.preferRange || 12;
     // Like the player: no sprinting backwards, and slower backwards and sideways.
-    const sprinting = los && keyF > 0 && keyS === 0 && dist > preferRange + 2.5;
+    const sprinting = keyF > 0 && keyS === 0 && (enemy.fleeing || los && dist > preferRange + 2.5);
     const speed = enemy.speed * (sprinting ? 1.8 : keyF < 0 ? 0.75 : keyF === 0 ? 0.9 : 1);
 
     // Target velocity from the held keys (diagonals normalized, like the player).
@@ -11685,7 +11686,7 @@ function createLightningEffect() {
     enemy.focusId = null;
     getSquadAI().leave(enemy);
     enemy.mind = undefined;
-    enemy.rested = enemy.holdFire = false;
+    enemy.rested = enemy.holdFire = enemy.fleeing = false; enemy.shock = null;
     enemy.squadSlot = -1;
     enemy.squadSize = 1;
     enemy.squadAngle = 0;
@@ -12701,7 +12702,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   // Everything an enemy does `carry`s: it must place the enemy for you from across the building.
   /** What outranks what in one throat: a growl gives way to a scream, a scream to a blow, anything to a death. */
-  const LINE_RANK: Record<string, number> = { idle: 0, idleHurt: 0, chase: 1, hurt: 2, scream: 2, notice: 2, sniff: 2, rise: 2, enter: 2, miss: 4, hurtHeavy: 4, burn: 4, reel: 4, death: 5 };
+  const LINE_RANK: Record<string, number> = { idle: 0, idleHurt: 0, chase: 1, hurt: 2, scream: 2, notice: 2, sniff: 2, rise: 2, enter: 2, miss: 4, hurtHeavy: 4, burn: 4, reel: 4, lost: 4, death: 5 };
   /** Lines whose efforts fall on the frames of the movement: they may not be played faster or slower. */
   const ON_THE_FRAME = 3;
   function sfxEnemyVoice(enemy, line: string, volume = .8, extra: any = {}) {
@@ -12726,7 +12727,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   /** The crew talk one at a time, or a wave of them is a crowd. */
   let crewQuietUntil = 0;
-  function crewSay(enemy, line: "spot" | "reload" | "down" | "push" | "idle", volume: number, delay = 0) {
+  function crewSay(enemy, line: "spot" | "lost" | "reload" | "down" | "push" | "idle", volume: number, delay = 0) {
     const now = performance.now() / 1000;
     if (now < crewQuietUntil) return false;
     if (!sfxEnemyVoice(enemy, line, volume, { delay })) return false;
@@ -12751,11 +12752,13 @@ async function spawnEnemies(wave, options: any = {}) {
       else if (cue === "sniff") voice("sniff", .6);
       else if (cue === "shudder" && s.distance < 25) voice("idle", .45);
     } else if (kind === "ghost") {
-      if (cue === "spot") crewSay(enemy, "spot", .85, .12 + Math.random() * .25);
+      if (cue === "lost") { crewQuietUntil = 0; crewSay(enemy, "lost", 1, .05); }      // whoever is talking, this comes first
+      else if (cue === "spot") crewSay(enemy, "spot", .85, .12 + Math.random() * .25);
       else if (cue === "radio" && crewSay(enemy, "idle", .6, .7)) s.idleAt = now + 12;
       else if (cue === "dust" || cue === "stretch") world("cloth", 1, .3, { delay: .4 });
     } else if (cue === "enter") voice("enter", .9, 1.6);
     else if (cue === "notice") voice("notice", .85, 1.5);
+    else if (cue === "cut") { voice("lost", 1, 3); s.idleAt = now + 6; }
     else if (cue === "reel") { if (sfxEnemyVoice(enemy, "reel", .85, { delay: .12 })) s.hurtAt = now + 1.1; }
     else if (cue === "guard") playFoe(`${kind}_guard`, chestOf(enemy), { volume: .6, near: 4.5, priority: .55 });
     else if (cue === "dodge") playFoe(`${kind}_move`, chestOf(enemy), { volume: .6, near: 4.5, priority: .55 });
@@ -14526,8 +14529,10 @@ async function spawnEnemies(wave, options: any = {}) {
         if (aura.auraLight) aura.auraLight.intensity = 0.35 + pulse * 0.75 + enemy.attackPulse * 1.4;
       }
     }
-    if (ghost.body) updateCrewBody(enemy, ghost, dt, dist, los, lateralSpeed, forwardSpeed, jumping);
-    updateClonedGhostWeaponPose(enemy, dt, dist, los);
+    // Running from the player he looks where he is going, gun down.
+    const watches = los && !(enemy.shock === "flee" && enemy.visualSpeed > 1.5);
+    if (ghost.body) updateCrewBody(enemy, ghost, dt, dist, watches, lateralSpeed, forwardSpeed, jumping);
+    updateClonedGhostWeaponPose(enemy, dt, dist, watches);
   }
 
   /** Everything the worker's body answers to, read off the enemy, so a co-op guest sees the same acting. */
@@ -14559,6 +14564,7 @@ async function spawnEnemies(wave, options: any = {}) {
       distance: dist, bearing: Number.isFinite(tx) ? Math.atan2(-(tx * c - tz * s), -(tx * s + tz * c)) : 0, targetHeight: PLAYER_H * .85,
       aggroed: !!enemy.aggroed, sees: los, right, forward, turn: enemy.visualTurn || 0,
       kneel: enemy.isProxy ? !!enemy.aggroed && ghost.stillFor > .3 && dist > 6 : enemy.aiPhase === "anchor" && enemy.kneels,
+      wild: enemy.shock === "wild", bolts: enemy.shock === "flee" && moving > 1.5,
       airborne, stride: clamp01(moving / 4.5), wounds: enemy.maxHp > 0 ? clamp01(1 - enemy.hp / enemy.maxHp / .4) : 0,
     }, action && moving > .3 ? action.time / cycle * Math.PI * 2 : 0);
   }
@@ -14604,6 +14610,12 @@ async function spawnEnemies(wave, options: any = {}) {
     enemyShotTargetTmp.x += (Math.random() - 0.5) * accuracyDrift * 2.2;
     enemyShotTargetTmp.y += (Math.random() - 0.5) * accuracyDrift * 0.85;
     enemyShotTargetTmp.z += (Math.random() - 0.5) * accuracyDrift * 2.2;
+    // Nobody aims this one: over your head, and all over the place.
+    if (enemy.shock === "wild") {
+      const wide = Math.max(3, dist);
+      enemyShotTargetTmp.set(aimX, (targetInfo?.y ?? PLAYER_H) + .9 + wide * (.07 + Math.random() * .16), aimZ);
+      enemyShotTargetTmp.x += (Math.random() - .5) * wide * .45; enemyShotTargetTmp.z += (Math.random() - .5) * wide * .45;
+    }
     enemyShotDirTmp.copy(enemyShotTargetTmp).sub(enemyShotOriginTmp).normalize();
 
     // Whether the shot actually connects is checked against the player's TRUE
@@ -22292,7 +22304,8 @@ async function spawnEnemies(wave, options: any = {}) {
    * down. Returns that place, or null when it should fight as its kind does. Also sets each one's own pace.
    */
   function takeStation(enemy, mind, dist, los, isZombie, isClonedGhost) {
-    enemy.holdFire = false;
+    enemy.holdFire = enemy.fleeing = false;
+    if (enemy.shock && enemy.shock !== "rush") return playShock(enemy, mind, isClonedGhost);
     if (isZombie) {
       // Nobody keeps time with anybody else, and those at the back do not shove.
       if (los && dist > 2 && !enemy.zombieAnimLocked) enemy.zombieLocoMul *= (mind.order.role === "reserve" ? .72 : .84) + .16 * (mind.rhythm < .3 ? mind.rhythm : 1);
@@ -22319,6 +22332,41 @@ async function spawnEnemies(wave, options: any = {}) {
       enemy.aiLateralMul = at.still ? clamp(enemy.aiLateralMul || 0, .35, .8) : .15;
     }
     return at;
+  }
+
+  /** Its Warden fell (modules/ai/warden_fall.ts): what its legs and its gun do meanwhile. */
+  function playShock(enemy, mind, isClonedGhost) {
+    enemy.aiRetreat = false; enemy.kneels = false; enemy.aiPhase = "shock";
+    if (!isClonedGhost) { enemy.aiAdvanceMul = 0; enemy.aiLateralMul = enemy.shock === "cut" ? .12 : 0; enemy.zombieLocoMul = 0; return null; }
+    enemy.cloneWantDirect = false; enemy.cloneLateralMul = 0; enemy.cloneAdvanceMul = 0;
+    if (enemy.shock === "wild") return null;
+    enemy.holdFire = true;
+    if (enemy.shock !== "flee") return null;
+    const at = getSquadAI().station(enemy);
+    if (!at) return null;
+    if (at.still) { enemy.kneels = at.hide; enemy.aiPhase = "anchor"; return at; }
+    if (Math.abs(at.x - (enemy.stationX ?? 1e9)) + Math.abs(at.z - (enemy.stationZ ?? 1e9)) > .3) enemy.smartPlanValid = false;
+    enemy.stationX = at.x; enemy.stationZ = at.z;
+    enemy.fleeing = true; enemy.cloneAdvanceMul = 1;
+    return at;
+  }
+  /** The body's side of it, once as each part begins. Guests run this off the snapshot. */
+  function beginShock(enemy, act) {
+    enemy.shock = act;
+    const ghost = enemy.mesh.userData.clonedGhost, zombie = enemy.mesh.userData.zombieAnim;
+    if (act === "lift") zombie?.lift();
+    else if (act === "rush" && Math.random() < .4) enemy.mesh.userData.cues?.push("scream");
+    else if (act === "call") ghost?.body?.call("lost");
+    if (enemy.isProxy || !act) return;
+    if (act === "cut") {
+      const channel = enemy.megaBlastTimer > 0;
+      dropEnemyAbilities(enemy);
+      if (channel && enemy.megaBlast) enemy.megaBlastCooldown = enemy.megaBlast.cooldown ?? 8;
+      enemy.blinkHold = enemy.phaseOut = 0;
+    }
+    else if (act === "wild") { enemy.botBurstShots = 13; enemy.rangedCooldown = .05; if (ghost) { ghost.shots = 0; ghost.magazine = 30; } }
+    else if (act !== "rush") { enemy.botBurstShots = 0; enemy.strike = null; if (enemy.meleeWindUp >= 0) enemy.meleeWindUp = -1; }
+    enemy.lungeBoost = 0;
   }
 
   /** Someone who wants to walk and gets nowhere: each step is bolder than the last (modules/ai/navigation_recovery). */
@@ -22457,6 +22505,12 @@ async function spawnEnemies(wave, options: any = {}) {
       // the player is still measured from where they really are.
       const lured = enemyTarget.id === undefined, trueX = enemyTarget.x, trueZ = enemyTarget.z;
       const mind = lured ? null : squadMind.think(enemy, enemyTarget, dt, enemy.relayRushTimer > 0 || (darkWaveActive && blackoutFor(game.wave).hunted));
+      const shock = mind ? squadMind.shock(enemy) : null;
+      if (shock !== (enemy.shock || null)) beginShock(enemy, shock);
+      // Without the link a drone attacks with nothing, and cannot blink until it is back.
+      if (shock === "cut") for (const key of ["lightningStreamTimer", "empCooldown", "feintCooldown", "megaBlastCooldown", "rangedCooldown", "attackCooldown"]) enemy[key] = Math.max(enemy[key] || 0, .4);
+      if (shock === "lift") enemy.attackCooldown = Math.max(enemy.attackCooldown || 0, .2);
+      if (enemy.teleport && mind && squadMind.broken(enemy)) { enemy.teleportCooldown = Math.max(enemy.teleportCooldown || 0, .4); enemy.feintCooldown = Math.max(enemy.feintCooldown || 0, .4); }
       const px = mind ? mind.beliefX : trueX;
       const pz = mind ? mind.beliefZ : trueZ;
       const focusId = enemyTarget.id ?? "alarm";
@@ -22631,7 +22685,8 @@ async function spawnEnemies(wave, options: any = {}) {
         const movingAway = Math.hypot(vX, vZ) > 1.2 && (vX * toPX + vZ * toPZ) < 0;
         cloneFleeing = enemy.aiRetreat === true || movingAway;
       }
-      if (!megaBlasting && reactionReady && !cloneFleeing && enemy.ranged && enemy.aggroed && los && dist <= enemy.ranged.range && enemy.rangedCooldown <= 0 && !enemy.holdFire) {
+      if (shock === "wild" && isClonedGhost) { if (enemy.rangedCooldown <= 0) fireClonedGhostShot(enemy, px, pz, enemyTarget); }
+      else if (!megaBlasting && reactionReady && !cloneFleeing && enemy.ranged && enemy.aggroed && los && dist <= enemy.ranged.range && enemy.rangedCooldown <= 0 && !enemy.holdFire) {
         if (!enemy.botBurstShots && !squadMind.may(enemy, "burst")) enemy.rangedCooldown = 0.16 + Math.random() * 0.2;
         else if (isClonedGhost) fireClonedGhostShot(enemy, px, pz, enemyTarget);
         else fireEnemyShotgunBurst(enemy, px, pz, enemyTarget);
@@ -23105,7 +23160,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
           if (isClonedGhost) {
             // Eyes on the target when it is in view, otherwise on the way it is walking.
-            const aimYaw = los ? yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z) : yawFromDirection(rawVelX, rawVelZ);
+            const aimYaw = los && !enemy.fleeing ? yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z) : yawFromDirection(rawVelX, rawVelZ);
             const controls = resolveClonedGhostPlayerControls(enemy, rawVelX, rawVelZ, aimYaw, dist, los, dt);
             const steered = steerEnemyVelocity(enemy, controls.vx, controls.vz, dt);
             enemy.smoothVelX = steered.x;
@@ -23188,11 +23243,11 @@ async function spawnEnemies(wave, options: any = {}) {
       }
 
       if (lod === 0 || lodUpdate) {
-        // Drones always face the player, a clone does while it can see them, and a melee
+        // Drones always face the player, a clone does while it can see them and is not running away, and a melee
         // body does at arm's length. Everyone else faces where they are walking: the
         // smoothed velocity, not this frame's displacement, which crowd nudges and wall
         // slides flick around. Too slow to have a heading = keep the last one.
-        const facesMove = isCharacterEnemy && !angelFrontFlip && !(isClonedGhost && los) && dist > 1.5 && !enemy.strike;
+        const facesMove = isCharacterEnemy && !angelFrontFlip && !(isClonedGhost && los && !enemy.fleeing) && dist > 1.5 && !enemy.strike;
         if (!facesMove) {
           enemy.faceYaw = yawFromDirection(px - enemy.mesh.position.x, pz - enemy.mesh.position.z) + (angelFrontFlip ? Math.PI : 0);
         } else if (Math.hypot(enemy.smoothVelX || 0, enemy.smoothVelZ || 0) > 0.5) {
@@ -23200,7 +23255,7 @@ async function spawnEnemies(wave, options: any = {}) {
         }
         const targetYaw = enemy.faceYaw ?? enemy.visualYaw;
         const prevYaw = enemy.visualYaw;
-        enemy.visualYaw = dampValue(enemy.visualYaw, enemy.visualYaw + angleDelta(enemy.visualYaw, targetYaw), isCharacterEnemy ? 5.2 : 12, dt);
+        enemy.visualYaw = dampValue(enemy.visualYaw, enemy.visualYaw + angleDelta(enemy.visualYaw, targetYaw), enemy.fleeing ? 9 : isCharacterEnemy ? 5.2 : 12, dt);
         enemy.visualTurn = angleDelta(prevYaw, enemy.visualYaw) / Math.max(0.001, dt);
         enemy.mesh.rotation.y = enemy.visualYaw;
       }
@@ -25854,6 +25909,7 @@ async function spawnEnemies(wave, options: any = {}) {
         lb: +(e.lungeBoost || 0).toFixed(2),
         vl: +(e.verticalLift || 0).toFixed(2),
         mb: e.netMegaBlast || null,
+        sh: e.shock ? SHOCK_ACTS.indexOf(e.shock) : undefined,          // its Warden just fell
         // The last hit, for a moment, so everyone sees teammates' rounds land. Each client plays it once.
         hi: e.netHit && now < e.netHit.until ? e.netHit.data : undefined,
         // Visual state only; clients never use this to deal ability damage.
@@ -25972,6 +26028,8 @@ async function spawnEnemies(wave, options: any = {}) {
       proxy.lungeBoost = Math.max(proxy.lungeBoost || 0, s.lb || 0);
       proxy.verticalLift = s.vl || 0;
       proxy.netMegaBlast = s.mb || null;
+      const shock = SHOCK_ACTS[s.sh] || null;
+      if (shock !== (proxy.shock || null)) beginShock(proxy, shock);
       if (s.hi && typeof s.hi === "object" && Number.isFinite(s.hi.n) && s.hi.n > (proxy.netHitSeen || 0)) {
         proxy.netHitSeen = s.hi.n;
         if (s.hi.b !== myNetId) {
@@ -27625,7 +27683,13 @@ async function spawnEnemies(wave, options: any = {}) {
         camera.updateWorldMatrix(true, false); updateArenaWeather(0); // or the rain falls round the player, not round the film's camera
         renderScene(); return { canvas: renderer.domElement };
       },
-      filmFrame: () => { renderScene(); return { picture: renderer.domElement.toDataURL("image/jpeg", .85), black: +(cutscene.blackEl?.style.opacity || 0) }; },
+      filmFrame: (from?: number[], to?: number[], fov = 50) => {
+        // From anywhere, with the whole finish on: the camera is lent for this one frame.
+        const home = camera.parent, at = camera.position.clone(), turned = camera.quaternion.clone(), was = camera.fov;
+        if (from && to) { scene.attach(camera); camera.position.fromArray(from); camera.lookAt(to[0], to[1], to[2]); camera.fov = fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); }
+        renderScene();
+        if (from && to) { home.add(camera); camera.position.copy(at); camera.quaternion.copy(turned); camera.fov = was; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); }
+        return { picture: renderer.domElement.toDataURL("image/jpeg", .85), black: +(cutscene.blackEl?.style.opacity || 0) }; },
       skipCutscene: () => { endCutsceneForTest(); return cutscene.phase; },
       // Distance between the camera's world position and the expected TP camera
       // world position (resolver local → world via pitch). ~0 after a clean landing.
@@ -28080,7 +28144,7 @@ async function spawnEnemies(wave, options: any = {}) {
       /** The enemies as this player has them (a host's own, a guest's copies), for comparing the two sides. */
       combatView: () => [...(isCoopGuest() ? coopProxies.values() : enemies)].map((e: any) => ({
         id: e.netId, type: e.typeName, alive: !!e.alive, hp: Math.round(e.hp), hits: e.hitSerial || 0, weapon: e.impact?.weapon ?? null, region: e.impact?.region ?? null,
-        staggered: (e.stability?.staggered || 0) > 0, mind: !!e.mind, x: e.mesh.position.x, z: e.mesh.position.z })),
+        staggered: (e.stability?.staggered || 0) > 0, mind: !!e.mind, shock: e.shock ?? null, x: e.mesh.position.x, z: e.mesh.position.z })),
       applyCoopSnapshotForTest: () => {
         gameMode = "coop";
         net = {

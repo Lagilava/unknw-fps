@@ -316,9 +316,9 @@ def cherub():
 # --- The site crew ------------------------------------------------------------------------
 
 @group
-def crew():
+def crew(calls=False):
     """Six people on a building site, heard across it: their own voice, and the radio on their chest a beat behind."""
-    cuts = json.loads((CREW / "cuts.json").read_text())
+    cuts = {} if calls else json.loads((CREW / "cuts.json").read_text())
     # How each one is hurt, and how each one dies: real grunts, chosen to sit near the speaking voice.
     pain = {
         "rigger": (1, [(218895, 1.2, 1.6), (218895, 4.17, 4.53), (319104, 2.8, 3.25)], [(218894, 10.54, 11.2), (166943, 7.02, 8.2)]),
@@ -350,6 +350,12 @@ def crew():
         name, a, b, _ = cuts[f"{worker}.{mood}.{i}"]
         return fade(trim(load(CREW / name, max(0, a - .02), b + .04), -34), .004, .05)
 
+    if calls:
+        # Recorded later from the same six voices (act-crew-more.py); picks.json says which take of each: [file, start, end].
+        for name, (take, a, b) in json.loads((CREW / "picks.json").read_text()).items():
+            out(f"crew_{name}", speak(name.split("_")[0], fade(trim(load(CREW / take, max(0, a - .02), b + .04), -34), .004, .05), True), -13, window=.2)
+        return
+
     parts = [("spot_1", 0), ("spot_2", 1), ("spot_3", 2), ("reload_1", 3), ("reload_2", 4), ("down", 5), ("push", 6)]
     for worker, (semis, hurts, deaths) in pain.items():
         for name, i in parts:
@@ -362,6 +368,12 @@ def crew():
             out(f"crew_{worker}_death_{i + 1}", mix((x, 0), (squelch(.5, 60 + i) * env(.5, (0, 0), (.05, 1), (.5, 0)), -15, len(x) / SR)), -13)
 
 
+@group
+def crew_calls():
+    """What they shout when the Warden goes down. <crew takes> is the folder act-crew-more.py wrote."""
+    crew(calls=True)
+
+
 def run(name):
     try:
         GROUPS[name]()
@@ -372,7 +384,7 @@ def run(name):
 
 
 if __name__ == "__main__":
-    wanted = sys.argv[3:] or list(GROUPS)
+    wanted = sys.argv[3:] or [g for g in GROUPS if g != "crew_calls"]
     with ProcessPoolExecutor(2) as pool:
         for done in pool.map(run, wanted):
             print("built", done, flush=True)

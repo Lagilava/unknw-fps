@@ -409,6 +409,8 @@ export function createZombieCharacter(THREE: any, sourceScene: any, clips: any, 
   if (actions.idle) fadeTo("idle", 0);
 
   return {
+    /** Stops where it is and lifts its head. The strains that run on all fours come up onto their feet for it. */
+    lift() { if (dead || !has("lift")) return; playOnce("lift", .16); body.cue("lift"); },
     perform: body.perform, chooseBlow, missed, setStrain,
     get strain() { return strain; }, get prowlSpeed() { return nativeSpeed[part("prowl", "walk")]; }, get strainIndex() { return STRAINS.indexOf(strain); },
     root, model, mixer, actions, update, playOnce, setDead, dispose,

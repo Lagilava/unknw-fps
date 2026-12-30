@@ -169,3 +169,52 @@ test("on the real map a crew spreads out, uses cover and never loses you for goo
   let found = false; for (let i = 0; i < 90 / DT && !found; i++) { sim.step(DT); found = pack.some(e => e.mind.sees); }
   assert.ok(found, "and they find them again");
 });
+
+// ── The Warden falls (warden_fall.ts) ────────────────────────────────────────
+const { FALL } = loadModule("modules/ai/warden_fall.ts");
+
+test("when the Warden falls everyone answers within half a second, each kind in its own way, once", () => {
+  const ai = createSquadDirector(floor([{ x: -20, z: 8 }, { x: -20, z: -8 }])), target = player(-24, 0);
+  const make = list => list.map(([n, x, z]) => enemy(n, x, z, target));
+  const warden = enemy("Siege Drone", -10, 0, target), [cherub, seraph, a, b] = make([["Null Cherub", -8, 3], ["Blink Seraph", -9, -5], ["Cloned Ghost", -9, -2], ["Cloned Ghost", -7, 6]]);
+  const near = make([["Zombie", -14, 2], ["Zombie", -12, -4]]), far = make([["Zombie", -10, 28]]), all = [cherub, seraph, a, b, ...near, ...far];
+  run(ai, [warden, ...all], target, 3);
+  assert.ok(all.every(e => !ai.shock(e)));
+  warden.alive = false; ai.fell(warden);
+  const seen = new Map(all.map(e => [e, []])), first = new Map(); let t0 = 0;
+  run(ai, all, target, 8, t => { t0 = t; for (const e of all) { const act = ai.shock(e), list = seen.get(e); if (act && !first.has(e)) first.set(e, t); if (act && list.at(-1) !== act) list.push(act); } });
+  assert.deepEqual(seen.get(cherub), ["cut"]); assert.deepEqual(seen.get(seraph), ["cut"]);
+  assert.deepEqual(seen.get(a), ["call", "flee"], "the nearest one shouts, then runs"); assert.deepEqual(seen.get(b), ["flee"]);
+  for (const z of near) assert.deepEqual(seen.get(z), ["lift", "rush"]);
+  assert.deepEqual(seen.get(far[0]), [], "too far away to feel it");
+  for (const [e, t] of first) assert.ok(t <= FALL.latest + DT * 2, `${e.typeName} after ${t.toFixed(2)} s`);
+  assert.ok(all.every(e => !ai.shock(e)), "and it is over");
+});
+
+test("a relay rush or a blackout is not shaken, and losing anyone else is no shock", () => {
+  for (const [who, informed] of [["Siege Drone", true], ["Cloned Ghost", false]]) {
+    const ai = createSquadDirector(floor()), target = player(-24, 0), lead = enemy(who, -10, 0, target), rest = [enemy("Null Cherub", -8, 3, target), enemy("Cloned Ghost", -9, -4, target)];
+    for (let t = 0; t < 2; t += DT) { ai.update([lead, ...rest], DT); for (const e of [lead, ...rest]) ai.think(e, target, DT, informed); }
+    lead.alive = false; ai.fell(lead);
+    for (let t = 0; t < 1; t += DT) { ai.update(rest, DT); for (const e of rest) { ai.think(e, target, DT, informed); assert.equal(ai.shock(e), null); } }
+  }
+});
+
+test("on the real map the crew runs from it, the drones hang there, and the fight goes on after", async () => {
+  const sim = await createSim();
+  Object.assign(sim.player, { x: 2, z: 58 });
+  const at = [["Siege Drone", -14, 58], ["Cloned Ghost", -16, 55], ["Cloned Ghost", -18, 60], ["Null Cherub", -18, 57], ["Blink Seraph", -15, 62]];
+  const [warden, a, b, cherub, seraph] = at.map(([n, x, z]) => sim.spawn(n, x, z));
+  for (let i = 0; i < 2 / DT; i++) sim.step(DT);
+  warden.alive = false; sim.live.splice(sim.live.indexOf(warden), 1); sim.game.getSquadAI().fell(warden);
+  let ran = 0, cast = 0, top = 0;
+  for (let i = 0; i < 3.4 / DT; i++) {
+    const before = [a, b].map(e => ({ x: e.mesh.position.x, z: e.mesh.position.z })); sim.step(DT);
+    [a, b].forEach((e, k) => { if (e.fleeing) { ran++; assert.ok(e.holdFire); top = Math.max(top, Math.hypot(e.mesh.position.x - before[k].x, e.mesh.position.z - before[k].z) / DT); } });
+    if (i > .5 / DT) for (const e of [cherub, seraph]) if (e.lightningWindUp > 0 || e.empWindUp > 0 || e.megaBlastTimer > 0 || e.blinkHold > 0) cast++;
+  }
+  assert.equal(cast, 0, "nothing is cast without the link");
+  assert.ok(ran > .6 / DT, `ran for ${(ran * DT).toFixed(1)} s`); assert.ok(top > 4 && top < 7.6, `${top.toFixed(1)} m/s`);
+  let shot = false; for (let i = 0; i < 12 / DT; i++) { sim.step(DT); shot ||= [a, b].some(e => e.mind.sees && !e.holdFire); assert.ok(!a.shock || i < 3 / DT); }
+  assert.ok(shot, "they come back into it");
+});

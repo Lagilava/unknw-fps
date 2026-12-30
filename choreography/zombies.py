@@ -7,6 +7,10 @@ assets/zombies/motion.json.gz. After changing actions by hand in the .blend, exp
 
     python choreography/zombies.py --export
 
+One or a few moves made again, everything else left as it is:
+
+    python choreography/zombies.py <folder> --only lift
+
 The recordings are single files called <subject>_<trial>.glb; see README.md for where they come from.
 """
 import gzip, json, sys
@@ -42,16 +46,19 @@ def names(rig): return {b: next(p for p in rig.pose.bones if p.name.split(":")[-
 def rest(bone): return np.array(bone.bone.matrix_local.to_3x3())
 
 
-def author(folder):
+def author(folder, only=None):
     from zombie_moves import build
     from zombie_touch import clear_all
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.gltf(filepath=str(HERE.parent / "assets/zombies/parasite_zombie.glb"))
+    if only: bpy.ops.wm.open_mainfile(filepath=str(BLEND))
+    else:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.import_scene.gltf(filepath=str(HERE.parent / "assets/zombies/parasite_zombie.glb"))
     rig = next(o for o in bpy.data.objects if o.type == "ARMATURE"); rig.name = "Zombie"; bones = names(rig)
-    for a in list(bpy.data.actions): bpy.data.actions.remove(a)
+    for a in list(bpy.data.actions):
+        if not only or a.name in only: bpy.data.actions.remove(a)
     B0 = {b: rest(bones[b]) for b in KEYED}; rig.animation_data_create()
     for p in rig.pose.bones: p.rotation_mode = "QUATERNION"
-    moves = build(folder); clear_all(moves)                                      # no hand goes through the body
+    moves = build(folder, only); clear_all(moves)                                      # no hand goes through the body
     for m in moves:
         action = bpy.data.actions.new(m.name); action.use_fake_user = True; action.use_cyclic = m.loop
         action["speed"], action["hits"] = m.speed, [float(h) for h in m.hits]; rig.animation_data.action = action
@@ -104,6 +111,6 @@ def export():
 if "--export" in sys.argv:
     bpy.ops.wm.open_mainfile(filepath=str(BLEND)); export()
 else:
-    author(sys.argv[1]); export(); bpy.context.scene.render.fps = R.FPS
+    author(sys.argv[1], sys.argv[sys.argv.index("--only") + 1:] if "--only" in sys.argv else None); export(); bpy.context.scene.render.fps = R.FPS
     bpy.data.objects["Zombie"].animation_data.action = bpy.data.actions["sprint"]
     bpy.ops.file.pack_all(); bpy.ops.wm.save_as_mainfile(filepath=str(BLEND), compress=True)
