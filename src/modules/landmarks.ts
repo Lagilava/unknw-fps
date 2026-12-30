@@ -54,17 +54,17 @@ export function weatherBronze(THREE: any, root: any) {
           // What each part was painted says what it is: orange for trim, near black for recesses, green for the robe.
           float trim = smoothstep(.02, .10, was.r - was.b), deep = (1. - trim) * (1. - smoothstep(.015, .06, max(was.g, was.r)));
           float up = smoothstep(.15, .9, castN.y), under = smoothstep(.1, .8, -castN.y);
-          float lies = castWide.g * .46 + castFlow * .30 * (1. - castA.y) + castFine.g * .20 + up * .16 - under * .22 - castEdge * .34 + .11;
+          float lies = castWide.g * .46 + castFlow * .30 * (1. - castA.y) + castFine.g * .20 + up * .16 - under * .22 - castEdge * .34 + .16;
           lies -= trim * .19 + deep * .10;
           float green = smoothstep(.30, .72, lies);
           vec3 metal = mix(vec3(.105, .078, .054), vec3(.072, .056, .042), castFine.g);
           metal = mix(metal, mix(vec3(.225, .168, .092), vec3(.135, .102, .062), castWide.g), trim);
           metal *= mix(1., .42, deep);
-          vec3 verdigris = mix(vec3(.066, .132, .122), vec3(.138, .222, .204), smoothstep(.2, .9, castFine.g * .4 + castWide.g * .6));
+          vec3 verdigris = mix(vec3(.098, .182, .165), vec3(.195, .300, .272), smoothstep(.2, .9, castFine.g * .4 + castWide.g * .6));
           diffuseColor.rgb = mix(metal, verdigris * mix(1., .55, deep), green * .86);
           // Black crust under the ledges and beside the runs.
           float crust = clamp(under * .55 + smoothstep(.55, .85, 1. - castFlow) * .45 * (1. - castA.y) * (1. - castEdge), 0., .8);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.030, .029, .026), crust * .7);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.030, .029, .026), crust * .5);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.31, .225, .120), castEdge * mix(.62, .5, trim));
         `)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
