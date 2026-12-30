@@ -57,7 +57,7 @@ compressed-gas-leak-sfx, 100-cc0-sfx (water), 100-cc0-metal-and-wood-sfx (splint
   (Apache-2.0) in `sing-takes.py`, given an invented voice; no real singer is imitated.
 - **Lucan Vey** (`vo/vey_*`): an invented voice, first described to [Qwen3-TTS](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign) and acted line by line by [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) (both Apache-2.0), directed in `act-vey.py`, checked in `check-vey.py`; no real person is imitated.
 - **Story scenes** (`vo/visit_*`, `story_*`): rooms, rain, the crowd on the loudspeaker and the phone generated in `build-rooms.py`; piano and strings from VSCO 2 CE in `build-score.py`. They have no voices.
-- **The site crew** (`bank/crew_*`): six invented voices by the same model from `act-crew.py`; their grunts are FSD50K recordings.
+- **The site crew** (`bank/crew_*`): six invented voices by the same model from `act-crew.py` and `act-crew-more.py`; their grunts are FSD50K recordings.
 - **Intro cutscene** (`bank/cine_grid`, `cine_air`, `cine_rez`, `cine_hover`, `cine_teleport`): synthesised in `build-sfx.py`,
   with the landing taken from `land_concrete_1.ogg`.
 - **Car alarm** (`bank/car_alarm.ogg`): synthesised in `build-sfx.py`, no recordings.

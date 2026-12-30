@@ -37,6 +37,10 @@ export interface CrewInput {
   /** Metres a second in its own frame, right and forward, and how fast it is turning. */
   right: number; forward: number; turn: number;
   /** One knee down to shoot. */
+  /** Shooting without looking: the barrel climbs over everybody's head. */
+  wild?: boolean;
+  /** Running for it: the gun comes along, nothing more. */
+  bolts?: boolean;
   kneel: boolean; airborne: boolean; stride: number; wounds: number;
 }
 
@@ -62,7 +66,7 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
   const cues: string[] = root.userData.cues ||= [];
   const cue = (name: string) => { if (cues.length < 8) cues.push(name); };
   let wasAggroed = false, spot = 0, habit: Habit | null = null, habitTime = 0, habitIn = 1 + Math.random() * 4, side = 1;
-  let reload = -1, handWeight = 0, stagger = 0;
+  let reload = -1, high = 0, handWeight = 0, stagger = 0;
   const stoop = (Math.random() - .3) * .1, cant = (Math.random() - .5) * .1, swagger = .5 + Math.random() * .8;
 
   /** (hx, hz): the way the bullet travels in the body's frame. (atX, atY): where it went in, metres right and up. */
@@ -78,6 +82,8 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
   }
   /** One round out of the barrel. */
   function shot() { v[KICK] += 3.4; v[BEND] -= 1; v[HZ] -= .5; v[TWIST] -= .8; v[NOD] -= .7; }
+  /** Shouts to the others and shows them where to go. */
+  function call(name: string) { spot = SPOT_SECONDS; habit = null; reload = -1; cue(name); v[HY] -= 1.6; v[NOD] -= 3.4; }
   function startReload() { if (reload < 0) { reload = 0; habit = null; } }
   function act(name: string) { cue(name); habit = HABITS[name] || null; habitTime = 0; side = Math.random() < .5 ? 1 : -1; }
 
@@ -111,11 +117,13 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
     if (kneel < .002) kneel = 0;
     lean = follow(lean, clamp(pushF * .018 + input.forward * .018, -.2, .22), 8, dt);
     bank = follow(bank, clamp(-pushR * .02 - input.right * .02 + input.turn * .05 * Math.min(1, speed / 3), -.32, .32), 8, dt);
-    const seen = input.aggroed ? 1 : 0;
+    const seen = input.aggroed && !input.bolts ? 1 : 0;
     lookY = follow(lookY, seen * clamp(input.bearing, -1.15, 1.15), 9, dt);
     lookX = follow(lookX, seen * clamp((1.5 - input.targetHeight) / Math.max(1, input.distance), -.3, .3), 7, dt);
     // Gun down by the hip until there is somebody to point it at, and out of the way when he runs.
-    ready = follow(ready, input.aggroed ? 1 - calling * .85 : 0, 9, dt);
+    high = follow(high, input.wild ? 1 : 0, input.wild ? 12 : 5, dt);
+    if (high > .3) { v[SIDE] += Math.sin(clock * 23) * 22 * dt * high; v[TWIST] += Math.sin(clock * 9) * 9 * dt * high; }
+    ready = follow(ready, seen ? 1 - calling * .85 : 0, 9, dt);
 
     const detail = input.distance < 34;
     if (detail) for (let i = 0; i < 2; i++) { footAt[i].setFromMatrixPosition(legs[i].c.matrixWorld); worldQ(legs[i].c, footQ[i]); }
@@ -125,7 +133,7 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
 
     // ── Hips ─────────────────────────────────────────────────────────────────
     const breath = Math.sin(clock * (input.aggroed ? 2.6 : 1.7)), shift = Math.sin(clock * .41) * (speed < .2 ? 1 : 0) * (1 - kneel);
-    const duck = cover * .09 * seen + Math.max(0, Math.abs(bank) - .1) * .4;
+    const duck = cover * .09 * seen + high * .07 + Math.max(0, Math.abs(bank) - .1) * .4;
     const dip = kneel * KNEEL_DROP * hipHeight + duck + swap * .03 - x[HY] + input.wounds * .04;
     if (detail) {
       inverse.copy(hips.parent.matrixWorld).invert();
@@ -137,7 +145,7 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
 
     // ── Spine, neck and head ─────────────────────────────────────────────────
     const run = input.stride, foot = Math.sin(stepPhase);
-    const bow = lean * .8 + stoop + cover * .2 * seen + breath * .014 + kneel * .1 + swap * .14 + input.wounds * .14 + clamp(x[BEND], -.7, .8) + (habit?.nod || 0) * held * .3 - calling * .1;
+    const bow = lean * .8 + stoop + cover * .2 * seen + breath * .014 + kneel * .1 + swap * .14 + input.wounds * .14 + clamp(x[BEND], -.7, .8) + (habit?.nod || 0) * held * .3 - calling * .1 - high * .16;
     const yawing = lookY * .35 + kneel * .3 + clamp(x[TWIST], -.8, .8) + (habit?.turn || 0) * held * .35 * side - foot * run * .05 * swagger + calling * .3;
     const tip = bank * .5 + clamp(x[SIDE], -.5, .5) + (habit?.roll || 0) * held * Math.sin(h * 9) * .5 + shift * .05 + foot * run * .03 * swagger;
     for (const s of spine) { turn(s, bow / 3, yawing / 3, tip / 3); s.updateWorldMatrix(false, true); }
@@ -233,12 +241,12 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
     wasAggroed = false; habit = null; reload = -1; habitIn = 1 + Math.random() * 4;
   }
   return {
-    save, restore, update, hands, hurt, shot, startReload, act, dying, reset, whole, face, habits: HABIT_NAMES,
+    save, restore, update, hands, hurt, shot, call, startReload, act, dying, reset, whole, face, habits: HABIT_NAMES,
     /** The left hand is off the gun. */
     get free() { return handWeight > .01; },
     get reloading() { return reload >= 0; },
     /** Added to the gun's own pitch: down when he is only carrying it, up with every shot and through a reload. */
-    get gunPitch() { return (1 - ready) * -.62 + clamp(x[KICK], -.1, .5) * .3 + (reload >= 0 ? .24 * ease(reload / .15) * (1 - ease((reload - .85) / .15)) : 0); },
+    get gunPitch() { return (1 - ready) * -.62 + high * (.24 + .05 * Math.sin(clock * 7)) + clamp(x[KICK], -.1, .5) * .3 + (reload >= 0 ? .24 * ease(reload / .15) * (1 - ease((reload - .85) / .15)) : 0); },
     get gunBank() { return reload >= 0 ? .5 * ease(reload / .15) * (1 - ease((reload - .7) / .2)) : 0; },
     _diag: () => ({ kneel, reload, spot, ready, handWeight, springs: Array.from(x, n => +n.toFixed(3)) }),
   };

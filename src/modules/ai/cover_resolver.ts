@@ -12,6 +12,10 @@ export interface Spot extends Point {
   narrow: boolean;
 }
 export interface Wish {
+  /** Nothing nearer than this will do: someone who runs has to be seen running. */
+  least?: number;
+  /** And they never run at, or past, what they run from. */
+  away?: boolean;
   from: Point; threat: Point;
   /** Best distance from the threat, and how far it may be wrong. */
   range: number; slack: number;
@@ -71,11 +75,12 @@ export function createCoverResolver(world: World) {
     const tx = threat.x - from.x, tz = threat.z - from.z, away = Math.hypot(tx, tz) || 1;
     for (let gz = z0; gz <= z1; gz++) for (let gx = x0; gx <= x1; gx++) for (const spot of survey(gx, gz)) {
       const walk = flat(spot, from);
-      if (walk > r) continue;
+      if (walk > r || walk < (wish.least || 0)) continue;
       const range = flat(spot, threat), wrong = Math.abs(range - wish.range);
       if (range < 2.5 || wrong > wish.slack * 1.5) continue;
       const side = 1 << sideOf(spot, threat), covered = (spot.low & side) !== 0;
       const along = ((spot.x - from.x) * tx + (spot.z - from.z) * tz) / away, past = along > away * .8 && walk > 4;
+      if (wish.away && along > 1.5) continue;
       let score = -wrong / wish.slack - walk * .055 + (covered ? wish.cover : 0) + (spot.narrow ? wish.narrow || 0 : 0) - (past ? 1.6 : 0);
       if (wish.turn) score += wish.turn * Math.cos(Math.atan2(spot.z - threat.z, spot.x - threat.x) - (wish.bearing || 0));
       if (wish.friends) for (const f of wish.friends) {

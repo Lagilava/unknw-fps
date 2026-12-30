@@ -33,7 +33,7 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
     drone_fizzle: 2,
     // The site crew: one voice each, the same six workers as in site_crew.ts.
     ...Object.fromEntries(["rigger", "groundworker", "welder", "sprayer", "foreman", "carpenter"].flatMap(w => [
-      [`crew_${w}_spot`, 3], [`crew_${w}_reload`, 2], [`crew_${w}_down`, 0], [`crew_${w}_push`, 0], [`crew_${w}_idle`, 3], [`crew_${w}_hurt`, 3], [`crew_${w}_death`, 2]])),
+      [`crew_${w}_spot`, 3], [`crew_${w}_reload`, 2], [`crew_${w}_down`, 0], [`crew_${w}_push`, 0], [`crew_${w}_lost`, 2], [`crew_${w}_idle`, 3], [`crew_${w}_hurt`, 3], [`crew_${w}_death`, 2]])),
     player_hurt: 3, player_death: 1, breath_loop: 0, heartbeat: 0,
   },
   world: {
@@ -75,7 +75,7 @@ export const FOE_VOICES: Record<string, Record<string, number>> = {
   stooper: zombieLines({ rakeTwo: 2, backhand: 2, chop: 2, latch: 2, leap: 2 }),
   scuttler: zombieLines({ chop: 2, hammer: 2, latch: 2, leap: 2 }),
   brute: zombieLines({ hammer: 2, chop: 2, thrash: 2, backhand: 2 }),
-  warden: droneLines, seraph: droneLines, cherub: droneLines,
+  warden: droneLines, seraph: { ...droneLines, lost: 1 }, cherub: { ...droneLines, lost: 1 },          // `lost`: its Warden just fell
 };
 const FOE_BODIES: Record<string, number> = {
   ...Object.fromEntries(["zombie", "clone", "warden", "seraph", "cherub"].flatMap(k => [[`struck_${k}`, 5], [`struck_${k}Heavy`, 5], [`struck_${k}Torn`, 5], [`struck_${k}Head`, 4]])),

@@ -22,7 +22,7 @@ const REAL = `updateEnemies updateEnemyBrain updateZombieCombatState updateClone
   choosePassingLane updateSquadFormations pickSquadOrbitDir prepareEnemyForSpawn getDroneAnimProfile
   getWaveSpeedScale scaleDamageRange clamp clamp01 dampValue angleDelta yawFromDirection
   enemyRouteTarget steerEnemyVelocity freeBlockedEnemy getEnemyNav enemyNavBlocked
-  getSquadAI enemySees solidHeightAt getSolidProps takeStation recoverEnemy
+  getSquadAI enemySees solidHeightAt getSolidProps takeStation recoverEnemy playShock beginShock dropEnemyAbilities enemyAction
   updateZombieStrike landEnemyBlow
   updateEnemySounds updateBlowVoice updateDroneSounds newEnemySound silenceEnemy playBodyCue enemyVoiceKind sfxEnemyVoice sfxHit playFoe crewSay`.split(/\s+/);
 const REAL_CONSTS = `SIEGE_SMART_THINK_MIN SIEGE_SMART_THINK_MAX SIEGE_SMART_UNSTUCK_SCAN_INTERVAL
@@ -102,7 +102,7 @@ function loadModule(name) {
 let zombieMotion;
 function zombieActs() {
   const { STRAINS, dealStrain, readZombieMotion } = zombieMotion.code, strain = STRAINS[dealStrain()], moves = zombieMotion.moves;
-  return { strain, setDead() {}, missed(strike) { const m = moves[strike.name + "Miss"]; if (m) { strike.name += "Miss"; strike.seconds = m.seconds; } }, prowlSpeed: moves[strain.prowl]?.speed ?? .5, chooseBlow(leap) {
+  return { strain, setDead() {}, lift() {}, missed(strike) { const m = moves[strike.name + "Miss"]; if (m) { strike.name += "Miss"; strike.seconds = m.seconds; } }, prowlSpeed: moves[strain.prowl]?.speed ?? .5, chooseBlow(leap) {
     const name = leap ? "pounce" : strain.blows[Math.floor(Math.random() * strain.blows.length)];
     return { name, time: 0, hits: moves[name].hits, seconds: moves[name].seconds, landed: 0 };
   } };

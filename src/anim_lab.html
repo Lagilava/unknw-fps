@@ -117,6 +117,7 @@ const MOVES = {
     death: [3.2, (e, t) => { if (t < .3) walk(3.6)(e); else { e.vz = 0; once(e, 'h', t, .3, () => { hit(e, .3, -.95, 'torso', 1.6); e.alive = false; }); } }],
     deathhead: [3.2, (e, t) => { if (t < .3) walk(3.6)(e); else { e.vz = 0; once(e, 'h', t, .3, () => { hit(e, 0, -1, 'head', 2); e.alive = false; }); } }],
     deathback: [3.4, (e, t) => { if (t < .3) walk(3.6)(e); else { e.vz = 0; once(e, 'h', t, .3, () => { hit(e, .1, .95, 'torso', 1); e.alive = false; }); } }],
+    lift: [2.6, (e, t) => { e.aggroed = true; walk(t < .4 || t > 1.7 ? 3.6 : 0)(e); once(e, 'l', t, .4, () => e.body.lift()); }],
     rise: [2.2, (e, t) => { once(e, 'in', t, 0, () => { e.enters = true; }); }],
     stumble: [1.8, (e, t) => { walk(t > .3 && t < 1 ? 1.4 : 3.6)(e); once(e, 'h', t, .3, () => hit(e, .1, -1, 'leftLeg', 1.4)); }],
     ...Object.fromEntries(['sniff', 'shudder', 'crack'].map(n => [n, [2.4, (e, t) => { once(e, 'g', t, .2, () => e.body.perform(n)); }]])),
@@ -159,10 +160,12 @@ const MOVES = {
     barrage: [4, (e, t) => { e.barrageActive = t > .4 && t < 2.6; e.barrageSpawned = Math.min(4, Math.max(0, Math.ceil((t - .7) / .45))); e.aiPhase = e.barrageActive ? 'anchor' : 'recover'; }],
   },
   seraph: {
+    cutOff: [7.4, (e, t) => { e.aggroed = true; e.shock = t > .5 && t < 6 ? 'cut' : null; }],
     cast: [2, cast(.4, .45)],
     blink: [1.8, (e, t) => { e.phaseOut = t > .4 && t < .75 ? 1 : 0; e.blinkHold = .75 - t; }],
   },
   cherub: {
+    cutOff: [7.4, (e, t) => { e.aggroed = true; e.megaBlastTimer = t < .5 ? 1 : 0; e.shock = t > .5 && t < 6 ? 'cut' : null; }],
     cast: [2, cast(.4, .5)],
     channel: [5, (e, t) => { e.megaBlastTimer = t > .4 && t < 3.6 ? 3.6 - t : 0; }],
     emp: [2.2, (e, t) => { e.empWindUp = t > .4 && t < 1 ? 1 - t : 0; }],
@@ -170,7 +173,7 @@ const MOVES = {
 };
 const movesOf = kind => kind === 'zombie' ? MOVES.zombie : { ...MOVES.drone, ...MOVES[kind], ...BLENDER };
 // One Blender move by itself, whatever the game would do: film('seraph', 'play:habit1').
-const BLENDER = Object.fromEntries('notice habit1 habit2 quick1 quick2 windA releaseA windB releaseB reelL reelR enter hammer barrageEnd arrive slipL slipR channelEnd burst'.split(' ')
+const BLENDER = Object.fromEntries('notice habit1 habit2 quick1 quick2 windA releaseA windB releaseB reelL reelR enter hammer barrageEnd arrive slipL slipR channelEnd burst cut adrift regain'.split(' ')
   .map(name => ['play:' + name, [name.startsWith('habit') ? 4.4 : 2, (e, t) => { once(e, 'p', t, .1, () => e.body.perform(name)); }]]));
 
 function start(a) {

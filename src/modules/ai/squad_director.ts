@@ -10,6 +10,7 @@ import { createAttackCoordinator } from "./attack_coordinator";
 import { createCoverResolver } from "./cover_resolver";
 import { broken, newMorale, takeLoss, wary, type Morale } from "./enemy_morale";
 import { dealRoles, newOrder, sendOut, type Situation } from "./tactical_roles";
+import { dealShock, FALL, shocked, shockNow } from "./warden_fall";
 import { newRecovery } from "./navigation_recovery";
 
 interface Squad { id: number; members: Fighter[]; leader: Fighter | null; morale: Morale; next: number; heard: number; again: boolean; contact: number; situation: Situation | null }
@@ -42,7 +43,7 @@ export function createSquadDirector(world: World) {
     return {
       kind: kindOf(e.typeName), state: "patrol", awareness: 0, sees: false, memory: null, senseIn: r() * SENSE_EVERY, thinkIn: .3 + r() * .7,
       beliefX: e.mesh.position.x, beliefZ: e.mesh.position.z, search: null, searched: 0, searchUntil: 0,
-      order: newOrder(), squad: 0, slot: 0, pinned: 0, target: null, nerve: r(), rhythm: r(), rhythmIn: r() * 2, lane: r() * 2 - 1, stuck: newRecovery(), pushUntil: 0,
+      order: newOrder(), squad: 0, slot: 0, pinned: 0, target: null, nerve: r(), rhythm: r(), rhythmIn: r() * 2, lane: r() * 2 - 1, stuck: newRecovery(), pushUntil: 0, shock: null, driven: false,
     };
   }
   /** Zombies keep to their own kind; everyone else mixes. */
@@ -103,6 +104,33 @@ export function createSquadDirector(world: World) {
   }
   const habitsOf = (id: string) => { let h = habits.get(id); if (!h) habits.set(id, h = createPlayerHabits()); return h; };
 
+  /** A Warden fell: its own squad feels it, and so does everybody close by who has no other Warden to listen to. */
+  function shake(own: Squad, at: Point) {
+    const near: Fighter[] = [];
+    for (const s of squads) if (s === own || !s.members.some(e => e.mind!.kind === "warden")) for (const e of s.members)
+      if (!e.mind!.driven && (s === own || flat(e.mesh.position, at) < FALL.reach)) near.push(e);
+    dealShock(near, at, now, world.random);
+    for (const e of near) {
+      const mind = e.mind!, o = mind.order; if (!mind.shock) continue;
+      attacks.release(e); covers.release(e); o.point = null; o.arrived = o.hide = false; o.until = mind.shock.until; mind.pushUntil = 0;
+      o.role = mind.kind === "zombie" ? "assault" : "defender"; mind.thinkIn = -1;   // where to is looked up first of all
+      if (mind.kind === "zombie") mind.rhythm = 1;
+    }
+  }
+
+  /** Where somebody runs who has had enough: behind something, well back; if there is nothing to hide behind, just away. */
+  function bolt(e: Fighter, s: Squad) {
+    const threat = s.situation!.target, from = e.mesh.position, o = e.mind!.order, d = flat(from, threat), friends = s.members.flatMap(m => m !== e && m.mind!.order.point ? [m.mind!.order.point] : []);
+    const spot = covers.find(e, { from, threat, friends, range: d + 8, slack: 6, walk: 20, least: 6, away: true, cover: 2.4, sight: -1 }, now);
+    o.arrived = o.hide = false; o.since = now; o.why = "bolt"; o.peek = null; o.low = o.covered = false;
+    if (spot && spot.score > -1.6) { o.point = { x: spot.x, z: spot.z }; o.low = spot.low; o.peek = spot.peek; o.covered = spot.covered; covers.reserve(e, spot, now + 6); return; }
+    const back = Math.atan2(from.z - threat.z, from.x - threat.x);
+    for (const turn of [0, .5, -.5, 1, -1]) for (const far of [10, 7]) {
+      const x = from.x + Math.cos(back + turn) * far, z = from.z + Math.sin(back + turn) * far;
+      if (world.open(x, z) && world.clear(from.x, from.z, x, z)) { o.point = { x, z }; return; }
+    }
+  }
+
   /** A few times a second per player: what they are seen to be doing, and whether their running can be heard. */
   function watch(target: Target, dt: number) {
     let seen = false, range = 60, x = 0, z = 0, n = 0;
@@ -137,7 +165,8 @@ export function createSquadDirector(world: World) {
       for (const s of squads) if (s.situation) for (const e of s.members) { const m = e.mind!; m.thinkIn -= dt; if (m.thinkIn < wait) { wait = m.thinkIn; next = e; } }
       if (next) {
         const s = squadOf(next)!; next.mind!.thinkIn = .45 + world.random() * .3;
-        if (!(next.relayRushTimer! > 0)) sendOut(next, next.mind!, { ...s.situation!, now }, covers);
+        if (shocked(next.mind!.shock, now)) { if (next.mind!.kind === "clone" && !next.mind!.order.point) bolt(next, s); }
+        else if (!(next.relayRushTimer! > 0)) sendOut(next, next.mind!, { ...s.situation!, now }, covers);
       }
     },
 
@@ -146,7 +175,7 @@ export function createSquadDirector(world: World) {
       let mind = e.mind;
       if (!mind) { mind = e.mind = newMind(e); enlist(e); learn(mind, { x: target.x, z: target.z }, now, .6, "investigate"); lastSeen = now; }
       if (mind.target && mind.target.id !== target.id) { mind.sees = false; mind.awareness = 0; mind.memory = null; }
-      mind.target = target;
+      mind.target = target; mind.driven = informed;
       mind.pinned = Math.max(0, mind.pinned - dt * .4);
       if ((mind.rhythmIn -= dt) <= 0) { mind.rhythm = world.random(); mind.rhythmIn = .8 + world.random() * 2.2; }
       mind.senseIn -= dt;
@@ -175,12 +204,15 @@ export function createSquadDirector(world: World) {
 
     fell(e: Fighter) {
       const s = squadOf(e); if (!s) return;
-      const leader = s.leader === e, kind = e.mind!.kind; leave(e); e.mind = undefined;
-      if (s.members.length) s.again = takeLoss(s.morale, { kind, at: { x: e.mesh.position.x, z: e.mesh.position.z }, leader }, s.members, now);
+      const leader = s.leader === e, kind = e.mind!.kind, driven = e.mind!.driven, at = { x: e.mesh.position.x, z: e.mesh.position.z }; leave(e); e.mind = undefined;
+      if (s.members.length) s.again = takeLoss(s.morale, { kind, at, leader }, s.members, now);
+      if (leader && kind === "warden" && !driven) shake(s, at);
       // What is left of a squad joins the next one.
       if (s.members.length === 1 && s.members[0].mind!.kind !== "warden") { const last = s.members[0], morale = s.morale; leave(last); const joined = enlist(last); if (joined.members.length === 1) joined.morale = morale; }
     },
 
+    /** What the fall of its Warden has it doing right now, or null. */
+    shock: (e: Fighter) => shockNow(e.mind?.shock, now),
     /** May this one attack now? A no means: ask again in a moment. */
     may(e: Fighter, type: AttackType): boolean {
       const mind = e.mind; if (!mind) return true;

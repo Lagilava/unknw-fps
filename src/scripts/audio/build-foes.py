@@ -356,6 +356,15 @@ def cherub():
   wander=[(0,0),(1.1,.7),(2.3,-.5),(3.6,.9),(5.0,-.8),(6.4,.3),(7.4,0),(8.4,.7)]
   turn('cherub',7.0,(level(lp(bend(buzz(4.,111,0,0),wander,8.2),1800),-20),0),(level(bend(pitch(m(202003,1.0,7.0,.1,.1),-18.2),[(t,-s) for t,s in wander],8.2),-20),-5))
 
+@g
+def fallen():
+  """The Warden's link is cut. The Seraph: one string snaps, the note slides off its pitch, and its beat comes apart."""
+  out('seraph_lost_1',place(2.3,(blade(1,3,.22),-1,0),(click(1,2),0,0),(bowed(1.3,(0,12),(.1,4),(.35,5),(1.3,-9),k=1,grit=12,rel=.45),-1,.05),
+    *[(click(k,-6-k*1.3),-4-k*1.1,t) for k,t in enumerate((.34,.47,.68,.98,1.42))],(servo(1,.7,-12),-8,.75)),-12.5,window=.25)
+  # The Cherub: a yank, a spark, the hum falls over, and what is left of it trembles.
+  out('cherub_lost_1',place(2.5,(spark(1,-2,.18),-2,0),(shape(pitch(at(202015,.17,.5),-8),.1),-3,0),(sick(1.0,(0,8),(.12,-4),(.3,1),(1.0,-14),k=1,atk=.004,grit=14,rel=.3,crack=7),0,.03),
+    *[(sick(.2,(0,2.5-k),(.2,1-k),k=k,atk=.02,rel=.12,grit=11),-7-k*1.5,t) for k,t in enumerate((1.12,1.42,1.7))],(spark(3,-6,.12),-10,.8)),-12.5,window=.25)
+
 # --- The other four: each a person of their own, with their own breath --------------------------------
 WIND=[(157,.05,.38),(157,.86,1.2),(157,1.66,2.0),(157,2.48,2.78),(157,3.34,3.78)]
 def fold(x,semis=0,rasp=.4,rate=70,dirt=6,body=-13,low=150,bright=3.,top=12000):

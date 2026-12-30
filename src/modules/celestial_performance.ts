@@ -65,6 +65,8 @@ export interface DroneInput {
   lookYaw: number; lookPitch: number;
   /** 0 healthy .. 1 nearly dead. */
   hurt: number;
+  /** Its Warden just fell and nobody has the link: it hangs there until this goes false. */
+  cut?: boolean;
 }
 
 export function createDronePerformance(kind: DroneKind) {
@@ -87,13 +89,14 @@ export function createDronePerformance(kind: DroneKind) {
   const cues: string[] = [];
   const cue = (name: string) => { if (cues.length < 8) cues.push(name); };
   let guarding = false;
+  let isCut = false, cutFor = 0;
   let glitch = 0, glitchIn = 2, spin = 0, spinSpeed = .12;
 
   function reset() {
     tempo = .92 + Math.random() * .16; offset = Math.random() * 60; clock = offset;
     layers = []; rocking = null; ready = reeling = busy = false; stiff = 1; glitch = 0; glitchIn = 1 + Math.random() * 3; spin = 0; spinSpeed = .12;
     wasWinding = wasOut = wasEmp = wasBarrage = wasChannel = false;
-    wasAggroed = other = false; habitIn = 2 + Math.random() * 4; cover = pressure = entering = dodgeIn = shock = 0;
+    wasAggroed = other = isCut = false; cutFor = 0; habitIn = 2 + Math.random() * 4; cover = pressure = entering = dodgeIn = shock = 0;
     x.fill(0); v.fill(0);
   }
   reset();
@@ -176,6 +179,7 @@ export function createDronePerformance(kind: DroneKind) {
     let speedUp = 1;
     const acting = input.windUp >= 0 || input.barrage || input.channel > 0 || input.empCharge > 0 || input.phaseOut > .5;
     busy = acting;
+    const cut = !!input.cut && !input.staged;
 
     // ── What the flight does to it, beyond the flying itself ─────────────────
     const side = clamp(input.vx / 2.2, -1, 1);
@@ -193,8 +197,9 @@ export function createDronePerformance(kind: DroneKind) {
     add("wingLift", (Math.sin(t * 9.1) + Math.sin(t * 14.3)) * gust); add("lHand", Math.sin(t * 11.7) * gust * 2); add("fan", Math.sin(t * 12.9) * gust * 2); add("hemX", Math.sin(t * 10.3) * gust * 1.4);
 
     // ── Eyes: the head finds the target first, the chest follows ─────────────
-    add("headY", input.lookYaw * .75); add("chestY", input.lookYaw * .25); add("headX", input.lookPitch - (x[at.bow] + x[at.spineX]) * .75);   // the body may pitch about, the eyes stay level
-    if (kind === "seraph" && input.aggroed) {
+    const eyes = cut ? .12 : 1;                                      // cut off, it looks at nothing
+    add("headY", input.lookYaw * .75 * eyes); add("chestY", input.lookYaw * .25 * eyes); add("headX", (input.lookPitch - (x[at.bow] + x[at.spineX]) * .75) * eyes);   // the body may pitch about, the eyes stay level
+    if (kind === "seraph" && input.aggroed && !cut) {
       // Small, exact corrections, like something listening.
       const n = Math.floor(t * .9), r = Math.sin(n * 91.7) * .5 + Math.sin(n * 37.3) * .5, calm = acting ? .3 : 1;
       add("headY", r * .14 * calm); add("headZ", Math.sin(n * 53.1) * .12 * calm);
@@ -202,16 +207,26 @@ export function createDronePerformance(kind: DroneKind) {
 
     // ── Under fire it covers up, and when left alone it has habits ──────────
     pressure = Math.max(0, pressure - dt * .85); dodgeIn = Math.max(0, dodgeIn - dt); shock = Math.max(0, shock - dt * 1.9);
-    const covering = !acting && !layers.length ? ease((pressure - 1.1) / 1.4) * .92 : 0;
+    const covering = !acting && !cut && !layers.length ? ease((pressure - 1.1) / 1.4) * .92 : 0;
     cover += (covering - cover) * (1 - Math.exp(-(covering > cover ? 11 : 4) * dt));
     if (pressure > 1.7 && !guarding) { guarding = true; if (!reeling) cue("guard"); } else if (pressure < .5) guarding = false;
-    if (input.aggroed && !wasAggroed && !acting && entering <= 0 && !input.staged) { play("notice", .12); cue("notice"); habitIn = 5 + Math.random() * 4; }
+    if (input.aggroed && !wasAggroed && !acting && entering <= 0 && !input.staged && !cut) { play("notice", .12); cue("notice"); habitIn = 5 + Math.random() * 4; }
     wasAggroed = input.aggroed;
     habitIn -= dt;
     if (habitIn <= 0 && !input.staged) {
-      if (!layers.length && !acting && pressure < .4) { play(pick(input.aggroed ? ["quick1", "quick2"] : ["habit1", "habit2"]), .25); cue("habit"); }
+      if (!layers.length && !acting && !cut && pressure < .4) { play(pick(input.aggroed ? ["quick1", "quick2"] : ["habit1", "habit2"]), .25); cue("habit"); }
       habitIn = input.aggroed ? 5 + Math.random() * 6 : 5 + Math.random() * 5;
     }
+
+    // ── The link to its Warden ────────────────────────────────────────────────
+    if (cut) {
+      if (!isCut) { layers = layers.slice(-1); if (moves.cut) play("cut", .05, true); cue("cut"); shock = 1; cutFor = 0; ready = false; wasWinding = false; }
+      cutFor += dt;
+      // Whatever else happens to it meanwhile, it goes back to hanging there. Its lights stay low and unsteady.
+      if (moves.adrift && !playing("adrift") && !reeling && (!playing("cut") || cutFor > moves.cut!.seconds)) play("adrift", .3, true);
+      shock = Math.max(shock, .5 + .3 * Math.sin(clock * 7.3) * Math.sin(clock * 2.9));
+    } else if (isCut) { drop("cut", .2); drop("adrift", .2); if (moves.regain && !reeling) { play("regain", .08); cue("regain"); } shock = 0; }
+    isCut = cut;
 
     // ── Abilities ────────────────────────────────────────────────────────────
     const winding = input.windUp >= 0, wind = () => other ? "windB" : "windA";

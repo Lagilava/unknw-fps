@@ -1120,7 +1120,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       climb, turnRate: visualTurn, phase: enemyRef?.aiPhase || null, aggroed: !!enemyRef?.aggroed, staged: !!enemyRef?.staged,
       windUp: windUpTimer > 0 ? windUpProgress : -1, barrage: enemyRef?.barrageActive === true, barrageBeat: beat,
       channel: channelBlend > .02 && (enemyRef?.megaBlastTimer || 0) > 0 ? channelBlend : 0, empCharge, phaseOut,
-      lookYaw, lookPitch, hurt: rageBlend,
+      lookYaw, lookPitch, hurt: rageBlend, cut: enemyRef?.shock === "cut",
     });
     if (mesh && performance.cues.length) mesh.userData.cues = [...(mesh.userData.cues || []), ...performance.cues.splice(0)].slice(-8);
     warden.position.y = baseY + HOVER_BASE + separation * 0.18;

@@ -139,6 +139,7 @@ S_COIL = dict(py=-.3, hx=.42, hy=0, sx=.4, cx=.26, nx=.6, ny=0, nz=0, Lx=-.36, L
 S_GUARD = {**S, **dict(pz=-.12, hx=.1, sx=.14, nx=.16, Lx=-.4, Ly=.02, Lz=.42, Le=.35, Lw=-.3, Lf=.9, Rx=-.42, Ry=-.1, Rz=.44, Re=.35, uL=.03, uR=.03, wo=1.25, wl=.06, wc=.3, fan=-.7)}
 S_DRAW = dict(py=-.14, pz=-.08, hx=.14, hy=.24, sx=.12, sy=.2, cx=.1, cy=.44, nx=0, ny=0, Rx=-.52, Ry=-.4, Rz=.3, Re=.5, Rt=-.6, Lx=-.02, Ly=-.62, Lz=.34, Lw=-.2, Lf=.95, wo=.75, wl=.1, wc=.2, fan=-.5)
 S_AIM = dict(py=.1, pz=-.2, hx=-.06, hy=.2, sx=-.1, sy=.2, cy=.48, nx=.03, ny=0, Lx=.22, Ly=-.02, Lz=-.12, Le=.95, Lw=-.4, Lf=.35, uL=.04, Rx=-.02, Ry=-.08, Rz=.8, Re=.2, wo=.1, wl=.5, wc=.3, fan=.8)
+S_ADRIFT = {**S, **dict(py=-.34, hx=.26, hz=.46, sx=.3, sz=.1, cx=.2, cz=.1, nx=.6, nz=.42, Lx=.42, Ly=-.84, Lz=.02, Le=.4, Lw=.35, Lf=.15, Rx=.08, Ry=-.8, Rz=.06, Re=.35, wo=.1, wl=-.42, wc=-.15, fan=-1)}
 S_CUT = [
     X(.055, py=.02, pz=.26, hy=-.1, cy=-.05, Rx=-.05, Ry=-.12, Rz=.82, Rt=0),
     X(.1, py=.1, pz=.34, hx=.04, hy=-.24, sx=-.1, sy=-.2, cx=-.08, cy=-.46, nx=.02, Rx=.6, Ry=.02, Rz=.52, Re=.6, Rt=.4, Lx=.34, Ly=-.4, Lz=-.46, Le=.8, Lf=.1, wo=-.75, wl=.5, wc=.35, fan=1)]
@@ -192,6 +193,15 @@ SERAPH = dict(
         X(0, **S_COIL), X(.09, py=.24, pz=.1, hx=-.18, hy=.1, sx=-.32, cx=-.24, nx=-.08, Lx=.82, Ly=.12, Lz=.24, Le=.8, Lw=-.5, Lf=0, Rx=.68, Ry=.08, Rz=.2, Re=.8, uL=.05, uR=.05, wo=-.5, wl=.75, wc=.45, fan=1.4),
         K(.3, py=.3, Lx=.85, Ly=.02, Rx=.72, Ry=-.02, wl=.45, sx=-.26), K(.55, py=.1, hx=.05, hy=0, sx=-.02, cx=0, Lx=.36, Ly=-.4, Lz=.44, Lf=.4, Rx=.34, Ry=-.46, Rz=.36, uL=0, uR=0, wo=-.2, wl=.05, fan=0), K(1.2)]),
     slipL=dict(seconds=.85, keys=S_SLIP), slipR=dict(seconds=.85, keys=mirror(S_SLIP)),
+    # Its Warden is gone: whatever held it up is cut. Yanked straight by the last pull, it drops, tips over one shoulder and hangs there.
+    cut=dict(seconds=1.15, keys=[
+        X(0), X(.05, py=.12, sx=-.26, cx=-.2, nx=-.42, Lx=.7, Ly=.3, Lz=.1, Le=.8, Lw=.6, Lf=0, Rx=.62, Ry=.26, Rz=.1, Re=.8, uL=.08, uR=.08, wo=-.6, wl=.8, wc=.4, fan=1.4), K(.15, py=.14, nx=-.36, wl=.7),
+        X(.32, py=-.36, hx=.3, hz=.22, sx=.36, sz=.1, cx=.22, cz=.1, nx=.72, nz=.34, Lx=.34, Ly=-.9, Lz=.1, Le=.4, Lw=.4, Lf=.1, Rx=.2, Ry=-.8, Rz=.02, Re=.4, uL=0, uR=0, wo=-.1, wl=-.5, wc=-.2, fan=-1),
+        K(.48, py=-.24, hz=.42, nx=.55, nz=.5, Lx=.5, Ly=-.8, Lz=-.12, Rx=.05, wl=-.3), K(.72, py=-.4, hz=.5, nx=.68, nz=.42, Lx=.42, Lz=.06, wl=-.46), K(1.15, **S_ADRIFT)], ends_open=True),
+    adrift=dict(seconds=2.6, loop=True, stance=S_ADRIFT, waves=[
+        ("py", .08, 1, 0), ("hz", .14, 1, .2), ("hx", .08, 1, .55), ("cz", .06, 1, .4), ("nx", .12, 1, .35), ("nz", .16, 1, .45), ("Lx", .1, 1, .3), ("Lz", .1, 1, .5), ("Rz", .1, 1, .55), ("Lw", .2, 2, 0), ("wl", .1, 1, .6), ("wo", .12, 2, .2), ("fan", .3, 3, 0)]),
+    # The link comes back all at once.
+    regain=dict(seconds=1, keys=[X(0, **S_ADRIFT), X(.07, **S_COIL), X(.2, py=.2, hx=-.08, hz=0, sx=-.24, cx=-.18, nx=-.04, nz=0, Lx=.66, Ly=-.04, Lz=.3, Le=.7, Lf=0, Rx=.56, Ry=-.06, Rz=.26, wo=-.45, wl=.7, wc=.4, fan=1.2), K(.42, py=.12, wl=.4, Ly=-.2, Ry=-.3), K(1)]),
     reelL=dict(seconds=1.25, keys=S_REEL), reelR=dict(seconds=1.25, keys=mirror(S_REEL)),
     enter=dict(seconds=2.1, keys=[
         X(0, **S_COIL), K(.5, wo=1.2, nx=.5), X(.72, py=-.24, hx=.12, sx=.12, cx=.06, nx=.1, Lx=.5, Ly=-.6, Lz=.26, Le=.7, Lw=-.8, Lf=0, Rx=.44, Ry=-.52, Rz=.24, uL=.07, uR=.07, wo=-.1, wl=.95, wc=.45, fan=1.2),
@@ -203,6 +213,7 @@ C = {**ZERO, "sx": .16, "cx": .08, "nx": .2, "nz": .24, "Lx": .46, "Ly": -.5, "L
 C_LIMP = dict(py=-.26, hx=.2, sx=.44, cx=.3, nx=.85, nz=.3, Lx=.06, Ly=-.94, Lz=.26, Le=.3, Lw=.4, Lf=.1, Rx=.05, Ry=-.8, Rz=.22, Re=.3, Rw=.3, uL=0, uR=0, wo=-.2, wl=-.25, fan=-.8)
 C_SNAP = dict(py=.3, hx=-.1, sx=-.22, cx=-.14, nx=-.2, nz=-.5, Lx=.72, Ly=.2, Lz=.22, Le=1.2, Lw=1.1, Lf=0, Rx=.6, Ry=.18, Rz=.2, Re=1.2, Rw=.8, uL=.1, uR=.1, wo=.3, wl=.4, fan=1.2)
 C_CURL = dict(py=-.22, hx=.44, hy=0, sx=.5, cx=.32, nx=.75, ny=0, nz=0, Lx=-.36, Ly=-.34, Lz=.3, Le=.3, Lw=-.5, Lf=1, Rx=-.38, Ry=-.32, Rz=.3, Re=.3, Rw=-.4, wo=.85, wl=-.35, wc=.5, fan=-1)
+C_BALL = {**C, **C_CURL, **dict(py=-.26, hx=.2, sx=.44, cx=.3, nx=.7, Lx=-.3, Ly=.22, Lz=.3, Le=.7, Lw=-.9, Lf=.9, Rx=-.32, Ry=.24, Rz=.28, Re=.7, Rw=-.6, uL=.1, uR=.1, wo=1, wl=-.3, wc=.6, fan=-1)}
 C_OVER = dict(py=.16, pz=-.14, hx=-.12, sx=-.2, cx=-.12, nx=-.12, nz=-.3, Lx=-.24, Ly=.72, Lz=-.02, Le=1, Lw=-.6, Lf=.8, Rx=-.3, Ry=.62, Rz=0, Re=1, Rw=-.5, uL=.1, uR=.1, wo=.35, wl=.3, wc=.2, fan=.8)
 C_MILL = dict(py=.12, pz=-.12, hy=.28, sx=-.16, sy=.2, cy=.42, cz=-.16, nx=.04, ny=0, nz=.5, Lx=.42, Ly=.74, Lz=-.36, Le=1.2, Lw=.9, Lf=.3, uL=.12, Rx=.2, Ry=-.3, Rz=.6, Rw=.8, wo=.2, wl=.25, wc=.3, fan=.8)
 C_HIDE = {**C, **dict(py=-.08, pz=-.16, hx=.06, sx=.28, cx=.14, nx=.42, nz=.1, Lx=-.34, Ly=.06, Lz=.38, Le=.5, Lw=-.7, Lf=.3, Rx=-.38, Ry=.06, Rz=.38, Re=.5, Rw=-.4, uL=.07, uR=.07, wo=.75, wl=-.15, wc=.2, fan=-.6)}
@@ -261,6 +272,14 @@ CHERUB = dict(
     burst=dict(seconds=1.5, weight=heft("cherub", None, 0, .2, 1.5, slack=.25, sag=.25, drop=.2), keys=[
         X(0, **{**C_CURL, "sx": .56, "py": -.28}), X(.07, **{**C_SNAP, "py": .38, "sx": -.32, "nz": 0, "nx": -.34, "Lx": .9, "Ly": .24, "Rx": .76, "Ry": .2, "Lw": 0, "wl": .9, "wo": -.4}), K(.24, py=.42, Lx=.92, Ly=.14, Rx=.78, Ry=.1, wl=.6),
         K(.5, **{**C_LIMP, "py": -.12}), K(.7, Lz=.06, Rz=.04, nx=.7), K(.88, Lz=.36, Rz=.3, nz=-.2), X(1.02, nx=.15, nz=.35, sx=.12, py=.04, Ly=-.6, Ry=-.52), K(1.5)]),
+    # The hand that worked its strings lets go. It drops like a doll, then finds itself alone in the open and rolls up as small as it can.
+    cut=dict(seconds=1.2, keys=[
+        X(0), X(.05, **{**C_SNAP, "py": .2, "nz": .1, "nx": -.35, "Ly": .5, "Ry": .46}), K(.13, Ly=.44, Ry=.4), X(.28, **{**C_LIMP, "py": -.42, "Lx": .16, "Rx": .14}), K(.38, py=-.32, Ly=-.84, Ry=-.72, nx=.7), K(.5, py=-.4, Ly=-.94, Ry=-.8, nx=.88, nz=.42),
+        X(.62, nx=.1, nz=-.45, py=-.3), K(.74, nz=.4, nx=.15), X(.92, **C_BALL), K(1.2, **C_BALL)], ends_open=True),
+    adrift=dict(seconds=1.8, loop=True, stance=C_BALL, waves=[
+        ("py", .035, 1, 0), ("sx", .02, 9, 0), ("Ly", .014, 9, .2), ("Ry", .014, 9, .7), ("nz", .05, 1, .3), ("nx", .05, 1, .1), ("hy", .16, 1, 0), ("hz", .06, 1, .3), ("wo", .04, 9, .4), ("wl", .05, 1, .2)]),
+    # A look over its hands, and the strings are taut again.
+    regain=dict(seconds=1.15, keys=[X(0, **C_BALL), K(.3, nx=.1, Ly=-.2, Ry=-.18, py=-.3, sx=.36), X(.42, nz=.4), X(.54, **{**C_SNAP, "py": .16}), K(.72, Ly=.05, Ry=.04, nz=-.4), K(1.15)]),
     reelL=dict(seconds=1.35, keys=C_REEL), reelR=dict(seconds=1.35, keys=mirror(C_REEL)),
     enter=dict(seconds=2.2, keys=[
         X(0, **C_CURL), K(.5, nx=.7), X(.72, **{**C_LIMP, "py": -.2, "Lx": .4, "Ly": -.84, "Rx": .36, "Ry": -.7, "wl": .6}), K(.86, py=-.02, Ly=-.6, Ry=-.5), K(1.04, py=-.16, Ly=-.86, Ry=-.74, nx=.8), K(1.2, Ly=-.84),
