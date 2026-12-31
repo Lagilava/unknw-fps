@@ -6,10 +6,11 @@
   python3 src/scripts/build-loading-shots.py /tmp/shots [--only shaft,kitchen,lamps,grid] [--draft]
   python3 src/scripts/print-loading-shots.py /tmp/shots
 
-Needs `pip install bpy` (Blender 5.x). The pictures: `shaft`, you on a building-site hoist at the bottom of a lift
-core; `kitchen`, Juno at the window of number 12, waiting up; `lamps`, the hoist passing the studio lights;
-`grid`, the gate open on the yard and the Wardens hanging over it. Every one keeps its subject in the middle, so
-a phone can crop it, and the space above the head clear for the countdown. Metres, z up, camera looking along +y."""
+Needs `pip install bpy` (Blender 5.x). The pictures: `shaft`, straight down the lift core on you in the hoist,
+looking up; `kitchen`, Juno's face at the window of number 12, waiting up; `lamps`, your face as the hoist passes the studio
+lights; `grid`, you walking out into the sun between the Wardens, seen from behind them. No two are the same size or angle,
+and a person is always turned to us or in profile: four backs in the dark was the first version. Every one keeps its subject
+near the middle, so a phone can crop it. Metres, z up."""
 import math, random
 import bpy
 from mathutils import Vector
@@ -67,61 +68,65 @@ def hoist(z=0.0, front=True, lit=True):
         for x in (-w, w): bar((x, -d - .06, z + h - .35), (x, -d - .06, z + h - .15), .035, glow)
 
 
+def ball(at, radius, material):
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=radius, segments=24, ring_count=14, location=at)
+    bpy.context.object.data.materials.append(material)
+
+
 # ── The pictures ───────────────────────────────────────────────────────────
 def shaft():
+    """Straight down the lift core: you at the bottom of it, looking up at where you are going."""
     fresh()
-    core(34)
+    core(24)
     hoist()
-    player((0, .1, 0), look_up=-16)
-    glare = paint("glare", (1, .93, .80), glow=26)
-    box((-1.9, -1.9, 33.6), (1.9, 1.9, 33.7), glare)
-    lamp("SPOT", (0, .3, 30), (0, .2, 0), (1, .92, .78), 170000, .5, 9.5, .5)
-    lamp("SPOT", (.5, 1.2, 14), (0, .2, 1), (1, .90, .74), 9000, .25, 22, .7)
-    lamp("AREA", (0, -5, 5), (0, 0, 1), (.36, .58, .66), 26, 4)
-    haze((-6, -9, -.9), (6, 1.99, 33), .040)
-    ground = paint("ground", (.10, .095, .09), .9, bump=.4, grime=.5)
-    box((-12, -14, -1.1), (12, 6, -.9), ground)
-    side = paint("side", (.09, .088, .085), .9, bump=.3, grime=.5)
-    box((-12, -2.0, -1), (-2.3, -1.7, 20), side); box((2.3, -2.0, -1), (12, -1.7, 20), side)
-    camera((0, -4.3, .50), (0, .4, 2.05), 23, 4.4, 2.0)
+    player((0, -.25, 0), 0, look_up=-50)
+    # Work light in the cage, cold daylight from the top, and one lit floor on the way.
+    for z in (1.4, 3.6): lamp("AREA", (0, 1.5, z), (0, 2, z + 1.2), (.46, .70, .82), 26, 1.2)
+    lamp("SPOT", (.5, -1.0, 4.2), (0, -.1, .8), (1, .74, .42), 420, .12, 70, .6)
+    lamp("AREA", (0, -.4, 11), (0, .4, 0), (.42, .66, .80), 1500, 2.0)
+    rope = paint("rope", (.10, .095, .09), .4, .8)
+    for x in (-1.45, 1.45): bar((x, 1.45, 0), (x, 1.45, 24), .022, rope)
+    haze((-1.99, -1.99, -.9), (1.99, 1.99, 10), .035, .3)
+    camera((.42, -1.92, 6.3), (.02, -.02, .75), 36, 5.0, 2.0)
 
 
 def kitchen():
+    """Juno at the window, close: cold street on her face, the lit kitchen behind her."""
     fresh(sky=(.004, .006, .010))
     kitchen_room()
-    # Juno, with her back to us, close to the glass.
-    _, _, rig = juno((-.08, 1.28, 0), math.pi + .22)
-    nod(rig, "head", (0, 0, 1), 16)
-    # Warm bulb over the table, cold night on her face, the bus stop across the road.
-    lamp("AREA", (.1, -.8, 2.45), (.1, -.8, 0), (1, .56, .24), 17, .22)
-    bar((.1, -.8, 2.5), (.1, -.8, 3), .008, paint("flex", (.20, .10, .05), .5))
-    bpy.ops.mesh.primitive_uv_sphere_add(radius=.055, location=(.1, -.8, 2.42)); bpy.context.object.data.materials.append(paint("bulb", (1, .60, .26), glow=26))
-    lamp("AREA", (.6, 4.2, 2.6), (0, 1.3, 1.5), (.40, .62, .86), 210, 1.6)
+    curtain = next(n for n in bpy.data.materials["curtain"].node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    curtain.inputs["Base Color"].default_value = (.13, .15, .11, 1)      # her coat is the one red
+    _, _, rig = juno((.55, 1.42, 0), math.pi + 1.05)
+    nod(rig, "head", (0, 0, 1), 8)
+    lamp("AREA", (2.2, .3, 2.2), (.55, 1.4, 1.5), (1, .56, .24), 30, .22)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=.055, location=(3.1, .9, 1.95)); bpy.context.object.data.materials.append(paint("bulb", (1, .60, .26), glow=26))
+    lamp("AREA", (-1.0, 3.2, 2.0), (.5, 1.4, 1.5), (.40, .62, .86), 150, .8)
     city()
-    haze((-3.9, -4.9, 0.01), (3.9, 1.9, 2.99), .035, .2)
-    camera((0, -4.1, 1.42), (0, 1.3, 1.30), 37, 5.35, 1.6)
+    haze((-3.9, -4.9, 0.01), (3.9, 1.9, 2.99), .03, .2)
+    camera((-.20, .30, 1.50), (.50, 1.42, 1.50), 42, 1.32, 2.0)
 
 
 def lamps():
+    """Your face as the hoist goes past the studio: one gap in the wall, one bar of light across the eyes."""
     fresh()
-    core(26, slots=[(9.40, 9.70), (10.62, 10.98), (12.6, 13.0)])
+    core(26, slots=[(9.40, 9.78), (10.62, 10.98)])
     hoist(8.0, front=False, lit=False)
     player((0, .15, 8.0), look_up=-8)
-    # The studio on the far side of the wall: banks of lamps pointing in through the gaps.
-    glow = paint("tungsten", (1, .74, .42), glow=45)
-    for z in (9.55, 10.82, 12.82):
+    glow, dim = paint("tungsten", (1, .74, .42), glow=45), paint("further", (1, .74, .42), glow=14)
+    for z in (9.6, 10.82):
         for i in range(9):
             bpy.ops.mesh.primitive_uv_sphere_add(radius=.12, segments=20, ring_count=12, location=(-1.8 + i * .45, 3.3, z)); bpy.context.object.data.materials.append(glow)
-        lamp("AREA", (0, 5.2, z + .5), (0, 0, z - .4), (1, .78, .5), 330, 1.1)
-    lamp("SPOT", (0, 1.0, 24), (0, .1, 8), (.75, .90, 1), 9000, .3, 14, .6)
-    lamp("AREA", (-1.8, -2.2, 10.5), (0, 0, 9.4), (.35, .55, .62), 22, 1)
-    haze((-1.99, -3.9, 5), (1.99, 4.6, 25), .045, .5)
-    camera((0, -1.75, 9.50), (0, .3, 9.86), 30, 1.9, 2.0)
+    for i in range(4): ball((1.85, .40 + i * .17, 9.98), .045, dim)      # the next bank, far out of focus
+    lamp("SPOT", (-.5, 5.4, 9.85), (0, .3, 9.66), (1, .78, .5), 5200, .04, 30, .3)
+    lamp("AREA", (-1.7, -1.7, 10.8), (0, .1, 9.6), (.35, .58, .70), 140, .8)
+    haze((-1.99, -3.9, 5), (1.99, 4.6, 25), .035, .5)
+    camera((-1.05, .50, 9.56), (0, .27, 9.70), 46, 1.02, 2.0)
 
 
 def grid():
-    scene = fresh(sky=(.60, .31, .15))
-    # The yard, in game coordinates: x stays, game z is -y. We come up south of the crane, looking north.
+    """The gate, from behind the ones who are waiting: you, very small, with the sun at your back."""
+    fresh(sky=(.60, .31, .15))
+    # The yard, in game coordinates: x stays, game z is -y. We come up south of the crane.
     _, meshes, _ = bring("interior-set.glb")
     looks = {"cast": (.26, .25, .235), "block": (.24, .23, .21), "earth": (.16, .11, .07), "paint": (.55, .28, .05), "ply": (.30, .19, .10),
              "wood": (.28, .17, .09), "net": (.10, .20, .12), "sign": (.5, .5, .45), "lamp": (1, .8, .5)}
@@ -130,24 +135,15 @@ def grid():
         m.data.materials.clear(); m.data.materials.append(made[m.name.split("_")[0]])
     box((-80, -130, -.3), (80, 60, -.02), paint("slab", (.22, .20, .18), .55, bump=.2, grime=.5))
     here = Vector((0, -33, 0))
-    # The mouth of the lift core we have just come up in.
-    wall = paint("mouth", (.10, .095, .09), .9, bump=.3, grime=.5)
-    for s in (-1, 1): box(here + Vector((s * 1.75 if s > 0 else -6, -1.6, 0)), here + Vector((6 if s > 0 else -1.75, -1.2, 6)), wall)
-    box(here + Vector((-6, -1.6, 4.3)), here + Vector((6, -1.2, 8)), wall)
-    yellow, black = paint("yellow", (.62, .33, .02), .55), paint("black", (.02, .02, .02), .6)
-    for i in range(18):
-        x = -1.75 + i * 3.5 / 18
-        box(here + Vector((x, -1.62, 4.12)), here + Vector((x + 3.5 / 18, -1.58, 4.3)), yellow if i % 2 else black)
-    player(here + Vector((0, .2, 0)), look_up=-9)
-    # Two of them, hanging in the sun.
+    player(here, math.pi, look_up=-14)
     dark = paint("warden", (.05, .045, .04), .35, .7)
-    for x, y, z, size in ((-6.2, 24, 3.0, 3.5), (6.2, 24, 3.0, 3.5)):
-        root, parts, _ = bring("warden.glb", here + Vector((x, y, z)), 0, size)
+    for x, y, z, size, turn in ((3.0, 1.6, .4, 1.5, -.12), (-5.6, -7, 1.6, 1.5, 0), (6.5, -14, 2.6, 1.5, 0)):
+        root, parts, _ = bring("warden.glb", here + Vector((x, y, z)), turn + math.pi * (y < 0), size)
         for m in parts: m.data.materials.clear(); m.data.materials.append(dark)
-    lamp("SUN", (0, 0, 0), (0, -1, -.30), (1, .66, .36), 7, 2.0)
-    bpy.ops.mesh.primitive_uv_sphere_add(radius=11, location=here + Vector((0, 190, 27))); bpy.context.object.data.materials.append(paint("sun", (1, .74, .42), glow=22))
-    haze((-75, -60, -.2), (75, 60, 45), .0062, .6, (1, .86, .70))
-    camera(here + Vector((0, -5.6, .95)), here + Vector((0, 1, 2.35)), 27, 5.8, 2.8)
+    lamp("SUN", (0, 0, 0), (.02, 1, -.13), (1, .66, .36), 7, 2.0)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=11, location=here + Vector((-12, -190, 27))); bpy.context.object.visible_shadow = False; bpy.context.object.data.materials.append(paint("sun", (1, .74, .42), glow=22))
+    haze((-75, -110, -.2), (75, 60, 45), .0062, .6, (1, .86, .70))
+    camera(here + Vector((.9, 13.5, .8)), here + Vector((.1, 0, 2.25)), 44, 13, 2.8)
 
 
 shoot(dict(shaft=shaft, kitchen=kitchen, lamps=lamps, grid=grid))

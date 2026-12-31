@@ -34,8 +34,8 @@
 body.gameplay-view::after { display: none; }
 
 /* ═══════════════ LOADING ═════════════════════════════════════════════════ */
-/* The night you go on air, in four shots on the story scenes' worn film (build-loading-shots.py): the hoist, Juno
-   at the window, the studio lamps, the gate. The game is busy loading behind this and drops frames, so everything
+/* The night you go on air, in four shots on the story scenes' worn film (build-loading-shots.py): down the lift
+   shaft, Juno's face, your face in the studio light, the Wardens. The game is busy loading behind this and drops frames, so everything
    that moves is a transform or an opacity, which the browser runs without it. dom_ui.ts changes `data-shot`. */
 #loading-screen { background: #050706 !important; overflow: hidden; color: #f6ead0; --gate: clamp(8px, 2.2vmin, 22px); }
 .load-film { position: absolute; inset: 0; overflow: hidden; animation: load-weave 1.15s steps(1) infinite; }

@@ -531,12 +531,13 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
 - The stylesheet is linked **last** in both HTML entry points and overrides their older inline styles, which
   is what the `!important`s are for. The file name is historical.
 
-- **Loading screen**: the night you go on air, in four shots on the story scenes' film look: the hoist, Juno at the
-  window, the studio lamps, the gate opening on the Wardens. A small percentage follows the loading
+- **Loading screen**: the night you go on air, in four shots on the story scenes' film look: straight down the shaft on you in
+  the hoist, Juno's face at the window, your face as the studio lamps go by, and you against the sun seen from behind the Wardens. Keep people
+  facing us or in profile and every shot a different size and angle: the first four (small backs in the dark) were replaced on request. A small percentage follows the loading
   (`LOADING_SHOTS`, `createLoadingController` in `dom_ui.ts`; the look is in `menu_halo.css`). The game drops frames while it loads,
   so only transforms and opacity may move there, never a canvas. No captions, countdown or "On air in" (removed on request); the pictures carry the story scenes' grade. The pictures are Blender renders of the game's
-  own models: `src/scripts/build-loading-shots.py` (~12 min), then `print-loading-shots.py`; keep the subject in the
-  middle (phones crop the sides) and the space above the head clear. Markup is in both HTML files.
+  own models: `src/scripts/build-loading-shots.py` (~12 min), then `print-loading-shots.py`; keep the subject near the
+  middle (phones crop the sides). Markup is in both HTML files.
 - **Main menu**: `#overlay` is transparent and the **live game scene renders behind
   it** — `menuCam` (a second camera, so the player rig is never touched) drifts slowly over
   the yard north of the spawn, crane behind (`updateMenuBackdropCamera`).
