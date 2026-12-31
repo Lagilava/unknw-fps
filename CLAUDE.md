@@ -522,7 +522,7 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
 - **Printed photographs** (`modules/menu_photos.ts`, `assets/textures/menu/`) are the menus' only pictures of guns,
   machines and people: the game's own models as one-ink halftone masks, so they print in the card's text colour.
   Rerun `photograph-menu.cjs`, then `print-menu-photos.py` (both in `src/scripts/`) when a model changes. **When the drones change, rerun
-  it and the loading screen's `grid` shot**: both take the game's drones from `src/scripts/studio-drone.mjs` (the user spotted old ones). Vey and
+  it and the loading screen's `warden` shot**: both take the game's drones from `src/scripts/studio-drone.mjs` (the user spotted old ones). Vey and
   Mrs. Adeyemi are models only for this; build them first (see the script's header) and do not commit their GLBs.
 - Menu words are plain sentences a first-time teen player understands: no "render scale", "PvP FFA", "operator".
 - Water belongs to the death screen only. A waterline over the game for health was tried and removed
@@ -531,9 +531,9 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
 - The stylesheet is linked **last** in both HTML entry points and overrides their older inline styles, which
   is what the `!important`s are for. The file name is historical.
 
-- **Loading screen**: the night you go on air, in four shots on the story scenes' film look: straight down the shaft on you in
-  the hoist, Juno's face at the window, your face as the studio lamps go by, and you against the sun seen from behind the Wardens. Keep people
-  facing us or in profile and every shot a different size and angle: the first four (small backs in the dark) were replaced on request. A small percentage follows the loading
+- **Loading screen**: the night you go on air, in four shots on the story scenes' film look: the crane and the unfinished
+  floors at dusk, Juno in the one lit window of her block, your rifle and hat on a table, one Warden straight on. Two sets were sent back: small backs in
+  the dark, then close-ups of faces and posed figures (no reason given; the models do look like dolls that near). So tell it with places, things and people far off. A small percentage follows the loading
   (`LOADING_SHOTS`, `createLoadingController` in `dom_ui.ts`; the look is in `menu_halo.css`). The game drops frames while it loads,
   so only transforms and opacity may move there, never a canvas. No captions, countdown or "On air in" (removed on request); the pictures carry the story scenes' grade. The pictures are Blender renders of the game's
   own models: `src/scripts/build-loading-shots.py` (~12 min), then `print-loading-shots.py`; keep the subject near the

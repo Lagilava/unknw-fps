@@ -72,10 +72,10 @@ export function getMenuElements(doc = document) {
 
 /** The loading screen's four pictures (menu_halo.css, assets/textures/loading). */
 const LOADING_SHOTS = [
-  { from: 0, shot: "shaft" },
-  { from: .2, shot: "kitchen" },
-  { from: .5, shot: "lamps" },
-  { from: .8, shot: "grid" },
+  { from: 0, shot: "site" },
+  { from: .2, shot: "window" },
+  { from: .5, shot: "bench" },
+  { from: .8, shot: "warden" },
 ];
 const SHOT_MS = 2600; // long enough to look at the picture, however fast the loading goes
 

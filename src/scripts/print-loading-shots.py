@@ -8,11 +8,11 @@ from PIL import Image
 from scipy.ndimage import gaussian_filter, map_coordinates
 
 WORK, OUT = Path(sys.argv[1]), Path(__file__).resolve().parents[2] / "assets/textures/loading"
-EXPOSURE = dict(shaft=.80, kitchen=1.8, lamps=.42, grid=.21)
+EXPOSURE = dict(bench=.9, site=.8, window=1.4, warden=.6)
 SIZE = (1600, 900)
 # The mood of each, as in GRADES of story_stage.ts: shadow tint, light tint, colour, contrast.
 GLASS, HOME, SHOW = ((.50, 1.02, 1.22), (1.14, 1.0, .74), .95, 1.35), ((.92, .84, .80), (1.18, 1.0, .66), 1.05, .85), ((.55, .80, 1.20), (1.20, 1.02, .70), 1.0, 1.15)
-GRADES = dict(shaft=GLASS, kitchen=HOME, lamps=SHOW, grid=GLASS)
+GRADES = dict(bench=SHOW, site=GLASS, window=HOME, warden=GLASS)
 
 
 def blur(picture, radius): return np.dstack([gaussian_filter(picture[..., i], radius, mode="nearest") for i in range(3)])

@@ -34,21 +34,21 @@
 body.gameplay-view::after { display: none; }
 
 /* ═══════════════ LOADING ═════════════════════════════════════════════════ */
-/* The night you go on air, in four shots on the story scenes' worn film (build-loading-shots.py): down the lift
-   shaft, Juno's face, your face in the studio light, the Wardens. The game is busy loading behind this and drops frames, so everything
+/* The night you go on air, in four shots on the story scenes' worn film (build-loading-shots.py): the crane at
+   dusk, Juno's lit window, your rifle and hat, a Warden. The game is busy loading behind this and drops frames, so everything
    that moves is a transform or an opacity, which the browser runs without it. dom_ui.ts changes `data-shot`. */
 #loading-screen { background: #050706 !important; overflow: hidden; color: #f6ead0; --gate: clamp(8px, 2.2vmin, 22px); }
 .load-film { position: absolute; inset: 0; overflow: hidden; animation: load-weave 1.15s steps(1) infinite; }
 .load-film i { position: absolute; display: block; }
 .load-shot { inset: -1.5%; background: center / cover no-repeat; opacity: 0; transition: opacity .45s linear; }
-.load-shot[data-shot="shaft"] { background-image: url(../assets/textures/loading/shaft.webp); }
-.load-shot[data-shot="kitchen"] { background-image: url(../assets/textures/loading/kitchen.webp); }
-.load-shot[data-shot="lamps"] { background-image: url(../assets/textures/loading/lamps.webp); }
-.load-shot[data-shot="grid"] { background-image: url(../assets/textures/loading/grid.webp); }
-#loading-screen:is([data-shot="shaft"], :not([data-shot])) .load-shot[data-shot="shaft"],
-#loading-screen[data-shot="kitchen"] .load-shot[data-shot="kitchen"],
-#loading-screen[data-shot="lamps"] .load-shot[data-shot="lamps"],
-#loading-screen[data-shot="grid"] .load-shot[data-shot="grid"] { opacity: 1; animation: load-push 26s linear both; }
+.load-shot[data-shot="site"] { background-image: url(../assets/textures/loading/site.webp); }
+.load-shot[data-shot="window"] { background-image: url(../assets/textures/loading/window.webp); }
+.load-shot[data-shot="bench"] { background-image: url(../assets/textures/loading/bench.webp); background-position: 62% center; }
+.load-shot[data-shot="warden"] { background-image: url(../assets/textures/loading/warden.webp); }
+#loading-screen:is([data-shot="site"], :not([data-shot])) .load-shot[data-shot="site"],
+#loading-screen[data-shot="window"] .load-shot[data-shot="window"],
+#loading-screen[data-shot="bench"] .load-shot[data-shot="bench"],
+#loading-screen[data-shot="warden"] .load-shot[data-shot="warden"] { opacity: 1; animation: load-push 26s linear both; }
 .load-grain { inset: -160px; background: url(../assets/textures/loading/grain.webp) 0 0 / 180px; animation: load-grain .8s steps(1) infinite; }
 .load-scratch { top: -5%; bottom: -5%; left: 31%; width: 1px; background: #f6ead0; opacity: 0; animation: load-scratch 5.3s steps(1) infinite; }
 /* The gate of the projector: soft round corners round every picture. */
