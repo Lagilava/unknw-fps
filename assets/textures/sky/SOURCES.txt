@@ -1,0 +1,11 @@
+The clouds of each weather, made by src/scripts/print-skies.py from Poly Haven skies (https://polyhaven.com, CC0).
+0 menu  citrus_orchard_road_puresky
+1       kloppenheim_06_puresky
+2       evening_road_01_puresky
+3       overcast_soil_puresky
+4       table_mountain_2_puresky
+5       scythian_tombs_puresky
+6       rocky_ridge_puresky
+7       kloppenheim_07_puresky
+8       farm_field_puresky
+9       kloofendal_overcast_puresky

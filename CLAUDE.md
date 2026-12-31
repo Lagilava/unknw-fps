@@ -131,6 +131,10 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
 - **Weather per wave** (`modules/arena_weather.ts`, WebGL): `WEATHER[1..9]` is a sky, light, fog, rain
   and line colour per wave (0 = menu), then it repeats; wave 10 is the blackout. `applyWaveLighting`
   sets it; the change sweeps over 6 s, by uniforms only, so nothing recompiles and no light is added.
+  - **Every weather has its own clouds** (asked for: "the sky looks the same for all waves, why?"; it was one photograph, recoloured). `assets/textures/sky/<index>.webp`
+    are real skies reduced by `src/scripts/print-skies.py` to one grey picture each (top half how much cloud, bottom half how light it is, the sun in the middle), 1.3 MB for all ten.
+    `loadSkies` sends them to the chip while the game loads; a change dissolves from one to the next (`uBlend`), uniforms only. The colours stay in `WEATHER`. `overcast` only closes the gaps.
+    Wave 1 keeps the photograph the arrival was filmed under. A sunset photograph with a warm haze and no real cloud makes a flat band: pick one with clouds against blue.
   - `installArenaFog` patches three's fog chunks (height fog + sun glow) and must run before any
     material compiles. `RoomBreachEnvironment.atmo` holds the uniforms every surface shares (wetness,
     rain, night, light lines); `atmoGLSL` / `useAtmo` add them to a material.
@@ -229,7 +233,7 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
 - **Bodies at night** get a thin rim in the arena line colour (`patchActorMaterial`), so dark drones
   never melt into the background. **ArenaPost** runs at half resolution: read depth at texel centres
   (`texel()`), or flat walls grow vertical stripes.
-- **Old sky** (WebGPU, and the cloud shapes above): ONE HDR skybox (`assets/hdri/kloppenheim_06_puresky_2k.hdr`, golden hour) on a
+- **Old sky** (WebGPU only; WebGL never downloads it): ONE HDR skybox (`assets/hdri/kloppenheim_06_puresky_2k.hdr`, golden hour) on a
   camera-locked dome (`buildSkyDome`, works on WebGL+WebGPU). `SKY_DOME_DAMP = 0.35`
   prevents the tone mapper bleaching the clouds; sun/fog/horizon colours are matched to the HDR.
   `?sky=<basename>` URL param previews any hdr in assets/hdri.

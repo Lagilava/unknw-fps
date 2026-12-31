@@ -12,7 +12,6 @@ import { installStandardToneMapping, createGradeShader, applyLook, CINEMATIC_LOO
 import { installArenaFog } from './modules/arena_weather.ts';
 import { installLiteShading } from './modules/graphics_level.ts';
 import { hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from './modules/render_savings.ts';
-import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 window.GLTFLoader = GLTFLoader;
 const renderer = new THREE.WebGLRenderer({preserveDrawingBuffer:true});
@@ -31,10 +30,8 @@ const { createMapObjects } = await import('./modules/map_objects.ts'), { createM
 const things=createMapObjects({solid:()=>false,on(){}}),thingProps=await createMapObjectProps(THREE,scene,things,GLTFLoader,[]);
 const { buildSkyline } = await import('./modules/skyline.ts');
 await buildSkyline(THREE,scene).userData.ready;
-const hdr=await new RGBELoader().loadAsync('../assets/hdri/kloppenheim_06_puresky_2k.hdr');
-hdr.mapping=THREE.UVMapping;hdr.generateMipmaps=false;hdr.minFilter=hdr.magFilter=THREE.LinearFilter;hdr.wrapS=THREE.RepeatWrapping;
-const { createArenaWeather } = await import('./modules/arena_weather.ts');
-const weather=createArenaWeather(THREE,scene,renderer,hdr,{lowEnd:!!window.__rbLite});
+const { createArenaWeather, loadSkies } = await import('./modules/arena_weather.ts');
+const weather=createArenaWeather(THREE,scene,renderer,await loadSkies(THREE,renderer),{lowEnd:!!window.__rbLite});
 const { loadStreetLight } = await import('./modules/street_light.ts');
 // ?bake=0 leaves out the street's baked light, to compare.
 const street=new URLSearchParams(location.search).get('bake')==='0'||window.__rbLite?null:await loadStreetLight(THREE,env.atmo);weather.setStreet(street);env.soakWorld(THREE,scene);console.log('roofs',JSON.stringify(weather.captureRoofs()));

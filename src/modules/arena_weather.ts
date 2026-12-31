@@ -210,10 +210,15 @@ const SKY_VERTEX = /* glsl */`
 const SKY_FRAGMENT = /* glsl */`
   precision highp float;
   varying vec3 vDir;
-  uniform sampler2D uMap;
+  uniform sampler2D uMapA, uMapB;
   uniform vec3 uZenith, uMid, uHorizon, uGlow, uCloudLit, uCloudShade, uSunDir, uSunColor, uLine;
-  uniform float uFlip, uTurn, uClouds, uOvercast, uStars, uGlowPower, uLattice, uSweep, uTime, uFlash, uFlashAz, uBake, uDisc;
+  uniform float uTurnA, uTurnB, uBlend, uClouds, uOvercast, uStars, uGlowPower, uLattice, uSweep, uTime, uFlash, uFlashAz, uBake, uDisc;
   ${HASH}
+  // How much cloud, and how light it is: the two halves of a picture (loadSkies).
+  vec2 photo(sampler2D sky, vec2 at) {
+    float y = clamp(at.y, .002, .998) * .5;
+    return vec2(textureLod(sky, vec2(at.x, y), 0.0).r, textureLod(sky, vec2(at.x, y + .5), 0.0).r);
+  }
   void main() {
     vec3 d = normalize(vDir);
     float el = d.y, s = max(dot(d, uSunDir), 0.0);
@@ -221,21 +226,18 @@ const SKY_FRAGMENT = /* glsl */`
     vec3 c = mix(uHorizon, uMid, smoothstep(0.0, 0.26, up));
     c = mix(c, uZenith, smoothstep(0.12, 0.85, up));
 
-    // Real clouds: the HDR photograph is only used for their shape and shading.
+    // Real clouds: a photograph for every weather, used for their shape and shading only. A change dissolves one into the next.
     float az = atan(d.z, d.x);
-    vec2 uv = vec2(fract((3.14159265 - az) / 6.2831853 + uTurn + uTime * 0.00022), acos(clamp(d.y, -1.0, 1.0)) / 3.14159265);
-    if (uFlip < 0.5) uv.y = 1.0 - uv.y;
-    vec3 h = min(textureLod(uMap, uv, 0.0).rgb, vec3(6.0));
-    float hl = dot(h, vec3(.2126, .7152, .0722));
-    float blue = (h.b - h.r) / max(h.b, 1e-3);
-    float cloud = (1.0 - smoothstep(0.10, 0.42, blue)) * uClouds * smoothstep(-0.02, 0.10, el);
-    float thick = smoothstep(0.35, 1.7, hl);
+    vec2 at = vec2((3.14159265 - az) / 6.2831853 + uTime * 0.00022, acos(clamp(up, 0.0, 1.0)) / 1.5707963);
+    vec2 sky = photo(uMapB, at + vec2(uTurnB, 0.0));
+    if (uBlend < 1.0) sky = mix(photo(uMapA, at + vec2(uTurnA, 0.0)), sky, uBlend);
+    float cloud = sky.x * uClouds * smoothstep(-0.02, 0.10, el), thick = sky.y;
     if (uOvercast > 0.0) {
-      // A closed lid of weather, rolling overhead, laid over the photograph.
+      // Weather closes the gaps in the photograph, and something keeps moving in it.
       vec2 op = d.xz / (up + 0.16) * 0.9 + uTime * vec2(.012, .007);
       float n = vn(op) * .5 + vn(op * 2.1 + 5.0) * .27 + vn(op * 4.7 - uTime * .02) * .15 + vn(op * 9.9 + 2.0) * .08;
-      cloud = mix(cloud, smoothstep(.12, .42, n + uOvercast * .3), uOvercast * smoothstep(.0, .12, el));
-      thick = mix(thick, smoothstep(.3, .74, n), uOvercast * .85);
+      cloud = mix(cloud, 1.0, uOvercast * .8 * smoothstep(.0, .12, el));
+      thick = mix(thick, smoothstep(.3, .74, n), uOvercast * .22);
     }
     vec3 cc = mix(uCloudShade, uCloudLit, thick);
     cc += uGlow * uGlowPower * pow(s, 9.0) * 0.8;                 // lit from behind near the sun
@@ -261,7 +263,7 @@ const SKY_FRAGMENT = /* glsl */`
 
     // Lightning lights the cloud from inside, on one side of the sky.
     float fl = uFlash * (.25 + .75 * smoothstep(-.2, 1.0, cos(az - uFlashAz))) * (.35 + .65 * cloud);
-    c += vec3(.62, .74, 1.0) * fl * (.5 + 1.2 * smoothstep(.2, 1.4, hl));
+    c += vec3(.62, .74, 1.0) * fl * (.5 + 1.2 * smoothstep(.1, .8, thick));
 
     if (uBake < 0.5) {
       // The dome: panels you can just make out, edges that light when the arena changes the sky.
@@ -361,13 +363,32 @@ const BEAM_VERTEX = /* glsl */`
     gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
   }`;
 
+/** The clouds of every weather (print-skies.py), sent to the graphics chip at once, so that no wave has to wait for its sky. */
+export function loadSkies(THREE: typeof ThreeTypes, renderer: any): Promise<ThreeTypes.Texture[]> {
+  const loader = new THREE.ImageLoader();
+  return Promise.all(WEATHER.map(async (w, i) => {
+    let sky: ThreeTypes.Texture;
+    try {
+      sky = new THREE.Texture(await loader.loadAsync(`../assets/textures/sky/${i}.webp`));
+      sky.flipY = false;
+    } catch (_) {
+      console.warn("[sky] no clouds for", w.name);
+      sky = new THREE.DataTexture(new Uint8Array(1), 1, 1); // a clear sky
+    }
+    sky.format = THREE.RedFormat; sky.wrapS = THREE.RepeatWrapping; sky.generateMipmaps = false;
+    sky.minFilter = sky.magFilter = THREE.LinearFilter; sky.needsUpdate = true;
+    renderer.initTexture(sky);
+    return sky;
+  }));
+}
+
 interface Options {
   lowEnd: boolean;
   /** Daylight 0..1, for unlit particles and strike effects. */
   onLight?: (color: RGB, day: number) => void;
 }
 
-export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, renderer: any, map: ThreeTypes.Texture, opts: Options) {
+export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.Scene, renderer: any, skies: ThreeTypes.Texture[], opts: Options) {
   const env = (window as any).RoomBreachEnvironment;
   const atmo = env.atmo;
   const color = (hex: number) => new THREE.Color(hex);
@@ -407,7 +428,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   const holo = new THREE.CanvasTexture(holoCanvas);
   holo.generateMipmaps = false; holo.minFilter = THREE.LinearFilter;
   const skyU: any = {
-    uMap: { value: map }, uFlip: { value: map.flipY ? 0 : 1 }, uTurn: { value: 0 },
+    uMapA: { value: skies[0] }, uMapB: { value: skies[0] }, uTurnA: { value: 0 }, uTurnB: { value: 0 }, uBlend: { value: 1 },
     uZenith: { value: now.zenith }, uMid: { value: now.mid }, uHorizon: { value: now.horizon }, uGlow: { value: now.glow },
     uCloudLit: { value: now.cloudLit }, uCloudShade: { value: now.cloudShade }, uSunDir: { value: sunDir },
     uSunColor: { value: now.sunColor }, uLine: { value: now.lineColor },
@@ -450,12 +471,12 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
     const a = THREE.MathUtils.degToRad(az), e = THREE.MathUtils.degToRad(el);
     return v.set(Math.cos(e) * Math.cos(a), Math.sin(e), Math.cos(e) * Math.sin(a));
   };
-  const HDR_SUN_AZ = -39.3; // the photograph's own sun: turned to wherever the arena's sun is
-  const turnFor = (az: number) => (az - HDR_SUN_AZ) / 360;
+  // The sun is in the middle of every photograph: turned to wherever the arena's sun is.
+  const turnFor = (w: Weather) => w.sunAz / 360, skyOf = (w: Weather) => skies[WEATHER.indexOf(w)] ?? skies[0];
   function bake(w: Weather) {
     copy(bakeState, make(w), bakeState, 0);
     aim(bakeSun, w.sunAz, w.sunEl);
-    bakeU.uTurn.value = turnFor(w.sunAz);
+    bakeU.uMapB.value = skyOf(w); bakeU.uTurnB.value = turnFor(w);
     bakeU.uClouds.value = w.clouds; bakeU.uOvercast.value = w.overcast; bakeU.uStars.value = 0; bakeU.uGlowPower.value = w.glowPower; bakeU.uTime.value = 0;
     return pmrem.fromScene(bakeScene as any, 0, 0.1, 50);
   }
@@ -566,7 +587,9 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   function apply() {
     const s = now;
     aim(sunDir, s.sunAz, s.sunEl);
-    skyU.uTurn.value = turnFor(s.sunAz);
+    skyU.uMapA.value = skyOf(previous); skyU.uTurnA.value = turnFor(previous);
+    skyU.uMapB.value = skyOf(current); skyU.uTurnB.value = turnFor(current);
+    skyU.uBlend.value = progress * progress * (3 - 2 * progress);
     skyU.uClouds.value = s.clouds; skyU.uOvercast.value = s.overcast; skyU.uStars.value = s.stars; skyU.uGlowPower.value = s.glowPower; skyU.uLattice.value = s.lattice;
     skyU.uDisc.value = 2 + s.sun * 1.6;
     lightStreet();

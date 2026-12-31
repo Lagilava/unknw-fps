@@ -109,7 +109,7 @@ and at the end:
 |---|---|---|
 | 16.47 | assets/zombies/Parasite L Starkie.fbx | no |
 | 4.52 | assets/models/character.fbm/MocapSuit02_diffuse.png | no |
-| 4.43 | assets/hdri/kloppenheim_06_puresky_2k.hdr | **yes** (the sky) |
+| 4.43 | assets/hdri/kloppenheim_06_puresky_2k.hdr | only with WebGPU (WebGL uses assets/textures/sky, 1.3 MB) |
 | 3.72 | bundle/index-*.js (game + three, 1.28 MB gzipped) | yes |
 | 3.33 | assets/Pete.glb | yes |
 | 2.70 | assets/models/player/editor-generated_79c6….png | no |

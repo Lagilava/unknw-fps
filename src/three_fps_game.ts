@@ -21,7 +21,7 @@ import { createMapObjectProps, createThingEffects, type MapObjectProps, type Thi
 import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { BLACK, blackoutFor, flashAt, LATER_FILMS, WAKE } from "./modules/blackouts";
 import { createLightning, createPowerBox } from "./modules/blackout_props";
-import { createArenaWeather, installArenaFog, weatherFor, type ArenaWeather } from "./modules/arena_weather";
+import { createArenaWeather, installArenaFog, loadSkies, weatherFor, type ArenaWeather } from "./modules/arena_weather";
 import { createStreetProbe } from "./modules/street_probe";
 import { createWaterWake } from "./modules/water_wake";
 import { createWetBodies, type WetBody } from "./modules/wet_bodies";
@@ -721,21 +721,17 @@ declare module "three" {
   // (same image driving the IBL below), so what you see matches what lights the scene —
   // no separate procedural gradient/sun-sprite layer on top of it. Works identically on
   // WebGL and WebGPU (a textured mesh, unlike scene.background, renders on both).
+  // With WebGL the sky, and the light that comes from it, belong to arena_weather.ts. The dome below is for WebGPU only.
+  function openWeather(skies) {
+    arenaWeather = createArenaWeather(THREE, scene, renderer, skies, {
+      lowEnd: lowEndMode,
+      onLight: ([r, g, b], day) => { particleFX?.setAmbient(r, g, b); strikeFX?.setDaylight(day); },
+    });
+    slowGlass = createSlowGlass(THREE, window.RoomBreachEnvironment.atmo, lowEndMode ? 160 : 460);
+    scene.add(slowGlass.mesh);
+    if (!lowEndMode) loadStreetLight(THREE, window.RoomBreachEnvironment.atmo).then((light) => arenaWeather?.setStreet(light));
+  }
   function buildSkyDome(equirect) {
-    if (rendererBackend !== "webgpu") {
-      if (arenaWeather) return;
-      const map = equirect.clone();
-      map.mapping = THREE.UVMapping; map.wrapS = THREE.RepeatWrapping; map.generateMipmaps = false;
-      map.minFilter = map.magFilter = THREE.LinearFilter; map.needsUpdate = true;
-      arenaWeather = createArenaWeather(THREE, scene, renderer, map, {
-        lowEnd: lowEndMode,
-        onLight: ([r, g, b], day) => { particleFX?.setAmbient(r, g, b); strikeFX?.setDaylight(day); },
-      });
-      slowGlass = createSlowGlass(THREE, window.RoomBreachEnvironment.atmo, lowEndMode ? 160 : 460);
-      scene.add(slowGlass.mesh);
-      if (!lowEndMode) loadStreetLight(THREE, window.RoomBreachEnvironment.atmo).then((light) => arenaWeather?.setStreet(light));
-      return;
-    }
     let dome = scene.getObjectByName("DaySkyDome");
     const map = equirect.clone();
     map.mapping = THREE.UVMapping; // SphereGeometry UVs already match equirect layout
@@ -1153,6 +1149,13 @@ declare module "three" {
   async function buildSkyEnvironment() {
     buildSkyline(THREE, scene, !!(renderer as any).isWebGPURenderer);
     try {
+      if (rendererBackend !== "webgpu") {
+        const skies = await loadSkies(THREE, renderer);
+        if (!arenaWeather) openWeather(skies);
+        scene.background = new THREE.Color(SKY_HAZE); // clear colour behind the dome
+        skyEnvActive = true;
+        return;
+      }
       // The single source of truth for the sky: a real CC0 equirectangular HDR, falling
       // back to the procedural canvas sky only if the file is missing or the loader fails.
       let equirect = null;
@@ -1170,7 +1173,7 @@ declare module "three" {
       buildSkyDome(equirect);
       scene.background = new THREE.Color(SKY_HAZE); // clear colour behind the dome
 
-      if (rendererBackend === "webgpu") {
+      {
         // three.js r166 WebGPU (node renderer): do NOT run PMREMGenerator — it relies on a
         // ShaderMaterial the node backend can't compile ("NodeMaterial: ShaderMaterial not
         // compatible"). The node pipeline prefilters the environment internally, so a raw
@@ -1188,20 +1191,6 @@ declare module "three" {
         skyEnvActive = true;
         return;
       }
-
-      if (arenaWeather) { skyEnvActive = true; return; } // it bakes its own light
-      let env = equirect;
-      try {
-        const pmrem = new THREE.PMREMGenerator(renderer);
-        pmrem.compileEquirectangularShader?.();
-        env = pmrem.fromEquirectangular(equirect).texture;
-        pmrem.dispose();
-      } catch (e) {
-        console.warn("[sky] PMREM prefilter unavailable — using raw equirect for IBL", e);
-      }
-      scene.environment = env;      // image-based lighting for all PBR materials
-      scene.environmentIntensity = SKY_LIGHT;
-      skyEnvActive = true;
     } catch (e) {
       console.warn("[sky] buildSkyEnvironment failed — keeping solid daytime background", e);
       scene.background = new THREE.Color(SKY_HAZE);
