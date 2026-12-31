@@ -886,7 +886,6 @@ the hit point (`spawnDamageNumber` `options.point`).
 3. Add bob/sway (only when moving)
 4. Add recoil spring values
 5. Add reload animation
-6. Add melee arc
 
 **The hold is fitted in `modules/weapon_hand_fit.ts`** and checked by the "Weapon handling checks" workflow
 (`.github/weapon-handling.config.cjs`, about a minute). The aim lean bends the spine only: never tilt
@@ -1012,8 +1011,8 @@ cannot be judged from one still: film it as a strip.
     one arm round the backpack, a hand on the upper arm, teeth in the bare side of the neck. The file carries its path round you and the grips (`hold`).
     - `modules/zombie_hold.ts` has the path, seconds and rules; `updateZombieStrike` decides at `hold.from`, `updateHeld` keeps it on the path as you move and turn, `grasp` in `zombie_body.ts` only corrects
       the last centimetres. Never let code carry a hand further: change the hold in Blender's scripts.
-    - It only grabs from your front and left; from your right it claws. Held, you walk at a third, turn slower, cannot sprint, jump or crouch, can still shoot. The knife (Q), or a third of its health in
-      bullets gets it off (`letGo`); a roll, slide or jump slips out. One at a time, then 3 s of peace (`grabRest`). Nobody there: the `...Miss` ending. The player's own answer is `held_clip.ts`
+    - It only grabs from your front and left; from your right it claws. Held, you walk at a third, turn slower, cannot sprint, jump or crouch, can still shoot. A roll slips out; a third of its health in
+      bullets gets it off (`letGo`). There is no knife: it was removed on request, do not bring it back. One at a time, then 3 s of peace (`grabRest`). Nobody there: the `...Miss` ending. The player's own answer is `held_clip.ts`
       (`bake-held-clip.py`); keep the chest from turning, or the rifle leaves the shoulder.
   - The scuttler attacks from all fours (asked for): `lowClaw`, `lowClawLeft`, `climb`. It never stands up to swing. The leap is a flat dive with the face first and the arms open;
     knees up and an upright body looked like hopscotch and was laughed at. Their bar for every zombie move: **does this look scary?** Judge it from the player's own camera too.
@@ -1100,7 +1099,7 @@ cannot be judged from one still: film it as a strip.
 - **Weight** (`trail*`): the camera keeps its old speed for a moment on starts, stops, turns and jumps. It moves; the aim never lags.
   Sprint sits lower and further back, looking up comes closer, X changes shoulder (`cameraFX.side`), and `BOOM_WHISKERS` plus a
   look-ahead ease the boom in before a wall. Test: `node --test src/tests/movement-camera.test.mjs`.
-- **Looking back** (hold V; melee is Q): `updateLookBack` / `swingLookBack` turn the whole boom about the player, past the shoulder it is on,
+- **Looking back** (hold V): `updateLookBack` / `swingLookBack` turn the whole boom about the player, past the shoulder it is on,
   so the player stays in the picture with what follows them behind. The aim does not turn with it: anything that shoots, hits or points an arm
   asks `aimEye` / `getAimCursorDirectionWorld`, never the camera. Firing or aiming brings the view home.
 - **Moving an action to another default key** needs a new `KEY_LAYOUT` and a step in `savedKeybindings` (`modules/settings.ts`), or saved keys end

@@ -1603,8 +1603,6 @@ declare module "three" {
     preDeathThirdPerson: null,
     killStreak: 0,
     streakTimer: 0,
-    meleeCooldown: 0,
-    meleeTimer: 0,
     pvpDead: false,
     respawnTimer: 0,
     totalKills: 0,
@@ -5659,7 +5657,6 @@ function createLightningEffect() {
       reloadPhase: 0,
       slideKick: 0,
       slideKickVel: 0,
-      meleeSwing: 0,
       reloadJolt: 0,
       switchBlend: 0,
       recoilBurst: 0,
@@ -6602,7 +6599,7 @@ function createLightningEffect() {
   let showArmsOnly: (on: boolean) => void = () => {};
   let slowGesture = -1; // seconds since G, -1 = not playing
   let slowPending = 0;  // seconds until the hand lands, 0 = nothing coming
-  let slowArm = 1;      // how much of the arm the move has; a reload or a knife takes it back
+  let slowArm = 1;      // how much of the arm the move has; a reload takes it back
   const timeGesture = createTimeGesture(THREE, applyWorldQuatToBone, recordAimOffset);
 
   /** The torso's share; before the arms and the gun are placed. */
@@ -6610,7 +6607,7 @@ function createLightningEffect() {
     if (slowGesture < 0) return;
     slowGesture += dt;
     if (slowGesture >= GESTURE_SECONDS || player.hp <= 0 || player.pvpDead || thirdPerson.cutsceneAction) { slowGesture = -1; return; }
-    const busy = thirdPerson.reloadTimer > 0 || player.meleeTimer > 0;
+    const busy = thirdPerson.reloadTimer > 0;
     slowArm = clamp(slowArm + (busy ? -9 : 9) * dt, 0, 1);
     timeGesture.body(slowGesture, currentGun === GUNS.AKIMBO ? .35 : slowArm, thirdPerson.root, thirdPerson.model);
   }
@@ -6632,7 +6629,7 @@ function createLightningEffect() {
   const benchEye = new THREE.Vector3(), benchLook = new THREE.Vector3(), benchQuat = new THREE.Quaternion(), benchLive = new THREE.Quaternion();
   const benchAt = new THREE.Vector3(), benchTurn = new THREE.Quaternion(), benchSize = new THREE.Vector3(), benchMat = new THREE.Matrix4();
   const benchBusy = () => !!bench && bench.leaving < 0;
-  const BENCH_GO = ["KeyW", "KeyA", "KeyS", "KeyD", "Space", "KeyC", "KeyQ", "KeyR"];
+  const BENCH_GO = ["KeyW", "KeyA", "KeyS", "KeyD", "Space", "KeyC", "KeyR"];
   function benchPresses() {
     const down = BENCH_GO.filter(k => keys.has(k));
     if (mouse.down) down.push("fire");
@@ -7357,12 +7354,6 @@ function createLightningEffect() {
     const blend = thirdPerson.aimBlend;
     const punch = clamp(thirdPerson.firePunch, -0.34, 0.22);
 
-    // Knife melee: procedural right-arm swing over the 0.34 s melee window
-    // (same upper-body override technique as the carry/aim layers — code-driven
-    // bone rotation on top of the mixer, removed next frame via aimOffsets).
-    const meleeT = player.meleeTimer > 0 ? 1 - player.meleeTimer / 0.34 : 0;
-    const meleeSwing = meleeT > 0 ? Math.sin(meleeT * Math.PI) : 0;
-
     // Gait-synced carry sway: while the rifle-carry layer holds the arms during
     // locomotion, pump the gun gently with each step (phase from the active
     // locomotion action's normalized time, 2 steps per loop). Gain follows
@@ -7385,7 +7376,7 @@ function createLightningEffect() {
     }
 
     // Nothing to do if fully lowered and no punch residue or sway
-    if (blend < 0.005 && Math.abs(punch) < 0.001 && meleeSwing < 0.001 && Math.abs(swayUpper) < 0.0005 && Math.abs(swaySpine) < 0.0005) return;
+    if (blend < 0.005 && Math.abs(punch) < 0.001 && Math.abs(swayUpper) < 0.0005 && Math.abs(swaySpine) < 0.0005) return;
 
     const camPitch = clamp(pitch.rotation.x, -0.92, 0.92); // mouse-look: negative = looking DOWN, positive = looking UP
 
@@ -7545,15 +7536,6 @@ function createLightningEffect() {
         applyWorldPitchToBone(b.leftForeArm,  clamp(armPitch * forePitchK * blend + punch * PUNCH_FOREARM_FACTOR + swayFore, -forePitchLim, forePitchLim));
       }
       } // end !useTwoHandIK
-    }
-
-    // Knife swing layered on the RIGHT arm only: wind-up raises the arm, then the
-    // chop drives it down and across. Skipped in unified FP (tight clamps there).
-    if (meleeSwing > 0.001 && !unifiedFp) {
-      const windup = Math.sin(Math.min(1, meleeT / 0.45) * Math.PI * 0.5);
-      const chop = meleeT > 0.45 ? Math.sin(((meleeT - 0.45) / 0.55) * Math.PI) : 0;
-      applyWorldPitchToBone(b.rightUpperArm, -0.85 * windup + 1.15 * chop);
-      applyWorldPitchToBone(b.rightForeArm,  -0.42 * windup + 0.55 * chop);
     }
   }
 
@@ -8122,7 +8104,7 @@ function createLightningEffect() {
         rightHand: thirdPerson.rightHand, leftHand: thirdPerson.leftHand, gunType: heldGun(),
         yaw: yaw.rotation.y, pitch: limitWeaponElevation(pitch.rotation.x), reload: reloadPresent, reloadPhase: reloadT,
         dead: player.pvpDead || player.hp <= 0, applyRotation: applyWorldQuatToBone,
-        support: player.meleeTimer <= 0, solveCarry: solveTwoBoneIK,
+        support: true, solveCarry: solveTwoBoneIK,
         trigger: reloadActive ? 0 : Math.min(1, (thirdPerson.aimBlend || 0) + shotT * 2),
         yawOffset: thirdPerson.gunLag + inspectSpin * .6,
         pitchOffset: -carry * (compact ? .32 : .15) - thirdPerson.equip * thirdPerson.equip * .55 - inspectEnv * .2 - tpPackBump * .22,
@@ -8155,8 +8137,6 @@ function createLightningEffect() {
     if (!face?.real || dt <= 0) return;
     const acting = thirdPerson.acting;
     if (acting) { face.update(dt, { acting, lookLeft: acting.eyesLeft, lookDown: acting.eyesDown }); return; }
-    if (player.meleeTimer > 0 && !(thirdPerson.faceMelee > 0)) face.shout(.55, .9);
-    thirdPerson.faceMelee = player.meleeTimer;
     const firing = (gunState?.muzzleTimer || 0) > 0;
     thirdPerson.faceFire = clamp((thirdPerson.faceFire || 0) + (firing ? 5 : -2.2) * dt, 0, 1);
     const spent = player.maxStamina > 0 ? clamp01(1 - player.stamina / player.maxStamina * 1.6) : 0;
@@ -12286,12 +12266,12 @@ async function spawnEnemies(wave, options: any = {}) {
   /**
    * One confirmed hit, after its damage has been taken off. Everything that answers to it (the body, the armour,
    * sparks, sound, the camera) reads the CombatImpact this returns; nothing here changes damage or kills.
-   * options: weapon, part, point, normal, share (of a full hit), melee, remote (someone else's shot: no kick here).
+   * options: weapon, part, point, normal, share (of a full hit), remote (someone else's shot: no kick here).
    */
   function applyEnemyHitFeedback(enemy, damage, headshot, dirX = 0, dirZ = 0, options: any = {}): CombatImpact | null {
     if (!enemy || !enemy.alive) return null;
     const kind = bodyKind(enemy.typeName);
-    const weapon: ImpactWeapon = options.weapon || (options.melee ? "melee" : currentGun);
+    const weapon: ImpactWeapon = options.weapon || currentGun;
     const profile = IMPACT_PROFILES[weapon] || IMPACT_PROFILES.rifle;
     enemy.stability ||= newStability(kind, Math.random());
     // The contact in the body's own frame. Drones face +z, the people and the dead face -z.
@@ -12324,7 +12304,6 @@ async function spawnEnemies(wave, options: any = {}) {
       enemy.hitZ = point ? point.z - enemy.mesh.position.z : 0;
       enemy.hitY = point ? point.y - enemy.mesh.position.y : 1.25;
     }
-    if (!enemy.isProxy && weapon === "melee" && enemy.strike?.held) letGo(enemy);     // a knife in it is the sure way out
     if (impact.broke) staggerEnemy(enemy);
     if (!enemy.isProxy) {
       const shooter = options.by ? remotePlayers.get(options.by)?.root?.position : yaw.position;
@@ -12340,7 +12319,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (enemy.mesh.userData.wardenAnim && weapon !== "flame") woundArmour(enemy, impact, profile, options, chest);
 
     if (!options.remote) cameraFX.shake = Math.min(1, cameraFX.shake + profile.camera * Math.sqrt(impact.share) * (headshot ? 1.2 : 1));
-    if (!options.quiet) spawnDamageNumber(enemy, damage, { headshot, melee: !!options.melee, point: options.point });
+    if (!options.quiet) spawnDamageNumber(enemy, damage, { headshot, point: options.point });
     return impact;
   }
   const woundPointTmp = new THREE.Vector3(), woundDirTmp = new THREE.Vector3(), woundNormalTmp = new THREE.Vector3(), woundSegA = new THREE.Vector3(), woundSegB = new THREE.Vector3();
@@ -12351,7 +12330,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const armour = enemy.mesh.userData.wardenAnim.armour, seen = options.point;
     woundPointTmp.copy(seen || chest);
     // The player's own rounds come from the eye; a teammate's direction arrives flat.
-    if (seen && !options.remote && !options.melee) woundDirTmp.copy(seen).sub(camera.getWorldPosition(woundDirTmp));
+    if (seen && !options.remote) woundDirTmp.copy(seen).sub(camera.getWorldPosition(woundDirTmp));
     else woundDirTmp.set(impact.dirX, 0, impact.dirZ);
     if (woundDirTmp.lengthSq() < 1e-6) woundDirTmp.set(0, 0, 1);
     woundDirTmp.normalize();
@@ -12658,10 +12637,6 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   function sfxHeadshotPing() { audio.play("headshot", { volume: .3, gap: .06, delay: .05 }); }
   function sfxKill() { audio.play("kill_tick", { volume: .55, gap: .05, delay: .07, priority: .8 }); }
-  function sfxMelee(hit) {
-    audio.play("swing", { volume: .6 });
-    if (hit) audio.play("melee_hit", { volume: .85, delay: .04, priority: .9 });
-  }
   function sfxDamage() {
     audio.play("hit_flesh", { volume: .55, rate: .85, gap: .08, priority: .9 });
     if (player.hp > 0) audio.play("player_hurt", { volume: .6, gap: .45, priority: .9 });
@@ -13307,12 +13282,11 @@ async function spawnEnemies(wave, options: any = {}) {
     if (damageNumbers.length >= 34) recycleDamageNumber(damageNumbers.shift());
 
     const headshot = !!options.headshot;
-    const melee = !!options.melee;
     const rounded = Math.max(1, Math.round(damage));
     const texture = createDamageNumberTexture(
       String(rounded),
-      headshot ? "#ffe96a" : melee ? "#ff9b45" : "#f7fbff",
-      headshot ? "rgba(78,38,0,0.98)" : melee ? "rgba(82,24,0,0.96)" : "rgba(10,22,32,0.96)"
+      headshot ? "#ffe96a" : "#f7fbff",
+      headshot ? "rgba(78,38,0,0.98)" : "rgba(10,22,32,0.96)"
     );
     const material = new THREE.SpriteMaterial({
       map: texture,
@@ -13342,8 +13316,8 @@ async function spawnEnemies(wave, options: any = {}) {
 
     damageNumbers.push({
       enemy, damage, headshot,
-      color: headshot ? "#ffe96a" : melee ? "#ff9b45" : "#f7fbff",
-      stroke: headshot ? "rgba(78,38,0,0.98)" : melee ? "rgba(82,24,0,0.96)" : "rgba(10,22,32,0.96)",
+      color: headshot ? "#ffe96a" : "#f7fbff",
+      stroke: headshot ? "rgba(78,38,0,0.98)" : "rgba(10,22,32,0.96)",
       sprite,
       life: headshot ? 0.72 : 0.62,
       maxLife: headshot ? 0.72 : 0.62,
@@ -16964,8 +16938,6 @@ async function spawnEnemies(wave, options: any = {}) {
     player.respawnTimer = 0;
     player.killStreak = 0;
     player.streakTimer = 0;
-    player.meleeCooldown = 0;
-    player.meleeTimer = 0; // knife hides next updateKnifeVisual tick
     resetStory();
     newRun();
     if (slowTime.active) sfxSlowTime(false);
@@ -17660,7 +17632,7 @@ async function spawnEnemies(wave, options: any = {}) {
     syncs.push(bindSettingChoice("opt-inverty", () => invertY ? "on" : "off", value => { invertY = value === "on"; saveSettings({ invertY }); }));
     syncs.push(bindSettingChoice("opt-toggleads", () => toggleAds ? "on" : "off", value => { toggleAds = value === "on"; saveSettings({ toggleAds }); mouse.aiming = false; }));
     syncs.push(bindSettingSlider("opt-motion", () => Math.round(cameraMotionScale * 100), pct => { cameraMotionScale = pct / 100; saveSettings({ cameraMotionScale }); }, pct => pct + "%"));
-    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Slow time", KeyQ: "Melee", KeyV: "Look back", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Crouch (slide at a sprint)", KeyX: "Change shoulder", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
+    const bindingKeys = { KeyW: "Forward", KeyA: "Left", KeyS: "Back", KeyD: "Right", ShiftLeft: "Sprint", Space: "Jump", KeyR: "Reload", KeyE: "Interact", KeyG: "Slow time", KeyV: "Look back", KeyF: "Leave flamethrower", KeyI: "Inspect", KeyC: "Crouch (slide at a sprint)", KeyX: "Change shoulder", ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Digit${i+1}`, `Weapon ${i+1}`])), Digit0: "Flamethrower" };
     const bindingList = document.getElementById("keybinding-list");
     let awaitingBinding: string | null = null;
     const formatKey = code => code.replace("Key", "").replace("Digit", "");
@@ -19078,137 +19050,6 @@ async function spawnEnemies(wave, options: any = {}) {
     if (prefs.autoReload && gunState.mag <= 0 && gunState.ammo > 0) tryReload();
   }
 
-  // ── Knife melee ──────────────────────────────────────────────────────────────
-  // Procedural blade+handle mesh shown in the right hand only during the melee
-  // swing (mesh visibility — not a light, no shader impact). Built once at boot so
-  // its materials are linked by the startup compile pass.
-  const knifeMesh = (() => {
-    const g = new THREE.Group();
-    g.name = "MeleeKnife";
-    g.scale.setScalar(.6); // 37cm overall, including the grip
-    const meleeTex = getWeaponTextures();
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0xbfd4e2, map: meleeTex.metalTex, roughness: 0.18, metalness: 0.92, emissive: 0x1a2a36, emissiveIntensity: 0.25 });
-    const gripMat = new THREE.MeshStandardMaterial({ color: 0x14181f, map: meleeTex.rubberTex, roughness: 0.8, metalness: 0.1 });
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.34, 0.012), steelMat);
-    blade.position.y = 0.27; g.add(blade);
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.09, 4), steelMat);
-    tip.position.y = 0.485; tip.rotation.y = Math.PI / 4; g.add(tip);
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.022, 0.032), gripMat);
-    guard.position.y = 0.09; g.add(guard);
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.17, 0.036), gripMat);
-    g.add(handle);
-    g.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; } });
-    g.visible = false;
-    scene.add(g);
-    return g;
-  })();
-  const knifePosTmp = new THREE.Vector3();
-  const knifeQuatTmp = new THREE.Quaternion();
-  function updateKnifeVisual() {
-    const show = player.meleeTimer > 0 && thirdPerson.ready && thirdPerson.rightHand && game.state === "playing";
-    const wasVisible = knifeMesh.visible;
-    knifeMesh.visible = !!show;
-    if (show && thirdPerson.weapon?.gun) thirdPerson.weapon.gun.visible = false;
-    else if (wasVisible) applyViewModeVisibility();
-    if (!show) return;
-    thirdPerson.rightHand.getWorldPosition(knifePosTmp);
-    thirdPerson.rightHand.getWorldQuaternion(knifeQuatTmp);
-    knifeMesh.position.copy(knifePosTmp);
-    knifeMesh.quaternion.copy(knifeQuatTmp);
-    knifeMesh.rotateX(Math.PI * 0.5); // blade points out of the fist
-    knifeMesh.translateY(0.05);
-  }
-
-  const meleeToEnemyTmp = new THREE.Vector3();
-  function meleeAttack() {
-    if (moves.rolling) return;
-    if (game.state !== "playing" || hostCoopPaused) return;
-    if (player.pvpDead) return;
-    if (player.meleeCooldown > 0) return;
-    if (gunState.reloadTimer > 0 && !player.heldBy) return;
-    player.meleeCooldown = 0.5;
-    player.meleeTimer = 0.34;
-    weaponAnim.meleeSwing = 1;
-    weaponAnim.kickVel += 8.6;
-    weaponAnim.recoilYawVel += 2.4;
-    weaponAnim.recoilRollVel -= 1.8;
-    weaponAnim.slideKickVel += 0.7;
-    cameraFX.shake = Math.min(1, cameraFX.shake + 0.075);
-    thirdPerson.fireTimer = Math.max(thirdPerson.fireTimer, 0.2);
-
-    const MELEE_RANGE = 2.7;
-    const MELEE_DAMAGE = 260; // knife — one-shots early zombies (240 hp)
-    aimEye(cameraWorldTmp);
-    getAimCursorDirectionWorld(enemyShotDirTmp, 0, 0);
-
-    let hitAny = false;
-    let best = null;
-    let bestDist = Infinity;
-    // Stays on enemies[] (not the liveEnemies archetype): this loop kills enemies
-    // (setEnemyAlive false) mid-iteration, which removes them from the live
-    // archetype and would corrupt archetype iteration. The array isn't spliced on
-    // death, so iterating it with the .alive guard is safe.
-    for (const enemy of enemies) {
-      if (!enemy.alive) continue;
-      getEnemyHitCenter(enemy, enemyHitCenterTmp);
-      meleeToEnemyTmp.copy(enemyHitCenterTmp).sub(cameraWorldTmp);
-      const dist = meleeToEnemyTmp.length();
-      if (enemy !== player.heldBy && (dist > MELEE_RANGE || dist < 0.0001)) continue;
-      meleeToEnemyTmp.multiplyScalar(1 / dist);
-      // Only enemies inside a ~70-degree frontal cone are struck.
-      if (enemy !== player.heldBy && meleeToEnemyTmp.dot(enemyShotDirTmp) < 0.55) continue;
-      hitAny = true;
-      // Co-op guest: forward to host AND apply optimistic local feedback.
-      if (isCoopGuest() && enemy.isProxy) {
-        net.send({ t: "hit", id: myNetId, seq: nextNetSeq(), sentAt: Math.round(performance.now()), i: enemy.netId, dmg: MELEE_DAMAGE, hs: false,
-          ...packImpact(enemy, "melee", enemyShotDirTmp.x, enemyShotDirTmp.z, 1) });
-        enemy.hp = Math.max(0, enemy.hp - MELEE_DAMAGE);
-        enemy.aggroed = true;
-        enemy.attackPulse = Math.max(enemy.attackPulse, 0.5);
-        applyEnemyHitFeedback(enemy, MELEE_DAMAGE, false, enemyShotDirTmp.x, enemyShotDirTmp.z, { melee: true });
-        if (enemy.hp <= 0 && !enemy._optimisticDead) {
-          enemy._optimisticDead = true;
-          setEnemyAlive(enemy, false);
-          perkKill(enemy, false);
-          if (enemy.mesh.userData.clonedGhost) setHumanoidEnemyAction(enemy, "death", 0.05);
-        }
-        continue;
-      }
-      enemy.hp -= MELEE_DAMAGE;
-      enemy.aggroed = true;
-      enemy.attackPulse = Math.max(enemy.attackPulse, 0.5);
-      applyEnemyHitFeedback(enemy, MELEE_DAMAGE, false, enemyShotDirTmp.x, enemyShotDirTmp.z, { melee: true });
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = enemy;
-      }
-    }
-
-    if (thingProps) for (const ball of mapObjects.things) {
-      if (ball.kind === "ball" && Math.hypot(ball.x - yaw.position.x, ball.z - yaw.position.z) < 1.6) shootThing(ball, enemyShotDirTmp);
-    }
-
-    sfxMelee(hitAny);
-    if (hitAny) {
-      showHitMarker();
-      if (best) {
-        getEnemyHitCenter(best, enemyHitCenterTmp);
-        impactNormalTmp.copy(enemyShotDirTmp).multiplyScalar(-1);
-        if (best.angelModel) particleFX?.emit("enemyArmorHit", enemyHitCenterTmp, impactNormalTmp, { color: best.hitTint });
-        else spawnImpactParticles(enemyHitCenterTmp, impactNormalTmp, 3, "bulletFlesh");
-      }
-      // Resolve deaths after applying all damage so multi-kills register.
-      // Stays on enemies[] (not the live archetype): killEnemy() below removes the
-      // entity from the live archetype mid-iteration — iterate the array instead.
-      for (const enemy of enemies) {
-        if (enemy.alive && enemy.hp <= 0) {
-          enemy.killHeadshot = false;
-          killEnemy(enemy);
-        }
-      }
-    }
-  }
-
   function killEnemy(enemy, killerId = myNetId) {
     if (!enemy.alive) return;
     setEnemyAlive(enemy, false);
@@ -19515,7 +19356,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // The host's last kill reaches a guest in its snapshot; the host is at its own window then.
     if (isCoopGuest() && game.totalEnemies > 0 && game.killed >= game.totalEnemies) void (game.wave >= juno.LAST_WEEK && gameMode !== "pvp" ? finishYear() : seeJuno(game.wave));
     if (net?.active || darkWaveActive) return;
-    const fighting = mouse.down || player.meleeTimer > 0 || player.shotsFired !== surrender.shots;
+    const fighting = mouse.down || player.shotsFired !== surrender.shots;
     surrender.shots = player.shotsFired;
     surrender.idle = fighting ? 0 : surrender.idle + dt;
     // Judged by the controls, not the position: being thrown by a blast is not walking.
@@ -23427,7 +23268,6 @@ async function spawnEnemies(wave, options: any = {}) {
     weaponAnim.recoilBurstTimer = Math.max(0, weaponAnim.recoilBurstTimer - dt);
     if (weaponAnim.recoilBurstTimer <= 0) weaponAnim.recoilBurst = 0;
     weaponAnim.slideKick = Math.max(0, weaponAnim.slideKick - dt * 1.8);
-    weaponAnim.meleeSwing = Math.max(0, weaponAnim.meleeSwing - dt * 3.4);
     weaponAnim.reloadJolt = Math.max(0, weaponAnim.reloadJolt - dt * 4.2);
     // Weapon-switch lower/raise paced by the gun's equipTime (was fixed 7.8/s).
     weaponAnim.switchBlend = Math.max(0, weaponAnim.switchBlend - dt / Math.max(0.08, weaponAnim.animSpec.equipTime || 0.3));
@@ -23481,9 +23321,6 @@ async function spawnEnemies(wave, options: any = {}) {
       const t = clamp01(v);
       return t * t * (3 - 2 * t);
     };
-    const meleeT = player.meleeTimer > 0 ? clamp01(1 - player.meleeTimer / 0.34) : 1;
-    const meleeArc = player.meleeTimer > 0 ? Math.sin(meleeT * Math.PI) : 0;
-    const meleeFollowThrough = player.meleeTimer > 0 ? ease01(meleeT) : 0;
     const rEnter = clamp01(reloadT / (weaponAnim.animSpec.dropPhase / weaponAnim.animSpec.reloadDuration));
     const rSwap = clamp01((reloadT - weaponAnim.animSpec.dropPhase / weaponAnim.animSpec.reloadDuration) / ((weaponAnim.animSpec.swapPhase - weaponAnim.animSpec.dropPhase) / weaponAnim.animSpec.reloadDuration));
     const rExit = clamp01((reloadT - weaponAnim.animSpec.swapPhase / weaponAnim.animSpec.reloadDuration) / ((weaponAnim.animSpec.reloadDuration - weaponAnim.animSpec.swapPhase) / weaponAnim.animSpec.reloadDuration));
@@ -23554,17 +23391,6 @@ async function spawnEnemies(wave, options: any = {}) {
       weapon.gun.position.x -= bump * 0.04;
       weapon.gun.rotation.x += p * Math.PI * 2;   // 360° barrel roll about the bore
       weapon.gun.rotation.z += bump * 0.26;
-    }
-
-    if (player.meleeTimer > 0 || weaponAnim.meleeSwing > 0) {
-      const meleePower = Math.max(meleeArc, weaponAnim.meleeSwing * 0.34);
-      weapon.gun.position.x += meleePower * 0.2 - meleeFollowThrough * 0.08;
-      weapon.gun.position.y -= meleePower * 0.15;
-      weapon.gun.position.z -= meleePower * 0.34;
-      weapon.gun.rotation.x += meleePower * 0.42 - meleeFollowThrough * 0.22;
-      weapon.gun.rotation.y -= meleePower * 0.72;
-      weapon.gun.rotation.z -= meleePower * 0.62 + meleeFollowThrough * 0.18;
-      weapon.slide.position.x -= meleePower * 0.08;
     }
 
     if (currentGun === GUNS.RIFLE && reloadActive) {
@@ -23988,7 +23814,10 @@ async function spawnEnemies(wave, options: any = {}) {
 
   /** The first few times something has you: what gets it off. */
   function heldPrompt() {
-    return player.heldBy && player.heldCount < 5 ? `${(inputBindings.KeyQ || "KeyQ").replace("Key", "")}: KNIFE IT OFF` : "";
+    if (!player.heldBy || player.heldCount >= 5) return "";
+    if (isTouchDevice) return "Tap Roll to get free";
+    const key = code => (inputBindings[code] || code).replace(/^(Key|Digit)/, "").replace("ShiftLeft", "Shift");
+    return `Roll to get free: ${key("ShiftLeft")} + ${key("Space")} + ${key("KeyA")} or ${key("KeyD")}`;
   }
 
   function updateInteractPrompt(raw) {
@@ -24262,12 +24091,10 @@ async function spawnEnemies(wave, options: any = {}) {
       game.multiKillTimer -= dt;
       if (game.multiKillTimer <= 0) game.multiKillCount = 0;
     }
-    if (player.meleeCooldown > 0) player.meleeCooldown = Math.max(0, player.meleeCooldown - dt);
     // Per-gun spread-bloom recovery (rad/s from the spec).
     if (gunState.bloom > 0) {
       gunState.bloom = Math.max(0, gunState.bloom - dt * (GUN_SPECS[currentGun]?.bloomDecay ?? 0.15));
     }
-    if (player.meleeTimer > 0) player.meleeTimer = Math.max(0, player.meleeTimer - dt);
     if (player.pvpDead && player.respawnTimer > 0) {
       player.respawnTimer -= dt;
       if (player.respawnTimer <= 0) respawnLocalPlayer();
@@ -24934,7 +24761,7 @@ async function spawnEnemies(wave, options: any = {}) {
     runtime.leftHand = findLeftHandBone(model);
     runtime.aimPitch = 0;
     runtime.muzzleTimer = 0;
-    runtime.moveState = { f: 0, s: 0, sprinting: false, jumping: false, aiming: false, firing: false, reloading: false, melee: false };
+    runtime.moveState = { f: 0, s: 0, sprinting: false, jumping: false, aiming: false, firing: false, reloading: false };
     runtime.netPitch = 0;
     runtime.netCamY = PLAYER_H;
     runtime.netAds = 0;
@@ -25042,7 +24869,6 @@ async function spawnEnemies(wave, options: any = {}) {
       aiming: !!mouse.aiming,
       firing: !!(gunState.muzzleTimer > 0 || thirdPerson.fireTimer > 0 || mouse.down),
       reloading: !!(gunState.reloadTimer > 0 || thirdPerson.reloadTimer > 0),
-      melee: !!(player.meleeTimer > 0),
       thirdPerson: !!thirdPerson.enabled,
       ads: +viewState.ads.toFixed(3),
       packActive: !!packState.active,
@@ -25401,7 +25227,6 @@ async function spawnEnemies(wave, options: any = {}) {
       pose.dirX = Math.sin(moveDir); pose.dirZ = Math.cos(moveDir);
       avatar.runtime.moveState.firing = !!msg.firing;
       avatar.runtime.moveState.reloading = !!msg.reloading;
-      avatar.runtime.moveState.melee = !!msg.melee;
       avatar.runtime.netPitch = clamp(finiteNumber(msg.pitch, 0), -Math.PI * 0.5, Math.PI * 0.5);
       avatar.runtime.netCamY = clamp(finiteNumber(msg.camY, PLAYER_H + finiteNumber(msg.y, 0)), 0.2, PLAYER_H + 3);
       avatar.runtime.netAds = clamp01(finiteNumber(msg.ads, 0));
@@ -25411,7 +25236,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // HP is display-only on remote avatars; cap at true player max.
       avatar.hp = clamp(finiteNumber(msg.hp, avatar.hp), 0, 100);
       avatar.dead = !!msg.dead;
-      if (gameMode === "pvp" && (msg.firing || msg.melee)) {
+      if (gameMode === "pvp" && msg.firing) {
         avatar.minimapRevealUntil = performance.now() + PVP_MINIMAP_REVEAL_MS;
       }
     } else if (msg.t === "shot") {
@@ -25601,7 +25426,7 @@ async function spawnEnemies(wave, options: any = {}) {
       avatar.root.rotation.y = avatar.curYaw;
 
       const move = avatar.runtime.moveState;
-      if (move.firing || move.melee) avatar.runtime.muzzleTimer = Math.max(avatar.runtime.muzzleTimer || 0, 0.05);
+      if (move.firing) avatar.runtime.muzzleTimer = Math.max(avatar.runtime.muzzleTimer || 0, 0.05);
       const moving = (Math.abs(move.f) > 0.05 || Math.abs(move.s) > 0.05) && avatar.runtime.move?.kind !== "slide";
       const actions = avatar.runtime.actions || {};
       let desired = "idle";
@@ -25614,7 +25439,7 @@ async function spawnEnemies(wave, options: any = {}) {
         else desired = actions.jumpNeutral ? "jumpNeutral" : "jump";
       } else if (move.sprinting && moving) {
         desired = pickSprintLocomotionAction(actions, move.f, move.s);
-      } else if ((move.firing || move.melee || (avatar.runtime.muzzleTimer || 0) > 0.02) && actions.fire) {
+      } else if ((move.firing || (avatar.runtime.muzzleTimer || 0) > 0.02) && actions.fire) {
         desired = "fire";
       } else if (moving) {
         if (Math.abs(move.s) > Math.abs(move.f) * 1.2) desired = move.s < -0.1 && actions.strafeAlt ? "strafeAlt" : "strafe";
@@ -27150,7 +26975,6 @@ async function spawnEnemies(wave, options: any = {}) {
           storyBeats?.update(yaw.position.x, yaw.position.z, game.state === "playing", game.wave - 1);
           updateMysteryBox(dt);
           updateBoxWaypoint();
-          updateKnifeVisual();
           updateCarAlarms(dt);
           updateThings(worldDt);
           // Allow larger removal budgets when wave is clearing; internal function also respects a small time budget
@@ -27440,12 +27264,11 @@ async function spawnEnemies(wave, options: any = {}) {
           thirdPerson.fireTimer = state === 'fire' ? 1 : 0;
           player.velX = speed * (move.s * Math.cos(initialYaw) - move.f * Math.sin(initialYaw));
           player.velZ = speed * (-move.f * Math.cos(initialYaw) - move.s * Math.sin(initialYaw));
-          player.meleeTimer = state.includes('melee') ? .34 : 0;
           thirdPerson.previousHp = state === 'hit' ? 120 : 100;
           thirdPerson.lastMove = { f: 0, s: 0, sprinting: false, jumping: state === 'land' };
           gunState.muzzleTimer = state === 'fire' ? .1 : 0;
           const reviewDuration = state.includes('reload') ? weaponAnim.animSpec.reloadDuration
-            : state === 'death' ? (thirdPerson.actions.death?.getClip().duration || 2) : state === 'melee' ? .34 : 1.2;
+            : state === 'death' ? (thirdPerson.actions.death?.getClip().duration || 2) : 1.2;
           const advance = (dt: number) => {
             elapsed += dt;
             yaw.position.x += player.velX * dt;
@@ -27460,8 +27283,6 @@ async function spawnEnemies(wave, options: any = {}) {
             player.jumpOffset = move.jumping ? Math.max(0,jumpLaunchVelocity()*elapsed - .5*JUMP_GRAVITY*elapsed*elapsed) : 0;
             if (state.includes('turn')) yaw.rotation.y += dt * 2;
             updateThirdPersonCharacter(dt, move);
-            updateKnifeVisual();
-            player.meleeTimer = Math.max(0, player.meleeTimer - dt);
             // Test-only tap: lets tooling (the Blender exporter) read the exact live pose.
             (window as any).__rbAnimRecorder?.(elapsed, thirdPerson);
           };
@@ -27479,7 +27300,7 @@ async function spawnEnemies(wave, options: any = {}) {
             if (landing) while (elapsed < air - .05) advance(1/60);
             return captureAnimationReview(thirdPerson.root, advance, `${currentGun}-${state}`, -1,
               landing ? .45 : move.jumping ? air : reviewDuration,
-              () => [thirdPerson.weapon?.gun, thirdPerson.reloadClip, knifeMesh]);
+              () => [thirdPerson.weapon?.gun, thirdPerson.reloadClip]);
           } finally {
             yaw.position.copy(origin);
             yaw.rotation.y = initialYaw;
@@ -28132,14 +27953,14 @@ async function spawnEnemies(wave, options: any = {}) {
         for (let i = 0; i < Math.round(seconds * 60); i++, clock += 1 / 60) {
           while (todo.length && todo[0][0] <= clock) {
             const what = todo.shift()[1];
-            if (what === "shout") { if (own) player.meleeTimer = .34; else face.shout(1.6); }
+            if (what === "shout") face.shout(own ? .55 : 1.6);
             else if (what === "hurt") { if (own) player.hp = Math.max(30, player.hp - 25); else Object.assign(enemy, { hitSerial: (enemy.hitSerial || 0) + 1, hitDirX: Math.sin(root.rotation.y), hitDirZ: Math.cos(root.rotation.y), hitPower: .8, hitX: .15, hitZ: 0, hitY: 1.25, hitHigh: false }); }
             else if (what === "dead") dead = true;
             else if (what === "spot") { enemy.aggroed = true; face.shout(1.6); }
             else wanted = what === "aim" ? 1 : 0;
           }
           aiming += (wanted - aiming) * .16;
-          if (own) { viewState.ads = aiming; updateThirdPersonCharacter(1 / 60, move); player.meleeTimer = Math.max(0, player.meleeTimer - 1 / 60); }
+          if (own) { viewState.ads = aiming; updateThirdPersonCharacter(1 / 60, move); }
           else if (dead) updateCrewFall(enemy.mesh.userData.clonedGhost, 1 / 60);
           else updateClonedGhostVisual(enemy, 1 / 60, 0, 0, 9, true);
           if (clock < from || i % Math.round(60 / fps)) continue;
@@ -28202,7 +28023,6 @@ async function spawnEnemies(wave, options: any = {}) {
         killEnemy(best);
         return true;
       },
-      triggerMelee: () => meleeAttack(),
       // Multiplayer introspection (Phase 1).
       getNetActive: () => !!(net && net.active),
       getRemoteCount: () => remotePlayers.size,
@@ -28465,10 +28285,6 @@ async function spawnEnemies(wave, options: any = {}) {
       if (e.repeat) return;
       useSlowTime();
     }
-    if (code === "KeyQ") {
-      if (e.repeat) return;
-      meleeAttack();
-    }
     if (code === "KeyX" && !e.repeat) cameraFX.sideTarget = -cameraFX.sideTarget;
     if (code === "KeyI") {
       if (e.repeat) return;
@@ -28711,7 +28527,6 @@ async function spawnEnemies(wave, options: any = {}) {
     holdBtn("tc-jump", () => setKey("Space", true), () => setKey("Space", false));
     // Tap actions -------------------------------------------------------------
     tapBtn("tc-reload", () => { if (game.state === "playing") tryReload(); });
-    tapBtn("tc-melee",  () => { if (game.state === "playing") meleeAttack(); });
     tapBtn("tc-w1",     () => switchGun(GUNS.RIFLE));
     tapBtn("tc-w2",     () => switchGun(GUNS.SHOTGUN));
     tapBtn("tc-w3",     () => switchGun(GUNS.SNIPER));
@@ -28726,20 +28541,20 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     tapBtn("tc-flame",  () => equipFlamethrower());
     // Slow time gets its button when it is earned (updateSlowTime).
-    const knifeBtn = document.getElementById("tc-melee");
-    if (knifeBtn && !document.getElementById("tc-slow")) {
-      const slowBtn = knifeBtn.cloneNode() as HTMLElement;
+    const plainBtn = document.getElementById("tc-reload");
+    if (plainBtn && !document.getElementById("tc-slow")) {
+      const slowBtn = plainBtn.cloneNode() as HTMLElement;
       slowBtn.id = "tc-slow";
       slowBtn.textContent = "Slow";
       slowBtn.style.cssText = "display:none;right:36px;bottom:182px;width:58px;height:58px";
-      knifeBtn.after(slowBtn);
+      plainBtn.after(slowBtn);
     }
     tapBtn("tc-slow",   () => useSlowTime());
-    if (knifeBtn && !document.getElementById("tc-roll")) for (const [id, label, right, bottom] of [["tc-roll", "Roll", 222, 164], ["tc-crouch", "Crouch", 226, 98]] as const) {
-      const button = knifeBtn.cloneNode() as HTMLElement;
+    if (plainBtn && !document.getElementById("tc-roll")) for (const [id, label, right, bottom] of [["tc-roll", "Roll", 222, 164], ["tc-crouch", "Crouch", 226, 98]] as const) {
+      const button = plainBtn.cloneNode() as HTMLElement;
       button.id = id; button.textContent = label;
       button.style.cssText = `right:${right}px;bottom:${bottom}px;width:58px;height:58px;font-size:13px`;
-      knifeBtn.after(button);
+      plainBtn.after(button);
     }
     tapBtn("tc-roll", () => { touchRoll = game.state === "playing"; });
     tapBtn("tc-crouch", () => { touchCrouch = !touchCrouch && game.state === "playing"; });

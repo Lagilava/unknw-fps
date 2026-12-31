@@ -10,9 +10,13 @@ const move = keybindings => savedKeybindings({ keybindings });
 test('keys saved before looking back moved to V are carried over', () => {
   assert.deepEqual(savedKeybindings(null), {});
   assert.deepEqual(move({}), {});
-  assert.deepEqual(move({ KeyV: 'KeyB' }), { KeyQ: 'KeyB' }); // their own melee key stays melee
-  assert.deepEqual(move({ KeyG: 'KeyQ' }), { KeyG: 'KeyQ', KeyQ: 'KeyG' }); // Q was in use
-  assert.deepEqual(move({ KeyE: 'KeyV', KeyV: 'KeyE' }), { KeyE: 'KeyV', KeyQ: 'KeyE', KeyV: 'KeyQ' });
+  assert.deepEqual(move({ KeyV: 'KeyB' }), {}); // B was the knife's, which is gone
+  assert.deepEqual(move({ KeyG: 'KeyQ' }), { KeyG: 'KeyQ' });
+  assert.deepEqual(move({ KeyE: 'KeyV', KeyV: 'KeyE' }), { KeyE: 'KeyV', KeyV: 'KeyE' }); // V was in use
+});
+
+test('a key saved for the knife is dropped', () => {
+  assert.deepEqual(savedKeybindings({ keybindings: { KeyQ: 'KeyG', KeyG: 'KeyQ', KeyV: 'KeyB' }, keyLayout: 2 }), { KeyG: 'KeyQ', KeyV: 'KeyB' });
 });
 
 test('keys saved with the new layout are left alone', () => {

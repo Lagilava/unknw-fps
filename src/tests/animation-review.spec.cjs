@@ -42,7 +42,7 @@ test('capture live animation states from ten views at three phases', async ({ pa
   };
   for(const gun of ['pistol','rifle']) {
     await page.evaluate(g=>window.__rbTest.grantGun(g),gun);
-    for(const state of ['idle','turn','walk','strafe','sprint','jump','land','hit','aim','aim-turn','aim-strafe','reload','reload-strafe','melee','fire','death'])
+    for(const state of ['idle','turn','walk','strafe','sprint','jump','land','hit','aim','aim-turn','aim-strafe','reload','reload-strafe','fire','death'])
       await capture('player',state,gun);
     await page.evaluate(()=>window.__rbTest.reviewAnimation('player','idle'));
   }

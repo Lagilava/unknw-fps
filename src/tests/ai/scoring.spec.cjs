@@ -5,7 +5,7 @@ test.setTimeout(120000);
 
 const URL = "http://127.0.0.1:8000/src/first_person_shooter_room_game%20(1).html?test=1";
 
-test("melee + scoring systems work without breaking the game", async ({ page }) => {
+test("scoring works without breaking the game", async ({ page }) => {
   const errors = [];
   const messages = [];
   page.on("console", m => {
@@ -68,17 +68,12 @@ test("melee + scoring systems work without breaking the game", async ({ page }) 
     expect(multi.k2).toBeGreaterThan(multi.k1);
   }
 
-  // --- Melee does not throw and updates HUD safely ---
-  await page.evaluate(() => { for (let i = 0; i < 3; i++) window.__rbTest.triggerMelee(); });
-  await page.keyboard.press("KeyQ");
-  await page.waitForTimeout(500);
-
   // HUD score reflects internal score.
   const hudScore = await page.locator("#score-val").textContent();
   const internalScore = await page.evaluate(() => window.__rbTest.getScore());
   expect(Number(hudScore.replace(/,/g, ""))).toBe(internalScore);
 
-  await page.screenshot({ path: "test-artifacts/melee-scoring.png" });
+  await page.screenshot({ path: "test-artifacts/scoring.png" });
 
   const fatal = errors.filter(t => !/favicon|Failed to load resource.*404/i.test(t));
   expect(fatal, messages.join("\n")).toEqual([]);

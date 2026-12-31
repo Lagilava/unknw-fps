@@ -7,7 +7,7 @@
 //   stability  whether the body loses its footing (hits add up, then it breaks once and recovers)
 
 export type ImpactWeapon = "rifle" | "shotgun" | "sniper" | "pistol" | "smg" | "lmg" | "dmr" | "akimbo" | "flak"
-  | "melee" | "flame" | "explosion";
+  | "flame" | "explosion";
 export type HitRegion = "head" | "core" | "chest" | "shoulderL" | "shoulderR" | "armL" | "armR" | "lower";
 export type ImpactMaterial = "heavyArmour" | "lightArmour" | "mechanical" | "energy" | "organic" | "circuitry";
 export type BodyKind = "warden" | "seraph" | "cherub" | "clone" | "zombie";
@@ -44,7 +44,6 @@ export const IMPACT_PROFILES: Record<ImpactWeapon, ImpactProfile> = {
   shotgun:   { force: 2.3, stagger: 58, knock: 4.8, sharp: .1, sparks: .55, fragments: .55, wound: .5, woundSize: .22, flash: .85, camera: .09, pitch: .78, volume: .95 },
   sniper:    { force: 2.6, stagger: 75, knock: 5.6, sharp: 1, sparks: 1.5, fragments: .8, wound: .85, woundSize: .12, flash: 1, camera: .07, pitch: .7, volume: 1 },
   flak:      { force: 2.4, stagger: 62, knock: 5.4, sharp: 0, sparks: .7, fragments: .6, wound: .5, woundSize: .26, flash: .85, camera: .1, pitch: .66, volume: 1 },
-  melee:     { force: 1.7, stagger: 45, knock: 2.8, sharp: .3, sparks: .8, fragments: .1, wound: .3, woundSize: .12, flash: .7, camera: .05, pitch: .9, volume: .7 },
   flame:     { force: .16, stagger: .9, knock: .35, sharp: 0, sparks: 0, fragments: 0, wound: .02, woundSize: .3, flash: .12, camera: 0, pitch: 1, volume: 0 },
   explosion: { force: 2.8, stagger: 80, knock: 6.5, sharp: 0, sparks: 1, fragments: .8, wound: .6, woundSize: .34, flash: 1, camera: .1, pitch: .6, volume: 1 },
 };

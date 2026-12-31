@@ -41,13 +41,13 @@ Find the relay marker (shown on screen and on the radar) and stand inside it for
 | Key | Action | | Key | Action |
 |---|---|---|---|---|
 | WASD | Move | | E | Use / buy |
-| Mouse | Aim | | Q | Melee |
-| Left click | Shoot | | G | Slow time (from wave 5) |
-| Right click | Aim down sights | | V | Look behind |
-| Shift | Sprint | | X | Swap shoulder |
-| Space | Jump | | R | Reload |
-| Shift + Space + direction | Roll | | 1–9, wheel | Switch gun |
-| Shift + C | Crouch, or slide while sprinting | | Esc | Pause |
+| Mouse | Aim | | G | Slow time (from wave 5) |
+| Left click | Shoot | | V | Look behind |
+| Right click | Aim down sights | | X | Swap shoulder |
+| Shift | Sprint | | R | Reload |
+| Space | Jump | | 1–9, wheel | Switch gun |
+| Shift + Space + direction | Roll | | Esc | Pause |
+| Shift + C | Crouch, or slide while sprinting | | | |
 
 All keys can be changed in Settings.
 

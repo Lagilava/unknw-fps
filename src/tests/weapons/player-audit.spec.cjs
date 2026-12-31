@@ -46,7 +46,7 @@ test('Player animation and grip audit', async ({ page }) => {
       expect(Math.max(...pathSamples.slice(15,77).map(p=>p.gap))).toBeLessThan(.056);
     }
     const states=['idle','aim-up','aim-down','reload','reload-strafe','fire'];
-    if(['rifle','pistol'].includes(gun)) states.push('walk','run','sprint','back','strafe-left','strafe','turn','aim','aim-turn','aim-strafe','jump','jump-forward','jump-back','aim-jump','land','reload-run','hit','melee','death');
+    if(['rifle','pistol'].includes(gun)) states.push('walk','run','sprint','back','strafe-left','strafe','turn','aim','aim-turn','aim-strafe','jump','jump-forward','jump-back','aim-jump','land','reload-run','hit','death');
     for(const state of states){
       const row=await page.evaluate(async s=>{
         const t=window.__rbTest,r=await t.reviewAnimation('player',s);

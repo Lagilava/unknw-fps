@@ -19,14 +19,6 @@ test('death rewards are immediate and final grounding corrections render from al
   expect(await page.evaluate(()=>window.__rbTest.getDeathVisuals())).toEqual([]);
   expect(await page.evaluate(()=>window.__rbTest.getScore())).toBe(killed.after);
   const report=[];
-  for(const gun of ['pistol','rifle']) {
-    await page.evaluate(g=>window.__rbTest.grantGun(g),gun);
-    const data=await page.evaluate(()=>window.__rbTest.reviewAnimation('player','melee'));
-    const file=`${gun}-melee.png`;
-    fs.writeFileSync(`test-artifacts/animation-review/${file}`,Buffer.from(data.png.split(',')[1],'base64'));
-    report.push({subject:gun,state:'melee',file,views:data.views,frames:data.frames,finite:data.finite});
-    await page.evaluate(()=>window.__rbTest.reviewAnimation('player','idle'));
-  }
   for(const [subject,states] of [['Zombie',['crawl','runCrawl','death']],['Cloned Ghost',['death','idle','walk','run','strafe','retreat','turn','attack','hit']],['Siege Drone',['idle','walk','turn','attack','hit','barrage','death']],['Blink Seraph',['idle','walk','turn','attack','hit','blink','death']],['Null Cherub',['idle','walk','turn','attack','hit','emp','channel','death']]]) {
     await page.evaluate(subject=>window.__rbTest.spawnAt(subject,0,-8),subject);
     for(const state of states) {

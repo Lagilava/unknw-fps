@@ -352,11 +352,9 @@ def impacts():
         tone = np.sin(2 * np.pi * np.cumsum(f) / SR)[:, None] * .18
         body = (n + tone) * env(.32, (0, 0), (.02, 1), (.08, .45), (.32, 0))
         out(f"whizz_{i + 1}", mix((level(body, -15), 0), (level(crack, -15), -3 if i % 2 else -7)), -16)
-    # Melee
+    # A zombie's arm coming
     for i in range(3):
         out(f"swing_{i + 1}", pitch(meta(f"SWSH_Swoosh_OS_0{i + 1}"), -2), -18)
-        kick = level(meta(f"FGHTImpt_Kick_OS_0{i + 1}"), -12)
-        out(f"melee_hit_{i + 1}", mix((kick, 0), (level(trim(load(IMPACT / f"impactPunch_heavy_00{i}.ogg")), -12), 0), (level(meta(f"GOREBone_BonesBreaking_OS_0{i + 1}", .1, .6), -12), -9, .02)), -12)
 
 
 @group

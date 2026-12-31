@@ -31,7 +31,7 @@ be made again for a new head.
 
 - Worker: `crewSay` opens the mouth with the voice, `hurt` in `crew_body.ts` gives pain, `updateCrewFall` lets the face go slack. The eyes
   reach the player before the head does. Beyond 22 m nothing moves.
-- Player (`updatePlayerFace`): the eye off the sights half shuts when aiming, teeth show in a long burst, a shout goes with the knife.
+- Player (`updatePlayerFace`): the eye off the sights half shuts when aiming, teeth show in a long burst.
 - WebGPU: off (`stillFace`).
 
 ## Looking at one
