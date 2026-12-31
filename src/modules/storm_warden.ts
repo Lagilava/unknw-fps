@@ -1239,7 +1239,8 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     matVisor.opacity = damp(matVisor.opacity, visorTarget, (attackFireFlash > 0.3 || empFlash > 0.3) ? 30 : 8, dt);
 
     // ── Arc electricity between rod tips (matches the lightning aesthetic) ───
-    const arcIntensity = clamp01(smoothstep(clamp01((attackWindUp - 0.25) / 0.75)) * 0.85 + rageBlend * 0.5 + attackFireFlash * 0.6);
+    // rig.ownArcs: the game lays real arcs between the rods (modules/arc_fx.ts), and no ring is thrown off.
+    const arcIntensity = rig.ownArcs ? 0 : clamp01(smoothstep(clamp01((attackWindUp - 0.25) / 0.75)) * 0.85 + rageBlend * 0.5 + attackFireFlash * 0.6);
     for (const { arcLine } of rig.arcLines) arcLine.visible = arcIntensity > 0.01;
     if (arcIntensity > 0.01) {
       rig.rods.forEach((r) => { if (!r._wt) r._wt = new THREE.Vector3(); r.tipMesh.getWorldPosition(r._wt); });
@@ -1279,7 +1280,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     auraMat.opacity=(.66+.25*glow)*(1-phaseOut);
     aura.scale.set(.58+dialCharge*1.12,.52+dialCharge*.26,1);
     dischargeRing.rotation.x = isSeraph ? 0 : Math.PI/2;
-    dischargeRing.visible = ringPulseOpacity > 0.01;
+    dischargeRing.visible = !rig.ownArcs && ringPulseOpacity > 0.01;
     if (ringPulseOpacity > 0.01) {
       ringPulseScale += (2.5 + ringPulseScale * 2.8) * dt;
       ringPulseOpacity = damp(ringPulseOpacity, 0, 2.6, dt);

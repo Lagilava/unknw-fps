@@ -78,6 +78,7 @@ Room breach fps11/
 │   │   ├── slow_air.ts                         ← Stone chips, dust and the paths of shots hanging in the air in slow time
 │   │   ├── time_gesture.ts                     ← Plays the reach to that device, animated in Blender
 │   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
+│   │   ├── arc_fx.ts                           ← Lightning, arc rings and charges, suited to the light around them
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
 │   │   ├── surface_hits.ts                     ← Bullet bursts and holes per material
 │   │   ├── blackouts.ts / blackout_props.ts    ← The five blackouts: reason, sky, enemies and opening film of each
@@ -331,6 +332,13 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
 - **Burning enemies**: `emitEnemyBurn` picks a point along the bones (`getBurnLimbs`), or on the
   mesh surface for the boneless drones (`getBurnPoints`), and `flame_jet.emitBody` lights a
   `flameBody` there that rides with the body. See one with `__fxLab.burnBody(true, { speed })`.
+- **Lightning and arc rings** (`modules/arc_fx.ts`; the old zigzag lines and flat rings were called "2000s", the first new version "cartoony": "lightning looks
+  different under different lighting"). `arcFX` draws every bolt, drone ring, charge and crackling warning edge in one mesh and one draw; `spawnLightningEffect` hands over to it.
+  - It suits the light it is in, read off `scene.fog` (`airLight`): in the sun a thin, nearly white line without glow; at night thick, blooming, lighting the street; in fog and dust a
+    wide glow in the colour of the air. Never saturated blue, never a smooth hoop, never one level of zigzag. A new weather needs nothing; check bright and dark ones.
+  - Paths are split over and over (`jagged`), a leader comes first (`leader`), the stroke lights the SAME path again two or three times, then cools into beads. Rings are many arcs that break and catch.
+  - It uses the light the old bolts had: add none. Charges are kept in `waiting` until `update`. The street lies 5 cm above the slab (`floorAt`), and strike_fx lifts its marks there too.
+    WebGPU keeps the old bolts. Look: `__rbTest.castDroneStrike(kind, x, z)`, `__rbTest.arcs()`.
 - **Drone strikes and warnings** (`modules/strike_fx.ts`): everything an ability does to the ground.
   Three instanced meshes (floor quads, shells, beams) plus particles, one shared light. A strike is
   flash → pressure wave → dust and rubble → a glowing scar that cools for ~7 s. `impactFx()` and

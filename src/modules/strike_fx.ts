@@ -17,6 +17,7 @@
 
 import type { ParticleFX, Preset } from "./particle_fx";
 
+import { airLight } from "./arc_fx";
 export type StrikeKind = "strike" | "blink" | "emp";
 /** strike: get out of here. safe: stay in here. blink: something arrives here.
  *  field: the null field about to go off, already at the size it has reached. */
@@ -107,7 +108,8 @@ varying float vR;
 void main() {
   vP = position.xy * ${(2 * REACH).toFixed(2)};
   vR = aPosR.w;
-  vec3 w = vec3(aPosR.x + vP.x * vR, aPosR.y, aPosR.z - vP.y * vR);
+  // The street's paving lies 4 to 6 cm up, and would cover anything drawn at the height of the slab.
+  vec3 w = vec3(aPosR.x + vP.x * vR, aPosR.y + (aPosR.z > 122.0 && aPosR.y < 0.045 ? 0.05 : 0.0), aPosR.z - vP.y * vR);
   vWorld = w.xz;
   vTint = aTint; vState = aState;
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
@@ -121,7 +123,7 @@ varying vec4 vState;
 varying float vR;
 uniform sampler2D uCracks;   // r core, g glow, b tiling noise
 uniform float uTime;
-uniform float uDay;
+uniform float uDay, uBright;   // uBright: how light it is behind the current, 0 night to 1 sun
 float band(float x, float c, float w) { float d = (x - c) / w; return exp(-d * d); }
 mat2 turn(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
 // Distance to the nearest edge of a hexagonal tile, 0 on the edge.
@@ -141,6 +143,7 @@ void main() {
   vec2 rp = turn(seed * 6.283) * vP;
   float ang = atan(rp.y, rp.x);
   float n1 = texture2D(uCracks, vWorld * 0.11 + 0.37).b, n2 = texture2D(uCracks, vWorld * 0.41 - 0.2).b;
+  bool electric = vTint.b > vTint.r;           // blasts and falling loads are warm
   float px = 0.035 / vR;                       // a crisp line: 3.5 cm whatever the radius
   if (kind < 3.5) {
     // ── Warnings ──
@@ -155,6 +158,17 @@ void main() {
       float front = band(r, prog, px * 2.2 + 0.02) * edge;
       float filled = edge * (1.0 - smoothstep(prog - 0.02, prog, r));
       float dash = smoothstep(0.35, 0.45, abs(fract(ang * 1.2732 + uTime * 0.35) - 0.5)) * band(r, 1.0 + px * 3.2, px * 1.3);
+      if (electric) {
+        // Its edge is current that keeps breaking and catching, and what fills it is the charge in the ground.
+        float w1 = texture2D(uCracks, vec2(ang * 0.3979, uTime * 0.55)).b, w2 = texture2D(uCracks, vec2(ang * 0.7958 + 0.3, 0.4 - uTime * 0.8)).b;
+        float g1 = smoothstep(0.38, 0.62, texture2D(uCracks, vec2(ang * 0.2387, uTime * 0.9)).b), g2 = smoothstep(0.42, 0.6, texture2D(uCracks, vec2(ang * 0.3979 + 0.5, 0.7 - uTime * 1.3)).b);
+        float live = band(r + (w1 - 0.5) * 0.16, 0.97, px * 0.55) * g1 + band(r + (w2 - 0.5) * 0.22, 0.95, px * 0.45) * g2;
+        float eat = r + (w1 - 0.5) * 0.24 + (w2 - 0.5) * 0.12;
+        front = band(eat, prog * 1.05, px * 0.5) * edge * (0.25 + g2) * 1.3;
+        filled = edge * (1.0 - smoothstep(prog * 1.05 - 0.10, prog * 1.05, eat)) * (0.12 + 1.5 * smoothstep(0.35, 0.95, n2 * 0.6 + n1 * 0.5)) * (0.45 + 0.55 * r) * mix(0.7, 0.35, uBright);
+        dash = 0.0; rim = rim * 0.28 + live * 1.9; haze *= 0.35 + 0.65 * w2;
+        cr = max(cr, texture2D(uCracks, clamp(turn(2.1) * rp * 0.40 + 0.5, 0.0, 1.0) * vec2(0.5, 1.0) + vec2(seed > 0.5 ? 0.0 : 0.5, 0.0)));
+      }
       float blink = 0.75 + 0.25 * sin(uTime * mix(12.0, 46.0, urgent));
       light = tint * (rim * 1.5 + dash * 1.2 + haze * 0.45 + front * 1.5 + filled * (0.10 + 0.22 * urgent)) * blink;
       light += (tint + 0.5) * cr.r * filled * (0.5 + 2.6 * crawl) * (0.35 + prog);
@@ -184,6 +198,11 @@ void main() {
       alpha = edge * 0.22;
     }
     light *= 1.0 + 0.8 * uDay;
+    if (kind < 0.5 && electric) {
+      // Paler and thinner the brighter it is: a charge in sunlit ground is a glint, not blue paint.
+      float g = dot(light, vec3(0.25, 0.5, 0.25));
+      light = mix(light, vec3(g) * vec3(0.86, 0.98, 1.16), 0.3 + 0.35 * uBright) * mix(1.0, 0.75, uBright); alpha *= mix(1.0, 0.45, uBright);
+    }
   } else if (kind < 6.5) {
     // ── Aftermath ──
     float blink = step(4.5, kind) * step(kind, 5.5), field = step(5.5, kind);
@@ -193,9 +212,18 @@ void main() {
       float at = mix(1.75, 1.08, field) * (1.0 - exp(-3.4 * wave)) / 0.9666;
       float torn = 0.55 + 0.9 * texture2D(uCracks, vec2(ang * 0.48, seed + age * 0.4)).b;
       float hot = (1.0 - wave) * (1.0 - wave);
-      light += (tint + 0.35 * hot * (1.0 - 0.7 * uDay)) * band(r, at, 0.045 + 0.05 * wave) * hot * torn * 2.6;
-      light += tint * band(r, at - 0.12, 0.13) * hot * torn * 0.5;
-      light += (tint * 0.8 + 0.4) * exp(-r * r * 3.0) * exp(-age * 16.0) * 5.0;
+      if (electric && field < 0.5) {
+        // Torn, thin and uneven, never a clean hoop. Daylight leaves little of it.
+        float a1 = texture2D(uCracks, vec2(ang * 0.3979, seed + age * 0.7)).b, a2 = texture2D(uCracks, vec2(ang * 1.1937, seed * 2.0 - age)).b;
+        float rag = r + (a1 - 0.5) * 0.16 + (a2 - 0.5) * 0.10;
+        light += (tint + 0.35 * hot) * band(rag, at, 0.016 + 0.02 * wave) * hot * smoothstep(0.4, 0.75, a2) * mix(2.0, 0.7, uBright);
+        light += tint * smoothstep(at - 0.55, at, rag) * (1.0 - smoothstep(at, at + 0.05, rag)) * hot * a2 * a2 * mix(0.5, 0.08, uBright);
+        light += (tint * 0.8 + 0.4) * exp(-r * r * 3.0) * exp(-age * 16.0) * mix(4.0, 1.5, uBright);
+      } else {
+        light += (tint + 0.35 * hot * (1.0 - 0.7 * uDay)) * band(r, at, 0.045 + 0.05 * wave) * hot * torn * 2.6;
+        light += tint * band(r, at - 0.12, 0.13) * hot * torn * 0.5;
+        light += (tint * 0.8 + 0.4) * exp(-r * r * 3.0) * exp(-age * 16.0) * 5.0;
+      }
     }
     float cool = exp(-age * 1.5), settled = exp(-age * 0.55) * (1.0 - smoothstep(4.0, 6.5, age));
     if (field < 0.5) {
@@ -238,7 +266,7 @@ void main() {
 const SHELL_VERT = /* glsl */ `
 attribute vec4 aPosR;
 attribute vec4 aTint;     // colour, kind (0 pressure, 1 null field)
-attribute vec4 aState;    // t 0..1, squash, seed
+attribute vec4 aState;    // t 0..1, squash, seed, 1 for a discharge
 varying vec3 vN;
 varying vec3 vView;
 varying vec3 vUnit;
@@ -261,7 +289,7 @@ varying vec4 vState;
 varying float vR;
 uniform sampler2D uCracks;
 uniform float uTime;
-uniform float uDay;
+uniform float uDay, uBright;
 float hexEdge(vec2 p) {
   vec2 s = vec2(1.0, 1.7320508);
   vec2 a = mod(p, s) - s * 0.5, b = mod(p - s * 0.5, s) - s * 0.5;
@@ -291,7 +319,8 @@ void main() {
   }
   // From inside, the shell right in front of the lens must not blind the player.
   light *= smoothstep(0.3, 2.5, away);
-  light *= mix(vec3(1.0), vTint.rgb * 1.1, 0.7 * uDay);
+  if (vState.w > 0.5) light = mix(light, vec3(dot(light, vec3(0.25, 0.5, 0.25))), 0.4) * mix(0.35, 0.07, uBright); // a discharge shivers the air, it is no glass dome
+  else light *= mix(vec3(1.0), vTint.rgb * 1.1, 0.7 * uDay);
   gl_FragColor = vec4(light, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -438,6 +467,8 @@ export interface Zone {
   /** 0..1 overall brightness. */
   fade: number;
   seed: number;
+  /** Taken away. */
+  gone?: boolean;
 }
 
 export function createStrikeFX(THREE: any, scene: any, particles: () => ParticleFX | null | undefined, low = false) {
@@ -453,7 +484,7 @@ export function createStrikeFX(THREE: any, scene: any, particles: () => Particle
     return key;
   }
 
-  const uniforms = { uCracks: { value: crackTexture(THREE) }, uTime: { value: 0 }, uDay: { value: 1 } };
+  const uniforms = { uCracks: { value: crackTexture(THREE) }, uTime: { value: 0 }, uDay: { value: 1 }, uBright: { value: 1 } };
   const material = (vertexShader: string, fragmentShader: string, side: any, blending: any) => new THREE.ShaderMaterial({
     uniforms, vertexShader, fragmentShader, side, transparent: true, depthWrite: false, ...blending,
   });
@@ -480,8 +511,8 @@ export function createStrikeFX(THREE: any, scene: any, particles: () => Particle
   const rand = (a: number, b: number) => a + Math.random() * (b - a);
   let timeScale = 1;
 
-  function shell(x: number, y: number, z: number, radius: number, color: number, life: number, field = 0, squash = 0.7) {
-    keep(domes, { x, y, z, radius, rgb: rgb(color), life, age: 0, field, squash, seed: Math.random() }, SHELLS);
+  function shell(x: number, y: number, z: number, radius: number, color: number, life: number, field = 0, squash = 0.7, faint = false) {
+    keep(domes, { x, y, z, radius, rgb: rgb(color), life, age: 0, field, squash, faint, seed: Math.random() }, SHELLS);
   }
 
   /** A shaft of light between two points, dying in `life` seconds. */
@@ -503,7 +534,7 @@ export function createStrikeFX(THREE: any, scene: any, particles: () => Particle
     flashes.push({ x, z, y: 1.1, rgb: rgb(color), age: 0, power: kind === "emp" ? 34 : kind === "blink" ? 38 : 60 });
     if (flashes.length > 6) flashes.shift();
     if (kind === "emp") shell(x, 0, z, radius, color, 0.7, 1, 0.62);
-    else shell(x, 0, z, radius * (kind === "blink" ? 0.9 : 1.35), color, 0.17, 0, kind === "blink" ? 1.3 : 0.28);
+    else shell(x, 0, z, radius * (kind === "blink" ? 0.9 : 1.35), color, 0.17, 0, kind === "blink" ? 1.3 : 0.28, (color & 255) > color >> 16);
     if (!fx) return;
     const at = { x, y: floor + 0.08, z }, up = { x: 0, y: 1, z: 0 };
     fx.emit("strikeFlash", { x, y: 0.35, z }, up, { scale: size * 0.8 });
@@ -532,7 +563,7 @@ export function createStrikeFX(THREE: any, scene: any, particles: () => Particle
     const zone: Zone = { x, z, y, radius, color, kind, progress: 0, fade: 0, seed: Math.random() };
     return keep(zones, zone, ZONES);
   }
-  function removeZone(zone: Zone) { const i = zones.indexOf(zone); if (i >= 0) zones.splice(i, 1); }
+  function removeZone(zone: Zone) { zone.gone = true; const i = zones.indexOf(zone); if (i >= 0) zones.splice(i, 1); }
 
   /** Sparks drawn in to a drone gathering a charge. Call every frame. */
   const pull = { due: 0 };
@@ -548,6 +579,7 @@ export function createStrikeFX(THREE: any, scene: any, particles: () => Particle
   function update(dt: number) {
     dt = Math.max(0, dt) * timeScale;
     uniforms.uTime.value = (uniforms.uTime.value + dt) % 600;
+    uniforms.uBright.value = airLight(scene, uniforms.uDay.value);
     const fx = particles();
 
     ground.begin();
@@ -580,7 +612,7 @@ export function createStrikeFX(THREE: any, scene: any, particles: () => Particle
       d.age += dt;
       const t = d.age / d.life;
       if (t >= 1) { domes.splice(i, 1); continue; }
-      shells.push(d.x, d.y, d.z, d.radius * (1 - Math.pow(1 - t, 3)) + 0.05, ...d.rgb, d.field, t, d.squash, d.seed, 0);
+      shells.push(d.x, d.y, d.z, d.radius * (1 - Math.pow(1 - t, 3)) + 0.05, ...d.rgb, d.field, t, d.squash, d.seed, d.faint ? 1 : 0);
     }
     shells.end();
 
@@ -599,7 +631,8 @@ export function createStrikeFX(THREE: any, scene: any, particles: () => Particle
       const f = flashes[i];
       f.age += dt;
       if (f.age > 1.4) { flashes.splice(i, 1); continue; }
-      const power = f.power * (Math.exp(-f.age * 11) + 0.09 * Math.exp(-f.age * 2.6) * (0.7 + 0.3 * Math.sin(f.age * 71)));
+      // The sun drowns a spark. Fire is let off: a blast has to be felt at noon too.
+      const power = f.power * (f.rgb[2] > f.rgb[0] ? 1 - .8 * uniforms.uBright.value : 1) * (Math.exp(-f.age * 11) + 0.09 * Math.exp(-f.age * 2.6) * (0.7 + 0.3 * Math.sin(f.age * 71)));
       if (power > best) { best = power; light.color.setRGB(f.rgb[0], f.rgb[1], f.rgb[2]); light.position.set(f.x, f.y, f.z); }
     }
     light.intensity = best;

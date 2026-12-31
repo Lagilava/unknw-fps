@@ -72,6 +72,7 @@ import { initPhysics, buildStaticWallColliders, buildExteriorColliders, physicsB
          initDebrisPool, spawnDebrisBurst, spawnCasing, updateDebris, forEachDebris, DEBRIS_POOL_SIZE } from "./modules/physics";
 import { createParticleFX, type ParticleFX } from "./modules/particle_fx";
 import { createStrikeFX, type StrikeFX, type ZoneKind } from "./modules/strike_fx";
+import { createArcFX, type ArcFX } from "./modules/arc_fx";
 import { createBulletMarks, defineSurfaceHits, emitSurfaceHit } from "./modules/surface_hits";
 import { SURFACE_IMPACTS, getImpactSurface, normalizeImpactSurface, drawImpactDecal, type ImpactSurface } from "./modules/surface_impacts";
 import { celestialPlates } from "./modules/celestial_plates.js";
@@ -4066,6 +4067,8 @@ function createLightningEffect() {
     // With WebGL the ring is only the clock: strike_fx draws the warning itself.
     ring.zone = strikeFX?.addZone(x, z, radius, color, (opts.kind ?? "strike") as ZoneKind) ?? null;
     ring.mesh.visible = !ring.zone;
+    // Arcs hop along its edge. Shelter stays calm, and a falling load is no electricity.
+    if (ring.zone && ring.zone.kind !== "safe" && (color & 255) > color >> 16) arcFX?.warn(ring.zone);
     ring.mesh.position.set(x, opts.y ?? 0.06, z);
     ring.mesh.material.color.setHex(color);
     ring.mesh.material.opacity = 0;
@@ -4137,7 +4140,7 @@ function createLightningEffect() {
 
   function warmLightningShaders() {
     const effects = [];
-    for (let i = 0; i < LIGHTNING_POOL_SIZE; i++) {
+    for (let i = 0; i < (arcFX ? 0 : LIGHTNING_POOL_SIZE); i++) {
       const effect = checkoutLightningEffect();
       effect.positions[0] = 900;
       effect.positions[1] = -900;
@@ -4493,11 +4496,26 @@ function createLightningEffect() {
 
   // Drone strikes and warnings (modules/strike_fx.ts) and bullet holes (surface_hits.ts).
   // Both are custom shaders, so WebGPU keeps the plain meshes they replaced.
+  // All lightning (arc_fx.ts) likewise: with WebGPU the pooled line bolts below still draw it.
+  let arcFX: ArcFX | null = null;
   let strikeFX: StrikeFX | null = null;
   let bulletMarks: ReturnType<typeof createBulletMarks> | null = null;
   let abilityImpacts: StrikeFX | ReturnType<typeof createAbilityImpacts> | null = null;
   const celestialFX = createCelestialFX(THREE,scene,camera,lowEndMode);
   const celestialContact = new THREE.Vector3();
+  const arcPoints = { core: new THREE.Vector3(), tips: [] as any[], hands: [new THREE.Vector3(), new THREE.Vector3()] };
+  /** Arcs climbing between a drone's rods and hands while it winds something up. */
+  function chargeArcs(rig, enemy, dt) {
+    if (!enemy?.alive || !(dt > 0)) return;
+    const winding = enemy.phaseOut > 0 ? 1 - (enemy.blinkHold ?? .18) / .35 : enemy.empWindUp > 0 ? 1 - enemy.empWindUp / .6 : enemy.megaBlastTimer > 0 || enemy.barrageActive ? .7
+      : enemy.lightningWindUp > 0 ? 1 - enemy.lightningWindUp / (enemy.lightningWindUpDuration || .34) : 0;
+    const amount = clamp01(Math.max(winding, enemy.hp < enemy.maxHp * .4 ? .16 : 0)); // badly hurt, it shorts now and then
+    rig.reactorCore.getWorldPosition(arcPoints.core);
+    const seen = arcPoints.core.distanceToSquared(yaw.position) < (lowEndMode ? 21 * 21 : 42 * 42);
+    rig.rods.forEach((rod, i) => rod.tipMesh.getWorldPosition(arcPoints.tips[i] ??= new THREE.Vector3())); arcPoints.tips.length = rig.rods.length;
+    rig.forearmR.getWorldPosition(arcPoints.hands[0]); rig.forearmL.getWorldPosition(arcPoints.hands[1]);
+    arcFX.charge(enemy, arcPoints, getLightningTint(enemy).ring, seen ? amount : 0, Math.min(dt, .05));
+  }
   /** Sparks streaming in to a drone that is winding something up. */
   function gatherCharge(core, enemy, dt) {
     if (!strikeFX || !enemy?.alive || !(dt > 0)) return;
@@ -4526,6 +4544,7 @@ function createLightningEffect() {
       abilityImpacts = createAbilityImpacts(THREE, scene, lowEndMode ? 6 : 12, rendererBackend);
     } else {
       abilityImpacts = strikeFX = createStrikeFX(THREE, scene, () => particleFX, lowEndMode);
+      arcFX = createArcFX(THREE, scene, () => particleFX, { light: getSharedLightningLight(), low: lowEndMode });
       bulletMarks = createBulletMarks(THREE, scene, lowEndMode ? 64 : 160);
     }
     // The jet emitter is shared with src/fx_lab.html, which drives this exact
@@ -4559,7 +4578,7 @@ function createLightningEffect() {
       bulletHolePool.push({ mesh, life: 0, maxLife: 0, surface: "wall", baseScale: 0.27 });
     }
 
-    for (let i = 0; i < LIGHTNING_POOL_SIZE; i++) {
+    for (let i = 0; i < (arcFX ? 0 : LIGHTNING_POOL_SIZE); i++) {
       lightningPool.push(createLightningEffect());
     }
   }
@@ -11013,11 +11032,12 @@ function createLightningEffect() {
       // existing `mixer` contract so all the per-frame `userData.mixer.update(dt)`
       // call sites (gameplay + warmup) drive it with zero further changes.
       root.userData.wardenAnim = warden;
+      warden.rig.ownArcs = !!arcFX;
       warden.onDeath = (event, at) => droneDeathBeat(root.userData.enemyRef, event, at);
       root.userData.mixer = { update: (dt) => {
         warden.update(dt,root.userData.enemyRef);
         if (warden.fault) armourFault(root.userData.enemyRef, warden.fault);
-        celestialFX.charge(warden.rig.reactorCore,root.userData.enemyRef);
+        if (arcFX) chargeArcs(warden.rig, root.userData.enemyRef, dt); else celestialFX.charge(warden.rig.reactorCore,root.userData.enemyRef);
         gatherCharge(warden.rig.reactorCore,root.userData.enemyRef,dt);
       }};
       root.userData.walkAction = null;
@@ -12412,7 +12432,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const size = kind === "warden" ? 1.15 : kind === "seraph" ? .8 : .95;
       particleFX?.emit("core:burst", at, FAULT_UP, { intensity: size, scale: size, light });
       particleFX?.emit("core:energy", at, FAULT_UP, { intensity: size, color: enemy.hitTint });
-      celestialFX.burst(kind, "release", at, 1.1 * size);
+      if (arcFX) arcFX.corona(at, getLightningTint(enemy).ring, 1.7 * size, 14); else celestialFX.burst(kind, "release", at, 1.1 * size);
       woundDirTmp.set(enemy.hitDirX || 0, 0, enemy.hitDirZ || 0);
       armourDebris?.burst(at, FAULT_UP, woundDirTmp, lowEndMode ? 5 : kind === "warden" ? 12 : 9, droneColours(enemy), { speed: 3.6 * size, size: .15, vx: (enemy.smoothVelX || 0) * .8, vz: (enemy.smoothVelZ || 0) * .8 });
       sfxCoreBurst(at, kind);
@@ -13467,6 +13487,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function impactFx(x, y, z, color, radius = 2, kind = "strike") {
     abilityImpacts?.spawn(x, y, z, color, radius, kind as any);
+    if (kind === "emp") arcFX?.ring(x, .5, z, radius, color, .5, .9);
     if (strikeFX) {
       // The ground jumps. Harder the closer it lands; the hit itself adds its own.
       const near = 1 - Math.hypot(x - yaw.position.x, z - yaw.position.z) / 16;
@@ -13478,7 +13499,21 @@ async function spawnEnemies(wave, options: any = {}) {
     if(kind==='emp')celestialFX.burst('cherub','release',celestialContact.set(x,y,z),radius,true);
   }
 
+  const arcFrom = new THREE.Vector3(), arcTo = new THREE.Vector3();
   function spawnLightningEffect(start, end, power = 1, options: any = {}) {
+    if (arcFX) {
+      const color = (options.tint || LIGHTNING_DEFAULT_TINT).ring, lands = options.rings === true;
+      if (lands) impactFx(end.x, end.y, end.z, color, Math.min(3.2, .8 + power), power < 1 ? "blink" : "strike");
+      if (lands && power < 1) {
+        // The Seraph: gone from here, there again.
+        arcFX.corona(arcFrom.copy(start).setY(start.y + 1.2), color, 1.3, 9); arcFX.corona(arcTo.copy(end).setY(end.y + 1.2), color, 1.7, 13);
+        arcFX.strike(arcFrom, arcTo, color, { power: .9 });
+        return;
+      }
+      if (lands && start.y < 20) arcFX.corona(start, color, 1.5);
+      arcFX.strike(start, end, color, { power: lands || power >= 1.9 ? power : power * .65 });
+      return;
+    }
     const lowEndLateWave = lowEndMode && game.wave >= 6;
     const maxActive = options.maxActive ?? (lowEndLateWave ? 7 : lowEndMode ? 9 : LIGHTNING_POOL_SIZE);
     if (lightningEffects.length >= maxActive) recycleLightningEffect(lightningEffects.shift());
@@ -13885,12 +13920,15 @@ async function spawnEnemies(wave, options: any = {}) {
       const reach = novaRadius * (0.7 + Math.random() * 0.3);
       teslaBranchTmp.set(cx + Math.cos(angle) * reach, 0.06, cz + Math.sin(angle) * reach);
       const opts = { segments: 9, branches: 2, sourceBranches: 1, jitter: 0.34, lift: 0.04, life: 0.09, rings: i === 0, electric: true, maxActive: LIGHTNING_MAX_VISIBLE_EFFECTS, tint };
-      spawnLightningEffect(enemyShotOriginTmp, teslaBranchTmp, 1.2, opts);
+      spawnLightningEffect(enemyShotOriginTmp, teslaBranchTmp, 1.2, arcFX ? { ...opts, rings: false } : opts);
       if (i % 2 === 0) broadcastCoopLightningFx(enemyShotOriginTmp, teslaBranchTmp, 1.2, { enemy: ensureCoopEnemyNetId(enemy), ...opts });
     }
     if (strikeFX) {
       impactFx(cx, 0.08, cz, tint.ring, 3.4, "strike");
-      strikeFX.shell(cx, 0, cz, novaRadius, tint.ring, 0.38, 0, 0.5);
+      if (arcFX) {
+        arcFX.ring(cx, .9, cz, novaRadius, tint.ring, .5, 1.15); arcFX.ring(cx, .4, cz, novaRadius * .72, tint.ring, .4, .7);
+        arcFX.strike(enemyShotOriginTmp, teslaBranchTmp.set(cx, .06, cz), tint.ring, { power: 1.6 });
+      } else strikeFX.shell(cx, 0, cz, novaRadius, tint.ring, 0.38, 0, 0.5);
     }
     if (!strikeFX) spawnImpactParticles(new THREE.Vector3(cx, 0.05, cz), lanceUpTmp, 2.6, "energyImpact");
 
@@ -13931,7 +13969,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const dist = Math.hypot(px - enemy.mesh.position.x, pz - enemy.mesh.position.z);
 
     spawnWardenCorona(enemy, nodes, 2);
-    celestialFX.burst(celestialKind(enemy.typeName),'release',getEnemyHitCenter(enemy,celestialContact),1.18);
+    if (arcFX) arcFX.corona(getEnemyHitCenter(enemy, celestialContact), getLightningTint(enemy).ring, 1.6);
+    else celestialFX.burst(celestialKind(enemy.typeName),'release',getEnemyHitCenter(enemy,celestialContact),1.18);
 
     // Close → radial nova (punish crowding); otherwise → aimed arc lance.
     if (dist < 6.2) fireWardenStormNova(enemy, px, pz, spec, targetInfo, canDamagePlayer, nodes);
@@ -13984,6 +14023,10 @@ async function spawnEnemies(wave, options: any = {}) {
     for (let i = enemy.barrageQueue.length - 1; i >= 0; i--) {
       const s = enemy.barrageQueue[i];
       s.t -= dt;
+      if (arcFX && !s.led && s.t > 0 && s.t < .08) {
+        s.led = true; // the faint feeler the stroke will follow
+        arcFX.leader(megaBlastOriginTmp.set(s.x, 34, s.z), megaBlastEndTmp.set(s.x, .06, s.z), getLightningTint(enemy).ring, .08);
+      }
       if (s.t > 0) continue;
       enemy.barrageQueue.splice(i, 1);
       detonateTelegraphRing(s.ring);
@@ -14291,7 +14334,8 @@ async function spawnEnemies(wave, options: any = {}) {
     const origin = enemyShotOriginTmp.set(enemy.mesh.position.x, enemy.mesh.position.y + 0.45, enemy.mesh.position.z);
     const arcCount = deviceProfile.tier === "low" ? 3 : 4;
     const empTint = getLightningTint(enemy);
-    celestialFX.burst('cherub','release',getEnemyHitCenter(enemy,celestialContact),1.28);
+    if (arcFX) arcFX.corona(getEnemyHitCenter(enemy, celestialContact), empTint.ring, 1.6);
+    else celestialFX.burst('cherub','release',getEnemyHitCenter(enemy,celestialContact),1.28);
     impactFx(origin.x, 0.1, origin.z, empTint.ring, spec.radius, "emp");
     broadcastCoopFx("abilityImpact", { x: origin.x, z: origin.z, radius: spec.radius, enemy: ensureCoopEnemyNetId(enemy) });
     for (let i = 0; i < arcCount; i++) {
@@ -14332,6 +14376,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function updateLightningEffects(dt) {
     celestialFX.update(dt);
     abilityImpacts?.update(dt);
+    if (arcFX) { arcFX.update(dt, camera, renderer.domElement.height * (upscalePass?.enabled ? quality.scale : 1) || 1080); return; }
     camera.getWorldPosition(cameraWorldTmp);
     for (let i = lightningEffects.length - 1; i >= 0; i--) {
       const effect = lightningEffects[i];
@@ -16460,7 +16505,8 @@ async function spawnEnemies(wave, options: any = {}) {
     } else if (event.type === "overload") {
       thingVoices.set(thing.id, voice("generator_over", { volume: .85, near: 9, jitter: 0 }));
       if (!isCoopGuest()) Object.assign(soundLure, { x, z, until: Math.max(soundLure.until, performance.now() / 1000 + GENERATOR.seconds) });
-      strikeFX?.shell(x, 0, z, GENERATOR.reach, 0x7fd8ff, .55, 0, .5); // how far it reaches, once. No field on the ground: that is the Cherub's, and means danger
+      if (arcFX) arcFX.ring(x, .5, z, GENERATOR.reach, 0x7fd8ff, .55, 1);
+      else strikeFX?.shell(x, 0, z, GENERATOR.reach, 0x7fd8ff, .55, 0, .5); // how far it reaches, once. No field on the ground: that is the Cherub's, and means danger
     } else if (event.type === "arc") {
       shockAround(thing);
     } else if (event.type === "calm") {
@@ -22761,7 +22807,12 @@ async function spawnEnemies(wave, options: any = {}) {
             if (!selfCentred) sfxStrikeMark(px, pz, _windUpDuration);
           }
           const casting = enemy.lightningWindUp > 0;
-          enemy.lightningWindUp = Math.max(0, (enemy.lightningWindUp || 0) - dt);
+          const fuse = enemy.lightningWindUp || 0;
+          enemy.lightningWindUp = Math.max(0, fuse - dt);
+          if (arcFX && isSmartSiege && dist >= 6.2 && fuse >= .08 && enemy.lightningWindUp < .08 && enemy.lightningWindUp > 0 && Number.isFinite(enemy.lightningAimX)) {
+            getTeslaStrikeOrigin(enemy, 0, enemyShotOriginTmp);
+            arcFX.leader(enemyShotOriginTmp, lanceAimTmp.set(enemy.lightningAimX, .06, enemy.lightningAimZ), getLightningTint(enemy).ring, .08);
+          }
           if (casting && enemy.lightningWindUp <= 0) {
             if (enemy.telegraphRing) { detonateTelegraphRing(enemy.telegraphRing); enemy.telegraphRing = null; }
             fireSiegeLightning(enemy, px, pz, enemyTarget);
@@ -27168,6 +27219,7 @@ async function spawnEnemies(wave, options: any = {}) {
     flameJetFX?.clearResidue();
     abilityImpacts?.clear();
     bulletMarks?.clear();
+    arcFX?.clear();
     celestialFX.clear();
     for (const t of tracers) recycleTracer(t);
     tracers.length = 0;
@@ -27539,9 +27591,11 @@ async function spawnEnemies(wave, options: any = {}) {
       },
       droneZone: (kind: ZoneKind, x: number, z: number, radius: number, progress = .7) => {
         const zone = strikeFX?.addZone(x, z, radius, kind === 'strike' ? 0x77cfff : kind === 'blink' ? 0xb28cff : 0x62ffd6, kind);
-        if (zone) { zone.progress = progress; zone.fade = 1; }
+        if (zone) { zone.progress = progress; zone.fade = 1; if (kind !== 'safe') arcFX?.warn(zone); }
       },
-      clearDroneFx: () => { abilityImpacts?.clear(); particleFX?.clear(); },
+      /** Lightning now: points drawn, discharges alive, how bright it takes the place to be (0 night, 1 sun). */
+      arcs: () => arcFX && { points: arcFX.points, live: arcFX.live, bright: arcFX.bright },
+      clearDroneFx: () => { abilityImpacts?.clear(); arcFX?.clear(); particleFX?.clear(); },
       /** One round from the camera into whatever it looks at. */
       shootSurface: (gunType: GunType = GUNS.RIFLE, dx = 0, dy = 0) => {
         raycaster.setFromCamera(new THREE.Vector2(dx, dy), camera);
@@ -29052,9 +29106,10 @@ async function spawnEnemies(wave, options: any = {}) {
       new THREE.Vector3(yaw.position.x, .1, yaw.position.z - 2),
       1, { electric: true, rings: true }
     );
+    if (arcFX) updateLightningEffects(.01); // its ribbons are laid here
     renderScene();
     updateLightningEffects(1);
-    abilityImpacts.clear();
+    abilityImpacts.clear(); arcFX?.clear();
     for (const { enemy, mesh, hpBar } of primedVisibility) {
       enemy.mesh.visible = mesh;
       if (enemy.hpBar?.mesh) enemy.hpBar.mesh.visible = hpBar;
