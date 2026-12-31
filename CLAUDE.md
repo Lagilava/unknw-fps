@@ -368,6 +368,10 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   little (`flicker`, `sway` in `FLAMETHROWER_CONFIG.lighting`). Free: the light is always there, only its numbers change. This is not an optimisation — creating a
   light for the fire would relink every shader in the scene (see the light-count
   invariant below). The blackout exposure also lifts with the jet's flicker.
+- **Fire already out of the jet lights its surroundings too** (asked for: "the fire ... on the walls and ground and enemies, there is no light on that fire!").
+  `fires()` in `flame_jet.ts` gathers burning patches into points, `updateAftermathLight` adds burning bodies, and ArenaPost's JOIN
+  adds their light from the depth (`uFires`, up to `FIRE_LIGHTS` 8; normal from `dFdx`/`dFdy`, wrapped, soft, each fire flickering on its own).
+  No real lights, nothing recompiles. Numbers in `FLAMETHROWER_CONFIG.aftermath`. Without ArenaPost (lower levels) `gunFlash` stands in the strongest fire while the trigger is off.
 
 ### `src/fx_lab.html` — the VFX lab (dev-only, like `dev.html`)
 

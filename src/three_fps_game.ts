@@ -18653,12 +18653,51 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
+  // The light of fire already out of the jet: burning fuel on the ground and walls, and burning bodies.
+  // No real lights (the light-count invariant): ArenaPost adds it from these points, read off the depth.
+  // Without ArenaPost (lower graphics levels) the one permanent gunFlash light stands in the strongest fire
+  // while the trigger is not held.
+  const aftermath = { list: new Float32Array(4 * 8), count: 0, clock: 0, best: -1, parked: false };
+  const aftermathTmp = new THREE.Vector3(), aftermathColor = new THREE.Color();
+  function updateAftermathLight(dt) {
+    const A = FLAMETHROWER_CONFIG.aftermath, out = aftermath.list, max = 8;
+    aftermath.clock = (aftermath.clock + dt) % 600;
+    let n = flameJetFX?.fires ? flameJetFX.fires(out, max - 2, aftermath.clock) : 0;
+    // Burning bodies: the strongest few, nearest first when there are more than fit.
+    for (let e = 0; e < enemies.length; e++) {
+      const enemy = enemies[e];
+      if (!enemy.alive || !(enemy.burnTimer > 0) || !enemy.mesh?.visible) continue;
+      getEnemyHitCenter(enemy, aftermathTmp);
+      const ph = e * 1.7 + 4.1, t = aftermath.clock;
+      const f = .5 * Math.sin(t * 13.7 + ph) + .3 * Math.sin(t * 24.9 + ph * 2.3) + .2 * Math.sin(t * 46.1 + ph * 3.7);
+      const power = A.body * Math.min(1, enemy.burnTimer / 0.6) * (1 + A.flicker * f);
+      let slot = n;
+      if (n >= max) {
+        let weak = 0; for (let k = 1; k < n; k++) if (out[k * 4 + 3] < out[weak * 4 + 3]) weak = k;
+        if (out[weak * 4 + 3] >= power) continue;
+        slot = weak;
+      } else n++;
+      const o = slot * 4; out[o] = aftermathTmp.x; out[o + 1] = aftermathTmp.y; out[o + 2] = aftermathTmp.z; out[o + 3] = power;
+    }
+    aftermath.count = n;
+    aftermath.best = -1;
+    for (let k = 0; k < n; k++) if (aftermath.best < 0 || out[k * 4 + 3] > out[aftermath.best * 4 + 3]) aftermath.best = k;
+    if (arenaPass) {
+      const fire = arenaPass.fire;
+      fire.count = arenaPass.enabled ? n : 0;
+      for (let k = 0; k < n; k++) fire.list[k].set(out[k * 4], out[k * 4 + 1], out[k * 4 + 2], out[k * 4 + 3]);
+      aftermathColor.setHex(A.color);
+      fire.light.set(aftermathColor.r, aftermathColor.g, aftermathColor.b, A.fall); fire.reach = A.reach;
+    }
+  }
+
   function updateFlamethrower(dt) {
     syncIncineratorModel();
     updateBurningEnemies(dt);
     // Fuel left burning where the jet landed keeps going after release (and past
     // the end of the blackout), so it runs before any early-out below.
     flameJetFX?.updateResidue(dt);
+    updateAftermathLight(dt);
     if (!flameEquipped()) {
       if (flameState.throttle > 0 || flameState.wasFiring) {
         flameState.throttle = 0;
@@ -23366,7 +23405,17 @@ async function spawnEnemies(wave, options: any = {}) {
       gunFlashMuzzleTmp.set(flameState.light.x, flameState.light.y, flameState.light.z);
       gunFlashMuzzleTmp.applyMatrix4(camera.matrixWorldInverse);
       gunFlash.position.copy(gunFlashMuzzleTmp);
+    } else if (!(arenaPass?.enabled) && aftermath.count > 0 && aftermath.best >= 0 && rawGunFlashIntensity < 6) {
+      // No ArenaPost to light the burning fuel and bodies: the permanent light stands in the strongest fire.
+      const o = aftermath.best * 4;
+      gunFlash.intensity = Math.min(aftermath.list[o + 3] * 12, FLAMETHROWER_CONFIG.lighting.playMax);
+      gunFlash.color.setHex(FLAMETHROWER_CONFIG.aftermath.color);
+      gunFlash.distance = 14;
+      gunFlashMuzzleTmp.set(aftermath.list[o], aftermath.list[o + 1], aftermath.list[o + 2]).applyMatrix4(camera.matrixWorldInverse);
+      gunFlash.position.copy(gunFlashMuzzleTmp);
+      aftermath.parked = true;
     } else {
+    aftermath.parked = false;
     // With the eye at the gun its own flash would bleach the metal white.
     gunFlash.intensity = Math.min(rawGunFlashIntensity, MAX_GUN_FLASH_INTENSITY) * (1 - 0.85 * (cameraFX.sightT || 0));
     gunFlash.color.setHex(baseGunColorHex);
@@ -23647,6 +23696,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // While the incinerator burns, the light sits down the stream (placed above). Pulling it back
     // into the nozzle here every frame is why the fire once lit only the gun and the player's arms.
     if (flameState.lightActive && flameState.light.intensity > 0.01) return;
+    if (aftermath.parked) return;
     const lightWeapon = getActiveWeaponForShot();
     if (lightWeapon?.muzzle) {
       getActiveMuzzleWorld(muzzleWorldTmp);
@@ -27267,6 +27317,7 @@ async function spawnEnemies(wave, options: any = {}) {
     particleFX?.clear();
     armourDebris?.clear();
     flameJetFX?.clearResidue();
+    aftermath.count = 0; if (arenaPass) arenaPass.fire.count = 0;
     abilityImpacts?.clear();
     bulletMarks?.clear();
     arcFX?.clear();
