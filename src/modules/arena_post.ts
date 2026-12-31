@@ -214,6 +214,9 @@ const JOIN = /* glsl */`
   uniform vec2 uStruck; // where the player is on the screen
   uniform vec3 uAir;    // the sky's light, on the skin of a shot's path
   uniform vec4 uFrom[WAKES], uTo[WAKES]; uniform int uShots; // slow_air.ts
+  // Fire already out of the jet (burning fuel, burning bodies) lights what is round it: flame_jet.ts gathers the points.
+  uniform vec4 uFires[FIRE_LIGHTS]; uniform int uFireN; uniform vec4 uFireLight; // colour, how fast it falls off
+  uniform float uFireReach;
   vec3 spotAt(vec2 uv) { float d = textureLod(tDepth, uv, 0.).r; vec4 v = uInvProj * vec4(vec3(uv, d) * 2. - 1., 1.); return (uCam * vec4(v.xyz / v.w, 1.)).xyz; }
   /** How far this spot has gone over: it takes the far end of the street a moment longer. */
   float heldAt(float away) {
@@ -346,6 +349,25 @@ const JOIN = /* glsl */`
     c.rgb = c.rgb * (1. - re.a * .75) + re.rgb;
     c.rgb += uGlow * texture2D(tShaft, vUv).r;
     if (uLamps > 0.) c.rgb += textureLod(tLamps, at, 0.).rgb * uLamps;
+    if (uFireN > 0) {
+      float fd = textureLod(tDepth, at, 0.).r;
+      if (fd < .999999) {
+        vec3 P = spotAt(at), eye = uCam[3].xyz, N = cross(dFdx(P), dFdy(P));
+        float nn = length(N); N = nn > 1e-9 ? N / nn : normalize(eye - P);
+        if (dot(N, eye - P) < 0.) N = -N;
+        float E = 0., R2 = uFireReach * uFireReach;
+        for (int i = 0; i < FIRE_LIGHTS; i++) {
+          if (i >= uFireN) break;
+          vec3 L = uFires[i].xyz - P; float d2 = max(dot(L, L), .04);
+          // Wrapped, so the ground right under the flames and the body inside them are lit too.
+          float facing = max(dot(N, L * inversesqrt(d2)), 0.) * .7 + .3;
+          E += uFires[i].w * facing / (1. + d2 * uFireLight.w) * (1. - smoothstep(R2 * .35, R2, d2));
+        }
+        // The surface's own colour carries the light; the flames themselves are bright already, so they take little of it.
+        float lum = dot(c.rgb, vec3(.2126, .7152, .0722));
+        c.rgb += (c.rgb * 1.6 / (1. + 6. * lum) + .022) * uFireLight.rgb * E;
+      }
+    }
     if (uDarkState.x > 0.) c.rgb = theDark(c.rgb);
     if (uBody.w > 0.) {
       vec2 m = vUv - .5;
@@ -358,6 +380,9 @@ const JOIN = /* glsl */`
     c.a = max(smoothstep(48., 150., far), 1. - smoothstep(.3, .9, far));
     gl_FragColor = c;
   }`;
+
+/** How many fires (burning fuel, burning bodies) can light the scene at once. */
+export const FIRE_LIGHTS = 8;
 
 /** How many shots' paths can stand in the air at once in slow time (slow_air.ts). */
 export const SHOT_PATHS = 12;
@@ -388,10 +413,11 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
   const blur = new THREE.ShaderMaterial({ ...twoOut, fragmentShader: SMOOTH,
     uniforms: { tRefl: { value: half.textures[0] }, tOcc: { value: half.textures[1] }, uHalf: { value: new THREE.Vector2(4, 4) } } });
   const WAKES = SHOT_PATHS;
-  const join = new THREE.ShaderMaterial({ ...base, fragmentShader: JOIN, defines: { DARK_TAPS: high ? 26 : 16, WAKES },
+  const join = new THREE.ShaderMaterial({ ...base, fragmentShader: JOIN, defines: { DARK_TAPS: high ? 26 : 16, WAKES, FIRE_LIGHTS },
     uniforms: { tColor: tex(), tRefl: { value: smooth.textures[0] }, tOcc: { value: smooth.textures[1] }, tShaft: tex(), uGlow: { value: new THREE.Color() }, tLamps: { value: lampSoft.texture }, uLamps: { value: 0 }, uReach: { value: new THREE.Vector2(.1, 480) },
       tDepth: tex(), uInvProj: mat4(), uCam: mat4(), uBody: { value: new THREE.Vector4() }, uStruck: { value: new THREE.Vector2() }, uBreak: { value: new THREE.Vector4() }, uAir: { value: new THREE.Color() }, uShots: { value: 0 }, uFrom: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) }, uTo: { value: Array.from({ length: WAKES }, () => new THREE.Vector4()) },
-      uDark: { value: new THREE.Vector4() }, uDarkState: { value: new THREE.Vector4() }, uDarkDay: { value: new THREE.Color() }, uCoreFall: { value: 1 }, uCores: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) } } });
+      uDark: { value: new THREE.Vector4() }, uDarkState: { value: new THREE.Vector4() }, uDarkDay: { value: new THREE.Color() }, uCoreFall: { value: 1 }, uCores: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
+      uFires: { value: Array.from({ length: FIRE_LIGHTS }, () => new THREE.Vector4()) }, uFireN: { value: 0 }, uFireLight: { value: new THREE.Vector4(1, .45, .16, .32) }, uFireReach: { value: 7.5 } } });
   const soften = new THREE.ShaderMaterial({ ...base, fragmentShader: SOFTEN, uniforms: { tLamps: { value: lampLit.texture } } });
   const sun = new THREE.Vector3(), struck = new THREE.Vector3(), forward = new THREE.Vector3();
 
@@ -403,6 +429,8 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
     /** Slow time, written every frame by the game (see slow_time.ts). */
     slow = { on: false, centre: new THREE.Vector3(), since: 0, after: -1, night: 0, shots: null as { from: ThreeTypes.Vector4[]; to: ThreeTypes.Vector4[]; shots: number } | null };
     /** The dark a film brings on (blackouts.ts), written by the game while one plays. `amount` 0 is off. */
+    /** Fire out of the jet, written every frame by the game: `count` points in `list` (x, y, z, strength). */
+    fire = { count: 0, list: join.uniforms.uFires.value as ThreeTypes.Vector4[], light: join.uniforms.uFireLight.value as ThreeTypes.Vector4, reach: 7.5 };
     dark = { amount: 0, ring: false, x: 0, z: 0, reach: 0, height: 40, shadow: 20, coreFall: 1, time: 0, day: join.uniforms.uDarkDay.value as ThreeTypes.Color, cores: join.uniforms.uCores.value as ThreeTypes.Vector4[] };
     setSize(w: number, h: number) {
       size.set(Math.floor(w), Math.floor(h));
@@ -450,7 +478,8 @@ export function createArenaPost(THREE: typeof ThreeTypes, atmo: any, source: Are
       j.tDepth.value = readBuffer.depthTexture;
       const dark = this.dark;
       j.uDark.value.set(dark.x, dark.z, dark.reach, dark.ring ? 1 : 0); j.uDarkState.value.set(dark.amount, dark.height, dark.time, dark.shadow); j.uCoreFall.value = dark.coreFall;
-      if (slow.on || dark.amount > 0) {
+      j.uFireN.value = Math.min(this.fire.count, FIRE_LIGHTS); j.uFireReach.value = this.fire.reach;
+      if (slow.on || dark.amount > 0 || j.uFireN.value > 0) {
         j.uInvProj.value.copy(cam.projectionMatrixInverse); j.uCam.value.copy(cam.matrixWorld);
         j.uBody.value.set(slow.centre.x, slow.centre.y, slow.centre.z, slow.on ? 1 : 0);
         j.uBreak.value.set(slow.since, slow.after, slow.night, size.x / size.y);

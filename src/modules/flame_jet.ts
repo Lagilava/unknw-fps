@@ -224,16 +224,43 @@ export const FLAMETHROWER_CONFIG = {
   lighting: {
     color: 0xff7a26,
     distance: 28,
-    /** Peak intensity at full throttle. Never casts shadows. */
+    /** Peak intensity at full throttle. Never casts shadows. Cutscenes and the lab use this. */
     intensity: 55,
+    /** In play the light must carry past the stream itself: the blackout's fill (hemisphere 2.4)
+     *  out-lit the bare 55 beyond about 5 m, so the fire lit only the gun. */
+    playGain: 2.1,
+    /** Highest intensity in play (the shared light's bullet-flash cap is lower). */
+    playMax: 150,
     /** Metres down the stream the light sits (clamped to 45% of reach). */
     along: 3.0,
     lift: 0.2,
-    /** ± flicker fraction. Small on purpose: big swings read as strobing. */
-    flicker: 0.2,
+    /** ± flicker fraction. Slow and irregular (about 2 to 8 times a second), as a real
+     *  flame breathes; fast swings read as strobing, a fast small one as nothing. */
+    flicker: 0.24,
+    /** How far (m) the light wanders with the flicker, so lit ground moves softly. */
+    sway: 0.14,
     /** Tone-mapping exposure lift at full throttle (game only). Keep small:
      *  exposure lifts the fire itself too, and that is what whites it out. */
     exposureBump: 0.07,
+  },
+
+  /** The light thrown by fire that is already out of the jet: burning fuel on the ground and
+   *  walls, and burning bodies. No real lights (see the light-count invariant): ArenaPost adds
+   *  it in its last pass from up to FIRE_LIGHTS points, read off the scene's depth. */
+  aftermath: {
+    color: 0xff7a2c,
+    /** Strength of a fully burning patch, and of a burning body. */
+    patch: 3.0,
+    body: 2.4,
+    /** Patches closer than this (m) are one light. */
+    merge: 2.6,
+    /** Metres above the surface the light sits: the middle of the flames standing on it. */
+    lift: 0.55,
+    /** How fast it falls off (1 / (1 + d² · fall)) and where it is gone (m). */
+    fall: 0.32,
+    reach: 7.5,
+    /** ± flicker, slow and uneven, each fire on its own. */
+    flicker: 0.28,
   },
 
   /** Where the stream hits a surface: a splash thrown along the reflected jet,
@@ -650,6 +677,47 @@ export function createFlameJet(THREE: any, particleFX: any, opts: FlameJetOption
     marks?.update(patches, visible as any, 0);
   }
 
+  /**
+   * Burning patches gathered into at most `max` lights, strongest first: x, y, z and
+   * strength in `out` (4 floats each). Returns how many. Soft, slow, uneven flicker per fire.
+   */
+  const fireIds = new Int32Array(64), firePow = new Float32Array(64);
+  function fires(out: Float32Array, max: number, time: number): number {
+    const A = C.aftermath, merge2 = A.merge * A.merge;
+    let n = 0;
+    for (let i = 0; i < patches.length; i++) {
+      const p = patches[i];
+      if (!(p.life > 0) || p.level < 0.02) continue;
+      const power = p.level * (0.45 + 0.55 * p.size / Math.max(0.1, p.fullSize));
+      const x = p.x + p.nx * A.lift, y = p.y + p.ny * A.lift + (p.ny > 0.5 ? 0 : 0.1), z = p.z + p.nz * A.lift;
+      let joined = false;
+      for (let k = 0; k < n; k++) {
+        const o = k * 4, dx = out[o] - x, dy = out[o + 1] - y, dz = out[o + 2] - z;
+        if (dx * dx + dy * dy + dz * dz < merge2) {
+          const w = out[o + 3], t = w + power;
+          out[o] = (out[o] * w + x * power) / t; out[o + 1] = (out[o + 1] * w + y * power) / t; out[o + 2] = (out[o + 2] * w + z * power) / t;
+          // Two patches side by side are a bigger fire, not twice as bright a lamp.
+          out[o + 3] = Math.max(w, power) + 0.45 * Math.min(w, power);
+          fireIds[k] = Math.min(fireIds[k], i);
+          joined = true; break;
+        }
+      }
+      if (joined) continue;
+      if (n < max) { const o = n * 4; out[o] = x; out[o + 1] = y; out[o + 2] = z; out[o + 3] = power; fireIds[n] = i; n++; continue; }
+      // Full: replace the weakest if this one is stronger.
+      let weak = 0;
+      for (let k = 1; k < n; k++) if (out[k * 4 + 3] < out[weak * 4 + 3]) weak = k;
+      if (out[weak * 4 + 3] < power) { const o = weak * 4; out[o] = x; out[o + 1] = y; out[o + 2] = z; out[o + 3] = power; fireIds[weak] = i; }
+    }
+    for (let k = 0; k < n; k++) {
+      const ph = fireIds[k] * 2.17, t = time;
+      const f = .5 * Math.sin(t * 12.3 + ph) + .3 * Math.sin(t * 21.1 + ph * 1.9) + .2 * Math.sin(t * 43.7 + ph * 3.1);
+      firePow[k] = out[k * 4 + 3];
+      out[k * 4 + 3] = firePow[k] * A.patch * (1 + A.flicker * f);
+    }
+    return n;
+  }
+
   /** Patches still burning. */
   function residueCount(): number {
     let n = 0;
@@ -807,9 +875,15 @@ export function createFlameJet(THREE: any, particleFX: any, opts: FlameJetOption
     out.x = f.origin.x + f.dir.x * along;
     out.y = f.origin.y + f.dir.y * along + L.lift;
     out.z = f.origin.z + f.dir.z * along;
-    // Two incommensurate rates so it never reads as a loop; the amplitude is
-    // small so it reads as flame, not as a strobe.
-    out.flicker = 1 - L.flicker + L.flicker * 0.6 * Math.sin(f.time * 23.3) + L.flicker * 0.4 * Math.sin(f.time * 11.7 + 1.4);
+    // Three incommensurate slow rates so it never reads as a loop: the soft breathing of a
+    // real flame, not a shimmer. The light wanders a little with it, so lit ground moves.
+    const t = f.time;
+    const n = .5 * Math.sin(t * 13.1) + .3 * Math.sin(t * 23.7 + 1.3) + .2 * Math.sin(t * 49.3 + 2.9);
+    out.flicker = 1 + L.flicker * n;
+    const sway = (L.sway ?? 0) * f.throttle;
+    out.x += sway * Math.sin(t * 9.1 + .7);
+    out.y += sway * .6 * Math.sin(t * 17.3 + 2.1);
+    out.z += sway * Math.sin(t * 11.9 + 4.2);
     out.intensity = L.intensity * f.throttle * out.flicker;
     return out;
   }
@@ -839,7 +913,7 @@ export function createFlameJet(THREE: any, particleFX: any, opts: FlameJetOption
   applyConfig();
 
   return {
-    emit, stop, emitSurface, emitBody, stick, lightSample, updateResidue, clearResidue, residueCount,
+    emit, stop, emitSurface, emitBody, stick, lightSample, fires, updateResidue, clearResidue, residueCount,
     stats, setQuality, applyConfig, getQuality: () => quality,
   };
 }
