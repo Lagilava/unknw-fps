@@ -364,7 +364,9 @@ varying vec4 vWall, vCell; varying vec3 vTower, vTone, vTwPos, vTwNormal;\n${are
   const mesh = new THREE.Mesh(geometry, material);
   mesh.userData.hides = true; // see skipHiddenSurfaces
   mesh.userData.ready = ready;
-  mesh.name = "DistantSkyline"; mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = false;
+  mesh.name = "DistantSkyline"; mesh.frustumCulled = false; mesh.receiveShadow = false; // it has its own, city_shade.ts
+  mesh.castShadow = true; // on the map: a low sun must not shine through the towers
+  mesh.userData.shades = shade.blocks;
   shade.finish();
   if (!plain) mesh.onBeforeRender = () => shade.follow(air.sun.value);
   scene.add(mesh);

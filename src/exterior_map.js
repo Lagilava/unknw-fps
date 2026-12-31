@@ -1057,7 +1057,7 @@
         sun.shadow.mapSize.set(shadowRes, shadowRes);
         // Both offsets eat shadows from the ground up: at .25 and -.0005 (17 cm) a football had none and feet seemed to hover.
         // One texel is 7.5 cm at High, twice that below: under that, surfaces shade themselves in stripes.
-        sun.shadow.bias = shadowRes > 2048 ? -0.00025 : -0.0004;
+        const BIAS_METRES = shadowRes > 2048 ? 0.085 : 0.135;
         sun.shadow.normalBias = shadowRes > 2048 ? 0.09 : 0.18;
         // Fit the ortho shadow frustum TIGHTLY to the actual playable world instead
         // of a fixed ±185 box: project the world AABB's corners into light space and
@@ -1071,7 +1071,7 @@
           // World AABB of everything that matters for gameplay shadows:
           // interior (x ±68, z -40..122) + exterior (x ±74, z 118..232), y 0..26.
           const min = new THREE.Vector3(-76, -1, -42);
-          const max = new THREE.Vector3(76, 34, 246); // the city beyond the barrier casts nothing
+          const max = new THREE.Vector3(76, 34, 246);
           const look = new THREE.Matrix4().lookAt(sun.position, target, new THREE.Vector3(0, 1, 0));
           const toLight = new THREE.Matrix4().copy(look).transpose(); // rotation only, world->light
           const p = new THREE.Vector3();
@@ -1086,7 +1086,14 @@
           const pad = 4;
           sc.left = lx0 - pad; sc.right = lx1 + pad;
           sc.bottom = ly0 - pad; sc.top = ly1 + pad;
-          sc.near = Math.max(0.5, -lz1 - pad); sc.far = -lz0 + pad;
+          // Whatever stands between the map and the sun shades it, the far towers too (skyline.ts: 940 m across, 200 m high), so
+          // the depth starts behind the last of them. Without that a sun 9 degrees up shone through the city onto the slab.
+          for (let i = 0; i < 4; i++) {
+            p.set(i & 1 ? 470 : -470, 200, i & 2 ? 510 : -430).sub(sun.position).applyMatrix4(toLight);
+            lz1 = Math.max(lz1, p.z);
+          }
+          sc.near = -lz1 - pad; sc.far = -lz0 + pad; // below zero is fine: this camera has no perspective
+          sun.shadow.bias = -BIAS_METRES / (sc.far - sc.near); // bias is a share of that depth
           sc.updateProjectionMatrix();
         };
         fitSunShadow();

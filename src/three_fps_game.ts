@@ -13256,6 +13256,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!sun || darkWaveActive) return true;
     sunRay.ray.direction.copy(sun.position).sub(sun.target.position).normalize();
     if (sunRay.ray.direction.dot(normal) <= 0) return false;
+    if (scene.getObjectByName("DistantSkyline")?.userData.shades?.(pos, sunRay.ray.direction)) return false;
     sunRay.ray.origin.copy(pos).addScaledVector(normal, .05);
     sunRay.far = 90;
     raycastHitsTmp.length = 0;

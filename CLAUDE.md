@@ -185,6 +185,8 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
   - Street windows (`roomSurface`): curtains and blinds catch the daylight; panes under 3.3 m are shops, open day and night, with shelves or a counter.
   - Its haze (`RB_CITY_AIR` in the fog chunk) fades to the sky right behind each tower (`atmo.air`) and thins with height. Never fade it to the
     plain fog colour: that made the towers pale cut-outs, brighter than the sky.
+  - The towers also cast onto the playable map, in the sun's own shadow map (reported: a patch of low sun on the slab with a solid city in front of it). `fitSunShadow`
+    starts the depth behind the last tower. So under about 10 degrees (menu, waves 2 and 4) hardly any direct sun reaches the ground: that is right, do not light it another way.
   - `modules/city_shade.ts` is its own small shadow map, swept again only when the sun moves: tower shadows, and dim streets between them.
   - Values shared between modules belong in `atmo`: `map_photo.html` and the test server can load one `.ts` twice, so a plain export may be two copies.
 - **Fine surface detail** (asked for: "texture work in this game is done poorly"). The scanned images were repaired and extended by
