@@ -18659,6 +18659,7 @@ async function spawnEnemies(wave, options: any = {}) {
   // while the trigger is not held.
   const aftermath = { list: new Float32Array(4 * 8), count: 0, clock: 0, best: -1, parked: false };
   const aftermathTmp = new THREE.Vector3(), aftermathColor = new THREE.Color();
+  const aftermathFrustum = new THREE.Frustum(), aftermathMatrix = new THREE.Matrix4(), aftermathBall = new THREE.Sphere();
   function updateAftermathLight(dt) {
     const A = FLAMETHROWER_CONFIG.aftermath, out = aftermath.list, max = 8;
     aftermath.clock = (aftermath.clock + dt) % 600;
@@ -18684,8 +18685,18 @@ async function spawnEnemies(wave, options: any = {}) {
     for (let k = 0; k < n; k++) if (aftermath.best < 0 || out[k * 4 + 3] > out[aftermath.best * 4 + 3]) aftermath.best = k;
     if (arenaPass) {
       const fire = arenaPass.fire;
-      fire.count = arenaPass.enabled ? n : 0;
-      for (let k = 0; k < n; k++) fire.list[k].set(out[k * 4], out[k * 4 + 1], out[k * 4 + 2], out[k * 4 + 3]);
+      // Only fires whose light can reach something on screen go to the pass; with none in view it does no work at all.
+      let shown = 0;
+      if (arenaPass.enabled && n > 0) {
+        aftermathMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        aftermathFrustum.setFromProjectionMatrix(aftermathMatrix);
+        for (let k = 0; k < n; k++) {
+          aftermathBall.center.set(out[k * 4], out[k * 4 + 1], out[k * 4 + 2]); aftermathBall.radius = A.reach;
+          if (!aftermathFrustum.intersectsSphere(aftermathBall)) continue;
+          fire.list[shown++].set(out[k * 4], out[k * 4 + 1], out[k * 4 + 2], out[k * 4 + 3]);
+        }
+      }
+      fire.count = shown;
       aftermathColor.setHex(A.color);
       fire.light.set(aftermathColor.r, aftermathColor.g, aftermathColor.b, A.fall); fire.reach = A.reach;
     }
