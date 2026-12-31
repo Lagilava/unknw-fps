@@ -64,11 +64,17 @@ export function buildStaticWallColliders(env: any): number {
  * landmark statue). Each is `{ x, z, hw, hd }` (centre + half-extents in XZ).
  * Call AFTER loadWorldLandmarks so late registrations are included. Additive.
  */
+let mirroredFootprints = 0;
 export function buildExteriorColliders(footprints: any[], height = 16): number {
   if (!world || !Array.isArray(footprints)) return 0;
   const hy = height / 2;
   let count = 0;
-  for (const c of footprints) {
+  // The list only grows. Cars, trees and story props are registered after their models load, often after this first
+  // call, and were missing from the physics world: the player walked straight through them. syncExteriorColliders adds them.
+  const from = Math.min(mirroredFootprints, footprints.length);
+  mirroredFootprints = footprints.length;
+  for (let i = from; i < footprints.length; i++) {
+    const c = footprints[i];
     if (!c || !Number.isFinite(c.hw) || !Number.isFinite(c.hd) || c.hw <= 0 || c.hd <= 0) continue;
     const body = world.createRigidBody(
       RAPIER.RigidBodyDesc.fixed().setTranslation(c.x, hy, c.z),
@@ -79,6 +85,12 @@ export function buildExteriorColliders(footprints: any[], height = 16): number {
   staticColliderCount += count;
   world.step(); // rebuild query pipeline for the new colliders
   return count;
+}
+
+/** Mirrors exterior footprints registered since the last call. Cheap when nothing is new: call it every frame. */
+export function syncExteriorColliders(footprints: any[]): number {
+  if (!world || !Array.isArray(footprints) || footprints.length <= mirroredFootprints || !mirroredFootprints) return 0;
+  return buildExteriorColliders(footprints);
 }
 
 // Reused shape/rotation to avoid per-call allocation in the movement hot path.

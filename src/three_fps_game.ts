@@ -68,7 +68,7 @@ import {
 } from "./modules/dom_ui.js";
 import { createGunState, GUNS, GUN_SPECS, type GunType } from "./modules/gun_config";
 import { registerEnemy, unregisterEnemy, setEnemyAlive, enemies as ecsEnemies, liveEnemies } from "./modules/ecs";
-import { initPhysics, buildStaticWallColliders, buildExteriorColliders, physicsBlocksAt,
+import { initPhysics, buildStaticWallColliders, buildExteriorColliders, syncExteriorColliders, physicsBlocksAt,
          initDebrisPool, spawnDebrisBurst, spawnCasing, updateDebris, forEachDebris, DEBRIS_POOL_SIZE } from "./modules/physics";
 import { createParticleFX, type ParticleFX } from "./modules/particle_fx";
 import { createStrikeFX, type StrikeFX, type ZoneKind } from "./modules/strike_fx";
@@ -9711,13 +9711,56 @@ function createLightningEffect() {
   }
 
   // Move one step, sliding along whatever is in the way. False when mostly stopped.
+  // ── Bodies are solid to the player ──────────────────────────────────────────
+  // Reported: the player ran through enemies, zombies most of all. Nothing kept them apart but a zombie stepping back at
+  // 4 m/s (a sprint is 7.6), and drones and the crew not even that. Now both sides keep a gap: the player's move is pushed
+  // out of every body (solveBodies), and an enemy's own step may not go deeper into the player (tryMoveEnemy).
+  // The gap is the torso, not the measured radius (that spans arms and is for walls). A zombie with hold of you is part
+  // of you; a seraph mid-blink is not there; during a blow the gap shrinks, the blow was measured against the skin.
+  function bodyGap(enemy) {
+    const gap = player.radius + Math.min(.42, getEnemyCollisionRadius(enemy) * .6);
+    return enemy.strike ? Math.min(gap, .45) : gap;
+  }
+  function solidToPlayer(enemy) {
+    if (!enemy?.alive || !enemy.mesh || enemy.mesh.visible === false || enemy === player.heldBy) return false;
+    if ((enemy.phaseOut || 0) > .5 || (enemy.strike?.held && holding(enemy.strike))) return false;
+    if (game.state !== "playing" || player.pvpDead || cutscene.active) return false;
+    return player.jumpOffset < (enemy.mesh.userData.collisionMaxY ?? PLAYER_H) - .25;          // a jump over a crawler clears it
+  }
+
   function tryMoveEnemy(enemy, dx, dz) {
     const len = Math.hypot(dx, dz);
     if (len < 0.0001) return false;
     const p = enemy.mesh.position, startX = p.x, startZ = p.z;
-    if (!enemyBlockedAt(enemy, startX + dx, startZ)) p.x = startX + dx;
-    if (!enemyBlockedAt(enemy, p.x, startZ + dz)) p.z = startZ + dz;
+    const solid = !enemy.isProxy && solidToPlayer(enemy), gap = solid ? bodyGap(enemy) : 0;
+    const intoPlayer = (x, z) => {
+      if (!solid) return false;
+      const ax = x - yaw.position.x, az = z - yaw.position.z, d2 = ax * ax + az * az;
+      if (d2 >= gap * gap) return false;
+      const bx = p.x - yaw.position.x, bz = p.z - yaw.position.z;
+      return d2 < bx * bx + bz * bz;                                              // only a step deeper is refused
+    };
+    if (!enemyBlockedAt(enemy, startX + dx, startZ) && !intoPlayer(startX + dx, startZ)) p.x = startX + dx;
+    if (!enemyBlockedAt(enemy, p.x, startZ + dz) && !intoPlayer(p.x, startZ + dz)) p.z = startZ + dz;
     return Math.hypot(p.x - startX, p.z - startZ) >= len * 0.25;
+  }
+
+  /** Pushes the player out of every body they overlap, never into a wall, and takes away the speed into it. */
+  function solveBodies(free) {
+    for (const enemy of enemies) {
+      if (!solidToPlayer(enemy)) continue;
+      const e = enemy.mesh.position, gap = bodyGap(enemy);
+      const dx = yaw.position.x - e.x, dz = yaw.position.z - e.z, d2 = dx * dx + dz * dz;
+      if (d2 >= gap * gap) continue;
+      const d = Math.sqrt(d2), nx = d > .001 ? dx / d : Math.sin(yaw.rotation.y), nz = d > .001 ? dz / d : Math.cos(yaw.rotation.y);
+      const push = gap - d, x = yaw.position.x + nx * push, z = yaw.position.z + nz * push;
+      if (free(x, yaw.position.z)) yaw.position.x = x;
+      if (free(yaw.position.x, z)) yaw.position.z = z;
+      const into = (player.velX || 0) * nx + (player.velZ || 0) * nz;
+      if (into < 0) { player.velX -= into * nx; player.velZ -= into * nz; }
+      const kick = (player.impactVelX || 0) * nx + (player.impactVelZ || 0) * nz;
+      if (kick < 0) { player.impactVelX -= kick * nx; player.impactVelZ -= kick * nz; }
+    }
   }
 
   // Clone movement is resolved EXACTLY like the player's: the AI's desired velocity
@@ -22204,13 +22247,16 @@ async function spawnEnemies(wave, options: any = {}) {
       ? physicsBlocksAt(x, z, r, player.jumpOffset + PLAYER_H * 0.5)
       : wallAtWorldRadius(x, z, r);
     let blockedX = false, blockedZ = false;
+    syncExteriorColliders(window.__extMapFootprints);                          // cars, trees and props that loaded late
+    const free = (x: number, z: number) => !wallBlock(x, z) && !propBlocksAt(x, z, r, bodyMinY, bodyMaxY);
     for (let i = 0; i < steps; i++) {
       const nx = yaw.position.x + stepX;
       const nz = yaw.position.z + stepZ;
-      if (!blockedX && !wallBlock(nx, yaw.position.z) && !propBlocksAt(nx, yaw.position.z, r, bodyMinY, bodyMaxY)) yaw.position.x = nx;
+      if (!blockedX && free(nx, yaw.position.z)) yaw.position.x = nx;
       else blockedX = true;
-      if (!blockedZ && !wallBlock(yaw.position.x, nz) && !propBlocksAt(yaw.position.x, nz, r, bodyMinY, bodyMaxY)) yaw.position.z = nz;
+      if (!blockedZ && free(yaw.position.x, nz)) yaw.position.z = nz;
       else blockedZ = true;
+      solveBodies(free);                                                       // every sub-step, so a sprint cannot jump a body
     }
     // A contact removes the velocity INTO the surface (the slide keeps the tangent).
     // Before, the body kept full speed while pinned, so the locomotion clip ran in

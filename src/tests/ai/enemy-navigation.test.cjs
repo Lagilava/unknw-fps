@@ -60,6 +60,33 @@ test("a zombie holds its ground between swings", async () => {
   for (let i = 0; i < 4 / DT; i++) { sim.step(DT); assert.ok(Math.hypot(p.x - 2, p.z + 10) < 1.3, "backed off"); }
 });
 
+test("bodies are solid: the player cannot run through an enemy, and no enemy walks into the player", async () => {
+  const sim = await createSim();
+  Object.assign(sim.player, { x: 2, z: -10 });
+  TYPES.forEach((type, i) => sim.spawn(type, -4 + i * 3, -2));
+  let nearest = Infinity;
+  for (let i = 0; i < 10 / DT; i++) {
+    sim.step(DT);
+    for (const e of sim.live) if (!e.strike) nearest = Math.min(nearest, Math.hypot(e.mesh.position.x - 2, e.mesh.position.z + 10) - sim.game.bodyGap(e));
+  }
+  assert.ok(nearest > -.02, `a body came ${(-nearest).toFixed(2)} m into the player`);
+
+  // A sprint straight at each kind, in the movement's own 16 cm sub-steps: it is pushed round, never through.
+  for (const e of sim.live) {
+    e.strike = null;
+    const { x, z } = e.mesh.position;
+    Object.assign(sim.player, { x, z: z - 3 });
+    let worst = Infinity;
+    for (let i = 0; i < 40; i++) {
+      sim.player.z += .16;
+      sim.game.solveBodies(() => true);
+      worst = Math.min(worst, Math.hypot(sim.player.x - x, sim.player.z - z) - sim.game.bodyGap(e) + .001);
+    }
+    assert.ok(worst >= 0, `${e.typeName}: ran ${(-worst).toFixed(2)} m into it`);
+    assert.ok(Math.abs(sim.player.x - x) > .05 || sim.player.z < z, `${e.typeName}: went through`);
+  }
+});
+
 test("a mixed pack keeps moving and never overlaps solid geometry", async () => {
   const sim = await createSim();
   Object.assign(sim.player, { x: 24, z: 200 });

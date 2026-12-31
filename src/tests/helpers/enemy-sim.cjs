@@ -16,7 +16,7 @@ const read = file => fs.readFileSync(path.join(SRC, file), "utf8");
 const REAL = `updateEnemies updateEnemyBrain updateZombieCombatState updateClonedGhostCombatState
   updateWardenCombatState updateSeraphCombatState updateCherubCombatState getSiegeSmartThinkDelay
   setSiegeSmartTarget runSiegeSmartUnstuckScan refreshSiegeSmartPlan refreshClonedGhostSmartPlan
-  tryMoveEnemy enemyPathBlocked enemyBlockedAt getEnemyCollisionRadius propBlocksAt
+  tryMoveEnemy bodyGap solidToPlayer solveBodies enemyPathBlocked enemyBlockedAt getEnemyCollisionRadius propBlocksAt
   resolveClonedGhostPlayerControls hasLineOfSightWorld getDroneTactics
   crowdGap separateBody resolveCrowdContacts considerLeader updateCrowdSpacing
   choosePassingLane updateSquadFormations pickSquadOrbitDir prepareEnemyForSpawn getDroneAnimProfile
@@ -147,7 +147,7 @@ async function createSim({ seed = 1, audio = { play() {} } } = {}) {
       const dx = Math.max(0, Math.abs(x - b.x) - b.hw), dz = Math.max(0, Math.abs(z - b.z) - b.hd);
       return dx * dx + dz * dz < r * r;
     }),
-    yaw: { position: { get x() { return player.x; }, get z() { return player.z; } }, rotation: { get y() { return player.turn || 0; } } },
+    yaw: { position: { get x() { return player.x; }, get z() { return player.z; }, set x(v) { player.x = v; }, set z(v) { player.z = v; } }, rotation: { get y() { return player.turn || 0; } } },
     victimFrame: { x: 0, z: 0, turn: 0 }, holdStand: { x: 0, z: 0, turn: 0 },
     getCoopEnemyTarget: () => ({ id: "local", ...player }),
     ZOMBIE_MOVES: loadZombieMoves().moves, audio, chestOf: e => ({ x: e.mesh.position.x, y: e.mesh.position.y + 1.4, z: e.mesh.position.z }), pointAt: (x, y, z) => ({ x, y, z }),
@@ -156,7 +156,7 @@ async function createSim({ seed = 1, audio = { play() {} } } = {}) {
     applyCoopTargetDamage: (_target, amount) => { blows.push({ time: clock, amount }); return false; },
     liveEnemies: live, enemies: live, setEnemyAlive: (e, alive) => { e.alive = alive; },
     cutscene: { active: false }, darkWaveActive: false, remotePlayers: new Map(), soundLure: { until: 0 }, game: { state: "playing", wave: 1, frame: 0 },
-    ai: { initialized: false }, lightingState: {}, cameraFX: {}, player: { hp: 100, grounded: true, auraTimer: 0, auraDamageTick: 0, unlimitedHealth: true, speed: 3.5, sprintSpeed: 6.3 },
+    ai: { initialized: false }, lightingState: {}, cameraFX: {}, player: { hp: 100, radius: .32, jumpOffset: 0, grounded: true, auraTimer: 0, auraDamageTick: 0, unlimitedHealth: true, speed: 3.5, sprintSpeed: 6.3 },
   });
   const missing = new Set();
   const lookup = new Proxy(scope, {
