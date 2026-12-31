@@ -85,6 +85,7 @@ Room breach fps11/
 │   │   ├── body_moves.ts                       ← Dodge roll, slide and crouch: the rules, and laying the recordings on the body
 │   │   ├── side_slide_clip.ts                  ← The slides to the left and right, baked from Blender
 │   │   ├── body_rig.ts                        ← Joint maths and springs shared by the solved bodies
+│   │   ├── cloth_folds.ts                     ← The player's clothes creasing as the joints bend, simulated in Blender
 │   │   ├── crew_body.ts                       ← The clones' acting on top of the player's clips
 │   │   ├── face.ts / face_clips.ts            ← Moving faces, played from recordings of real people
 │   │   ├── zombie_character.ts                 ← Skinned zombie controller (clip layering)
@@ -1038,6 +1039,14 @@ cannot be judged from one still: film it as a strip.
   `dress-player.mjs` puts them in (then `build-faces.py player` if the shape changed). ROUGHNESS is the alpha of the colour picture. The finish per cloth is `workwear` in
   `environment.js`. The hat is yellow, the hair shows, the scan's beard is cut away (nothing in the story speaks of one). `rimGain` keeps the night edge weak on the player.
   - The backpack, grip and straps are `player-pack.glb` (`dump-player.mjs`, then `build-player-pack.py`). The straps follow the vest (`fitPackStraps`).
+- **The player's clothes fold as they move** (asked for: "the player's clothes don't fold realistic when moving"; the creases were only painted). Trousers, sleeves and vest are
+  simulated as cloth in Blender while a joint bends (`src/scripts/player_folds/build.py`, 20 min) and kept as two shapes per garment in `assets/models/player-folds.bin.gz`:
+  bent knee and lifted thigh, bent elbow and lowered arm, bent back and turned waist. Drawn after footage of a person climbing steps: a fan behind the knee, a smooth kneecap, a bunch at
+  the hip, a stack over the boot. **Rebuild when Pete.glb changes** (`npm run test:folds` fails until then; in the game the clothes just stay stiff).
+  - `modules/cloth_folds.ts` reads the joints each frame, lets the folds follow a little late, and swings loose cloth. The shader half is `letFold` in `environment.js`: vertex data only,
+    because the body materials have no room for another picture. It also cuts the clothes into four times the triangles, so anything that searches the vest uses `geometry.userData.first`.
+  - What lies on the vest (the straps) must wear the vest's folds too: `foldAlong`. The vest may hardly sink in, or the shirt shows through.
+  - WebGPU, the clones, the story scenes and the recorded films do not have it.
 - **Real cloth** (`REAL` in `build-site-crew.py`, all six workers; the foreman was the approved sample): shirt, trousers and what goes over them are simulated in Blender
   (`cloth_folds.py`) instead of the sine `folds`, painted with the `*_real` functions, and the red channel of the roughness map says what each
   texel wears so `wearThread` in `site_crew.ts` can add thread close up. Muted, worn colours; the hex dome and the glow stay, they are the show's set.

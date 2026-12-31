@@ -39,6 +39,7 @@
     "test:moves": "node --test src/tests/body-moves.test.cjs",
     "test:footsteps": "node --test src/tests/footfalls.test.cjs",
     "test:faces": "node --test src/tests/faces.test.cjs",
+    "test:folds": "node --test src/tests/cloth-folds.test.cjs",
     "test:turning": "node --test src/tests/turn-in-place.test.cjs",
     "test:combat": "node --test src/tests/combat/*.test.cjs",
     "test:enemy-voices": "node --test src/tests/audio/enemy-voices.test.cjs",

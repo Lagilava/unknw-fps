@@ -80,6 +80,7 @@ import { createArmourDebris } from "./modules/armor_debris.js";
 import { defineArmourFX, emitPlateHit } from "./modules/armor_fx.js";
 import { FINISHES } from "./modules/drone_finish.js";
 import { createVestMotion } from "./modules/vest_motion.js";
+import { addClothFolds, createClothFolds } from "./modules/cloth_folds";
 import { createTurnInPlace } from "./modules/turn_in_place.js";
 import { createMoveBody, createMoves, CROUCH_STEPS, MOVES } from "./modules/body_moves.js";
 import { createStormWarden, loadDroneMotion, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
@@ -6596,23 +6597,28 @@ function createLightningEffect() {
     for (const part of straps.children.filter(node => node.isMesh)) {
       const geometry = part.geometry.clone(), at = geometry.attributes.position, n = at.count;
       const position = new Float32Array(n * 3), bones = new Uint16Array(n * 4), weights = new Float32Array(n * 4);
+      const folds = cloth.foldA ? ["foldA", "foldB", "foldNA", "foldNB"].map(name => new THREE.BufferAttribute(new cloth[name].array.constructor(n * 4), 4, cloth[name].normalized)) : [];
+      folds.forEach((list, i) => { list.name = ["foldA", "foldB", "foldNA", "foldNB"][i]; });
       part.updateWorldMatrix(true, false);
       for (let i = 0; i < n; i++) {
         a.fromBufferAttribute(at, i).applyMatrix4(part.matrixWorld).toArray(position, i * 3);
         let near = 0, best = Infinity;
-        for (let k = 0; k < cloth.position.count; k++) {
+        for (let k = 0; k < (vest.geometry.userData.first ?? cloth.position.count); k++) { // the vest's old points are enough
           const d = b.fromBufferAttribute(cloth.position, k).distanceToSquared(a);
           if (d < best) { best = d; near = k; }
         }
         for (let k = 0; k < 4; k++) {
           bones[i * 4 + k] = cloth.skinIndex.getComponent(near, k);
           weights[i * 4 + k] = cloth.skinWeight.getComponent(near, k);
+          for (const list of folds) list.array[i * 4 + k] = cloth[list.name].array[near * 4 + k];
         }
       }
+      for (const list of folds) geometry.setAttribute(list.name, list);
       geometry.setAttribute("position", new THREE.BufferAttribute(position, 3));
       geometry.setAttribute("skinIndex", new THREE.BufferAttribute(bones, 4));
       geometry.setAttribute("skinWeight", new THREE.BufferAttribute(weights, 4));
       const strap = new THREE.SkinnedMesh(geometry, part.material);
+      if (folds.length) window.RoomBreachEnvironment.foldAlong(THREE, strap.material = part.material.clone(), vest.material.fold);
       strap.name = part.name;
       strap.frustumCulled = false;
       strap.castShadow = vest.castShadow;
@@ -6839,6 +6845,7 @@ function createLightningEffect() {
     handWork = createHandWork(THREE, root, model);
     thirdPerson.face = createFace(model);
     thirdPerson.vestMotion = createVestMotion(model, thirdPerson.aimBones);
+    thirdPerson.clothFolds = createClothFolds(model);
     fitReceiverPack(model, yardKit);
     showArmsOnly = splitArms(THREE, model);
     thirdPerson.headBone  = findHeadBone(model);
@@ -8503,6 +8510,7 @@ function createLightningEffect() {
     if (canMove) thirdPerson.moveBody?.roll(moves, yaw.rotation.y, thirdPerson.weapon?.gun, thirdPerson.reloadTimer <= 0);
     if (canMove) applyBenchHands();
     turnActingHead();
+    if (thirdPerson.clothFolds) { thirdPerson.root.updateMatrixWorld(true); thirdPerson.clothFolds.update(dt); } // last: it reads the finished pose
     if(authoredSkin)thirdPerson.skinDiagnostic=compareSolvedSkin(authoredSkin);
   }
 
@@ -8957,6 +8965,7 @@ function createLightningEffect() {
         console.warn("Pete.glb could not be loaded; trying the original FBX.", glbErr);
         PLAYER_CHARACTER_FBX = await withFilteredFbxWarnings(async () => (await getFbxLoader()).loadAsync(new URL(PLAYER_MODEL_PATH, window.location.href).href));
       }
+      if (rendererBackend !== "webgpu") await addClothFolds(PLAYER_CHARACTER_FBX);
       PLAYER_PACK = dressPlayerPack((await packAsset)?.scene ?? null);
       // FBX2glTF (used to convert Pete's raw FBX into a scale-consistent GLB — see
       // scripts/convert-pete.mjs) dedupes bone names on conversion, turning
@@ -24833,6 +24842,7 @@ async function spawnEnemies(wave, options: any = {}) {
     weaponRig.gun.visible = true;
     runtime.weapon = weaponRig;
     window.RoomBreachEnvironment.shadeActor(THREE, root, !lowEndMode);
+    runtime.clothFolds = createClothFolds(model);
 
     const tag = makeNamePlate(name || "PLAYER");
     tag.position.y = PLAYER_H + 0.4;
@@ -25531,6 +25541,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const remotePoseDist = Math.max(1, Math.abs(avatar.runtime.netCamY - avatar.root.position.y) + 8);
       updateClonedGhostWeaponPose({ mesh: avatar.root, ranged: { range: 24 }, visualLean: 0 }, dt, remotePoseDist, true);
       if (!avatar.dead) moveBody?.roll(pose, avatar.curYaw, avatar.runtime.weapon?.gun, !move.reloading);
+      if (avatar.runtime.clothFolds) { avatar.root.updateMatrixWorld(true); avatar.runtime.clothFolds.update(dt); }
     }
   }
 

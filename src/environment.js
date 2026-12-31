@@ -880,6 +880,31 @@
   // The player shares one texture set from boots to hard hat (bake-player.py). Its alpha is how rough each spot is, and
   // player-cloth.webp is the weave close up: a picture with mipmaps, so it fades with distance instead of crawling.
   const clothSheet = { value: null };
+  // The shader's half of modules/cloth_folds.ts. Each garment carries two simulated shapes (foldA, foldB) and how the
+  // surface faces in them; the numbers say how much of each is worn, left (x) and right. Without them nothing moves.
+  function letFold(THREE, m) {
+    m.fold ??= { foldWear: { value: new THREE.Vector4() }, foldSwingL: { value: new THREE.Vector3() }, foldSwingR: { value: new THREE.Vector3() } };
+    return m.fold;
+  }
+  function foldVertices(shader, fold) {
+    Object.assign(shader.uniforms, fold);
+    shader.vertexShader = `attribute vec4 foldA, foldB; attribute vec3 foldNA, foldNB;
+      uniform vec4 foldWear; uniform vec3 foldSwingL, foldSwingR;\n` + shader.vertexShader
+      .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>
+        float foldSide = smoothstep(-.03, .03, position.x);
+        vec2 foldOn = mix(foldWear.yw, foldWear.xz, foldSide);
+        objectNormal = normalize(objectNormal + 2. * (foldNA * foldOn.x + foldNB * foldOn.y));`)
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        transformed += (foldA.xyz * foldOn.x + foldB.xyz * foldOn.y) * 1e-5 + mix(foldSwingR, foldSwingL, foldSide) * foldA.w * 1e-3;`);
+  }
+  /** Something lying on a garment (the pack's straps) folds with it. `fold` is that garment's material.fold. */
+  function foldAlong(THREE, material, fold) {
+    const prev = material.onBeforeCompile, key = (prev === THREE.Material.prototype.onBeforeCompile ? "" : material.customProgramCacheKey() + "|") + "fold-along";
+    material.fold = fold;
+    material.customProgramCacheKey = () => key;
+    material.onBeforeCompile = function (shader, renderer) { prev.call(this, shader, renderer); foldVertices(shader, fold); };
+    material.needsUpdate = true;
+  }
   function workwear(THREE, root) {
     const vest = root.getObjectByName("Ch17_Vest");
     if (!vest?.isSkinnedMesh || vest.userData.siteFabric) return;
@@ -905,12 +930,14 @@
       m.userData.rimGain = .3; // the player is always close: a strong night edge made the sleeves glow
       mesh.material = m;
       if (!m.map) continue;
-      m.customProgramCacheKey = () => "yard-fabric2-" + kind;
+      const cloth = kind === "twill" || kind === "knit";
+      if (cloth) letFold(THREE, m); // Shirt, Pants and Vest
+      m.customProgramCacheKey = () => "yard-fabric3-" + kind;
       m.onBeforeCompile = (shader) => {
         shader.uniforms.clothSheet = clothSheet;
+        if (cloth) foldVertices(shader, m.fold);
         shader.vertexShader = "varying vec3 clothPos;\n" + shader.vertexShader.replace("#include <begin_vertex>",
           "#include <begin_vertex>\n clothPos=position;");
-        const cloth = kind === "twill" || kind === "knit";
         shader.fragmentShader = "varying vec3 clothPos; uniform sampler2D clothSheet;\n" + shader.fragmentShader.replace("#include <color_fragment>", `
           float ownRough = texture2D(map, vMapUv).a;
           #include <color_fragment>
@@ -3394,7 +3421,7 @@
     installInteriorSet,
     roofedAt,
     SITE_FLOODS,
-    shadeActor,
+    shadeActor, foldAlong,
     layerSurface,
     dressProp,
     useWearSheet,
