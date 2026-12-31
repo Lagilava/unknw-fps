@@ -23359,8 +23359,9 @@ async function spawnEnemies(wave, options: any = {}) {
     // adding one is not an optimisation, it is the rule — a new light at runtime
     // relinks every shader in the scene (see CLAUDE.md).
     if (flameState.lightActive && flameState.light.intensity > 0.01) {
-      gunFlash.intensity = Math.min(flameState.light.intensity, MAX_GUN_FLASH_INTENSITY);
-      gunFlash.color.setHex(FLAMETHROWER_CONFIG.lighting.color);
+      const fireLight = FLAMETHROWER_CONFIG.lighting;
+      gunFlash.intensity = Math.min(flameState.light.intensity * (fireLight.playGain ?? 1), fireLight.playMax ?? MAX_GUN_FLASH_INTENSITY);
+      gunFlash.color.setHex(fireLight.color);
       gunFlash.distance = FLAMETHROWER_CONFIG.lighting.distance;
       gunFlashMuzzleTmp.set(flameState.light.x, flameState.light.y, flameState.light.z);
       gunFlashMuzzleTmp.applyMatrix4(camera.matrixWorldInverse);
@@ -23643,6 +23644,9 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function updateGunFlashPosition() {
+    // While the incinerator burns, the light sits down the stream (placed above). Pulling it back
+    // into the nozzle here every frame is why the fire once lit only the gun and the player's arms.
+    if (flameState.lightActive && flameState.light.intensity > 0.01) return;
     const lightWeapon = getActiveWeaponForShot();
     if (lightWeapon?.muzzle) {
       getActiveMuzzleWorld(muzzleWorldTmp);

@@ -224,13 +224,21 @@ export const FLAMETHROWER_CONFIG = {
   lighting: {
     color: 0xff7a26,
     distance: 28,
-    /** Peak intensity at full throttle. Never casts shadows. */
+    /** Peak intensity at full throttle. Never casts shadows. Cutscenes and the lab use this. */
     intensity: 55,
+    /** In play the light must carry past the stream itself: the blackout's fill (hemisphere 2.4)
+     *  out-lit the bare 55 beyond about 5 m, so the fire lit only the gun. */
+    playGain: 2.1,
+    /** Highest intensity in play (the shared light's bullet-flash cap is lower). */
+    playMax: 150,
     /** Metres down the stream the light sits (clamped to 45% of reach). */
     along: 3.0,
     lift: 0.2,
-    /** ± flicker fraction. Small on purpose: big swings read as strobing. */
-    flicker: 0.2,
+    /** ± flicker fraction. Slow and irregular (about 2 to 8 times a second), as a real
+     *  flame breathes; fast swings read as strobing, a fast small one as nothing. */
+    flicker: 0.24,
+    /** How far (m) the light wanders with the flicker, so lit ground moves softly. */
+    sway: 0.14,
     /** Tone-mapping exposure lift at full throttle (game only). Keep small:
      *  exposure lifts the fire itself too, and that is what whites it out. */
     exposureBump: 0.07,
@@ -807,9 +815,15 @@ export function createFlameJet(THREE: any, particleFX: any, opts: FlameJetOption
     out.x = f.origin.x + f.dir.x * along;
     out.y = f.origin.y + f.dir.y * along + L.lift;
     out.z = f.origin.z + f.dir.z * along;
-    // Two incommensurate rates so it never reads as a loop; the amplitude is
-    // small so it reads as flame, not as a strobe.
-    out.flicker = 1 - L.flicker + L.flicker * 0.6 * Math.sin(f.time * 23.3) + L.flicker * 0.4 * Math.sin(f.time * 11.7 + 1.4);
+    // Three incommensurate slow rates so it never reads as a loop: the soft breathing of a
+    // real flame, not a shimmer. The light wanders a little with it, so lit ground moves.
+    const t = f.time;
+    const n = .5 * Math.sin(t * 13.1) + .3 * Math.sin(t * 23.7 + 1.3) + .2 * Math.sin(t * 49.3 + 2.9);
+    out.flicker = 1 + L.flicker * n;
+    const sway = (L.sway ?? 0) * f.throttle;
+    out.x += sway * Math.sin(t * 9.1 + .7);
+    out.y += sway * .6 * Math.sin(t * 17.3 + 2.1);
+    out.z += sway * Math.sin(t * 11.9 + 4.2);
     out.intensity = L.intensity * f.throttle * out.flicker;
     return out;
   }
