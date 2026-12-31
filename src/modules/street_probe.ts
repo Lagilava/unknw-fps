@@ -7,7 +7,7 @@
 // so a window or sign shows in the puddles under where it really is and slides correctly as you move.
 //
 // Cost: nothing per frame but one extra texture read on the road. When the weather changes the picture
-// is taken again, one cube face per frame over seven frames, so no frame pays more than ~1/6 of a bake.
+// is taken again, one cube face every third frame over 21 frames, so no frame pays more than ~1/6 of a bake.
 // The near plane (30 m) leaves out everything standing in the avenue (statue, cars, people, rain):
 // those would only smear over the fronts, since the box projection puts every reflection on the box.
 // No light is added or toggled, so the shader cache's light count never changes.

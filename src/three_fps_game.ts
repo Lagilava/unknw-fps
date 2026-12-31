@@ -12,6 +12,7 @@ import { createRecordedFilms } from "./modules/recorded_films";
 import { chooseGraphics, deviceProfileNow, fullProfile, installLiteShading, levelName, lowerAuto } from "./modules/graphics_level";
 import { installSteadyFetch, installSteadyPictures } from "./modules/steady_fetch";
 import { installPictureBudget, leaveWebGL, pictureShows, takeWholeScreen } from "./modules/phone";
+import { fewerChanges, quickBones, skipHiddenParts } from "./modules/frame_savings";
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
@@ -615,7 +616,7 @@ declare module "three" {
       // performance prompt can offer to disable shadows if the frame rate tanks.
       renderer.shadowMap.autoUpdate = !lowEndMode;
       // Things that stand still keep their shadows; only bodies are redrawn (modules/render_savings.ts).
-      if (rendererBackend === "webgl") window.__rbShadows = keepStillShadows(THREE, renderer);
+      if (rendererBackend === "webgl") { window.__rbShadows = keepStillShadows(THREE, renderer); window.__rbChanges = fewerChanges(THREE, renderer); quickBones(THREE); }
     }
   } catch (e) {
     console.warn('Failed to apply some renderer settings (non-fatal):', e);
@@ -646,6 +647,7 @@ declare module "three" {
   }, false);
 
   const scene = new THREE.Scene();
+  skipHiddenParts(THREE, scene);
   // Daylight palette. Distance fades to blue haze, so the warm sun has something to play against.
   const SKY_HAZE = 0xb4c5d4;
   const SKY_LIGHT = 0.5; // HDR sky light on every material
@@ -4632,7 +4634,7 @@ function createLightningEffect() {
   }
   function updateStreetProbe(dt) {
     if (!streetProbe) return;
-    if (streetProbe.busy()) { streetProbe.step(); return; }
+    if (streetProbe.busy()) { if (game.frame % 3 === 0) streetProbe.step(); return; } // spread out: each step draws the street once more
     const key = streetProbeKey();
     if (key !== streetProbeSeen) { streetProbeSeen = key; streetProbeStill = 0; return; }
     if (key !== streetProbeBaked && (streetProbeStill += dt) > 1) { streetProbeBaked = key; streetProbe.retake(); }
@@ -26978,7 +26980,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   function updatePhysicsDebris(dt) {
     if (!PHYSICS_DEBRIS || !physicsDebrisMesh) return;
-    updateDebris(dt);
+    if (!updateDebris(dt)) return; // nothing lying about has moved
     let colorDirty = false;
     forEachDebris((i, t, r, color, scale) => {
       if (t) {

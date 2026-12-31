@@ -4,7 +4,8 @@
 //                                       [--profile] [--free] [--out frames.json]
 // --gpu low = the built-in chip of a laptop with two. --cpu 6 = a processor six times slower. --phone = touch build and
 // screen of a phone. --profile names the functions behind late frames (costs a little itself). --free = no waiting for
-// the screen, which shows how much time is to spare. CHROMIUM picks the browser (default: installed Chrome on Windows).
+// the screen, which shows how much time is to spare. --hollow = nothing is drawn and every frame counts as 1/60 s, so the
+// processor's part can be compared on a machine without a graphics chip. CHROMIUM picks the browser (default: installed Chrome on Windows).
 const { chromium } = require("playwright"), fs = require("node:fs"), path = require("node:path"), { spawn } = require("node:child_process");
 const args = process.argv.slice(2), has = n => args.includes(n), option = (n, or) => { const i = args.indexOf(n); return i < 0 ? or : args[i + 1]; };
 const root = path.join(__dirname, "../.."), windows = process.platform === "win32", PORT = Number(option("--port", 8019));
@@ -26,11 +27,12 @@ function watch() { // in the page
   let gl = {};
   const P = WebGL2RenderingContext.prototype;
   for (const name of ["linkProgram", "texImage2D", "texSubImage2D", "texStorage2D", "bufferData", "readPixels", "drawElements", "drawArrays", "drawElementsInstanced", "drawArraysInstanced", "generateMipmap", "renderbufferStorage"]) {
-    const real = P[name]; P[name] = function (...a) { gl[name] = (gl[name] || 0) + 1; return real.apply(this, a); };
+    const real = P[name]; const draws = name.startsWith("draw"); P[name] = function (...a) { gl[name] = (gl[name] || 0) + 1; if (draws && log.hollow) return; return real.apply(this, a); };
   }
   const real = window.requestAnimationFrame.bind(window);
-  let last = 0;
+  let last = 0, steady = 0;
   window.requestAnimationFrame = f => f.name !== "animate" ? real(f) : real(now => {
+    if (log.hollow) now = steady = Math.max(steady, 0) ? steady + 1000 / 60 : now;
     gl = {}; const from = performance.now();
     window.__route?.(now); f(now);
     if (log.on) log.rows.push({ at: from, gap: now - last, js: performance.now() - from, gl });
@@ -68,10 +70,12 @@ const r = v => +v.toFixed(1);
     await page.evaluate(() => document.getElementById("startBtn").click());
     await page.waitForFunction(() => window.__rbTest?.getState() === "playing" && !window.__rbTest.getCutsceneState?.()?.active, null, { timeout: 300000 });
     const machine = await page.evaluate(() => { const g = window.__rbTest.getRenderer().getContext(), e = g.getExtension("WEBGL_debug_renderer_info"); return { chip: g.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : g.RENDERER), canvas: [g.drawingBufferWidth, g.drawingBufferHeight], ratio: devicePixelRatio, cores: navigator.hardwareConcurrency }; });
+    if (has("--hollow")) await page.evaluate(() => { window.__frames.hollow = true; });
     if (cpu > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpu });
     console.log(JSON.stringify({ ...machine, level, cpu, phone, refresh: r(refresh), boot: r(boot) }));
     if (has("--profile")) { await cdp.send("Profiler.enable"); await cdp.send("Profiler.setSamplingInterval", { interval: 400 }); }
 
+    let offset = 0;
     const report = { machine, level, cpu, phone, refresh, boot, scenes: {} };
     for (const [name, wave, add, spots, act] of SCENES) {
       if (only.length && !only.includes(name)) continue;
@@ -82,16 +86,16 @@ const r = v => +v.toFixed(1);
         for (const p of [spots[0]]) T.teleportTo(p[0], p[1], 0, 0);
         const kinds = ["Cloned Ghost", "Siege Drone", "Blink Seraph", "Null Cherub", "Zombie", "Zombie"];
         for (let i = 0; i < add; i++) T.spawnAt(kinds[i % 6], (i % 3 - 1) * 4, -8 - i);
-        const from = performance.now(), legs = spots.length - 1;
+        let from = 0; const legs = spots.length - 1;
         window.__route = now => { // the same walk and the same look round every time
-          const t = Math.max(0, (now - from) / 1000 - 3), p = Math.min(.9999, t / seconds) * legs, i = Math.floor(p), f = p - i, a = spots[i], b = spots[i + 1];
+          from ||= now; const t = Math.max(0, (now - from) / 1000 - 3), p = Math.min(.9999, t / seconds) * legs, i = Math.floor(p), f = p - i, a = spots[i], b = spots[i + 1];
           T.teleportTo(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, t * 6.283 / seconds * 1.5, Math.sin(t) * .12);
         };
       }, [wave, add, spots, act, seconds]);
       await page.waitForTimeout(3000);
       if (act === "fire" && !phone) { await page.mouse.move(w / 2, h / 2); await page.evaluate(() => { window.__trigger = setInterval(() => window.__rbTest.fireForTest?.(), 110); }); }
       if (has("--profile")) await cdp.send("Profiler.start");
-      const clock = await page.evaluate(() => { const from = performance.now(); (function markerForClock() { while (performance.now() - from < 12); })(); window.__frames.rows = []; window.__frames.on = true; return from; });
+      const clock = await page.evaluate(() => { const from = performance.now(); let n = 0; (function markerForClock() { while (performance.now() - from < 30) n += Math.sqrt(n); })(); window.__frames.rows = []; window.__frames.on = true; return n < 0 ? 0 : from; });
       if (act === "next") { await page.waitForTimeout(1500); await page.evaluate(() => window.__rbTest.completeWave()); }
       await page.waitForTimeout(seconds * 1000 * (act === "next" ? 1.6 : 1));
       const rows = await page.evaluate(() => { window.__frames.on = false; clearInterval(window.__trigger); return window.__frames.rows; });
@@ -107,15 +111,17 @@ const r = v => +v.toFixed(1);
       if (profile) {
         const by = new Map(profile.nodes.map(n => [n.id, n])), parent = new Map(); for (const n of profile.nodes) for (const k of n.children || []) parent.set(k, n.id);
         const key = n => `${n.callFrame.functionName || "(anon)"} ${n.callFrame.url.split("/").pop().slice(0, 30)}:${n.callFrame.lineNumber + 1}`;
-        let t = profile.startTime / 1000, first = null; const samples = profile.samples.map((id, i) => { t += profile.timeDeltas[i] / 1000; if (first === null && by.get(id).callFrame.functionName === "markerForClock") first = t; return [t, id, profile.timeDeltas[i] / 1000]; });
-        const shift = clock - (first ?? 0), sum = (from, to) => {
+        let t = profile.startTime / 1000, first = null; const marked = id => { for (; id; id = parent.get(id)) if (by.get(id).callFrame.functionName === "markerForClock") return true; return false; };
+        const samples = profile.samples.map((id, i) => { t += profile.timeDeltas[i] / 1000; if (first === null && marked(id)) first = t; return [t, id, profile.timeDeltas[i] / 1000]; });
+        if (first !== null) offset = clock - first;
+        const shift = offset, sum = (from, to) => {
           const self = new Map(), all = new Map();
           for (const [t, id, d] of samples) { if (t + shift < from || t + shift > to) continue; const seen = new Set(); let n = id; const k0 = key(by.get(id)); self.set(k0, (self.get(k0) || 0) + d); while (n) { const k = key(by.get(n)); if (!seen.has(k)) { seen.add(k); all.set(k, (all.get(k) || 0) + d); } n = parent.get(n); } }
           return [self, all];
         };
         const top = (m, n, by = 1) => [...m].filter(([k]) => !/^\((root|program|idle)\)/.test(k)).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${(v / by).toFixed(2)} ${k}`);
         const [self, all] = sum(rows[0].at, rows.at(-1).at + rows.at(-1).js);
-        scene.self = top(self, 30, rows.length); scene.all = top(all, 70, rows.length);
+        scene.self = top(self, 30, rows.length); scene.all = top(all, 200, rows.length);
         for (const x of worst) { const from = x.before ? x.before.at : x.at - x.gap, [s, a] = sum(from, x.at + x.js); x.self = top(s, 6); x.all = top(a, 22); }
       }
       scene.worstFrames = worst.map(({ before, ...x }) => ({ ...x, at: r(x.at - rows[0].at), gap: r(x.gap), js: r(x.js), jsBefore: before && r(before.js), glBefore: before?.gl }));

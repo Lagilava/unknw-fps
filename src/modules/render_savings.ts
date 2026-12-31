@@ -187,6 +187,19 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     return boxes;
   }
 
+  /** Draws just these. three looks for casters through the whole scene, thousands of parts: here it gets the list. */
+  const NONE: any[] = [];
+  const few: any = { visible: true, layers: new THREE.Layers(), children: NONE, isScene: false };
+  function drawOnly(list: any[], lights: any[], camera: any) {
+    const kin: any[] = [];
+    // The ones that are drawn alike together: a depth material that goes back and forth between bodies and boxes is looked up anew each time.
+    few.children = [...list].sort((a, b) => kindOf(a) - kindOf(b));
+    for (const o of list) if (o.children.length) { kin.push(o, o.children); o.children = NONE; }
+    try { drawAll.call(shadowMap, lights, few, camera); }
+    finally { few.children = NONE; for (let i = 0; i < kin.length; i += 2) kin[i].children = kin[i + 1]; }
+  }
+  const kindOf = (o: any) => (o.isSkinnedMesh ? 1 : 0) + (o.isInstancedMesh ? 2 : 0) + (o.instanceColor ? 4 : 0) + (o.geometry.morphAttributes.position ? 8 : 0);
+
   function drawWithout(hidden: any[], lights: any[], scene: any, camera: any) {
     for (const o of hidden) o.castShadow = false;
     try { drawAll.call(shadowMap, lights, scene, camera); }
@@ -210,10 +223,10 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     }
     return m;
   }
-  function drawMoving(lights: any[], scene: any, camera: any) {
+  function drawMoving(lights: any[], camera: any) {
     const changed: any[] = [];
     for (const o of moving) if (Array.isArray(o.material)) { const one = oneMaterial(o); if (one) { changed.push(o, o.material, o.geometry); o.material = one; o.geometry = o.geometry.userData.shadowShape ?? o.geometry; } }
-    try { drawWithout(still, lights, scene, camera); }
+    try { drawOnly(moving, lights, camera); }
     finally { for (let i = 0; i < changed.length; i += 3) { changed[i].material = changed[i + 1]; changed[i].geometry = changed[i + 2]; } }
   }
 
@@ -245,7 +258,7 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
       && Math.hypot(sunNow[12] - sunKept[12], sunNow[13] - sunKept[13], sunNow[14] - sunKept[14]) < 30) { // a sweep, not a cut to another sky
       const exact = place(light, cam);
       try {
-        if (follow(lights, scene, camera, shadow, exact)) { sunKept.set(comingSun); held = coming!.sun; coming = null; [kept, next] = [next, kept]; dirty = null; stats.rebuilds++; }
+        if (follow(lights, camera, shadow, exact)) { sunKept.set(comingSun); held = coming!.sun; coming = null; [kept, next] = [next, kept]; dirty = null; stats.rebuilds++; }
         put(light, cam, held);
         fill(lights, scene, camera, shadow);
       } finally { put(light, cam, exact); }
@@ -259,17 +272,17 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
   /** Draws the next share of the still casters under the sun the coming map was begun with. True when it is complete. */
   const comingSun = new Float32Array(35);
   const cost = (o: any) => 3000 + (o.geometry.index ?? o.geometry.attributes.position).count * (o.isInstancedMesh ? o.count : 1); // a draw has its own price
-  function follow(lights: any[], scene: any, camera: any, shadow: any, exact: ReturnType<typeof place>) {
+  function follow(lights: any[], camera: any, shadow: any, exact: ReturnType<typeof place>) {
     const light = lights[0], cam = shadow.camera, map = shadow.map, before = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
     if (!next || next.width !== map.width || next.height !== map.height) { next?.dispose(); next = newMap(map.width, map.height); renderer.initRenderTarget(next); coming = null; }
     if (!coming) { coming = { sun: exact, list: [...still], weight: still.reduce((sum, o) => sum + cost(o), 0), at: 0, done: 0 }; comingSun.set(sunNow); }
     const share = coming.weight / Math.min(8, Math.max(3, Math.round(SUN_STEP_MS / frameMs))), first = coming.at, upTo = coming.done + share;
     while (coming.at < coming.list.length && (coming.at === first || coming.done < upTo)) coming.done += cost(coming.list[coming.at++]);
-    const mine = new Set(coming.list.slice(first, coming.at)), clear = renderer.clear;
+    const clear = renderer.clear;
     put(light, cam, coming.sun);
     shadow.map = next;
     if (first) renderer.clear = () => {};
-    try { drawWithout([...moving, ...still.filter((o) => !mine.has(o))], lights, scene, camera); }
+    try { drawOnly(coming.list.slice(first, coming.at), lights, camera); }
     finally { renderer.clear = clear; shadow.map = map; }
     renderer.setRenderTarget(before, face, mip);
     return coming.at >= coming.list.length;
@@ -294,7 +307,7 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     if (moving.length) {
       const clear = renderer.clear;
       renderer.clear = () => {}; // the still shadows are already in the map
-      try { drawMoving(lights, scene, camera); } finally { renderer.clear = clear; }
+      try { drawMoving(lights, camera); } finally { renderer.clear = clear; }
     }
     renderer.setRenderTarget(before, face, mip);
   }
@@ -339,7 +352,7 @@ export function skipHiddenSurfaces(THREE: typeof ThreeTypes, renderPass: any, st
       }
       if (o.isInstancedMesh) { d.instanceMatrix = o.instanceMatrix; d.count = o.count; d.boundingSphere = o.boundingSphere; }
       // The ground is pushed back a little by its own material: keep its depth behind that too.
-      const m = o.material, back = m.polygonOffset && m.polygonOffsetUnits > 0 ? 2 : 0, kind = m.side * 4 + back;
+      const m = o.material, back = m.polygonOffset && m.polygonOffsetUnits > 0 ? 2 : 0, kind = m.side * 4 + back + (o.isInstancedMesh ? 16 : 0); // one that has to serve both kinds is looked up anew at each change
       if (!materials.has(kind)) materials.set(kind, depthMaterial(m.side, back));
       d.material = materials.get(kind);
       d.matrixWorld.copy(o.matrixWorld); d.layers.mask = o.layers.mask; d.frustumCulled = o.frustumCulled; d.visible = true;
