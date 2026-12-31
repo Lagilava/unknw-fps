@@ -3,8 +3,8 @@
 //
 // This file is only the clock and the rules, with no three.js in it. The frame loop multiplies
 // its step by `scale` for the world and keeps the plain step for the player. The picture
-// (it breaks like glass, with the stopped world behind it) is in arena_post.ts, and the splinters that
-// hang in the air are in slow_glass.ts.
+// (the light, the bent air, the paths of the shots) is in arena_post.ts, and what hangs in the air
+// is in slow_air.ts.
 
 /** Clearing this wave unlocks it, so it works from the next one on. */
 export const SLOW_AFTER_WAVE = 4;
@@ -60,7 +60,7 @@ export function createSlowTime() {
     get after() { return after; },
     /** 0..1: how strongly the picture shows it. */
     get strength() { return left > 0 ? smooth(since / EASE_IN) : 1 - smooth(after / EASE_OUT); },
-    /** Something of it is still to be seen: the glass closing up after it has ended. */
+    /** Something of it is still to be seen: the light coming back after it has ended. */
     get showing() { return left > 0 || (since > 0 && after < .5); },
 
     /** Starts it if it is charged. `free`: a teammate did it, so it costs this player nothing and lasts `seconds`, as theirs does. */

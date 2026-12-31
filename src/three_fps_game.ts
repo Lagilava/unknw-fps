@@ -25,7 +25,7 @@ import { createArenaWeather, installArenaFog, loadSkies, weatherFor, type ArenaW
 import { createStreetProbe } from "./modules/street_probe";
 import { createWaterWake } from "./modules/water_wake";
 import { createWetBodies, type WetBody } from "./modules/wet_bodies";
-import { createArenaPost, prepareDepth } from "./modules/arena_post";
+import { createArenaPost, SHOT_PATHS, prepareDepth } from "./modules/arena_post";
 import { createExposurePass } from "./modules/camera_exposure";
 import { createSoftGlow } from "./modules/soft_glow";
 import { applyLook, blackoutLook, CINEMATIC_LOOK, createGradeShader, filmLook, installStandardToneMapping, mixLook, RECORDED_LOOK, STANDARD_LOOK } from "./modules/color_grade";
@@ -80,6 +80,7 @@ import { createArmourDebris } from "./modules/armor_debris.js";
 import { defineArmourFX, emitPlateHit } from "./modules/armor_fx.js";
 import { FINISHES } from "./modules/drone_finish.js";
 import { createVestMotion } from "./modules/vest_motion.js";
+import { addClothFolds, createClothFolds } from "./modules/cloth_folds";
 import { createTurnInPlace } from "./modules/turn_in_place.js";
 import { createMoveBody, createMoves, CROUCH_STEPS, MOVES } from "./modules/body_moves.js";
 import { createStormWarden, loadDroneMotion, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
@@ -104,7 +105,7 @@ import { buildSkyline } from "./modules/skyline.js";
 import { bodyKind, IMPACT_PROFILES, newStability, resolveImpact, stepStability, WEAPON_IDS } from "./modules/combat_impact";
 import type { BodyAction, CombatImpact, ImpactWeapon } from "./modules/combat_impact";
 import { createSlowTime, SLOW_AFTER_WAVE, SLOW_SECONDS } from "./modules/slow_time";
-import { createSlowGlass, type SlowGlass } from "./modules/slow_glass";
+import { createSlowAir, type Ground, type SlowAir } from "./modules/slow_air";
 import { createRelayGrove, RELAY_RADIUS } from "./modules/relay_grove.js";
 import { RELAY_UPLOAD_SECONDS, simulationFrame } from "./modules/gameplay_pacing.js";
 import { createSquadDirector, type SquadDirector } from "./modules/ai/squad_director";
@@ -652,7 +653,7 @@ declare module "three" {
   let exteriorCityRoot = null;
   // Sky, weather and time of day (WebGL). Null until the sky is built, and on WebGPU.
   let arenaWeather: ArenaWeather | null = null;
-  let slowGlass: SlowGlass | null = null; // the splinters that hang in the air in slow time
+  let slowAir: SlowAir | null = null; // the chips, dust and shots' paths that hang in the air in slow time
 
   // ── Sky + Image-Based Lighting (IBL) ────────────────────────────────────────
   // Asset-pipeline foundation. A procedurally generated equirectangular daytime sky
@@ -727,8 +728,8 @@ declare module "three" {
       lowEnd: lowEndMode,
       onLight: ([r, g, b], day) => { particleFX?.setAmbient(r, g, b); strikeFX?.setDaylight(day); },
     });
-    slowGlass = createSlowGlass(THREE, window.RoomBreachEnvironment.atmo, lowEndMode ? 160 : 460);
-    scene.add(slowGlass.mesh);
+    slowAir = createSlowAir(THREE, lowEndMode ? 110 : 420, SHOT_PATHS);
+    scene.add(slowAir.mesh);
     if (!lowEndMode) loadStreetLight(THREE, window.RoomBreachEnvironment.atmo).then((light) => arenaWeather?.setStreet(light));
   }
   function buildSkyDome(equirect) {
@@ -6585,23 +6586,28 @@ function createLightningEffect() {
     for (const part of straps.children.filter(node => node.isMesh)) {
       const geometry = part.geometry.clone(), at = geometry.attributes.position, n = at.count;
       const position = new Float32Array(n * 3), bones = new Uint16Array(n * 4), weights = new Float32Array(n * 4);
+      const folds = cloth.foldA ? ["foldA", "foldB", "foldNA", "foldNB"].map(name => new THREE.BufferAttribute(new cloth[name].array.constructor(n * 4), 4, cloth[name].normalized)) : [];
+      folds.forEach((list, i) => { list.name = ["foldA", "foldB", "foldNA", "foldNB"][i]; });
       part.updateWorldMatrix(true, false);
       for (let i = 0; i < n; i++) {
         a.fromBufferAttribute(at, i).applyMatrix4(part.matrixWorld).toArray(position, i * 3);
         let near = 0, best = Infinity;
-        for (let k = 0; k < cloth.position.count; k++) {
+        for (let k = 0; k < (vest.geometry.userData.first ?? cloth.position.count); k++) { // the vest's old points are enough
           const d = b.fromBufferAttribute(cloth.position, k).distanceToSquared(a);
           if (d < best) { best = d; near = k; }
         }
         for (let k = 0; k < 4; k++) {
           bones[i * 4 + k] = cloth.skinIndex.getComponent(near, k);
           weights[i * 4 + k] = cloth.skinWeight.getComponent(near, k);
+          for (const list of folds) list.array[i * 4 + k] = cloth[list.name].array[near * 4 + k];
         }
       }
+      for (const list of folds) geometry.setAttribute(list.name, list);
       geometry.setAttribute("position", new THREE.BufferAttribute(position, 3));
       geometry.setAttribute("skinIndex", new THREE.BufferAttribute(bones, 4));
       geometry.setAttribute("skinWeight", new THREE.BufferAttribute(weights, 4));
       const strap = new THREE.SkinnedMesh(geometry, part.material);
+      if (folds.length) window.RoomBreachEnvironment.foldAlong(THREE, strap.material = part.material.clone(), vest.material.fold);
       strap.name = part.name;
       strap.frustumCulled = false;
       strap.castShadow = vest.castShadow;
@@ -6828,6 +6834,7 @@ function createLightningEffect() {
     handWork = createHandWork(THREE, root, model);
     thirdPerson.face = createFace(model);
     thirdPerson.vestMotion = createVestMotion(model, thirdPerson.aimBones);
+    thirdPerson.clothFolds = createClothFolds(model);
     fitReceiverPack(model, yardKit);
     showArmsOnly = splitArms(THREE, model);
     thirdPerson.headBone  = findHeadBone(model);
@@ -8492,6 +8499,7 @@ function createLightningEffect() {
     if (canMove) thirdPerson.moveBody?.roll(moves, yaw.rotation.y, thirdPerson.weapon?.gun, thirdPerson.reloadTimer <= 0);
     if (canMove) applyBenchHands();
     turnActingHead();
+    if (thirdPerson.clothFolds) { thirdPerson.root.updateMatrixWorld(true); thirdPerson.clothFolds.update(dt); } // last: it reads the finished pose
     if(authoredSkin)thirdPerson.skinDiagnostic=compareSolvedSkin(authoredSkin);
   }
 
@@ -8946,6 +8954,7 @@ function createLightningEffect() {
         console.warn("Pete.glb could not be loaded; trying the original FBX.", glbErr);
         PLAYER_CHARACTER_FBX = await withFilteredFbxWarnings(async () => (await getFbxLoader()).loadAsync(new URL(PLAYER_MODEL_PATH, window.location.href).href));
       }
+      if (rendererBackend !== "webgpu") await addClothFolds(PLAYER_CHARACTER_FBX);
       PLAYER_PACK = dressPlayerPack((await packAsset)?.scene ?? null);
       // FBX2glTF (used to convert Pete's raw FBX into a scale-consistent GLB — see
       // scripts/convert-pete.mjs) dedupes bone names on conversion, turning
@@ -13354,6 +13363,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function spawnBulletTracer(start, end, gunType) {
+    if (slowTime.active) slowAir?.shot(start, end);
     const spec = GUN_SPECS[gunType];
     tracerDirTmp.copy(end).sub(start);
     const fullLen = tracerDirTmp.length();
@@ -23666,6 +23676,7 @@ async function spawnEnemies(wave, options: any = {}) {
       // down while aiming so scopes stay true. Sprint widen already rides baseFov.
       const punch = Math.max(0, cameraFX.recoil) * CAMERA_FEEL.recoilFov - Math.min(0, cameraFX.landY || 0) * CAMERA_FEEL.landFov;
       cameraFX.targetFov += Math.min(3, punch) * (1 - viewState.ads) * cameraMotionScale + CAMERA_FEEL.backFov * viewState.lookBack * (1 - viewState.ads);
+      cameraFX.targetFov += slowLens() * (1 - viewState.ads) * cameraMotionScale;
     }
     // Zoom-matched look speed: same on-screen angular speed hip and ADS (floor keeps a sniper usable).
     const rad = Math.PI / 360;
@@ -24823,6 +24834,7 @@ async function spawnEnemies(wave, options: any = {}) {
     weaponRig.gun.visible = true;
     runtime.weapon = weaponRig;
     window.RoomBreachEnvironment.shadeActor(THREE, root, !lowEndMode);
+    runtime.clothFolds = createClothFolds(model);
 
     const tag = makeNamePlate(name || "PLAYER");
     tag.position.y = PLAYER_H + 0.4;
@@ -25521,6 +25533,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const remotePoseDist = Math.max(1, Math.abs(avatar.runtime.netCamY - avatar.root.position.y) + 8);
       updateClonedGhostWeaponPose({ mesh: avatar.root, ranged: { range: 24 }, visualLean: 0 }, dt, remotePoseDist, true);
       if (!avatar.dead) moveBody?.roll(pose, avatar.curYaw, avatar.runtime.weapon?.gun, !move.reloading);
+      if (avatar.runtime.clothFolds) { avatar.root.updateMatrixWorld(true); avatar.runtime.clothFolds.update(dt); }
     }
   }
 
@@ -26852,6 +26865,38 @@ async function spawnEnemies(wave, options: any = {}) {
     if (slowUnlocked() && game.state === "playing" && slowTime.start(true, seconds)) sfxSlowTime(true);
   }
 
+  // The clock stops with a blow, and the ground round the player jumps.
+  let slowShown = false, slowDustReady = false;
+  const slowEye = new THREE.Vector3(), slowPuffAt = new THREE.Vector3(), slowPuffWay = new THREE.Vector3();
+  const slowGround: Ground = {
+    blocked: (x, z) => Math.hypot(x - slowEye.x, z - slowEye.z) < 1.5 || physicsBlocksAt(x, z, .12, .5) || propBlocksAt(x, z, .1, .02, .8),
+    tint: (x, z) => z < 122 ? 0x9d978b : Math.random() < .25 ? 0x8d8880 : 0x57534e,
+    wet: (x, z) => { const w = waterAt(x, z); return Math.max(w.pool, w.film * .5); },
+    puff(x, y, z, outX, outZ, wet) {
+      if (wet && arenaWeather) {
+        waterWake?.press(x, z, x, z, .22, .05);
+        for (let i = 0; i < (lowEndMode ? 6 : 26); i++) { const v = .3 + Math.random() * 1.6, up = 1.5 + Math.random() * 4.2; arenaWeather.drop(x + (Math.random() - .5) * .5, y, z + (Math.random() - .5) * .5, outX * v + (Math.random() - .5), up, outZ * v + (Math.random() - .5), .003 + Math.random() ** 3 * .011, 1.4, 0, 0); }
+        return;
+      }
+      particleFX?.emit("slowDust", slowPuffAt.set(x, y, z), slowPuffWay.set(outX, .5, outZ));
+    },
+  };
+  function blowOutward() {
+    if (!slowDustReady && particleFX) {
+      slowDustReady = true;
+      particleFX.definePreset("slowDust", { layer: "alpha", shape: 14, count: 4, speed: [.9, 3.4], spread: .6, life: [1.7, 3], size: [.5, 2.3], sizePow: .4, color: [0xbdb4a5, 0x9a9387], alpha: .34, gravity: .25, drag: 3.2, attack: .1, jitter: .3, rise: .35, turb: .25, occlusion: 1 });
+    }
+    camera.getWorldPosition(slowEye); // nothing goes up right in front of the lens
+    slowAir?.burst(yaw.position.x, Math.max(0, yaw.position.y - PLAYER_H), yaw.position.z, slowGround);
+    cameraFX.shake = Math.min(1, cameraFX.shake + .22);
+  }
+  /** The lens: it is knocked wide by the blow, then closes in a little for as long as time is slow. */
+  const slowLens = () => {
+    if (!slowTime.showing) return 0;
+    const s = slowTime.since, blow = s < .5 ? Math.sin(Math.min(1, s / .07) * Math.PI / 2) * 5.5 * Math.exp(-Math.max(0, s - .07) * 7) : 0;
+    return slowTime.active ? blow - 3 * slowTime.strength * Math.min(1, s / .8) : -3 * slowTime.strength;
+  };
+
   /** Once per frame, before anything moves. */
   function updateSlowTime(dt) {
     if (game.state === "paused") return;
@@ -26870,10 +26915,13 @@ async function spawnEnemies(wave, options: any = {}) {
     updateTimePack(dt);
     if (arenaPass) {
       arenaPass.slow.on = slowTime.showing;
-      arenaPass.slow.since = slowTime.since; arenaPass.slow.after = slowTime.active ? -1 : slowTime.after; arenaPass.slow.left = slowTime.left;
+      arenaPass.slow.since = slowTime.since; arenaPass.slow.after = slowTime.active ? -1 : slowTime.after;
+      arenaPass.slow.night = Math.max(darkWaveActive ? 1 : 0, (window as any).__rbWeather?.night ?? 0); arenaPass.slow.shots = slowAir;
       arenaPass.slow.centre.set(yaw.position.x, yaw.position.y - PLAYER_H * .4, yaw.position.z);
     }
-    slowGlass?.update(slowTime, yaw.position.x, yaw.position.y - PLAYER_H, yaw.position.z, (window as any).__rbWeather?.night ?? 0);
+    if (slowTime.active && !slowShown) blowOutward();
+    slowShown = slowTime.active;
+    slowAir?.update(slowTime, dt, 0);
     // Without that pass (weak devices, or the setting off) the grade alone drains the colour.
     if (cinematicPass) cinematicPass.uniforms.uDrain.value = arenaPass?.enabled ? 0 : slowTime.strength;
     document.body.classList.toggle("slow-held", slowTime.active && !composer); // no passes at all: the page does it
@@ -27197,6 +27245,8 @@ async function spawnEnemies(wave, options: any = {}) {
         if (render) renderScene();
         return { view: window.__rbView(), reload: window.__rbReload(), fit: {...weaponHandFitter.diag} };
       },
+      /** Dust, sparks, tracers and rain go on by this much, for filming. */
+      tickFx: (dt = 1 / 60) => { updateParticles(dt); updateTracers(dt); updateArenaWeather(dt); },
       /** One step with exactly these keys down, for filming rolls, slides and crouching. */
       tickMovesForTest: (down: string[] = [], dt = 1 / 60) => {
         keys.clear(); down.forEach(k => keys.add(k));

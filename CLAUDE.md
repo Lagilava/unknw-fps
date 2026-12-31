@@ -75,7 +75,7 @@ Room breach fps11/
 │   │   ├── map_objects.ts / map_object_props.ts ← Gas bottles, crane, generators, hydrants, drinks, footballs: rules, and looks
 │   │   ├── grid_storm.ts                      ← The main switch's lightning: its times, who it reaches, and the bolts
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
-│   │   ├── slow_glass.ts                       ← Splinters of glass hanging in the air in slow time
+│   │   ├── slow_air.ts                         ← Stone chips, dust and the paths of shots hanging in the air in slow time
 │   │   ├── time_gesture.ts                     ← Plays the reach to that device, animated in Blender
 │   │   ├── time_pack.ts                        ← The device on the player's back: the ability's gauge
 │   │   ├── strike_fx.ts                        ← Drone warnings, strikes, blasts and scorched ground
@@ -85,6 +85,7 @@ Room breach fps11/
 │   │   ├── body_moves.ts                       ← Dodge roll, slide and crouch: the rules, and laying the recordings on the body
 │   │   ├── side_slide_clip.ts                  ← The slides to the left and right, baked from Blender
 │   │   ├── body_rig.ts                        ← Joint maths and springs shared by the solved bodies
+│   │   ├── cloth_folds.ts                     ← The player's clothes creasing as the joints bend, simulated in Blender
 │   │   ├── crew_body.ts                       ← The clones' acting on top of the player's clips
 │   │   ├── face.ts / face_clips.ts            ← Moving faces, played from recordings of real people
 │   │   ├── zombie_character.ts                 ← Skinned zombie controller (clip layering)
@@ -485,13 +486,17 @@ Earned the hard way on the flamethrower:
   clearing wave 4, so it works from wave 5 (`slowUnlocked`). In co-op one use slows the arena for everyone.
   - `animate()` gives **`worldDt`** to everything that belongs to the arena and `dt` to the player. New arena things
     (enemies, projectiles, warnings, weather) must take `worldDt`, and timers read `slowTime.clock`, not wall time.
-  - **The picture breaks like glass** (beta players wanted something much better than the scanline: never a line or grid crossing the map again).
-    The living picture shatters outward from the player, pieces fly past the eye, and behind them stands the world with its time stopped, silver like
-    a photograph. A few pieces stay in the corners; at the end they all come back, close up and bring the colour. It is `look()` / `stopped()` in the
-    last pass of `arena_post.ts`, on times from `slowTime.since` / `after`; uniforms only, no lights, no recompiles, no old frames.
-    The player is never broken and keeps full colour. Keep the middle of the screen clear while it holds, and keep warnings, cores and gunfire coloured.
-    `modules/slow_glass.ts` hangs real splinters in the air (one draw, hidden when idle). Without ArenaPost `uDrain` in the grade does it, without
-    a composer the class `slow-held` in `menu_halo.css`. Look with `mapPhoto.slow(.3)`, `slow(2.5)`, `slow(6, .15)` (seconds since start, since end), `slow()` off.
+  - **It happens in the place, never on the screen.** Two looks were sent back: a scanline over the map, and a picture that broke like glass ("trash", "like the
+    concept being planned, not a finished look"). So nothing flat may be laid over the view, and no bright or coloured lines. What it is now:
+    the blow bends the air for half a second and throws up stone chips, dust or water, which fly under real gravity on the arena's clock, so they hang for the 5 s and
+    come down as time runs again; every shot, anybody's, is a round you can see with its path standing in the air behind it; the light goes down a stop and
+    keeps a third of its colour, cold in the shade; the far city and the corners go soft; the player walks in a pocket of full colour.
+    `modules/slow_air.ts` is the chips (one instanced draw, none when idle) and the list of shots; `bend()` / `stopped()` / `heldAt()` in the last pass of
+    `arena_post.ts` are the air, paths and light, on times from `slowTime.since` / `after`; `blowOutward` and `slowLens` in the game start it and move the lens.
+    Uniforms only, no lights, no recompiles, no old frames. Keep warnings, cores and gunfire coloured. Paths that cross are not added up: that was noise.
+    Without ArenaPost `uDrain` in the grade does the light, without a composer the class `slow-held` in `menu_halo.css`; the chips are always there.
+    Look with `mapPhoto.slow(.12)`, `slow(1.6, -1, 12)` (seconds since start, since end, shots fired), `slow(6, .15)`, `slow()` off. In game use `__rbTest.tickFx(dt)` with
+    `tickSlowTime`, or the dust stands still.
   - `audio.setTime(rate, glide)` slows the arena's voices and the score, never the player's own sounds. Test: `npm run test:slow-time`; in-game `__rbTest.slowTime()`.
   - The device on the player's back (`modules/time_pack.ts`, fitted by `fitReceiverPack` over the receiver from
     `yard-kit.glb`) is the gauge: dark until wave 5, ten bars when charged, draining over the 5 s, dead, restart, then
@@ -1044,6 +1049,14 @@ cannot be judged from one still: film it as a strip.
   `dress-player.mjs` puts them in (then `build-faces.py player` if the shape changed). ROUGHNESS is the alpha of the colour picture. The finish per cloth is `workwear` in
   `environment.js`. The hat is yellow, the hair shows, the scan's beard is cut away (nothing in the story speaks of one). `rimGain` keeps the night edge weak on the player.
   - The backpack, grip and straps are `player-pack.glb` (`dump-player.mjs`, then `build-player-pack.py`). The straps follow the vest (`fitPackStraps`).
+- **The player's clothes fold as they move** (asked for: "the player's clothes don't fold realistic when moving"; the creases were only painted). Trousers, sleeves and vest are
+  simulated as cloth in Blender while a joint bends (`src/scripts/player_folds/build.py`, 20 min) and kept as two shapes per garment in `assets/models/player-folds.bin.gz`:
+  bent knee and lifted thigh, bent elbow and lowered arm, bent back and turned waist. Drawn after footage of a person climbing steps: a fan behind the knee, a smooth kneecap, a bunch at
+  the hip, a stack over the boot. **Rebuild when Pete.glb changes** (`npm run test:folds` fails until then; in the game the clothes just stay stiff).
+  - `modules/cloth_folds.ts` reads the joints each frame, lets the folds follow a little late, and swings loose cloth. The shader half is `letFold` in `environment.js`: vertex data only,
+    because the body materials have no room for another picture. It also cuts the clothes into four times the triangles, so anything that searches the vest uses `geometry.userData.first`.
+  - What lies on the vest (the straps) must wear the vest's folds too: `foldAlong`. The vest may hardly sink in, or the shirt shows through.
+  - WebGPU, the clones, the story scenes and the recorded films do not have it.
 - **Real cloth** (`REAL` in `build-site-crew.py`, all six workers; the foreman was the approved sample): shirt, trousers and what goes over them are simulated in Blender
   (`cloth_folds.py`) instead of the sine `folds`, painted with the `*_real` functions, and the red channel of the roughness map says what each
   texel wears so `wearThread` in `site_crew.ts` can add thread close up. Muted, worn colours; the hex dome and the glow stay, they are the show's set.
