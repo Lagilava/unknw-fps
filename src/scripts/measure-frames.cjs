@@ -1,0 +1,128 @@
+// Plays a fixed two-minute route through the real game in a real window and says how even the frames were, and what
+// was running when one came late. The numbers only mean something on a machine with a graphics chip.
+//   node src/scripts/measure-frames.cjs [--level high] [--gpu low] [--cpu 6] [--phone] [--size 2560x1440] [--only street,crowd]
+//                                       [--profile] [--free] [--out frames.json]
+// --gpu low = the built-in chip of a laptop with two. --cpu 6 = a processor six times slower. --phone = touch build and
+// screen of a phone. --profile names the functions behind late frames (costs a little itself). --free = no waiting for
+// the screen, which shows how much time is to spare. CHROMIUM picks the browser (default: installed Chrome on Windows).
+const { chromium } = require("playwright"), fs = require("node:fs"), path = require("node:path"), { spawn } = require("node:child_process");
+const args = process.argv.slice(2), has = n => args.includes(n), option = (n, or) => { const i = args.indexOf(n); return i < 0 ? or : args[i + 1]; };
+const root = path.join(__dirname, "../.."), windows = process.platform === "win32", PORT = Number(option("--port", 8019));
+const phone = has("--phone"), level = option("--level", phone ? "lowest" : "high"), cpu = Number(option("--cpu", 1)), only = option("--only", "").split(",").filter(Boolean);
+const [w, h] = option("--size", phone ? "892x412" : "1920x1080").split("x").map(Number), seconds = Number(option("--seconds", 12));
+
+/** [name, wave, enemies to add, where to walk: x, z pairs, what to do] */
+const SCENES = [
+  ["yard", 1, 0, [[0, 14], [-10, 4], [10, 0], [0, 14]], ""],
+  ["street", 1, 0, [[0, 135], [0, 160], [-12, 200], [0, 135]], ""],
+  ["rain", 3, 0, [[0, 135], [0, 160], [-12, 200], [0, 135]], ""],
+  ["fight", 6, 6, [[0, 14], [-6, 8], [6, 8], [0, 14]], "fire"],
+  ["crowd", 19, 0, [[0, 14], [-6, 8], [6, 8], [0, 14]], "fire"],
+  ["wavestart", 24, 0, [[0, 14], [-6, 8], [6, 8], [0, 14]], "next"],
+];
+
+function watch() { // in the page
+  const log = window.__frames = { on: false, rows: [], gl: {} };
+  let gl = {};
+  const P = WebGL2RenderingContext.prototype;
+  for (const name of ["linkProgram", "texImage2D", "texSubImage2D", "texStorage2D", "bufferData", "readPixels", "drawElements", "drawArrays", "drawElementsInstanced", "drawArraysInstanced", "generateMipmap", "renderbufferStorage"]) {
+    const real = P[name]; P[name] = function (...a) { gl[name] = (gl[name] || 0) + 1; return real.apply(this, a); };
+  }
+  const real = window.requestAnimationFrame.bind(window);
+  let last = 0;
+  window.requestAnimationFrame = f => f.name !== "animate" ? real(f) : real(now => {
+    gl = {}; const from = performance.now();
+    window.__route?.(now); f(now);
+    if (log.on) log.rows.push({ at: from, gap: now - last, js: performance.now() - from, gl });
+    last = now;
+  });
+}
+
+const at = (list, p) => list.length ? list[Math.min(list.length - 1, Math.floor(list.length * p))] : 0;
+const r = v => +v.toFixed(1);
+
+(async () => {
+  const server = spawn(process.execPath, ["src/tests/static-server.cjs"], { cwd: root, env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1" }, stdio: "ignore" });
+  await new Promise(go => setTimeout(go, 1500));
+  const flags = ["--ignore-gpu-blocklist", option("--gpu", "high") === "low" ? "--force_low_power_gpu" : "--force_high_performance_gpu", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows", "--autoplay-policy=no-user-gesture-required", `--window-size=${w + 16},${h + 90}`, "--window-position=0,0",
+    ...(has("--free") ? ["--disable-gpu-vsync", "--disable-frame-rate-limit"] : []), ...(windows ? [] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])];
+  const browser = await chromium.launch({ headless: !windows, args: flags, ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : windows ? { channel: "chrome" } : {}) });
+  try {
+    const context = await browser.newContext(phone ? { viewport: { width: w, height: h }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true,
+      userAgent: "Mozilla/5.0 (Linux; Android 14; SM-A266B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36" } : { viewport: { width: w, height: h } });
+    const page = await context.newPage(), cdp = await context.newCDPSession(page), errors = [];
+    page.on("pageerror", e => errors.push(e.message)); page.on("console", m => { if (/Frame exception/.test(m.text())) errors.push(m.text().slice(0, 300)); });
+    await page.goto("about:blank");
+    const refresh = await page.evaluate(() => new Promise(done => { const t = []; const f = n => { t.push(n); t.length < 90 ? requestAnimationFrame(f) : done(t.slice(1).map((v, i) => v - t[i]).sort((a, b) => a - b)[44]); }; requestAnimationFrame(f); }));
+    await page.addInitScript(watch);
+    await page.addInitScript(level => {
+      localStorage.setItem("rb-graphics-v1", JSON.stringify({ choice: level, auto: level, phone: true }));
+      localStorage.setItem("rb-prefs-v1", JSON.stringify({ ...JSON.parse(localStorage.getItem("rb-prefs-v1") || "{}"), skipIntro: true, storyToasts: false }));
+      if (navigator.hardwareConcurrency < 8) Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 12 });
+    }, level);
+    const began = Date.now();
+    await page.goto(`http://127.0.0.1:${PORT}/src/first_person_shooter_room_game%20(1).html?test=1`, { timeout: 0 });
+    await page.waitForFunction(() => document.body.dataset.rbReady === "1", null, { timeout: 900000 });
+    const boot = (Date.now() - began) / 1000;
+    await page.evaluate(() => document.getElementById("startBtn").click());
+    await page.waitForFunction(() => window.__rbTest?.getState() === "playing" && !window.__rbTest.getCutsceneState?.()?.active, null, { timeout: 300000 });
+    const machine = await page.evaluate(() => { const g = window.__rbTest.getRenderer().getContext(), e = g.getExtension("WEBGL_debug_renderer_info"); return { chip: g.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : g.RENDERER), canvas: [g.drawingBufferWidth, g.drawingBufferHeight], ratio: devicePixelRatio, cores: navigator.hardwareConcurrency }; });
+    if (cpu > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpu });
+    console.log(JSON.stringify({ ...machine, level, cpu, phone, refresh: r(refresh), boot: r(boot) }));
+    if (has("--profile")) { await cdp.send("Profiler.enable"); await cdp.send("Profiler.setSamplingInterval", { interval: 400 }); }
+
+    const report = { machine, level, cpu, phone, refresh, boot, scenes: {} };
+    for (const [name, wave, add, spots, act] of SCENES) {
+      if (only.length && !only.includes(name)) continue;
+      await page.evaluate(async ([wave, add, spots, act, seconds]) => {
+        const T = window.__rbTest; window.__route = null;
+        T.setUnlimitedHealth(true); T.setUnlimitedAmmo?.(true);
+        if (wave !== T.getWave()) await T.jumpToWave(wave);
+        for (const p of [spots[0]]) T.teleportTo(p[0], p[1], 0, 0);
+        const kinds = ["Cloned Ghost", "Siege Drone", "Blink Seraph", "Null Cherub", "Zombie", "Zombie"];
+        for (let i = 0; i < add; i++) T.spawnAt(kinds[i % 6], (i % 3 - 1) * 4, -8 - i);
+        const from = performance.now(), legs = spots.length - 1;
+        window.__route = now => { // the same walk and the same look round every time
+          const t = Math.max(0, (now - from) / 1000 - 3), p = Math.min(.9999, t / seconds) * legs, i = Math.floor(p), f = p - i, a = spots[i], b = spots[i + 1];
+          T.teleportTo(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, t * 6.283 / seconds * 1.5, Math.sin(t) * .12);
+        };
+      }, [wave, add, spots, act, seconds]);
+      await page.waitForTimeout(3000);
+      if (act === "fire" && !phone) { await page.mouse.move(w / 2, h / 2); await page.evaluate(() => { window.__trigger = setInterval(() => window.__rbTest.fireForTest?.(), 110); }); }
+      if (has("--profile")) await cdp.send("Profiler.start");
+      const clock = await page.evaluate(() => { const from = performance.now(); (function markerForClock() { while (performance.now() - from < 12); })(); window.__frames.rows = []; window.__frames.on = true; return from; });
+      if (act === "next") { await page.waitForTimeout(1500); await page.evaluate(() => window.__rbTest.completeWave()); }
+      await page.waitForTimeout(seconds * 1000 * (act === "next" ? 1.6 : 1));
+      const rows = await page.evaluate(() => { window.__frames.on = false; clearInterval(window.__trigger); return window.__frames.rows; });
+      const profile = has("--profile") ? (await cdp.send("Profiler.stop")).profile : null;
+      const stats = await page.evaluate(() => ({ ...window.__rbTest.getFrameStats(), ...window.__rbTest.getRuntimeCounts(), wave: window.__rbTest.getWave(), parts: window.__rbProfile?.(), shadows: window.__rbShadows?.stats?.mode }));
+      rows.shift();
+      const gaps = rows.map(x => x.gap).sort((a, b) => a - b), js = rows.map(x => x.js).sort((a, b) => a - b), aim = Math.max(refresh, 1000 / 60);
+      const late = rows.filter(x => x.gap > aim * 1.5), draws = rows.map(x => (x.gl.drawElements || 0) + (x.gl.drawArrays || 0) + (x.gl.drawElementsInstanced || 0) + (x.gl.drawArraysInstanced || 0)).sort((a, b) => a - b);
+      const scene = report.scenes[name] = { frames: rows.length, fps: r(rows.length / rows.reduce((t, x) => t + x.gap, 0) * 1000), gap: [.5, .95, .99].map(p => r(at(gaps, p))), worst: r(gaps.at(-1) || 0), latePercent: r(late.length / rows.length * 100), over50: rows.filter(x => x.gap > 50).length,
+        js: [.5, .95, .99].map(p => r(at(js, p))), jsWorst: r(js.at(-1) || 0), gpu: stats.gpuMs && r(stats.gpuMs), scale: r(stats.renderScale * 100), draws: at(draws, .5), enemies: stats.enemies, wave: stats.wave, shadows: stats.shadows, parts: stats.parts };
+      console.log(name.padEnd(10), JSON.stringify(scene));
+      const worst = rows.map((x, i) => ({ ...x, before: rows[i - 1] })).sort((a, b) => Math.max(b.gap, b.js) - Math.max(a.gap, a.js)).slice(0, 10);
+      if (profile) {
+        const by = new Map(profile.nodes.map(n => [n.id, n])), parent = new Map(); for (const n of profile.nodes) for (const k of n.children || []) parent.set(k, n.id);
+        const key = n => `${n.callFrame.functionName || "(anon)"} ${n.callFrame.url.split("/").pop().slice(0, 30)}:${n.callFrame.lineNumber + 1}`;
+        let t = profile.startTime / 1000, first = null; const samples = profile.samples.map((id, i) => { t += profile.timeDeltas[i] / 1000; if (first === null && by.get(id).callFrame.functionName === "markerForClock") first = t; return [t, id, profile.timeDeltas[i] / 1000]; });
+        const shift = clock - (first ?? 0), sum = (from, to) => {
+          const self = new Map(), all = new Map();
+          for (const [t, id, d] of samples) { if (t + shift < from || t + shift > to) continue; const seen = new Set(); let n = id; const k0 = key(by.get(id)); self.set(k0, (self.get(k0) || 0) + d); while (n) { const k = key(by.get(n)); if (!seen.has(k)) { seen.add(k); all.set(k, (all.get(k) || 0) + d); } n = parent.get(n); } }
+          return [self, all];
+        };
+        const top = (m, n, by = 1) => [...m].filter(([k]) => !/^\((root|program|idle)\)/.test(k)).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${(v / by).toFixed(2)} ${k}`);
+        const [self, all] = sum(rows[0].at, rows.at(-1).at + rows.at(-1).js);
+        scene.self = top(self, 30, rows.length); scene.all = top(all, 70, rows.length);
+        for (const x of worst) { const from = x.before ? x.before.at : x.at - x.gap, [s, a] = sum(from, x.at + x.js); x.self = top(s, 6); x.all = top(a, 22); }
+      }
+      scene.worstFrames = worst.map(({ before, ...x }) => ({ ...x, at: r(x.at - rows[0].at), gap: r(x.gap), js: r(x.js), jsBefore: before && r(before.js), glBefore: before?.gl }));
+      for (const x of scene.worstFrames.slice(0, 4)) console.log("   late", x.at, "gap", x.gap, "js", x.js, "before", x.jsBefore, JSON.stringify(x.gl), (x.self || []).slice(0, 4).join(" | "));
+    }
+    report.errors = [...new Set(errors)];
+    if (errors.length) console.log("ERRORS", report.errors.slice(0, 5));
+    fs.writeFileSync(option("--out", "frames.json"), JSON.stringify(report, null, 1));
+  } finally { await browser.close(); server.kill(); }
+})().catch(error => { console.error(error); process.exit(1); });

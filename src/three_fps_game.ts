@@ -27879,6 +27879,7 @@ async function spawnEnemies(wave, options: any = {}) {
         renderScale: quality.scale,
         jsUpdateMs: +quality.jsUpdateMs.toFixed(2),
         jsFrameMs: +quality.jsFrameMs.toFixed(2),
+        gpuMs: gpuClock?.ms ?? null,
         shadows: !!renderer.shadowMap?.enabled,
         drawCalls: renderer.info?.render?.calls ?? -1,
         triangles: renderer.info?.render?.triangles ?? -1,
@@ -28197,6 +28198,7 @@ async function spawnEnemies(wave, options: any = {}) {
         await restartGame();
         return { state: game.state, wave: game.wave, enemies: enemies.filter(e => e.alive).length };
       },
+      jumpToWave: (wave) => jumpToWave(wave),
       completeWave: () => {
         const live = enemies.filter(e => e.alive);
         for (const enemy of live) killEnemy(enemy);
