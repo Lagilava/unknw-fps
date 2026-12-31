@@ -31,7 +31,8 @@ async function loadKit(THREE: Three, GLTFLoader: any) {
     out.setIndex(new THREE.BufferAttribute(new Uint32Array(from.index.array), 1));
     out.applyMatrix4(part.matrixWorld);
     const [, piece, material] = /([A-Za-z]+)_([A-Za-z]+)$/.exec(part.name)!;
-    out.setAttribute("bare", new THREE.BufferAttribute(new Float32Array(count).fill(material === "Alloy" ? 1 : 0), 1));
+    out.setAttribute("bare", new THREE.BufferAttribute(new Float32Array(count).fill(material === "Alloy" ? 1 : material === "Rubber" ? -1 : 0), 1));
+    if (piece === "Switch") { const at = out.attributes.position, bare = out.attributes.bare; for (let i = 0; i < count; i++) if (at.getY(i) < .181 && Math.abs(at.getZ(i)) < .44 && material !== "Rubber") bare.setX(i, -2); } // its concrete footing
     ((kit[piece] ??= {})[material === "Lit" ? "Lit" : "Painted"] ??= []).push(out);
   });
   return kit;
@@ -52,15 +53,18 @@ function join(THREE: Three, parts: ThreeTypes.BufferGeometry[]) {
 
 /** Copper, brass and steel parts share the painted material but keep a metal's own shine: `bare` says which they are. */
 function bareMetal(material: ThreeTypes.MeshStandardMaterial) {
-  material.customProgramCacheKey = () => "things-bare";
+  material.customProgramCacheKey = () => "things-bare2";
   material.onBeforeCompile = shader => {
     shader.vertexShader = "attribute float bare; varying float vBare;\n" + shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvBare = bare;");
     shader.fragmentShader = "varying float vBare;\n" + shader.fragmentShader
       .replace("#include <color_fragment>", "#include <color_fragment>\nvec3 thingMetal = pow(vColor.rgb, vec3(.56));")
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-              diffuseColor.rgb = mix(diffuseColor.rgb, mix(thingMetal * (.7 + .5 * propBroad.g), vec3(.16, .13, .10), propFilm * .5), vBare); // tarnish, never paint chips
-        roughnessFactor = mix(roughnessFactor, .44, vBare);`)
-      .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, .78, vBare);");
+              diffuseColor.rgb = mix(diffuseColor.rgb, mix(thingMetal * (.7 + .5 * propBroad.g), vec3(.16, .13, .10), propFilm * .5), max(vBare, 0.)); // tarnish, never paint chips
+        // Cast concrete (the footing) and rubber (the cables) are marked -2 and -1: neither shines, and neither takes on the road's dust as paint does.
+        float thingDull = clamp(-vBare, 0., 1.);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vColor.rgb * mix(vec3(1.), vec3(.74, .73, .69) * (.72 + .2 * texture2D(propSheet, propUv.yx * 3.1 + .37).g + .22 * propFine.g) * (1. - .35 * propLow), step(1.5, -vBare)), thingDull);
+        roughnessFactor = mix(mix(roughnessFactor, .44, max(vBare, 0.)), .94, thingDull);`)
+      .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor * step(-.5, vBare), .78, max(vBare, 0.));");
   };
 }
 

@@ -12150,6 +12150,7 @@ async function spawnEnemies(wave, options: any = {}) {
         captureThirdPersonPartBase(warmedThirdPersonWeapon.mag);
         captureThirdPersonPartBase(warmedThirdPersonWeapon.slide);
         captureWeaponRigPartBases(warmedThirdPersonWeapon, "thirdPersonBase");
+        window.RoomBreachEnvironment.shadeActor(THREE, warmedThirdPersonWeapon.gun); // before the warm-up, or it has to compile twice
         thirdPersonWeaponCache.set(gunType, warmedThirdPersonWeapon);
       }
       warmedThirdPersonWeapon.gun.visible = true;
@@ -14967,6 +14968,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     if (press) {
       root.add(press);
+      press.getObjectByName("Press")?.traverse((o: any) => { if (o.isMesh) o.castShadow = true; }); // not the moving parts: they would redraw every shadow
       const head = press.getObjectByName("Crosshead"), shutter = press.getObjectByName("Shutter");
       if (head && shutter) root.userData.moving = { head, shutter, headY: head.position.y, shutterY: shutter.position.y };
     } else {
@@ -15035,11 +15037,11 @@ async function spawnEnemies(wave, options: any = {}) {
     holoCyl.position.y = 1.65;
     holoCyl.userData.isDecor = true;
 
-    // Outer ambient aura sphere
-    const aura = new THREE.Mesh(
-      new THREE.SphereGeometry(1.3, 16, 10),
-      new THREE.MeshBasicMaterial({ color: 0x0088ff, transparent: true, opacity: 0.028, blending: THREE.AdditiveBlending, depthWrite: false })
+    // Outer ambient aura
+    const aura = new THREE.Sprite( // fades out to nothing: as a sphere it stood in a blackout as a blue disc with a hard edge
+      new THREE.SpriteMaterial({ map: paintGlow(false), color: 0x0088ff, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false })
     );
+    aura.scale.setScalar(3.4);
     aura.position.y = 1.2;
     aura.userData.isDecor = true;
 
@@ -15629,6 +15631,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const badgeArt = yardKit?.getObjectByName("Medallion");
     if (bodyArt && lidArt && badgeArt) {
       root.add(bodyArt);
+      bodyArt.traverse((node: any) => { if (node.isMesh) node.castShadow = true; }); // not the lid, which moves
       lid.add(lidArt);
       qMark.add(badgeArt);
       qMark.position.z = .619;
@@ -15749,7 +15752,8 @@ async function spawnEnemies(wave, options: any = {}) {
     let rig = mysteryBoxState.displayCache.get(gunType);
     if (!rig) {
       rig = createWeaponViewModel(gunType, mysteryBoxState.station);
-      rig.gun.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; } });
+      window.RoomBreachEnvironment.shadeActor(THREE, rig.gun); // the same gun as in the hands
+      rig.gun.traverse(o => { if (o.isMesh) { o.castShadow = false; o.frustumCulled = false; } });
       rig.flash.visible = false;
       rig.gun.visible = false;
       mysteryBoxState.displayCache.set(gunType, rig);
@@ -17964,6 +17968,12 @@ async function spawnEnemies(wave, options: any = {}) {
       return flatten(isDark(wave) ? blackoutLook(plain) : plain, 0.09);
     };
     const place = () => {
+      if (gradeRoom?.pin) {
+        const { from, to, fov } = gradeRoom.pin;
+        eye.position.fromArray(from); eye.up.set(0, 1, 0); eye.lookAt(to[0], to[1], to[2]); eye.fov = fov;
+        eye.aspect = pictureWidth() / pictureHeight(); eye.updateProjectionMatrix(); eye.updateMatrixWorld(true);
+        return;
+      }
       side.set(1, 0, 0).applyQuaternion(aim); side.y = 0; side.normalize();
       swing.setFromAxisAngle(up, view.turn).multiply(nod.setFromAxisAngle(side, view.tilt));
       eye.position.copy(arm).multiplyScalar(view.zoom).applyQuaternion(swing).add(pivot).add(walked);
@@ -17975,13 +17985,17 @@ async function spawnEnemies(wave, options: any = {}) {
     const cast: { enemy: any; x: number; z: number }[] = [];
     const free = (x, z) => !physicsBlocksAt(x, z, .7, 1) && !propBlocksAt(x, z, .7, .1, 1.9) && !cast.some(c => Math.hypot(c.x - x, c.z - z) < 1.5);
 
-    async function stage(wave: number, at: number) {
-      const spot = GRADE_PLACES[at], dark = isDark(wave);
+    function weatherOf(wave: number) {
+      const dark = isDark(wave);
       clearArenaEffects(); lightingState.shootFlash = 0; flameState.throttle = 0; flameState.lightActive = false;
       game.wave = wave || 1;
       if (!dark || !darkWaveActive) { if (darkWaveActive) applyWaveLighting(1); arenaWeather?.setWave(dark ? 9 : wave, true); }
       applyWaveLighting(wave);
       if (!dark) arenaWeather?.setWave(wave, true);
+    }
+    async function stage(wave: number, at: number) {
+      const spot = GRADE_PLACES[at], dark = isDark(wave);
+      weatherOf(wave);
       if (dark) await loadIncineratorAsset();
       syncIncineratorModel();
 
@@ -18047,7 +18061,16 @@ async function spawnEnemies(wave, options: any = {}) {
     quality.scale = 1; applyRenderScale();
     let panel: any = null, last = performance.now();
     gradeRoom = {
-      eye, values: shipped("default", 1), settling: 3,
+      eye, values: shipped("default", 1), settling: 3, stage, pin: null,
+      /** For checking materials: the finished picture of any spot in any wave's weather. __rbTest.gradeRoom().look(3, [x, y, z], [x, y, z], 40) */
+      look(wave: number, from: number[], to: number[], fov = 50, look = "default") {
+        if (wave !== this.shown) { weatherOf(wave); game.state = "transition"; this.shown = wave; }
+        this.pin = { from, to, fov }; this.values = shipped(look, wave); place();
+        cinematicState.enabled = look === "cinematic"; applyCinematicSettings();
+        arenaWeather?.hush(60);
+        for (let i = 0; i < 20; i++) arenaWeather?.update(step, eye.position, eye);
+        this.settling = 3;
+      },
       frame(now: number) {
         const dt = Math.min(.1, (now - last) / 1000); last = now;
         panel?.update(dt); place();
@@ -18325,6 +18348,7 @@ async function spawnEnemies(wave, options: any = {}) {
             part.userData.flamethrower = true;
           });
           gun.add(model);
+          if (ud.rbActor) window.RoomBreachEnvironment.shadeActor(THREE, model);
           const nozzle = model.getObjectByName("FlameNozzle");
           model.updateMatrixWorld(true);
           const nozzlePos = new THREE.Vector3();
@@ -21450,6 +21474,7 @@ async function spawnEnemies(wave, options: any = {}) {
         w.root.scale.setScalar(s);
         w.root.visible = false;
         scene.add(w.root);
+        window.RoomBreachEnvironment.shadeActor(THREE, w.root);
         w.rez = createTronSpawn(THREE, w.root, 3.7);
         scene.add(w.rez.group);
         return w;
@@ -27157,6 +27182,7 @@ async function spawnEnemies(wave, options: any = {}) {
       getAudioContextForTest: () => audio.context,
       getAudioStats: () => audio.stats(),
       getScene: () => scene,
+      gradeRoom: () => gradeRoom,
       /** Sharp pictures, however slow this machine is. */
       fullSize: () => { quality.scale = 1; applyRenderScale(); },
       getRenderer: () => renderer,
@@ -29505,6 +29531,7 @@ async function spawnEnemies(wave, options: any = {}) {
       cullExteriorInstancedGroups();
       // Build spatial indexes while loading; shots retain exact surface hits.
       accelerateStaticRaycasts(wallMeshes);
+      if (rendererBackend === "webgl") window.RoomBreachEnvironment.settleWorld(THREE, scene);
       if (arenaWeather) {
         window.RoomBreachEnvironment.soakWorld(THREE, scene);
         setUpWater();

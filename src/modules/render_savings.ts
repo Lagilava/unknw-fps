@@ -238,7 +238,7 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     let sunMoved = false;
     for (let i = 0; i < 35; i++) if (sunNow[i] !== sunKept[i]) { sunMoved = true; break; }
     // Nothing worth keeping yet: the ordinary way.
-    if (!still.length || !shadow.map) { sunKept.set(sunNow); valid = false; stats.mode = "all"; dirty = null; return drawAll.call(shadowMap, lights, scene, camera); }
+    if (!still.length || !shadow.map) { sunKept.set(sunNow); held = place(light, cam); valid = false; stats.mode = "all"; dirty = null; return drawAll.call(shadowMap, lights, scene, camera); }
     const now = performance.now();
     frameMs += (Math.min(100, now - lastAt) - frameMs) * .2; lastAt = now;
     if (sunMoved && valid && keptFor === shadow.map

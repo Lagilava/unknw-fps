@@ -1055,11 +1055,10 @@
         // High tier gets a denser map (sharper edges).
         const shadowRes = profile.tier === "high" ? 4096 : 2048;
         sun.shadow.mapSize.set(shadowRes, shadowRes);
-        sun.shadow.bias = -0.0005;
-        // normalBias 0.8 was eroding shadows: it pushes sample points ~a meter off
-        // every surface, shrinking and lightening all shadow edges. The geometry here
-        // is large merged boxes, so a much smaller bias still avoids acne.
-        sun.shadow.normalBias = 0.25;
+        // Both offsets eat shadows from the ground up: at .25 and -.0005 (17 cm) a football had none and feet seemed to hover.
+        // One texel is 7.5 cm at High, twice that below: under that, surfaces shade themselves in stripes.
+        sun.shadow.bias = shadowRes > 2048 ? -0.00025 : -0.0004;
+        sun.shadow.normalBias = shadowRes > 2048 ? 0.09 : 0.18;
         // Fit the ortho shadow frustum TIGHTLY to the actual playable world instead
         // of a fixed ±185 box: project the world AABB's corners into light space and
         // size the frustum to them. The old fixed box wasted well over half the map
@@ -2020,7 +2019,7 @@
     // Keep the alarm lenses and damage surfaces on the original car. The trim
     // is instanced per material so all seven vehicles share the fittings.
     function fitDetails(template, groups) {
-      window.RoomBreachEnvironment.dressProps(THREE, template);
+      window.RoomBreachEnvironment.dressProps(THREE, template, undefined, { Freight: "timber" });
       template.updateMatrixWorld(true);
       const matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
       for (const [name, locations] of Object.entries(groups)) {
@@ -2533,7 +2532,9 @@
       };
 
       // Road works on the west lane: an open trench, spoil, pipes, a ring of barriers.
-      put(PAINT.black, -8.4, .04, 134.4, -5.6, .056, 141.6);
+      // Dug clay and gravel. In plain black paint the bottom shone like a table top.
+      const dug = M.ground.clone(); dug.color.setHex(0x4c4034); dug.roughness = 1; dug.roughnessMap = dug.metalnessMap = null; dug.polygonOffset = false; dug.name = "Exterior / dug earth"; dug.userData.impactSurface = "dirt"; weatherSurface(dug, true);
+      put(dug, -8.4, .04, 134.4, -5.6, .056, 141.6);
       for (const [x0, z0, x1, z1] of [[-8.5, 134.3, -8.4, 141.7], [-5.6, 134.3, -5.5, 141.7], [-8.5, 134.2, -5.5, 134.3], [-8.5, 141.7, -5.5, 141.8]]) put(M.wood, x0, .04, z0, x1, .24, z1);
       { const g = new THREE.ConeGeometry(1.5, 1.05, 11, 3), p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * (1 + .22 * Math.sin(i * 2.7)), p.getY(i), p.getZ(i) * (1 + .22 * Math.cos(i * 1.9))); g.computeVertexNormals(); queueGeo(g, M.ground, -3.7, .55, 139.4); }
       if (furniture) for (let i = 0; i < 5; i++) placeKit("Pipe", -4.2 + (i % 3) * .41 + (i > 2 ? .205 : 0), i > 2 ? .6 : .25, 135.6 + (i % 2) * .12, i % 2 ? Math.PI : 0);

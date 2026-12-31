@@ -198,6 +198,12 @@ Three.js is imported as an ES module inside `three_fps_game.js` (Vite bare impor
     the glass the view ray goes into a box with seats (`rooms`). Seats have no head rests: those read as people sitting there. A moved tram, truck or front moves these numbers too.
   - Trunks are `barkSurface` (drawn at boot, one draw), washing is `cottonSurface` with its colours in `WASHING`, plywood lies in 1.22 x 2.44 m sheets (`RB_KIND == 2`).
     A landmark's own finish is `dress` in `landmarks.ts`: the statue is `weatherBronze`.
+- **Everything is lit like the place it stands in** (asked for: "fix every single mismatched material and lighting on the asset for all waves"). `settleWorld` in
+  `environment.js` runs once at boot, before `soakWorld`: whatever is in the scene by then gets the baked light, the site's deck shade and lamp glow (`RB_PROP_SKY`)
+  and the sun's shadows. So a new prop must be in the scene before it. What moves or comes later (guns, bodies) needs `shadeActor`, before the shader warm-up.
+  - A still prop must cast a shadow too; parts that move should not (each start redraws all still shadows). The sun's `bias` / `normalBias` are about one shadow texel: larger, and small things lose their shadow.
+  - `bare` in the kit of `map_object_props.ts`: 1 is metal, -1 rubber, -2 concrete. Road dust on rubber made the cables look like clay.
+  - Check a material in any weather with the grading room: `?grade&test=1`, H hides the panel, then `__rbTest.gradeRoom().look(wave, [x, y, z], [x, y, z], fov)`.
 - **The map's baked light** (`modules/street_light.ts`, `assets/world/street-light.bin`): three volumes
   over the street and the building site hold open sky per spot, shop-window glow, and sunlight coming back off the walls (one per
   wave, blended on a wave change). `useStreet` in `environment.js` reads them, for the world

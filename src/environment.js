@@ -765,6 +765,18 @@
     };
     material.needsUpdate = true;
   }
+  /** The last word on the finished world: whatever was added along the way (machines, signs, the statue) is lit and shaded like the
+   *  rest and takes the sun's shadows. A new prop needs nothing of its own as long as it is in the scene by then. */
+  function settleWorld(THREE, root) {
+    const far = /^(DistantSkyline|Pet store exterior)$/;
+    const visit = (o) => {
+      if (far.test(o.name) || o.userData.rbActor) return;
+      if (o.isMesh && !o.receiveShadow) o.receiveShadow = [o.material].flat().every((m) => m?.isMeshStandardMaterial && !(m.emissiveIntensity > .5 && m.emissive.getHex() && !m.emissiveMap));
+      if (o.isMesh) lightStreet(THREE, { traverse: (each) => each(o) });
+      o.children.forEach(visit);
+    };
+    visit(root);
+  }
   /** Let the weather reach everything that stands still under `root`. Call once the world is built. */
   function soakWorld(THREE, root) {
     root.traverse((o) => {
@@ -778,8 +790,25 @@
     });
   }
 
+  // Machines, signs and props on the site come from other kits, so they do not carry the set's own sky shade. Without this
+  // they were lit by the whole sky under a deck, brighter than the slab they stand on. On the street it does nothing.
+  const RB_PROP_SKY = `
+    #include <aomap_fragment>
+    {
+      vec3 propOut = inverseTransformDirection(normal, viewMatrix);
+      vec2 propAt = (vRbStreet.xz + propOut.xz * .7 - rbSkyOrigin) / rbSkySize;
+      float propIn = (1. - smoothstep(119., 121., vRbStreet.z)) * (1. - smoothstep(4.9, 5.3, vRbStreet.y));
+      if (propIn > 0. && all(greaterThan(propAt, vec2(0.))) && all(lessThan(propAt, vec2(1.)))) {
+        vec2 propSite = texture2D(rbSky, propAt).rg;
+        float propVis = mix(1., .25 + .75 * min(1., propSite.r * (1. + .7 * (1. - abs(propOut.y)))), propIn); // sides see more sky than the slab, as the walls do
+        reflectedLight.indirectDiffuse *= propVis; reflectedLight.indirectSpecular *= propVis;
+        reflectedLight.indirectDiffuse += material.diffuseColor * vec3(1., .72, .45) * (propSite.g * rbLamp * propIn * 4.4);
+      }
+    }
+  `;
+  const ownSiteShade = /rb-construction|rb-site-floor|rb-set2/; // these read it themselves
   const streetMaterials = new WeakSet();
-  /** Give everything under `root` that stands on the street its baked light. Call when it is built. */
+  /** Give everything under `root` its baked light, on the street and on the site. Call when it is built. */
   function lightStreet(THREE, root) {
     useSiteSky(THREE);
     root.traverse((o) => {
@@ -787,9 +816,16 @@
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
         if (!m?.isMeshStandardMaterial || streetMaterials.has(m) || actorMaterials.has(m)) continue;
         streetMaterials.add(m);
-        const prev = m.onBeforeCompile, key = `${m.customProgramCacheKey()}|rb-street`;
+        const prev = m.onBeforeCompile, was = m.customProgramCacheKey(), own = ownSiteShade.test(was) || /^Exterior \//.test(m.name) || /^Exterior \//.test(o.name), key = `${was}|rb-street${own ? "" : "-prop"}`;
         m.customProgramCacheKey = () => key;
-        m.onBeforeCompile = function (shader, renderer) { prev.call(this, shader, renderer); useStreet(shader, .17, 2.1); };
+        m.onBeforeCompile = function (shader, renderer) {
+          prev.call(this, shader, renderer);
+          if (!own) {
+            shader.uniforms.rbSky = siteSky; shader.uniforms.rbLamp = siteLamp; shader.uniforms.rbSkyOrigin = siteSkyOrigin; shader.uniforms.rbSkySize = siteSkySize;
+            shader.fragmentShader = RB_SKY_UNIFORMS + shader.fragmentShader.replace("#include <aomap_fragment>", RB_PROP_SKY);
+          }
+          useStreet(shader, .17, 2.1);
+        };
         m.needsUpdate = true;
       }
     });
@@ -976,7 +1012,7 @@
       ` + (kind === "coach" ? `
         // Car paint: sound, but nobody has washed it. Dust on top, road film along the sills.
         diffuseColor.rgb *= .80 + .12 * propBroad.g;
-        float propFilm = clamp(propLow * (.55 + .5 * propFine.g) + propUp * .34 * smoothstep(.35, .8, propBroad.g) + .1 * propBroad.g, 0., .85);
+        float propFilm = clamp(propLow * (.55 + .5 * propFine.g) + propUp * (.05 + .13 * propBroad.g) + .1 * propBroad.g, 0., .85); // an even film: in patches it read as peeling paint
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.19, .155, .115), propFilm);
       ` : kind === "alloy" ? `
         diffuseColor.rgb *= (.7 + .42 * propBroad.g) * (1. + (propFine.r - .5) * .7) * (1. + propWorn * .35);
@@ -3364,7 +3400,7 @@
     useWearSheet,
     dressProps,
     lightStreet,
-    soakWorld,
+    soakWorld, settleWorld,
     wetnessAt,
     waterAt,
     atmo,

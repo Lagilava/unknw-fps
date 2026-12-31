@@ -14,6 +14,7 @@ export async function loadInteriorSet(THREE: any, scene: any, renderer: any, wal
       .catch((error: unknown) => { console.warn("[interior] crane detail unavailable", error); return null; }),
   ]);
   const set = env.installInteriorSet(THREE, scene, renderer, wallMeshes, gltf, gltf ? sky : null);
+  crane?.scene.traverse(part => { if ((part as any).isMesh) part.castShadow = part.receiveShadow = true; });
   if (set && crane) set.add(crane.scene);
   return set;
 }
