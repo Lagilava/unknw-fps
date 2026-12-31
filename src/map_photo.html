@@ -44,7 +44,7 @@ const { RenderPass } = await import('three/examples/jsm/postprocessing/RenderPas
 const { ShaderPass } = await import('three/examples/jsm/postprocessing/ShaderPass.js');
 const { UnrealBloomPass } = await import('three/examples/jsm/postprocessing/UnrealBloomPass.js');
 const { FXAAShader } = await import('three/examples/jsm/shaders/FXAAShader.js');
-const { createArenaPost, prepareDepth } = await import('./modules/arena_post.ts');
+const { createArenaPost, SHOT_PATHS, prepareDepth } = await import('./modules/arena_post.ts');
 const composer=new EffectComposer(renderer);prepareDepth(THREE,composer);
 const arena=createArenaPost(THREE,env.atmo,{camera:()=>camera,sunDir:()=>weather.sunDir,shaft:()=>weather.shaft(),glow:()=>weather.glow(),lamps:()=>weather.lampAir()},true);scene.userData.lampLight=true;
 const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth/2,innerHeight/2),.09,.8,.9);
@@ -84,14 +84,17 @@ const views={
  'Gantry':[[4,1.9,190],[-3,6.5,217]],
  'SetBack':[[69,1.9,192],[66,5,172]],
 };
-// Slow time in this weather: mapPhoto.slow(1.2) is 1.2 s after it began, slow(6, .2) is .2 s after it ended, slow() is off.
-const {createSlowGlass}=await import('./modules/slow_glass.ts'),{createSlowTime,SLOW_SECONDS}=await import('./modules/slow_time.ts');
-const glass=createSlowGlass(THREE,env.atmo,460);scene.add(glass.mesh);
-function slow(since=0,after=-1){
- const t=createSlowTime(),step=1/120;if(since){t.start();glass.update(t,0,0,0,0);const end=after<0?Math.min(since,SLOW_SECONDS-.01):SLOW_SECONDS+after;for(let k=0;k<end;k+=step)t.update(step);}
- const ahead=new THREE.Vector3(-.75,0,-1.9).applyQuaternion(camera.quaternion).add(camera.position),night=window.__rbWeather?.night??0;
- Object.assign(arena.slow,{on:t.showing,since:t.since,after:t.active?-1:t.after,left:t.left});arena.slow.centre.copy(ahead).setY(camera.position.y-1);
- glass.update(t,ahead.x,camera.position.y-1.8,ahead.z,night);draw();
+// Slow time in this weather: mapPhoto.slow(1.2) is 1.2 s after it began, slow(6, .2) is .2 s after it ended, slow() is off. `fired`: shots every tenth of a second from .4 s on.
+const {createSlowAir}=await import('./modules/slow_air.ts'),{createSlowTime,SLOW_SECONDS}=await import('./modules/slow_time.ts');
+const air=createSlowAir(THREE,320,SHOT_PATHS);scene.add(air.mesh);
+function slow(since=0,after=-1,fired=0){
+ const t=createSlowTime(),step=1/120,ahead=new THREE.Vector3(-.75,0,-1.9).applyQuaternion(camera.quaternion).add(camera.position),foot=camera.position.y-1.8;
+ air.clear();air.update(t,0,foot);
+ if(since){t.start();air.burst(ahead.x,Math.max(0,foot),ahead.z,{blocked:(x,z)=>env.wallAtWorldRadius(x,z,.2),tint:(x,z)=>z<122?0x9d978b:0x57534e,wet:()=>0,puff(){}});
+  const end=after<0?Math.min(since,SLOW_SECONDS-.01):SLOW_SECONDS+after,muzzle=new THREE.Vector3(.35,-.35,-2.6).applyQuaternion(camera.quaternion).add(camera.position);
+  for(let k=0,n=0;k<end;k+=step){t.update(step);air.update(t,step,Math.max(0,foot));if(n<fired&&k>.4+n*.1){n++;air.shot(n%2?muzzle:new THREE.Vector3(9,.2+n*.1,-13).applyQuaternion(camera.quaternion).add(camera.position),n%2?new THREE.Vector3(1.5+n*.25,.2+n*.12,-26).applyQuaternion(camera.quaternion).add(camera.position):new THREE.Vector3(-7,-.6+n*.12,-6).applyQuaternion(camera.quaternion).add(camera.position));}}}
+ Object.assign(arena.slow,{on:t.showing,since:t.since,after:t.active?-1:t.after,night:window.__rbWeather?.night??0,shots:air});arena.slow.centre.copy(ahead).setY(camera.position.y-1);
+ draw();
 }
 function view(name){const v=views[name]||views.Street;camera.position.fromArray(v[0]);camera.lookAt(...v[1]);camera.updateMatrixWorld();draw();document.title='UNKNW — '+name;}
 for(const name of Object.keys(views)){const b=document.createElement('button');b.textContent=name;b.onclick=()=>view(name);document.getElementById('views').append(b);}

@@ -1,5 +1,5 @@
-// The distant city's shadows. Nothing out there is in the sun's shadow map, so the city keeps one small
-// map of its own: R = the height up to which each spot lies in another tower's shadow, G = how built-up it is.
+// The distant city's shadows on itself. The sun's shadow map only covers the playable map (where the towers do cast),
+// so the city keeps one small map of its own: R = the height up to which each spot lies in another tower's shadow, G = how built-up it is.
 // The first is swept across the height field again only when the sun has moved, a slice of it per frame.
 import type * as ThreeTypes from "three";
 
@@ -74,5 +74,15 @@ export function createCityShade(THREE: typeof ThreeTypes) {
     if (row >= N) texture.needsUpdate = true;
   }
 
-  return { add, finish, follow, texture, box: new THREE.Vector4(X0, Z0, SIZE, SIZE) };
+  /** Does a tower stand between this point and the sun? For what the shadow map cannot answer. */
+  function blocks(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }) {
+    for (let t = CELL; t < 900; t += CELL) {
+      const y = from.y + to.y * t, i = Math.floor((from.x + to.x * t - X0) / CELL), j = Math.floor((from.z + to.z * t - Z0) / CELL);
+      if (y > TALLEST || i < 0 || j < 0 || i >= N || j >= N) return false;
+      if (height[j * N + i] > y) return true;
+    }
+    return false;
+  }
+
+  return { add, finish, blocks, follow, texture, box: new THREE.Vector4(X0, Z0, SIZE, SIZE) };
 }
