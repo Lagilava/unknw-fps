@@ -794,6 +794,15 @@ once per enemy per frame returns its `mind`; `update` once per frame runs one sq
   Everyone it was leading answers within half a second, `mind.shock`: a drone is `cut` (jerks, drifts, casts nothing), of the crew the nearest one shouts (`call`), one fires over
   your head (`wild`) and the rest run (`flee`, always away from you), zombies stop and lift their heads (`lift`), then all come at once (`rush`). `shake` deals it, `playShock` /
   `beginShock` in the game carry it out, guests get it in the snapshot (`sh`). Not in relay rushes or blackouts. Damage, health and top speed never change.
+- **Decisions a player can see** (`squad_calls.ts`, `crew_characters.ts`; asked for as "smarter enemy fights"): about one every five seconds, each with a tell. `mind.acts` holds them,
+  `act(enemy)` is the one now; `playAct` / `beginAct` / `moveDodge` in the game carry them out, guests get them in the snapshot (`ac`). None in relay rushes or blackouts (`quiet`).
+  - Calls: sending one round (`flank`, then `go` and somebody's `cover` fire; `off` if he falls), you reloading in sight (`empty`), out of sight (`where`), the foreman shot (`rattled`).
+    The arm goes straight up, then well out to the side he is sent (`call` in `crew_body.ts`): an arm that only pointed could not be told from aiming at 18 m.
+  - Getting out of your aim: the crosshair held on one about .6 s. One per squad, then 4 to 6 s of peace, and a quick shot always beats it. Crew `step` or `dive` (the player's recorded roll),
+    the Seraph `slip`, the Warden `guard`, only once its arms are free (`handsFull`), or nobody sees it. The Cherub and zombies do not care.
+  - The six are characters: foreman orders, rigger goes round first, groundworker walks at you, welder fires long bursts and never dodges, sprayer is jumpy, carpenter fires single shots.
+    They differ in choices, never in health, damage or shots a minute (tested). `enemy.trade`, `enemy.ranged` are set in `giveCharacter`.
+  - Lines: `act-crew-more.py`; takes and `picks.json` are in `/mnt/project-files/audio/crew-takes/fight`. Look: `__rbTest.filmFace("foreman", [[.4, "order-80"]], { away: 5 })`, `spawnAt(type, x, z, trade)`.
 - `enemy_morale.ts`: a dead Warden cuts its squad's link for 5.5 s. `player_habits.ts`: what the player is seen to do, fading. It may
   change where they go and when, never damage, accuracy or health.
 - `navigation_recovery.ts`: steps for someone going nowhere. Nobody is moved by hand where a player could see.

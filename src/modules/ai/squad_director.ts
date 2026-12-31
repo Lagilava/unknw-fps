@@ -11,9 +11,10 @@ import { createCoverResolver } from "./cover_resolver";
 import { broken, newMorale, takeLoss, wary, type Morale } from "./enemy_morale";
 import { dealRoles, newOrder, sendOut, type Situation } from "./tactical_roles";
 import { dealShock, FALL, shocked, shockNow } from "./warden_fall";
+import { ACTS, actNow, busy, callEmpty, callFlank, callLoss, callWhere, CALLS, dodge, newCallBook, noticeAfter, type CallBook } from "./squad_calls";
 import { newRecovery } from "./navigation_recovery";
 
-interface Squad { id: number; members: Fighter[]; leader: Fighter | null; morale: Morale; next: number; heard: number; again: boolean; contact: number; situation: Situation | null }
+interface Squad { id: number; members: Fighter[]; leader: Fighter | null; morale: Morale; next: number; heard: number; again: boolean; contact: number; situation: Situation | null; calls: CallBook }
 
 const SQUAD_SIZE = 5, SQUAD_EVERY = .25, REACH = 34;
 /** Seconds between seeing the target and the others acting on the call. */
@@ -21,7 +22,7 @@ const WORD = .55;
 
 export function createSquadDirector(world: World) {
   const squads: Squad[] = [], attacks = createAttackCoordinator(), covers = createCoverResolver(world), habits = new Map<string, ReturnType<typeof createPlayerHabits>>();
-  let ids = 0, now = 0, turn = 0, alive = 0, lastSeen = 0, watchIn = 0;
+  let quiet = false, ids = 0, now = 0, turn = 0, alive = 0, lastSeen = 0, watchIn = 0;
   const packs = new Map<string, number>(), targets = new Map<string, Target>();
 
   /** Tells a whole squad one place, so they set out together and share one way there. */
@@ -43,7 +44,7 @@ export function createSquadDirector(world: World) {
     return {
       kind: kindOf(e.typeName), state: "patrol", awareness: 0, sees: false, memory: null, senseIn: r() * SENSE_EVERY, thinkIn: .3 + r() * .7,
       beliefX: e.mesh.position.x, beliefZ: e.mesh.position.z, search: null, searched: 0, searchUntil: 0,
-      order: newOrder(), squad: 0, slot: 0, pinned: 0, target: null, nerve: r(), rhythm: r(), rhythmIn: r() * 2, lane: r() * 2 - 1, stuck: newRecovery(), pushUntil: 0, shock: null, driven: false,
+      order: newOrder(), squad: 0, slot: 0, pinned: 0, target: null, nerve: r(), rhythm: r(), rhythmIn: r() * 2, lane: r() * 2 - 1, stuck: newRecovery(), pushUntil: 0, shock: null, acts: null, aimed: 0, driven: false,
     };
   }
   /** Zombies keep to their own kind; everyone else mixes. */
@@ -54,7 +55,7 @@ export function createSquadDirector(world: World) {
       if (s.members.length >= SQUAD_SIZE + (dead ? 3 : 0) || (s.members[0]?.mind!.kind === "zombie") !== dead) continue;
       const d = flat(s.members[0].mesh.position, e.mesh.position); if (d < near) { near = d; best = s; }
     }
-    if (!best) { best = { id: ++ids, members: [], leader: null, morale: newMorale(), next: now + world.random() * SQUAD_EVERY, heard: -99, again: true, contact: -99, situation: null }; squads.push(best); }
+    if (!best) { best = { id: ++ids, members: [], leader: null, morale: newMorale(), next: now + world.random() * SQUAD_EVERY, heard: -99, again: true, contact: -99, situation: null, calls: newCallBook(now) }; squads.push(best); }
     best.members.push(e); best.again = true; mind.squad = best.id;
     return best;
   }
@@ -89,6 +90,8 @@ export function createSquadDirector(world: World) {
       if (mind.sees || mind.kind === "zombie" && flat(e.mesh.position, word.mesh.position) > 16) continue;
       if (!mind.memory || mind.memory.at < word.mind!.memory!.at - .4) learn(mind, word.mind!.memory!, word.mind!.memory!.at, .75, "confirmed");
     }
+    if (seeing) s.calls.saw = now;
+    else if (!quiet && word && now - s.calls.saw > 1.7 && now - s.calls.saw < 4.5 && callWhere(s.calls, s.members, word.mind!.memory!, now)) tally.where++;
     // Nobody has anything to go on any more: the word goes round, roughly, and better the longer it lasts.
     const any = s.members[0]?.mind!.target;
     if (any && s.members.every(e => !e.mind!.memory)) tell(s, any, Math.max(1, 9 - (now - lastSeen) * .12), .4, () => true);
@@ -112,6 +115,7 @@ export function createSquadDirector(world: World) {
     dealShock(near, at, now, world.random);
     for (const e of near) {
       const mind = e.mind!, o = mind.order; if (!mind.shock) continue;
+      mind.acts = null;
       attacks.release(e); covers.release(e); o.point = null; o.arrived = o.hide = false; o.until = mind.shock.until; mind.pushUntil = 0;
       o.role = mind.kind === "zombie" ? "assault" : "defender"; mind.thinkIn = -1;   // where to is looked up first of all
       if (mind.kind === "zombie") mind.rhythm = 1;
@@ -139,19 +143,42 @@ export function createSquadDirector(world: World) {
     }
     habitsOf(target.id).update(target, seen, range, n ? { x: x / n, z: z / n } : null, dt);
     const speed = Math.hypot(target.vx, target.vz);
+    if (target.reloading && !quiet && !emptied.has(target.id)) {
+      emptied.add(target.id);
+      for (const s of squads) if (s.members.some(e => e.mind!.target?.id === target.id && e.mind!.sees) && callEmpty(s.calls, s.members, target, now, world)) { tally.empty++; break; }
+    } else if (!target.reloading) emptied.delete(target.id);
     if (speed > 4.6) noise(target, 13); else if (speed > 2) noise(target, 6);
   }
 
+  /** Whose body the crosshair is on, and for how long. Only the nearest on the line, and only one that sees the player. */
+  function aim(target: Target, dt: number) {
+    const look = target.look; let on: Fighter | null = null, near = CALLS.far, off = 0;
+    for (const s of squads) for (const e of s.members) {
+      const mind = e.mind!; if (mind.target?.id !== target.id) continue;
+      const dx = look ? e.mesh.position.x - look.x : 0, dz = look ? e.mesh.position.z - look.z : 0, along = look ? dx * look.dirX + dz * look.dirZ : 0, across = look ? dx * -look.dirZ + dz * look.dirX : 9;
+      if (along > CALLS.near && along < near && Math.abs(across) < (mind.kind === "clone" || mind.kind === "zombie" ? .5 : .95)) { on = e; near = along; off = across; }
+      mind.aimed = Math.max(0, mind.aimed - dt * 3);
+    }
+    if (quiet || !on || !on.mind!.sees) return;
+    const mind = on.mind!; mind.aimed += dt * 4;
+    // (dirX, dirZ) turned a quarter is the player's right; seen from the enemy that is the other way round.
+    if (mind.aimed >= noticeAfter(on) && dodge(squadOf(on)!.calls, on, target, off ? -Math.sign(off) : 0, now, world)) { tally[mind.acts![0].act]++; attacks.release(on); }
+  }
+  const emptied = new Set<string>(), tally = Object.fromEntries(ACTS.map(a => [a, 0])) as Record<string, number>;
+
   return {
-    attacks, covers, squads,
+    attacks, covers, squads, tally,
     get now() { return now; },
     habits: (id: string) => habitsOf(id).now,
 
+    /** Blackouts have rules of their own: nobody shouts orders or gets out of the way. */
+    set quiet(on: boolean) { quiet = on; },
     /** Once a frame, before the enemies move. */
     update(enemies: Iterable<Fighter>, dt: number) {
       now += dt; alive = 0; packs.clear(); targets.clear();
       for (const e of enemies) if (e.alive && !e.isProxy) { alive++; const at = e.mind?.target; if (at) { packs.set(at.id, (packs.get(at.id) || 0) + 1); targets.set(at.id, at); } }
       if ((watchIn -= dt) <= 0) { const step = .25 - watchIn; watchIn = .25; for (const t of targets.values()) watch(t, step); }
+      for (const t of targets.values()) aim(t, dt);
       // One squad a frame at most, so they never all think at once.
       for (let i = 0; i < squads.length; i++) {
         const s = squads[(turn + i) % squads.length];
@@ -166,7 +193,10 @@ export function createSquadDirector(world: World) {
       if (next) {
         const s = squadOf(next)!; next.mind!.thinkIn = .45 + world.random() * .3;
         if (shocked(next.mind!.shock, now)) { if (next.mind!.kind === "clone" && !next.mind!.order.point) bolt(next, s); }
-        else if (!(next.relayRushTimer! > 0)) sendOut(next, next.mind!, { ...s.situation!, now }, covers);
+        else if (!(next.relayRushTimer! > 0) && !busy(next.mind!, now)) {
+          sendOut(next, next.mind!, { ...s.situation!, now }, covers);
+          if (!quiet && next.mind!.kind === "clone" && next.mind!.order.role === "flanker" && !s.situation!.broken && callFlank(s.calls, s.members, next, s.situation!.target, now)) tally.flank++;
+        }
       }
     },
 
@@ -199,12 +229,14 @@ export function createSquadDirector(world: World) {
       const mind = e.mind; if (!mind) return;
       mind.pinned = Math.min(1, mind.pinned + .12 + force * .22);
       if (from && !mind.sees) { mind.awareness = Math.max(mind.awareness, .6); learn(mind, from, now, .8, "confirmed"); }
-      const o = mind.order; if (o.arrived && o.covered && mind.kind === "clone" && mind.pinned > .5) { o.hide = true; o.turnAt = now + .7 + world.random() * .8; }
+      const o = mind.order; if (o.arrived && o.covered && mind.kind === "clone" && e.trade !== "welder" && mind.pinned > .5) { o.hide = true; o.turnAt = now + .7 + world.random() * .8; }
     },
 
     fell(e: Fighter) {
       const s = squadOf(e); if (!s) return;
-      const leader = s.leader === e, kind = e.mind!.kind, driven = e.mind!.driven, at = { x: e.mesh.position.x, z: e.mesh.position.z }; leave(e); e.mind = undefined;
+      const leader = s.leader === e, kind = e.mind!.kind, driven = e.mind!.driven, at = { x: e.mesh.position.x, z: e.mesh.position.z };
+      const answer = !quiet && callLoss(s.calls, s.members, e, now, world.random); if (answer) tally[answer]++;
+      leave(e); e.mind = undefined;
       if (s.members.length) s.again = takeLoss(s.morale, { kind, at, leader }, s.members, now);
       if (leader && kind === "warden" && !driven) shake(s, at);
       // What is left of a squad joins the next one.
@@ -213,6 +245,8 @@ export function createSquadDirector(world: World) {
 
     /** What the fall of its Warden has it doing right now, or null. */
     shock: (e: Fighter) => shockNow(e.mind?.shock, now),
+    /** What it is doing for everybody to see, or null. */
+    act: (e: Fighter) => actNow(e.mind, now),
     /** May this one attack now? A no means: ask again in a moment. */
     may(e: Fighter, type: AttackType): boolean {
       const mind = e.mind; if (!mind) return true;
@@ -228,13 +262,13 @@ export function createSquadDirector(world: World) {
     station(e: Fighter): { x: number; z: number; still: boolean; hide: boolean } | null {
       const mind = e.mind, o = mind?.order; if (!mind || !o?.point) return null;
       const p = e.mesh.position, off = flat(p, o.point);
-      if (!o.arrived) { if (off > .7) return { x: o.point.x, z: o.point.z, still: false, hide: false }; o.arrived = true; o.seenAt = now; o.hide = !!o.covered && mind.kind === "clone"; o.turnAt = now + .3 + world.random() * .5; }
+      if (!o.arrived) { if (off > .7) return { x: o.point.x, z: o.point.z, still: false, hide: false }; o.arrived = true; o.seenAt = now; o.hide = !!o.covered && mind.kind === "clone" && e.trade !== "welder"; o.turnAt = now + .3 + world.random() * .5; }
       if (!mind.sees && !o.hide && o.role !== "defender" && now - (o.seenAt ||= now) > 1.8) { o.point = null; mind.pushUntil = now + 3 + world.random() * 2; covers.release(e); return null; }
       if (mind.sees || o.hide) o.seenAt = now;
       if (mind.kind !== "clone" || !o.covered) return off > 1.6 ? { x: o.point.x, z: o.point.z, still: false, hide: false } : { x: p.x, z: p.z, still: true, hide: false };
       if (now >= (o.turnAt || 0)) {
-        o.hide = !o.hide;
-        const down = o.role === "defender" ? 2.6 : .7 + mind.pinned * 1.3, up = o.role === "suppressor" ? 2.4 : 1.7;
+        o.hide = !o.hide && e.trade !== "welder";                       // the welder stands his ground
+        const down = o.role === "defender" ? 2.6 : .7 + mind.pinned * 1.3, up = e.trade === "carpenter" ? 1.3 : o.role === "suppressor" ? 2.4 : 1.7;
         o.turnAt = now + (o.hide ? down : up) * (.75 + world.random() * .5);
       }
       const at = !o.hide && o.peek ? o.peek : o.point, gap = flat(p, at);

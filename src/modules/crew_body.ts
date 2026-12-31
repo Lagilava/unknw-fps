@@ -9,6 +9,7 @@ import { createFace } from "./face";
 type V3 = [number, number, number];
 export const RELOAD_SECONDS = 1.7;
 const SPOT_SECONDS = 1.05;
+const ORDER_SECONDS = 1.35;                             // CALLS.call: an order has to be read from 20 m with the sound off
 const FACE_METRES = 22;
 const KNEEL_DROP = .5;                                  // share of the hips' height lost on one knee
 
@@ -39,6 +40,8 @@ export interface CrewInput {
   /** One knee down to shoot. */
   /** Shooting without looking: the barrel climbs over everybody's head. */
   wild?: boolean;
+  /** Crouched where he stands: his foreman just went down. */
+  cowers?: boolean;
   /** Running for it: the gun comes along, nothing more. */
   bolts?: boolean;
   kneel: boolean; airborne: boolean; stride: number; wounds: number;
@@ -65,7 +68,7 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
   /** Moves worth hearing. The game empties this list and plays them (`playBodyCue`). */
   const cues: string[] = root.userData.cues ||= [];
   const cue = (name: string) => { if (cues.length < 8) cues.push(name); };
-  let wasAggroed = false, spot = 0, habit: Habit | null = null, habitTime = 0, habitIn = 1 + Math.random() * 4, side = 1;
+  let wasAggroed = false, spot = 0, spotLasts = SPOT_SECONDS, pointAt: number | null = null, cower = 0, habit: Habit | null = null, habitTime = 0, habitIn = 1 + Math.random() * 4, side = 1;
   let reload = -1, high = 0, handWeight = 0, stagger = 0;
   const stoop = (Math.random() - .3) * .1, cant = (Math.random() - .5) * .1, swagger = .5 + Math.random() * .8;
 
@@ -83,7 +86,15 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
   /** One round out of the barrel. */
   function shot() { v[KICK] += 3.4; v[BEND] -= 1; v[HZ] -= .5; v[TWIST] -= .8; v[NOD] -= .7; }
   /** Shouts to the others and shows them where to go. */
-  function call(name: string) { spot = SPOT_SECONDS; habit = null; reload = -1; cue(name); v[HY] -= 1.6; v[NOD] -= 3.4; }
+  /** `way`: where the arm points, as a bearing from the way he faces (left is positive); without it, at the player.
+   *  To one side it goes well out to that side: an arm that comes towards you cannot be seen from a distance. */
+  function call(name: string, way: number | null = null) {
+    spot = spotLasts = way === null ? SPOT_SECONDS : ORDER_SECONDS;
+    pointAt = way === null || Math.abs(way) < .35 ? way : Math.sign(way) * clamp(Math.abs(way), 1.05, 1.6);
+    habit = null; reload = -1; cue(name); v[HY] -= 1.6; v[NOD] -= 3.4;
+  }
+  /** Off to one side at once: `right` is 1 or -1 in his own frame. First he drops onto his legs, then he is gone. */
+  function spring(right: number) { habit = null; spot = 0; v[HY] -= 2.6; v[ROLL] -= right * 4.2; v[SIDE] -= right * 3.4; v[NOD] += 2; v[LEG_R] += 3; v[LEG_L] += 3; }
   function startReload() { if (reload < 0) { reload = 0; habit = null; } }
   function act(name: string) { cue(name); habit = HABITS[name] || null; habitTime = 0; side = Math.random() < .5 ? 1 : -1; }
 
@@ -98,7 +109,7 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
     lastForward = input.forward; lastRight = input.right;
 
     // ── What is on his mind ──────────────────────────────────────────────────
-    if (input.aggroed && !wasAggroed) { spot = SPOT_SECONDS; habit = null; cue("spot"); v[HY] -= 1.4; v[NOD] -= 3; }
+    if (input.aggroed && !wasAggroed) { spot = spotLasts = SPOT_SECONDS; pointAt = null; habit = null; cue("spot"); v[HY] -= 1.4; v[NOD] -= 3; }
     wasAggroed = input.aggroed;
     spot = Math.max(0, spot - dt);
     if (reload >= 0 && (reload += dt / RELOAD_SECONDS) >= 1) reload = -1;
@@ -108,11 +119,13 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
       act(own && Math.random() < .55 ? own[Math.floor(Math.random() * own.length)] : HABIT_NAMES[Math.floor(Math.random() * HABIT_NAMES.length)]);
     }
     const h = habit ? habitTime / habit.seconds : 0, held = habit ? ease(h / .2) * (1 - ease((h - .8) / .2)) : 0;
-    const calling = spot > 0 ? ease((SPOT_SECONDS - spot) / .2) * ease(spot / .25) : 0;
+    const calling = spot > 0 ? ease((spotLasts - spot) / .2) * ease(spot / .25) : 0;
+    const order = pointAt === null ? 0 : calling;
     const swap = reload >= 0 ? ease(reload / .15) * (1 - ease((reload - .85) / .15)) : 0;
 
     // ── Stance ───────────────────────────────────────────────────────────────
     const down = input.kneel && speed < .9 && !input.airborne && stagger < .4;
+    cower = follow(cower, input.cowers ? 1 : 0, input.cowers ? 13 : 5, dt);
     kneel = follow(kneel, down ? 1 : 0, down ? 10 : 7, dt);
     if (kneel < .002) kneel = 0;
     lean = follow(lean, clamp(pushF * .018 + input.forward * .018, -.2, .22), 8, dt);
@@ -133,7 +146,7 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
 
     // ── Hips ─────────────────────────────────────────────────────────────────
     const breath = Math.sin(clock * (input.aggroed ? 2.6 : 1.7)), shift = Math.sin(clock * .41) * (speed < .2 ? 1 : 0) * (1 - kneel);
-    const duck = cover * .09 * seen + high * .07 + Math.max(0, Math.abs(bank) - .1) * .4;
+    const duck = cover * .09 * seen + high * .07 + cower * .16 + Math.max(0, Math.abs(bank) - .1) * .4;
     const dip = kneel * KNEEL_DROP * hipHeight + duck + swap * .03 - x[HY] + input.wounds * .04;
     if (detail) {
       inverse.copy(hips.parent.matrixWorld).invert();
@@ -145,13 +158,14 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
 
     // ── Spine, neck and head ─────────────────────────────────────────────────
     const run = input.stride, foot = Math.sin(stepPhase);
-    const bow = lean * .8 + stoop + cover * .2 * seen + breath * .014 + kneel * .1 + swap * .14 + input.wounds * .14 + clamp(x[BEND], -.7, .8) + (habit?.nod || 0) * held * .3 - calling * .1 - high * .16;
-    const yawing = lookY * .35 + kneel * .3 + clamp(x[TWIST], -.8, .8) + (habit?.turn || 0) * held * .35 * side - foot * run * .05 * swagger + calling * .3;
+    const bow = lean * .8 + stoop + cover * .2 * seen + breath * .014 + kneel * .1 + cower * .42 + swap * .14 + input.wounds * .14 + clamp(x[BEND], -.7, .8) + (habit?.nod || 0) * held * .3 - calling * .1 - high * .16;
+    const toArm = calling * clamp(pointAt ?? 0, -1.6, 1.6) * (pointAt! < 0 ? .7 : .45);   // the shoulders go with the arm
+    const yawing = lookY * .35 + kneel * .3 + clamp(x[TWIST], -.8, .8) + (habit?.turn || 0) * held * .35 * side - foot * run * .05 * swagger + (calling - order) * .3 + toArm;
     const tip = bank * .5 + clamp(x[SIDE], -.5, .5) + (habit?.roll || 0) * held * Math.sin(h * 9) * .5 + shift * .05 + foot * run * .03 * swagger;
     for (const s of spine) { turn(s, bow / 3, yawing / 3, tip / 3); s.updateWorldMatrix(false, true); }
     const roam = input.aggroed ? 0 : 1, wander = (Math.sin(clock * .37) * .6 + Math.sin(clock * .61 + 2) * .4) * roam * (1 - held);
     // Calling out, he throws his head back round to the others and then looks where he is pointing.
-    const shout = calling * (spot > SPOT_SECONDS * .5 ? 1 : 0) * .7;
+    const shout = calling * (spot > spotLasts * .5 ? 1 : 0) * .7;
     const nod = lookX + (habit?.nod || 0) * held - bow * .55 + clamp(x[NOD], -.8, .8) + swap * .3 * (reload < .6 ? 1 : .2);
     const swivel = lookY * .5 + wander * .55 + (habit?.turn || 0) * held * .65 * side * (habit === HABITS.scan ? Math.sin(h * Math.PI * 2) : 1) - yawing * .45 + shout;
     const roll = cant + (habit?.tilt || 0) * held - tip * .6 + clamp(x[SHAKE], -.7, .7) - kneel * .1 * seen;
@@ -175,7 +189,7 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
 
     // ── The right arm: gun low when idle, up when it matters ─────────────────
     const low = (1 - ready) * (1 - .3 * held);
-    if (low > .01 || x[KICK]) turn(right.a, low * .42 - clamp(x[KICK], -.2, .5) * .25, 0, 0);
+    if (low > .01 || x[KICK]) turn(right.a, low * (.42 + order * .45) - clamp(x[KICK], -.2, .5) * .25, 0, 0);
     right.a.updateWorldMatrix(false, true);
     handWeight = Math.max(habit?.hand ? held : 0, calling, swap);
 
@@ -202,8 +216,12 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
       const bolt = ease((u - .7) / .08) * (1 - ease((u - .84) / .08));
       out.y += bolt * .15; out.z -= bolt * .1; wrist = .3 * away;
     } else if (spot > 0) {
-      const beat = Math.sin((SPOT_SECONDS - spot) * 15) * .05;
-      const yawTo = lookY; out.set(-.12 - Math.sin(yawTo) * .5, (1.56 + beat) * tall, Math.cos(yawTo) * .62 + .05);   // that way, there
+      const beat = Math.sin((spotLasts - spot) * 15) * .05, yawTo = pointAt ?? lookY;
+      if (pointAt !== null) {
+        // Straight up over his head, then the whole arm thrown out that way, and once more.
+        const t = spotLasts - spot, thrown = ease((t - .24) / .2) - .3 * ease((t - .62) / .14) * (1 - ease((t - .76) / .14));
+        out.set(-.16 - Math.sin(yawTo) * .72 * thrown, (2.08 - .56 * thrown) * tall, .08 + Math.cos(yawTo) * .66 * thrown);
+      } else out.set(-.12 - Math.sin(yawTo) * .5, (1.56 + beat) * tall, Math.cos(yawTo) * .62 + .05);   // that way, there
       bentOut = -.3;
     } else if (habit?.hand) {
       const f = clamp(habitTime / habit.seconds, 0, 1) * 3, k = Math.min(2, Math.floor(f)), a = habit.hand[k], b = habit.hand[k + 1], t = ease(f - k), rub = (habit.rub || 0) * Math.sin(clock * 13);
@@ -237,11 +255,11 @@ export function createCrewBody(THREE: any, root: any, model: any, trade = "") {
   }
   /** `entering`: up off one knee as the wave begins. */
   function reset(entering = false) {
-    clear(); face.reset(); kneel = entering ? 1 : 0; lean = bank = lookY = lookX = ready = cover = spot = stagger = handWeight = pushF = pushR = lastForward = lastRight = 0;
+    clear(); face.reset(); kneel = entering ? 1 : 0; lean = bank = lookY = lookX = ready = cover = spot = stagger = cower = handWeight = pushF = pushR = lastForward = lastRight = 0;
     wasAggroed = false; habit = null; reload = -1; habitIn = 1 + Math.random() * 4;
   }
   return {
-    save, restore, update, hands, hurt, shot, call, startReload, act, dying, reset, whole, face, habits: HABIT_NAMES,
+    save, restore, update, hands, hurt, shot, call, spring, startReload, act, dying, reset, whole, face, habits: HABIT_NAMES,
     /** The left hand is off the gun. */
     get free() { return handWeight > .01; },
     get reloading() { return reload >= 0; },
