@@ -22,6 +22,7 @@ import { createBlackoutAtmosphere } from "./modules/blackout_atmosphere";
 import { BLACK, blackoutFor, flashAt, LATER_FILMS, WAKE } from "./modules/blackouts";
 import { createLightning, createPowerBox } from "./modules/blackout_props";
 import { createArenaWeather, installArenaFog, weatherFor, type ArenaWeather } from "./modules/arena_weather";
+import { createStreetProbe } from "./modules/street_probe";
 import { createWaterWake } from "./modules/water_wake";
 import { createWetBodies, type WetBody } from "./modules/wet_bodies";
 import { createArenaPost, prepareDepth } from "./modules/arena_post";
@@ -4600,6 +4601,39 @@ function createLightningEffect() {
     return added;
   }
 
+  // The street look trial (modules/street_probe.ts): the avenue's wet road reflects the real street.
+  // ?streetLook=0 shows the old sky-only reflection, for before/after comparisons.
+  const STREET_LOOK = new URLSearchParams(location.search).get("streetLook") !== "0";
+  let streetProbe: ReturnType<typeof createStreetProbe> | null = null;
+  let streetProbeSeen = "", streetProbeBaked = "", streetProbeStill = 0;
+  const streetProbeKey = () => `${(arenaWeather?.night() ?? 0).toFixed(2)}|${(scene.environmentIntensity ?? 0).toFixed(2)}|${darkWaveActive ? 1 : 0}`;
+  function setUpStreetProbe() {
+    const holder = (window as any).__extStreetProbe;
+    if (!STREET_LOOK || !holder || !arenaWeather || rendererBackend === "webgpu") return;
+    try {
+      streetProbe = createStreetProbe(THREE, renderer, scene, holder, {
+        hide: () => [...enemies.map(e => e.mesh), thirdPerson?.root],
+        layers: camera.layers.mask,
+      });
+      const t0 = performance.now(), p0 = renderer.info.programs?.length ?? 0;
+      streetProbe.bakeNow();
+      console.info(`[streetLook] probe baked in ${(performance.now() - t0).toFixed(0)} ms, ${(renderer.info.programs?.length ?? 0) - p0} new shader programs, ${streetProbe.lastSkipped()} unlinked objects left out`);
+      streetProbeBaked = streetProbeSeen = streetProbeKey();
+    } catch (e) { console.warn("[streetLook] probe failed", e); streetProbe = null; }
+  }
+  function updateStreetProbe(dt) {
+    if (!streetProbe) return;
+    if (streetProbe.busy()) { streetProbe.step(); return; }
+    const key = streetProbeKey();
+    if (key !== streetProbeSeen) { streetProbeSeen = key; streetProbeStill = 0; return; }
+    if (key !== streetProbeBaked && (streetProbeStill += dt) > 1) { streetProbeBaked = key; streetProbe.retake(); }
+  }
+  (window as any).__rbStreetProbe = (strength?: number, retake = false) => {
+    if (strength !== undefined) streetProbe?.setStrength(strength);
+    if (retake) { streetProbe?.retake(); for (let i = 0; i < 7; i++) streetProbe?.step(); }
+    return { on: !!streetProbe, baked: streetProbeBaked, busy: streetProbe?.busy() ?? false, mix: (window as any).__extStreetProbe?.mix.value };
+  };
+
   let skyWave = 0; // the wave last written across the sky
   function updateArenaWeather(dt) {
     if (!arenaWeather) return;
@@ -4613,6 +4647,7 @@ function createLightningEffect() {
     followWeatherLook(game.state === "paused" ? 0 : dt);
     lightNight();
     if ((window as any).__rbWeather?.rain > .05) arenaWeather.setBodies(rainBodies, listRainBodies());
+    updateStreetProbe(game.state === "paused" ? 0 : dt);
   }
   // Rain bursting on bodies, and water answering to feet, slides and falls (modules/wet_bodies.ts, modules/water_wake.ts).
   let waterWake: ReturnType<typeof createWaterWake> | null = null, wetBodies: ReturnType<typeof createWetBodies> | null = null;
@@ -29503,6 +29538,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (!mobileMode) await fillEnemyPools();
       await compileStartupScene();
       drawEverythingOnce();
+      setUpStreetProbe();
 
       setOverlayMode("main");
       updateHUD(0);

@@ -588,6 +588,65 @@
     // Diagnostic access for material previews and repeatable screenshots.
     scene.userData.exteriorMaterials = M;
 
+    // The avenue's reflection: one cube picture of the street (taken by the game once, from the middle of
+    // the avenue, and again only when the weather changes), sampled with box projection so the wet road
+    // and paving mirror the real fronts, signs and windows beside them instead of only the sky.
+    // No light, no extra draw; ?streetLook=0 leaves the old sky-only reflection (mix 0).
+    const streetProbe = {
+      probe: { value: null }, mix: { value: 0 },
+      pos: { value: new THREE.Vector3(0, 7, 176) },
+      min: { value: new THREE.Vector3(-44, -0.5, 118) }, max: { value: new THREE.Vector3(44, 42, 300) },
+    };
+    window.__extStreetProbe = streetProbe;
+    function useStreetProbe(shader) {
+      shader.uniforms.streetProbe = streetProbe.probe; shader.uniforms.streetProbeMix = streetProbe.mix;
+      shader.uniforms.streetProbePos = streetProbe.pos; shader.uniforms.streetProbeMin = streetProbe.min; shader.uniforms.streetProbeMax = streetProbe.max;
+      // Standing water: puddles along the gutters, the tyre ruts and the low spots, glass-smooth and darker
+      // than the wet road round them. How much water lies there follows the weather's wetness.
+      shader.fragmentShader = shader.fragmentShader.replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        float streetPuddle = 0.; // after the surface's own wetness, which floors roughness at .32
+        {
+          vec3 inB = smoothstep(streetProbeMin, streetProbeMin + vec3(4.), vPhotoWorld) * (1. - smoothstep(streetProbeMax - vec3(4.), streetProbeMax, vPhotoWorld));
+          float ax = abs(vPhotoWorld.x);
+          float low = photoNoise(vPhotoWorld.xz * .12 + 13.) * .6 + photoNoise(vPhotoWorld.xz * .45 + 4.) * .26 + photoNoise(vPhotoWorld.xz * 2.1) * .14;
+          float gutter = max(1. - smoothstep(.2, 1.6, abs(ax - 18.9)), 1. - smoothstep(.2, 1.3, abs(ax - 31.6)));
+          float rut = 1. - smoothstep(.15, .55, abs(abs(ax - 8.6) - .85));
+          float water = low + .22 * gutter + .1 * rut + .2 * rbState.x - .29;
+          float onSlab = step(vPhotoWorld.y, .14) * inB.x * inB.z * step(.15, rbState.x) * min(streetProbeMix, 1.);
+          streetPuddle = smoothstep(.51, .545, water) * onSlab;
+          float rim = smoothstep(.43, .51, water) * onSlab; // the soaked margin a puddle leaves round itself
+          roughnessFactor = mix(roughnessFactor, mix(.2, .04, streetPuddle), rim);
+          diffuseColor.rgb *= 1. - .22 * rim - .3 * streetPuddle;
+        }`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        { // still water is flat, but not glass: a faint wind-shiver keeps it reading as water
+          vec2 shiver = vec2(photoNoise(vPhotoWorld.xz * 1.3 + 3.), photoNoise(vPhotoWorld.zx * 1.3 + 8.)) - .5;
+          vec3 flatUp = normalize((viewMatrix * vec4(shiver.x * .016, 1., shiver.y * .016, 0.)).xyz);
+          normal = normalize(mix(normal, flatUp, streetPuddle * .94)); }`);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+        vec3 streetDebug = vec3(-1.);
+        #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular ) && defined( ENVMAP_TYPE_CUBE_UV )
+        {
+          vec3 inBox = smoothstep(streetProbeMin, streetProbeMin + vec3(4.), vPhotoWorld) * (1. - smoothstep(streetProbeMax - vec3(4.), streetProbeMax, vPhotoWorld));
+          float probeK = streetProbeMix > 1.5 ? 1. : streetProbeMix * inBox.x * inBox.z * (1. - smoothstep(.42, .72, material.roughness));
+          if (probeK > .001) {
+            vec3 rv = reflect(-geometryViewDir, geometryNormal);
+            rv = inverseTransformDirection(normalize(mix(rv, geometryNormal, material.roughness * material.roughness)), viewMatrix);
+            rv.y = max(rv.y, .002);
+            vec3 t1 = (streetProbeMax - vPhotoWorld) / rv, t0 = (streetProbeMin - vPhotoWorld) / rv, tf = max(t1, t0);
+            vec3 hit = vPhotoWorld + rv * min(min(tf.x, tf.y), tf.z);
+            // Lit windows and signs are a few times the sky's brightness in the picture; standing water returns them
+            // nearly whole at a glancing view, which a dielectric's Fresnel alone undersells at this exposure.
+            vec3 cityLight = textureCubeUV(streetProbe, hit - streetProbePos, material.roughness).rgb * envMapIntensity * (1.35 + 1.4 * streetPuddle);
+            radiance = mix(radiance, cityLight, min(probeK, 1.));
+            if (streetProbeMix > 3.5) streetDebug = vec3(streetPuddle, rbState.x, material.roughness);
+            else if (streetProbeMix > 2.5) streetDebug = textureCubeUV(streetProbe, hit - streetProbePos, 0.).rgb;
+          }
+        }
+        #endif`).replace('#include <opaque_fragment>', `if (streetDebug.x >= 0.) outgoingLight = streetDebug;
+        #include <opaque_fragment>`);
+      shader.fragmentShader = 'uniform sampler2D streetProbe; uniform float streetProbeMix; uniform vec3 streetProbePos, streetProbeMin, streetProbeMax;\n' + shader.fragmentShader;
+    }
+
     // Broad stains in world space break visible tile repetition without decals,
     // lights, extra meshes, or per-frame CPU work. WebGPU keeps the scanned maps.
     function weatherSurface(material, road) {
@@ -596,7 +655,7 @@
       const wall = plaster || [M.brick, M.brickDark, M.concrete, M.stone].includes(material);
       const paving = material === M.sidewalk, marking = material === M.white || material === M.yellow;
       const grain = plaster || paving || material === M.concrete || material === M.stone;
-      material.customProgramCacheKey = () => "street-v7-" + (road ? "road" : paint ? "paint" : plaster ? "plaster" : wall ? "wall" : paving ? "paving" : marking ? "marking" : "base") + (grain ? "-g" : "");
+      material.customProgramCacheKey = () => "street-v7-" + (road ? "road" : paint ? "paint" : plaster ? "plaster" : wall ? "wall" : paving ? "paving" : marking ? "marking" : "base") + (grain ? "-g" : "") + (road || paving || marking ? "-probe1" : "");
       material.onBeforeCompile = shader => {
         ARENA.use(shader); ARENA.useNoise(THREE, shader);
         if (grain) ARENA.useGrain(THREE, shader);
@@ -743,6 +802,7 @@
               + (k.y * (.14 + rbRun(vPhotoWorld.z, id) + r) + x.y * (.12 + r)) * diffuseColor.rgb * .8);
           }
         `));
+        if (road || paving || marking) useStreetProbe(shader);
       };
     }
     // Rooms behind the glass. Each pane casts the view ray into a box of its own: walls, floor,
