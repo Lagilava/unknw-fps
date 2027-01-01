@@ -466,8 +466,8 @@ Earned the hard way on the flamethrower:
 - **Mystery box** sits inside at (0, 4.95), on the core pillar north of the spawn, with a
   screen waypoint while the player can afford it (`updateBoxWaypoint`).
 - **Exterior interactables** (Pack-a-Punch prompt pattern; unified through
-  `tryInteract()` on KeyE): the landmark STATUE (0,175) sells perks (below; anchored in `loadWorldLandmarks`, emissive-only pulse
-  when you can afford one), and parked-car ALARMS (`window.__extCarAlarms`, 10 s two-tone WebAudio alarm +
+  `tryInteract()` on KeyE): the landmark STATUE (0,175) sells perks (below; anchored in `loadWorldLandmarks`, its small warm lamps pulse
+  when you can afford one; the green glow round it was removed on request, no halo there), and parked-car ALARMS (`window.__extCarAlarms`, 10 s two-tone WebAudio alarm +
   emissive flash, 30 s per-car cooldown, host-only in coop; enemies steer to the
   global `soundLure` while ringing). Wall-buy crates + horde beacon were removed.
   Currency = `player.xp`.

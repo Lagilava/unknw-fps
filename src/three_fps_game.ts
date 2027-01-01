@@ -16195,14 +16195,6 @@ async function spawnEnemies(wave, options: any = {}) {
       for (const m of mats) {
         if (Math.abs((m.emissiveIntensity || 0) - pulse) > 0.01) m.emissiveIntensity = pulse;
       }
-      // Ground-level glow sprite: fades in with proximity (visible well before
-      // interact range) and brightens further when purchasable.
-      const sprite = perkMachineState.glowSprite;
-      if (sprite) {
-        const near = clamp01(1 - dist / 24);
-        const target = near * (purchasable ? 0.55 + Math.sin(now * 0.004) * 0.12 : 0.22);
-        sprite.material.opacity += (target - sprite.material.opacity) * Math.min(1, dt * 4);
-      }
     }
   }
 
@@ -29658,7 +29650,7 @@ async function spawnEnemies(wave, options: any = {}) {
           obj.traverse(o => {
             if (o.isMesh && o.material && !Array.isArray(o.material) && o.material.emissive) {
               if (o.material.name.startsWith("Pilot") && !mats.includes(o.material)) {
-                o.material.emissive.setHex(0x22d3ee); // signature cyan
+                o.material.emissive.setHex(0xffb45a); // small warm lamps; the green glow round the statue was removed on request
                 o.material.emissiveIntensity = 0;
                 mats.push(o.material);
               }
@@ -29667,16 +29659,6 @@ async function spawnEnemies(wave, options: any = {}) {
 
           perkMachineState.station = obj;
           perkMachineState.pulseMats = mats;
-          // Soft additive "this is interactive" beacon: reuses the muzzle-flash
-          // sprite pipeline (same material/texture already linked elsewhere —
-          // no new GL program). Opacity is distance-faded in updatePerkMachine
-          // so it reads from range without a real-time light.
-          const glowSprite = createMuzzleFlash(0x22d3ee, 3.2);
-          glowSprite.position.set(0, .638, .207);
-          glowSprite.visible = true;
-          glowSprite.material.opacity = 0;
-          obj.add(glowSprite);
-          perkMachineState.glowSprite = glowSprite;
         }
       } catch (e) {
         console.warn(`[landmarks] failed to load ${def.url}`, e);
