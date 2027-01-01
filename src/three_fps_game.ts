@@ -25917,6 +25917,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     async function wireNet() {
       const lib = await ensureNetLib();
+      await lib.prepareRelay();
       // Tear down any leftover network that failed without triggering fatal.
       if (net) { try { net.close(); } catch (_) { /* ignore */ } net = null; myNetId = null; }
       net = lib.createNetwork();

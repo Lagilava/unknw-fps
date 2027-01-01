@@ -8,10 +8,10 @@ function setup() {
   let peer;
   class Peer extends EventEmitter {
     constructor() { super(); peer = this; }
-    destroy() {}
+    destroy() { this.emit('close'); }
   }
   const source = fs.readFileSync('src/modules/netcode.ts', 'utf8').replace('import { Peer } from "peerjs";', '');
-  const code = transformSync(source, { loader: 'ts', format: 'cjs' }).code;
+  const code = transformSync(source, { loader: 'ts', format: 'cjs', logLevel: 'error' }).code;
   const context = { exports: {}, module: { exports: {} }, Peer, performance: { now: () => 100 },
     TextEncoder, URLSearchParams, location: { search: '' }, console,
     setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
@@ -20,13 +20,15 @@ function setup() {
   const net = context.module.exports.createNetwork();
   net.host('ABCDEF');
   peer.emit('open', 'rbfps-ABCDEF');
+  const fatal = [];
+  net.on('fatal', e => fatal.push(e.type));
   const conn = new EventEmitter();
   Object.assign(conn, { peer: 'guest', open: true, sent: [], closed: false,
     send(msg) { this.sent.push(msg); }, close() { this.closed = true; } });
   peer.emit('connection', conn);
   conn.emit('open');
   conn.sent.length = 0;
-  return { net, conn };
+  return { net, conn, peer, fatal };
 }
 test('heartbeat and roster floods disconnect the peer', () => {
   for (const t of ['__ping', '__pong', '__roster']) {
@@ -51,4 +53,14 @@ test('UTF-8 byte limit rejects multibyte payloads; ordinary traffic passes', () 
   assert.equal(received, 1);
   assert.equal(conn.sent.at(-1).t, '__pong');
   assert.equal(conn.sent.at(-1).ts, 42);
+});
+test('closing a game ourselves is not reported as a lost connection', () => {
+  const { net, fatal } = setup();
+  net.close();
+  assert.deepEqual(fatal, []);
+});
+test('a broken room reports its own reason, once', () => {
+  const { peer, fatal } = setup();
+  peer.emit('error', { type: 'server-error', message: 'x' });
+  assert.deepEqual(fatal, ['server-error']);
 });

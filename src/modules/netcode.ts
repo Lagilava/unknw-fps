@@ -35,7 +35,7 @@ const FATAL_PEER_ERRORS = new Set([
   "unavailable-id",
 ]);
 
-const JOIN_TIMEOUT_MS    = 18_000; // Guest waits this long for connection to open.
+const JOIN_TIMEOUT_MS    = 25_000; // Guest waits this long for connection to open.
 const HEARTBEAT_MS       = 4_000;  // Ping interval.
 const STALE_MS           = 14_000; // Drop peer if no message for this long.
 const RECONNECT_BASE_MS  = 1_000;  // Initial reconnect delay.
@@ -51,25 +51,66 @@ const MIGRATION_RETRY_MS   = 1_400; // Follower re-dials the new host this often
 const ROSTER_BROADCAST_MS  = 3_000; // Host re-broadcasts the succession order this often.
 
 // ── STUN (free, no auth) ─────────────────────────────────────────────────────
-// STUN handles the common case: two home/broadband NATs hole-punch directly.
-// Multiple providers for redundancy if one is unreachable.
+// Tells each side its public address. Enough when both routers let a direct link
+// through. Two are plenty: browsers slow down and complain from five on.
 const STUN_SERVERS = [
   { urls: "stun:stun.l.google.com:19302"  },
-  { urls: "stun:stun1.l.google.com:19302" },
-  { urls: "stun:stun2.l.google.com:19302" },
   { urls: "stun:stun.cloudflare.com:3478" },
-  { urls: "stun:stun.relay.metered.ca:80" },
 ];
 
-// ── TURN (relay) — REQUIRED for symmetric NAT / CGNAT / mobile / strict firewalls ─
-// Free public no-signup TURN relays have all been shut down, so the only way to
-// guarantee a relay for hard-NAT peers is to supply your own (free) credentials.
-// Get them in ~2 min at https://dashboard.metered.ca (Open Relay, 50GB/mo free)
-// or https://expressturn.com, then pass them on the URL:
-//   &turnhost=<host>&turnuser=<user>&turncred=<credential>
-// Example:
-//   &turnhost=global.relay.metered.ca&turnuser=abc123&turncred=xyz789
-// When supplied we generate the full TLS/TCP/UDP variant set for best traversal.
+// ── Relay (TURN) ─────────────────────────────────────────────────────────────
+// Many home, phone and office networks never let two strangers link up directly.
+// Those games go through a relay, and without one they simply fail. There is no
+// free relay without an account (PeerJS shut its own down in 2023).
+// RELAY is put in when the site is built, from the repository secret RELAY (see
+// docs/multiplayer-relay.md). Either three lines, as the relay's own site gives them:
+//   host[:port]  /  username  /  password
+// or one https address that answers with the login, as a plain list (Metered) or
+// as { iceServers } (Cloudflare).
+const RELAY: string = ((import.meta as any).env?.VITE_RELAY || "").trim();
+const RELAY_URL = /^https:\/\/\S+$/.test(RELAY) ? RELAY : "";
+const RELAY_WAIT_MS  = 6_000;
+const RELAY_FRESH_MS = 30 * 60_000; // Ask again after this long: logins run out.
+let relayServers = RELAY_URL ? [] : readRelay(RELAY);
+let relayFetchedAt = -Infinity;
+
+function readRelay(text) {
+  const [address, username, credential] = text.split(/\s+/);
+  if (!address || !username || !credential) return [];
+  const [host, port = "3478"] = address.replace(/^turns?:/, "").split(":");
+  return [{
+    urls: [
+      `turn:${host}:${port}?transport=udp`,
+      `turn:${host}:${port}?transport=tcp`,
+      `turns:${host}:443?transport=tcp`, // for networks that only let web pages through
+    ],
+    username, credential,
+  }];
+}
+
+// Fetch the relay's login, where RELAY is an address. Call before host() or join(). Never throws: without a
+// relay the direct way is still worth a try.
+export async function prepareRelay() {
+  if (!RELAY_URL || performance.now() - relayFetchedAt < RELAY_FRESH_MS) return;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), RELAY_WAIT_MS);
+  try {
+    const answer = await fetch(RELAY_URL, { signal: stop.signal });
+    if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+    const body = await answer.json();
+    const list = Array.isArray(body) ? body : body?.iceServers;
+    const relays = (Array.isArray(list) ? list : []).filter(s => s?.username && s?.credential && s?.urls);
+    if (!relays.length) throw new Error("no relay in the answer");
+    relayServers = relays;
+    relayFetchedAt = performance.now();
+  } catch (err) {
+    console.warn("[netcode] the relay did not answer:", err);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// A relay can also be given on the link: &turnhost=<host>&turnuser=<user>&turncred=<credential>
 function turnServersFromParams(params) {
   const host = params.get("turnhost");
   const user = params.get("turnuser");
@@ -83,16 +124,32 @@ function turnServersFromParams(params) {
   ];
 }
 
-// Build the full ICE server list: STUN always, plus any configured TURN relay.
-function buildIceServers() {
-  const params = new URLSearchParams(location.search);
-  return [...STUN_SERVERS, ...turnServersFromParams(params)];
+function relayList() {
+  const given = turnServersFromParams(new URLSearchParams(location.search));
+  return given.length ? given : relayServers;
 }
 
-// True if a TURN relay has been configured (so hard-NAT peers can connect).
-function hasTurnConfigured() {
-  const params = new URLSearchParams(location.search);
-  return !!(params.get("turnhost") && params.get("turnuser") && params.get("turncred"));
+function hasRelay() {
+  return relayList().length > 0;
+}
+
+// ?relay=only refuses the direct way, so one person can test the relay with two
+// windows on one computer.
+function iceConfig(stun = STUN_SERVERS) {
+  return {
+    iceServers: [...stun, ...relayList()],
+    iceTransportPolicy: new URLSearchParams(location.search).get("relay") === "only" ? "relay" : "all",
+    // One is enough for a single data link, and each one more is another login at the relay.
+    iceCandidatePoolSize: 1,
+    bundlePolicy: "max-bundle",
+    rtcpMuxPolicy: "require",
+  };
+}
+
+function noLinkMessage() {
+  return hasRelay()
+    ? "The room was found, but the two computers could not connect, not even through the relay. Try again in a minute."
+    : "The room was found, but your networks will not let the two computers connect directly. Try another network, such as a phone hotspot.";
 }
 
 export function makeRoomCode() {
@@ -146,10 +203,6 @@ export function createNetwork() {
     const host   = params.get("peerhost");
     if (host) {
       const secure = params.get("peersecure") === "1";
-      // peersecure=1 → self-hosted broker via HTTPS tunnel (internet play).
-      // LAN mode (secure=0) only needs a single STUN; internet needs the full set.
-      const iceServers           = secure ? buildIceServers() : [{ urls: "stun:stun.l.google.com:19302" }];
-      const iceCandidatePoolSize = secure ? 16 : 4;
       return {
         host,
         port:   Number(params.get("peerport")) || 9000,
@@ -159,20 +212,12 @@ export function createNetwork() {
         path:   params.get("peerpath") || "/peerjs",
         secure,
         debug: 0,
-        config: { iceServers, iceTransportPolicy: "all", iceCandidatePoolSize, bundlePolicy: "max-bundle", rtcpMuxPolicy: "require" },
+        // On a LAN one STUN server is enough.
+        config: iceConfig(secure ? STUN_SERVERS : STUN_SERVERS.slice(0, 1)),
       };
     }
-    // Public broker: STUN + any configured TURN for symmetric NATs / strict firewalls.
-    return {
-      debug: 0,
-      config: {
-        iceServers: buildIceServers(),
-        iceTransportPolicy: "all",
-        iceCandidatePoolSize: 16,
-        bundlePolicy: "max-bundle",
-        rtcpMuxPolicy: "require",
-      },
-    };
+    // Public broker.
+    return { debug: 0, config: iceConfig() };
   }
 
   // Returns true only for genuine LAN play (self-hosted broker, NOT via HTTPS tunnel).
@@ -294,10 +339,8 @@ export function createNetwork() {
           // available. Signalling was fine — the direct P2P path could not form.
           emit("icefailed", {
             peer: conn.peer,
-            hasTurn: hasTurnConfigured(),
-            message: hasTurnConfigured()
-              ? "Direct connection failed even via the TURN relay. The relay may be down or out of quota."
-              : "Direct P2P connection blocked by your network (strict/mobile NAT). A TURN relay is required — add &turnhost=&turnuser=&turncred= to the link.",
+            hasTurn: hasRelay(),
+            message: noLinkMessage(),
           });
         }
       });
@@ -314,10 +357,7 @@ export function createNetwork() {
       openTimer = setTimeout(() => {
         if (!connections.has(conn.peer)) {
           try { conn.close(); } catch (_) { /* ignore */ }
-          const hint = hasTurnConfigured()
-            ? " Signalling reached the host but the P2P link never formed — the TURN relay may be down or out of quota."
-            : " The host was reachable but a direct P2P link could not form (strict/mobile NAT). Add a TURN relay: &turnhost=&turnuser=&turncred=.";
-          emit("fatal", { type: "join-timeout", message: `Could not establish a connection to the host.${hint}` });
+          emit("fatal", { type: "join-timeout", message: noLinkMessage() });
           destroyPeer();
         }
       }, JOIN_TIMEOUT_MS);
@@ -358,13 +398,22 @@ export function createNetwork() {
   }
 
   // ── Peer lifecycle ─────────────────────────────────────────────────────────
+  // PeerJS fires "close" while it is being destroyed. Let go of it first, or that
+  // close is taken for a lost connection: it covered up the real reason a join
+  // failed, and ended the game for a guest who was taking over as host.
+  function dropPeer() {
+    const old = peer;
+    peer = null;
+    try { old?.destroy(); } catch (_) { /* ignore */ }
+  }
+
   function destroyPeer() {
     if (heartbeatTimer)  { clearInterval(heartbeatTimer);  heartbeatTimer = null; }
     if (reconnectTimer)  { clearTimeout(reconnectTimer);   reconnectTimer = null; }
     if (rosterTimer)     { clearInterval(rosterTimer);     rosterTimer = null; }
     if (migrationTimer)  { clearInterval(migrationTimer);  migrationTimer = null; }
     if (_migrationRoundTimer) { clearTimeout(_migrationRoundTimer); _migrationRoundTimer = null; }
-    try { peer?.destroy(); } catch (_) { /* ignore */ }
+    dropPeer();
     peer              = null;
     isHost            = false;
     selfId            = null;
@@ -439,7 +488,7 @@ export function createNetwork() {
 
   // Promote this (guest) peer to host by claiming a fresh well-known id.
   function promoteToHost(gen) {
-    try { peer?.destroy(); } catch (_) { /* ignore */ }
+    dropPeer();
     if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
     connections.clear(); lastSeen.clear(); msgCounts.clear();
 
@@ -470,7 +519,7 @@ export function createNetwork() {
       emit("error", err);
     });
     peer.on("disconnected", () => { if (peer) scheduleReconnect(); });
-    peer.on("close", () => { emit("fatal", { type: "socket-closed", message: "Lost connection to signalling server." }); destroyPeer(); });
+    peer.on("close", () => { if (!peer) return; emit("fatal", { type: "socket-closed", message: "Lost connection to signalling server." }); destroyPeer(); });
   }
 
   // Follower: dial the new host id for the current round, retrying until the round ends.
@@ -558,7 +607,7 @@ export function createNetwork() {
       emit("error", { ...err, message });
       if (isFatal) { emit("fatal", { ...err, message }); destroyPeer(); }
     });
-    peer.on("close", () => {
+    peer.on("close", () => { if (!peer) return;
       emit("fatal", { type: "socket-closed", message: "Lost connection to signalling server." });
       destroyPeer();
     });
@@ -597,7 +646,7 @@ export function createNetwork() {
       if (isFatal || type === "peer-unavailable") { emit("fatal", { type, message }); destroyPeer(); }
     });
 
-    peer.on("close", () => {
+    peer.on("close", () => { if (!peer) return;
       emit("fatal", { type: "socket-closed", message: "Lost connection to signalling server." });
       destroyPeer();
     });

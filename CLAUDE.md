@@ -1680,6 +1680,9 @@ Before a build:
 **Networking (multiplayer):**
 - PeerJS WebRTC in `modules/netcode.js`
 - Lobby code: `net.host()` / `net.join(code)`
+- **Two homes need a relay** (reported: co-op worked locally, never between countries). Its login is the repository secret `RELAY`, put in by the deploy
+  (`docs/multiplayer-relay.md`); without it only direct links work. `prepareRelay()` comes before `host` / `join`. `?relay=only` tests it from one computer.
+- Let go of a `Peer` with `dropPeer()`: its own "close" used to hide why a join failed and to end the game for the guest taking over as host.
 - State sync: `broadcastVisualFx()`, `broadcastPlayerState()` helpers in game.js
 - Coop ghost players rendered via `thirdPersonGhosts` map
 

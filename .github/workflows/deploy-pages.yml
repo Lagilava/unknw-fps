@@ -37,6 +37,9 @@ jobs:
       - run: npm run test:network-limits
       - run: npm run test:source-modules
       - run: npm run build
+        env:
+          # The co-op relay's address and login: docs/multiplayer-relay.md
+          VITE_RELAY: ${{ secrets.RELAY }}
       - run: npx playwright install --with-deps chromium
       - run: npm run test:startup
       - name: Assemble site
