@@ -6697,26 +6697,23 @@ function createLightningEffect() {
 
   // ── At the press and at the box ─────────────────────────────────────────────
   // The player walks up, works with both hands (animated in Blender, modules/hand_work.ts plays it) and the camera stands
-  // aside to watch. What was bought is theirs from the first second, so any new key press ends it at once and loses nothing.
+  // aside to watch. Nothing interrupts it: until it is over the player cannot move, shoot or change guns, and cannot be hurt.
   let handWork: HandWork | null = null;
   let bench: any = null;            // what is being done; `t` runs from below zero (walking up) to `seconds`
   let benchView = 0, benchJolt = 0; // how far the camera has gone there; the last blow still in it
   const benchShot: any = { eye: new THREE.Vector3(), look: new THREE.Vector3(), slide: new THREE.Vector3(), fov: 46 };
   const benchEye = new THREE.Vector3(), benchLook = new THREE.Vector3(), benchQuat = new THREE.Quaternion(), benchLive = new THREE.Quaternion();
   const benchAt = new THREE.Vector3(), benchTurn = new THREE.Quaternion(), benchSize = new THREE.Vector3(), benchMat = new THREE.Matrix4();
-  const benchBusy = () => !!bench && bench.leaving < 0;
-  const BENCH_GO = ["KeyW", "KeyA", "KeyS", "KeyD", "Space", "KeyC", "KeyR"];
-  function benchPresses() {
-    const down = BENCH_GO.filter(k => keys.has(k));
-    if (mouse.down) down.push("fire");
-    if (mouse.aiming) down.push("aim");
-    if (touchInput.move.active) down.push("move");
-    return down;
-  }
+  let benchSafe = 0;                // seconds nothing can hurt the player after it, to find their feet again
+  let benchWait = 0;                // E was pressed in the air, in a roll or between two guns: seconds left to wait for that to end
+  let aimHeld = false;              // the aim button is down, so the aim comes back when the work is done
+  let waveWaits = false;            // the wave was won meanwhile; the next one comes when the hands are free
+  const benchBusy = () => !!bench;
+  const benchReady = () => player.grounded && player.jumpOffset <= .02 && !moves.kind && !pendingWeaponSwitch;
 
   /** Walks the player up to `station` and starts. False if they cannot stand there now: then it happens without their hands. */
   function startBench(work: Work, station) {
-    if (!handWork || !thirdPerson.ready || bench || !player.grounded || player.jumpOffset > .02 || player.hp <= 0 || player.pvpDead || cutscene.active || moves.kind || pendingWeaponSwitch) return false;
+    if (!handWork || !thirdPerson.ready || bench || !benchReady() || player.hp <= 0 || player.pvpDead || cutscene.active) return false;
     const c = station.position, p = yaw.position, side = work === "box" ? 1 : Math.sign(p.z - c.z) || 1;
     const x = c.x, z = c.z + side * WORK_STAND[work];
     if (physicsBlocksAt(x, z, player.radius, PLAYER_H * .5) || propBlocksAt(x, z, player.radius)) return false;
@@ -6725,8 +6722,9 @@ function createLightningEffect() {
     const walk = clamp(far / 3.1, .16, .95), home = side > 0 ? 0 : Math.PI;
     const turn = Math.atan2(Math.sin(home - yaw.rotation.y), Math.cos(home - yaw.rotation.y));
     if (gunState.reloadTimer > 0) { gunState.reloadTimer = 0; gunState.isAutoReloading = false; stopReloadSound(); thirdPerson.reloadTimer = 0; if (thirdPerson.reloadClip) thirdPerson.reloadClip.visible = false; }
+    aimHeld = mouse.aiming && !toggleAds;
     mouse.aiming = false; thirdPerson.inspecting = false; moves.stand();
-    bench = { work, side, t: -walk, walk, seconds: workSeconds(work), weight: 0, leaving: -1, clip: 0, from: 0, mix: 1, held: new Set(benchPresses()), heard: 0,
+    bench = { work, side, t: -walk, walk, seconds: workSeconds(work), weight: 0, clip: 0, from: 0, mix: 1, heard: 0,
       x0: p.x, z0: p.z, bend, x, z, yaw0: yaw.rotation.y, turn, tilt0: pitch.rotation.x, fly: null, dud: false };
     // From the player's right, over the hands and into the work; from the left if something stands there.
     const [ex, ey, ez, lx, ly, lz, fov] = work === "pack" ? [2.05, 1.62, 1.75, .02, 1.36, .66, 49] : [1.95, 1.78, 1.62, -.06, 1.17, .46, 45];
@@ -6740,27 +6738,31 @@ function createLightningEffect() {
     }
     return true;
   }
+  /** Only for the end of a run or a film: what was paid for is handed over at once. */
   function leaveBench() {
-    if (!benchBusy()) return;
-    bench.leaving = 0;
+    if (!bench) return;
     if (bench.work === "box" && mysteryBoxState.rolling && !mysteryBoxState.visualOnly) finishMysteryBoxRoll();
-    if (bench.fly) bench.fly = null;
     if (packState.run?.mine) finishPackMark();
+    endBench(); benchView = 0;
   }
-  function endBench() { bench = null; }
+  function endBench() {
+    bench = null;
+    if (waveWaits) { waveWaits = false; setTimeout(() => nextWave(), 520); }
+  }
 
   function updateBench(dt) {
     benchJolt = Math.max(0, benchJolt - dt * 3.2);
-    if (bench && (player.hp <= 0 || player.pvpDead || cutscene.active || game.state === "menu" || game.state === "gameover")) { leaveBench(); endBench(); benchView = 0; }
-    const watch = benchBusy() && bench.t < bench.seconds - .42;
-    benchView = clamp(benchView + dt * (watch ? 1 / .5 : -1 / (bench?.leaving >= 0 ? .3 : .5)), 0, 1);
+    benchSafe = Math.max(0, benchSafe - dt);
+    if (benchWait > 0 && ((benchWait -= dt) <= 0 || benchReady())) {
+      benchWait = 0;
+      if (packState.active || mysteryBoxState.active) tryInteract(true);
+    }
+    if (bench && (player.hp <= 0 || player.pvpDead || cutscene.active || game.state === "menu" || game.state === "gameover")) leaveBench();
+    const watch = bench && bench.t < bench.seconds - .42;
+    benchView = clamp(benchView + dt * (watch ? 1 : -1) / .5, 0, 1);
     if (!bench) return;
     const b = bench; b.t += dt;
-    if (b.leaving >= 0) { b.leaving += dt; b.weight = Math.min(b.weight, 1 - ease(b.leaving / .24)); if (b.leaving >= .24) endBench(); return; }
-    // Keys that were down when it began count only once they have been let go.
-    const down = benchPresses();
-    if (down.some(k => !b.held.has(k))) { leaveBench(); return; }
-    b.held = new Set(down);
+    mouse.aiming = false; surrender.idle = 0; benchSafe = .6;
     b.clip = Math.max(0, b.t);
     if (b.dud) {
       // Nothing to take: the hand goes back over the shoulder for the old gun, the way it went there.
@@ -6768,7 +6770,7 @@ function createLightningEffect() {
       if (k > 0) { b.from = BOX.pick; b.clip = Math.max(0, BOX.back - k * .95); b.mix = ease(k / .25); }
     }
     b.weight = ease((b.t + .1) / .24) * (b.dud ? ease((b.seconds - b.t) / .14) : 1);
-    if (b.t >= b.seconds) endBench();
+    if (b.t >= b.seconds) { endBench(); mouse.aiming = aimHeld; }
   }
   /** Walking up to it: the feet follow the ground covered, as always. */
   function walkToBench(dt) {
@@ -6790,18 +6792,18 @@ function createLightningEffect() {
     const b = bench, gun = thirdPerson.weapon?.gun;
     if (!b || !handWork || !gun) return;
     handWork.apply(b.work, b.clip, b.weight, gun, b.from, b.mix);
-    if (b.work === "box" && b.clip > .4 && b.clip < .6 && b.leaving < 0 && !b.fly) {
+    if (b.work === "box" && b.clip > .4 && b.clip < .6 && !b.fly) {
       // Let go of behind the shoulder, it slides down between the pack and the back.
       const k = ease((b.clip - .4) / .14); gun.position.x -= .1 * k; gun.position.y -= .42 * k; gun.position.z -= .24 * k; gun.updateMatrixWorld(true);
     }
-    if (b.fly && b.leaving < 0) {
+    if (b.fly) {
       const k = 1 - ease((b.t - b.fly.t) / Math.max(.05, BOX.take - b.fly.t));
       if (k > 0) {
         benchMat.copy(gun.parent.matrixWorld).invert().multiply(b.fly.mat).decompose(benchAt, benchTurn, benchSize);
         gun.position.lerp(benchAt, k); gun.quaternion.slerp(benchTurn, k); gun.updateMatrixWorld(true);
       }
     }
-    const cue = (at, name, volume, rate = 1) => { if (b.leaving < 0 && b.heard < at && b.t >= at) { b.heard = at; audio.play(name, { volume, rate }); } };
+    const cue = (at, name, volume, rate = 1) => { if (b.heard < at && b.t >= at) { b.heard = at; audio.play(name, { volume, rate }); } };
     if (b.work === "pack") { cue(.12, "gear", .4); cue(.44, "rl_magin_rifle", .55, .8); cue(1.95, "rl_magout_rifle", .5, .85); cue(2.34, "cloth", .4); cue(2.6, "rl_boltdrop_rifle", .35, .9); }
     else { cue(.2, "cloth", .5); cue(.42, "gear", .4); if (!b.dud) { cue(BOX.take, "rl_boltdrop_rifle", .4, .95); cue(BOX.take + .15, "gear", .4); } }
   }
@@ -12602,7 +12604,7 @@ async function spawnEnemies(wave, options: any = {}) {
     applyMasterVolume();
     saveSettings({ muteWhenUnfocused });
   }
-  window.addEventListener("blur", () => { windowFocused = false; keys.clear(); mouse.down = false; mouse.aiming = false; if (game.state === "playing" && !commandPrompt.open) pauseGame(); applyMasterVolume(); });
+  window.addEventListener("blur", () => { windowFocused = aimHeld = false; keys.clear(); mouse.down = false; mouse.aiming = false; if (game.state === "playing" && !commandPrompt.open) pauseGame(); applyMasterVolume(); });
   window.addEventListener("focus", () => { windowFocused = true; applyMasterVolume(); });
   window.__rbAudio = () => audio.stats(); // dev diagnostic
   /** Preferences that act on the audio graph. */
@@ -13923,7 +13925,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     // God mode: report "no local hit" so callers skip the damage flash, the
     // killstreak reset and debuffs like the Cherub's Null Field lock.
-    if (blackoutGodMode() || moves.safe) return false;
+    if (blackoutGodMode() || moves.safe || bench || benchSafe > 0) return false;
     damagePlayer(amount, options);
     return true;
   }
@@ -17134,8 +17136,10 @@ async function spawnEnemies(wave, options: any = {}) {
     thingProps?.update();
   }
 
-  function tryInteract() {
+  function tryInteract(now = false) {
     if (benchBusy() && bench.work !== "pack") return;
+    // In the air, in a roll or between two guns the hands are not free yet: it begins as soon as they are.
+    if (!now && !bench && (packState.active || mysteryBoxState.active) && !benchReady()) { benchWait = 1; return; }
     if (packState.active) { tryPackUpgrade(); return; }
     if (benchBusy()) return;
     if (perkMachineState.active) { openPerkScreen(); return; }
@@ -17156,7 +17160,7 @@ async function spawnEnemies(wave, options: any = {}) {
     if (gradeRoom) return;
     if (amount <= 0) return false;
     if (player.pvpDead) return false;
-    if (cutscene.active || stormWatched()) return false; // invulnerable while the camera is elsewhere
+    if (cutscene.active || stormWatched() || bench || benchSafe > 0) return false; // invulnerable while the camera is elsewhere
     if (blackoutGodMode() || moves.safe) return false;
     if ((player.waveInvulnerabilityTimer || 0) > 0) return false;
     player.unlimitedSprint = true;
@@ -17251,7 +17255,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // death fade so a restart never starts black.
     clearCarAlarm();
     resetThings();
-    endBench(); benchView = 0; packState.run = null;
+    waveWaits = false; benchSafe = benchWait = 0; endBench(); benchView = 0; packState.run = null;
     resetMysteryBox(); // idempotent with restart — cancel any in-flight roll
     resetDeathFade();
     mouse.down = false;
@@ -18453,7 +18457,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   /** Ask for the kept flamethrower: holsters the current gun first, like any switch. */
   function equipFlamethrower() {
-    if (!keptFlame.owned || darkWaveActive || game.state !== "playing" || cutscene.active || player.pvpDead) return;
+    if (!keptFlame.owned || darkWaveActive || bench || game.state !== "playing" || cutscene.active || player.pvpDead) return;
     if (keptFlame.out) {
       if (pendingWeaponSwitch) raiseSwappedWeapon();
       return;
@@ -18483,6 +18487,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function switchGun(gunType, options: any = {}) {
     if (darkWaveActive && game.state === "playing") return; // the incinerator is locked for the event
+    if (bench && !options.fromBox && !options.commit) return; // the hands are busy
     if (gunType === currentGun && !keptFlame.out) {
       if (pendingWeaponSwitch) {
         weaponAnim.switchBlend = pendingWeaponSwitch.elapsed / pendingWeaponSwitch.duration;
@@ -18668,7 +18673,7 @@ async function spawnEnemies(wave, options: any = {}) {
   const flameFuelPos = { x: 0, y: 0, z: 0 };
 
   function flameTriggerHeld() {
-    return flameEquipped() && (darkWaveActive || keptFlame.fuel > 0) && mouse.down && !moves.rolling && game.state === "playing" && !player.pvpDead
+    return flameEquipped() && (darkWaveActive || keptFlame.fuel > 0) && mouse.down && !bench && !moves.rolling && game.state === "playing" && !player.pvpDead
       && player.hp > 0 && !(cutscene.active && cutscene.phase < 2)
       && !pendingWeaponSwitch && weaponAnim.switchBlend <= 0.12;
   }
@@ -19084,7 +19089,7 @@ async function spawnEnemies(wave, options: any = {}) {
   const SHOT_HEARD = { sniper: 90, shotgun: 65, pistol: 36, smg: 42 };
 
   function fireGun() {
-    if (game.state !== "playing" || hostCoopPaused || moves.rolling) return;
+    if (game.state !== "playing" || hostCoopPaused || moves.rolling || bench) return;
     if (player.pvpDead) return;
     if (pendingWeaponSwitch || weaponAnim.switchBlend > 0.12) return;
     if (gunState.fireCooldown > 0 || gunState.reloadTimer > 0) return;
@@ -19879,6 +19884,7 @@ async function spawnEnemies(wave, options: any = {}) {
   async function nextWave() {
     if (isCoopGuest()) return; // host drives wave progression in co-op
     if (game.state !== "playing" || game.waveSpawning || game.transitioning || storm) return; // the storm asks again when it is over
+    if (bench) { waveWaits = true; return; } // and so does the work at the press or the box
     // Stale setTimeout from a previous wave: totalEnemies is 0 (not yet set) or not all
     // enemies have been accounted for yet — bail out to avoid wiping a freshly spawned wave.
     const objective = activeRelay();
@@ -20050,7 +20056,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function tryReload() {
-    if (flameEquipped()) return; // the flamethrower has no magazine
+    if (flameEquipped() || bench) return; // the flamethrower has no magazine
     if (pendingWeaponSwitch) return;
     if ((player.nullLockTimer || 0) > 0) return; // Null Field: reload suppressed
     if (gunState.reloadTimer > 0) return;
@@ -20065,7 +20071,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function tryInspect() {
-    if (game.state !== "playing") return;
+    if (game.state !== "playing" || bench) return;
     if (player.pvpDead) return;
     if (pendingWeaponSwitch || weaponAnim.switchBlend > 0.12) return;
     if (gunState.reloadTimer > 0) return;
@@ -22367,6 +22373,9 @@ async function spawnEnemies(wave, options: any = {}) {
     if (benchBusy()) {
       moves.stand(); moves.update(dt, false, true); walkToBench(dt);
       player.impactVelX = player.impactVelZ = 0;
+      // What is pressed meanwhile is not saved up for the end of it.
+      player.spaceWasDown = player.spaceSpent = keys.has("Space"); player.jumpBuffer = 0;
+      crouchWasDown = keys.has("KeyC") || touchCrouch; touchRoll = rollWaits = false;
       return { f: 0, s: 0, sprinting: false, jumping: false };
     }
     if (player.pvpDead || cutscene.active || stormWatched()) {
@@ -24030,7 +24039,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function updateLookBack(dt) {
     if (cutscene.active) { viewState.lookBack = viewState.lookBackVel = viewState.lookBackTarget = 0; return; }
     // Firing or aiming needs the view ahead, so either one brings it back.
-    const target = viewState.lookBackTarget = keys.has("KeyV") && game.state === "playing" && !player.pvpDead && !mouse.aiming && !mouse.down ? 1 : 0;
+    const target = viewState.lookBackTarget = keys.has("KeyV") && !bench && game.state === "playing" && !player.pvpDead && !mouse.aiming && !mouse.down ? 1 : 0;
     if (target && viewState.lookBack === 0) viewState.lookBackSide = cameraFX.sideTarget < 0 ? -1 : 1;
     // A spring that never overshoots, solved exactly so every frame rate gets the same swing.
     const rate = target ? CAMERA_FEEL.backIn : CAMERA_FEEL.backOut, fade = Math.exp(-rate * dt);
@@ -25361,7 +25370,7 @@ async function spawnEnemies(wave, options: any = {}) {
       move: moves.kind || (moves.crouched ? "crouch" : ""),
       moveDir: +Math.atan2(moves.dirX, moves.dirZ).toFixed(2),
       aiming: !!mouse.aiming,
-      firing: !!(gunState.muzzleTimer > 0 || thirdPerson.fireTimer > 0 || mouse.down),
+      firing: !!(gunState.muzzleTimer > 0 || thirdPerson.fireTimer > 0 || (mouse.down && !bench)),
       reloading: !!(gunState.reloadTimer > 0 || thirdPerson.reloadTimer > 0),
       thirdPerson: !!thirdPerson.enabled,
       ads: +viewState.ads.toFixed(3),
@@ -25535,7 +25544,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function applyCoopEnemyDamage(msg) {
     if (gameMode !== "coop" || msg.target !== myNetId) return;
     const dmg = Math.max(0, msg.dmg || 0);
-    if (dmg <= 0 || blackoutGodMode()) return;
+    if (dmg <= 0 || blackoutGodMode() || bench || benchSafe > 0) return;
     damagePlayer(dmg, { staminaDamage: Math.max(0, msg.stamina || 0), sx: msg.ex, sz: msg.ez });
     cameraFX.damageShake = Math.min(1, cameraFX.damageShake + 0.42);
     player.killStreak = 0;
@@ -27309,7 +27318,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function useSlowTime() {
     surrender.idle = 0;
-    if (!slowUnlocked() || storm || game.state !== "playing" || cutscene.active || player.pvpDead || hostCoopPaused) return;
+    if (!slowUnlocked() || storm || bench || game.state !== "playing" || cutscene.active || player.pvpDead || hostCoopPaused) return;
     if (slowTime.active || slowPending > 0) return;
     if (!slowTime.ready) { audio.play("denied", { volume: .5, bus: "ui", gap: .4 }); return; }
     slowCoached = true;
@@ -29142,7 +29151,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (e.repeat) return;
       useSlowTime();
     }
-    if (code === "KeyX" && !e.repeat) cameraFX.sideTarget = -cameraFX.sideTarget;
+    if (code === "KeyX" && !e.repeat && !bench) cameraFX.sideTarget = -cameraFX.sideTarget;
     if (code === "KeyI") {
       if (e.repeat) return;
       tryInspect();
@@ -29237,6 +29246,7 @@ async function spawnEnemies(wave, options: any = {}) {
   });
   /** Turns the view by radians, as a mouse or a finger asked for it. */
   function turnView(x: number, y: number) {
+    if (bench) return;
     const aimScale = (player.heldBy ? HOLD.turn : 1) * adsLookScale * (1 + (prefs.adsSens / 100 - 1) * (viewState.ads || 0));
     yaw.rotation.y -= x * aimScale * (prefs.invertX ? -1 : 1);
     pitch.rotation.x -= y * aimScale * (prefs.vertSens / 100) * (invertY ? -1 : 1);
@@ -29255,6 +29265,8 @@ async function spawnEnemies(wave, options: any = {}) {
     if(animationLabMode)return;
     if (!document.pointerLockElement) requestCanvasPointerLock();
     if (e.button === 2) {
+      aimHeld = !toggleAds;
+      if (bench) return;
       mouse.aiming = game.state === "playing" && (toggleAds ? !mouse.aiming : true);
       return;
     }
@@ -29265,6 +29277,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
   window.addEventListener("mouseup", e => {
     if (e.button === 0) mouse.down = false;
+    if (e.button === 2) aimHeld = false;
     if (e.button === 2 && !toggleAds) mouse.aiming = false;
   });
 
@@ -29311,7 +29324,7 @@ async function spawnEnemies(wave, options: any = {}) {
       touchInput.sprint = run; touchKey("ShiftLeft", run);
     },
     fire(on) { mouse.down = on && touchPlaying(); if (mouse.down) fireGun(); },
-    aim(on) { mouse.aiming = on && touchPlaying(); },
+    aim(on) { aimHeld = on; mouse.aiming = on && touchPlaying() && !bench; },
     jump(on) { if (on) touchCrouch = false; touchKey("Space", on && touchPlaying()); },
     lookBack(on) { touchKey("KeyV", on); },
     crouch() { touchCrouch = !touchCrouch && touchPlaying(); },

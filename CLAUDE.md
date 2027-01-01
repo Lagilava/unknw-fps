@@ -473,8 +473,9 @@ Earned the hard way on the flamethrower:
     plays at its own speed, never pitched. `npm run test:bench` checks it against `build-sfx.py` and the animation script.
   - The hands are animated in Blender on recordings of people: `src/scripts/animate-hand-work.py` (`check`, `film`, `bake`; needs the pose from `export-player-hold.cjs`) into
     `modules/hand_work_clip.ts`, played by `modules/hand_work.ts`. Never pose them in code. Move the mouth, box or standing place and it must be baked again.
-  - In the game: `startBench` / `updateBench` / `applyBenchHands` / `aimBenchCamera`. What was bought counts at once, so any NEW key press (moving, jumping, firing, aiming) ends it
-    at once and loses nothing; keys already held do not. If the player cannot stand there, the machine does it alone. Co-op teammates see the machine and the box work.
+  - In the game: `startBench` / `updateBench` / `applyBenchHands` / `aimBenchCamera`. **Nothing interrupts it** (asked for): while `bench` is set the player cannot move, look,
+    jump, shoot, reload, change guns or use slow time, and nothing can hurt them (nor for .6 s after, `benchSafe`). Any new action must ask `bench` too. E in the air, in a roll or
+    between two guns waits (`benchWait`); a wave won meanwhile waits (`waveWaits`). If the player cannot stand there, the machine does it alone. Co-op teammates see both work.
   - **Levels bought in a row are one animation** (asked for: players spam it): E keeps buying during the press, `startPress` adds it to the running show and all of it is engraved at once.
   - An empty hand turns only as far as a forearm does (`human` in the script; players saw "funny" hands): palms under the lid, then resting on the rim, never hanging in the air. `check` prints the turn.
   - `runPress` / `pressBlow`: every level winds higher and hits harder. The box: `boxShow` slows down and nearly gives a rare one; rare guns (`isRare`) come up in gold.
