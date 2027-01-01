@@ -363,7 +363,7 @@ export function createReplay(THREE: any, hooks: ReplayHooks) {
   const playing = {
     on: false, rec: null as ReplayRecording | null, t: 0, speed: 1, paused: false,
     back: 0, backVel: 0, lookBehind: false, cursor: 0,
-    saved: [] as { o: Obj; parent: Obj; visible: boolean; p: any; q: any; s: any; u?: number }[],
+    saved: [] as { o: Obj; parent: Obj; visible: boolean; p: any; r: any; s: any; u?: number }[],
     hidden: [] as Obj[], added: [] as Obj[], restoreView: null as null | (() => void), onExit: null as null | (() => void),
   };
   const viewNow = new Float32Array(VIEW_SIZE), viewA = new Float32Array(VIEW_SIZE);
@@ -397,7 +397,7 @@ export function createReplay(THREE: any, hooks: ReplayHooks) {
   }
 
   function save(o: Obj) {
-    playing.saved.push({ o, parent: o.parent, visible: o.visible, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone(),
+    playing.saved.push({ o, parent: o.parent, visible: o.visible, p: o.position.clone(), r: o.rotation.clone(), s: o.scale.clone(),
       u: o.material?.uniforms?.uAge?.value });
   }
 
@@ -476,7 +476,7 @@ export function createReplay(THREE: any, hooks: ReplayHooks) {
     for (let i = playing.saved.length - 1; i >= 0; i--) {
       const s = playing.saved[i], o = s.o;
       if (s.parent && o.parent !== s.parent) s.parent.add(o);
-      o.visible = s.visible; o.position.copy(s.p); o.quaternion.copy(s.q); o.scale.copy(s.s);
+      o.visible = s.visible; o.position.copy(s.p); o.rotation.copy(s.r); o.scale.copy(s.s); // as angles: a turn past 90 degrees comes back from a quaternion flipped, and the player faced the camera
       if (s.u !== undefined && o.material?.uniforms?.uAge) o.material.uniforms.uAge.value = s.u;
     }
     for (const mesh of playing.hidden) mesh.visible = true;

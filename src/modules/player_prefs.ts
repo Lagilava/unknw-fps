@@ -16,6 +16,8 @@ export interface PrefDef {
   max?: number;
   step?: number;
   unit?: string;
+  /** Only worth showing on a phone, or only with a mouse. */
+  on?: "touch" | "mouse";
 }
 
 const pct = (key: string, tab: PrefTab, label: string, def: number, min: number, max: number, hint?: string): PrefDef =>
@@ -60,10 +62,17 @@ export const PREF_DEFS: PrefDef[] = [
   pct("uiVolume", "Audio", "Menu sounds", 100, 0, 100),
   { key: "mono", tab: "Audio", label: "Mono sound", def: false, hint: "The same sound in both ears." },
 
+  { ...pct("touchSens", "Controls", "Look speed", 100, 30, 250, "How far the view turns when you drag a finger."), on: "touch" },
+  { key: "touchAim", tab: "Controls", label: "Aim button", def: "tap", on: "touch", options: [["tap", "Tap on and off"], ["hold", "Hold"]] },
+  { key: "touchAimHelp", tab: "Controls", label: "Aiming help", def: true, on: "touch", hint: "Slows your view a little as it passes over an enemy." },
+  { key: "touchLeftFire", tab: "Controls", label: "Second fire button", def: true, on: "touch", hint: "On the left, above the stick." },
+  { ...pct("touchSize", "Controls", "Button size", 100, 75, 130), on: "touch" },
+  { ...pct("touchOpacity", "Controls", "Button opacity", 80, 25, 100), on: "touch" },
+  { key: "touchBuzz", tab: "Controls", label: "Vibration", def: true, on: "touch", hint: "A short tick when you press a button." },
   pct("adsSens", "Controls", "Sensitivity while aiming", 100, 30, 150),
   pct("vertSens", "Controls", "Up and down sensitivity", 100, 50, 150, "Compared with left and right."),
   { key: "invertX", tab: "Controls", label: "Invert left and right", def: false },
-  { key: "toggleSprint", tab: "Controls", label: "Tap to sprint", def: false, hint: "Tap sprint once instead of holding it." },
+  { key: "toggleSprint", tab: "Controls", on: "mouse", label: "Tap to sprint", def: false, hint: "Tap sprint once instead of holding it." },
 
   { key: "colorFilter", tab: "Accessibility", label: "Colour help", def: "off",
     options: [["off", "Off"], ["protanopia", "Protan"], ["deuteranopia", "Deutan"], ["tritanopia", "Tritan"], ["contrast", "High contrast"]] },

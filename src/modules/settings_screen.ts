@@ -19,6 +19,7 @@ const EXISTING: Record<string, PrefTab> = {
 function buildRow(def: PrefDef) {
   const row = document.createElement("div");
   row.className = "set-row";
+  if (def.on) row.dataset.on = def.on;
   const label = document.createElement("span");
   label.className = "set-label";
   label.textContent = def.label;
@@ -127,9 +128,15 @@ export function installSettingsTabs(panel: HTMLElement | null) {
 
   pages.Video.append(graphicsRow(panel));
   for (const def of PREF_DEFS) pages[def.tab].append(buildRow(def));
+  // Phones: the signs can be dragged to where a thumb wants them (touch_hud.ts opens on this button).
+  const move = document.createElement("div");
+  move.className = "set-row"; move.dataset.on = "touch";
+  move.innerHTML = `<span class="set-label">Move the buttons<span class="set-hint">Drag each one where you want it, and change its size.</span></span><button type="button" class="mp-btn" id="touchPlacesBtn">Move them</button><span class="set-val"></span>`;
+  pages.Controls.prepend(move);
   for (const [id, tab] of Object.entries(EXISTING)) {
     const row = panel.querySelector(`#${id}`)?.closest(".set-row");
     if (row) pages[tab].append(row);
+    if (row && (id === "sens-slider" || id === "opt-toggleads")) (row as HTMLElement).dataset.on = "mouse";
   }
 
   const note = document.createElement("p");
@@ -152,9 +159,9 @@ export function installSettingsTabs(panel: HTMLElement | null) {
   const bindings = panel.querySelector("#keybinding-list");
   if (bindings) {
     const heading = document.createElement("div");
-    heading.className = "set-group-title"; heading.textContent = "Keys";
+    heading.className = "set-group-title"; heading.textContent = "Keys"; heading.dataset.on = "mouse";
     const hint = document.createElement("p");
-    hint.className = "set-diff-note"; hint.textContent = "Click a key to change it. The mouse looks around, left click fires and right click aims. Esc pauses.";
+    hint.className = "set-diff-note"; hint.dataset.on = (bindings as HTMLElement).dataset.on = "mouse"; hint.textContent = "Click a key to change it. The mouse looks around, left click fires and right click aims. Esc pauses.";
     pages.Controls.append(heading, hint, bindings);
   }
 

@@ -73,9 +73,11 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
 
   const pass = el("button", "mm-pass");
   pass.type = "button";
-  const ticket = el("section", "mm-ticket", `<div class="mm-serial" aria-hidden="true">032</div><div class="mm-face"><h2></h2><div class="mm-desc"></div><dl class="mm-facts"></dl></div><div class="mm-over" aria-hidden="true"></div>`);
+  const ticket = el("section", "mm-ticket", `<div class="mm-serial" aria-hidden="true">032</div><div class="mm-face"><h2></h2><div class="mm-desc"></div><dl class="mm-facts"></dl><button type="button" class="mm-go"></button></div><div class="mm-over" aria-hidden="true"></div>`);
   const desc = document.getElementById("halo-desc");
   if (desc) ticket.querySelector(".mm-desc")!.append(desc);
+  // On a phone the ticket itself is the button (menu_halo.css, "PHONES").
+  ticket.addEventListener("click", () => list.querySelector<HTMLElement>(".ov-nav-item.active-nav")?.click());
   const pause = el("section", "mm-pause");
   left.append(pass, ticket, pause);
 
@@ -101,6 +103,7 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
     ticket.dataset.stock = entry.stock;
     const save = id === "continueBtn" || id === "startBtn" ? latestSave() : null;
     ticket.querySelector("h2")!.textContent = id === "startBtn" && save ? "New game" : entry.label;
+    ticket.querySelector(".mm-go")!.textContent = id === "continueBtn" ? "Carry on" : id === "startBtn" ? "Start" : "Open";
     const over = ticket.querySelector<HTMLElement>(".mm-over")!;
     const print = id === "continueBtn" && save ? savePhoto(save) : entry.photo;
     if (over.dataset.of !== id + print) { over.dataset.of = id + print; over.innerHTML = print ? photo(print) : entry.label[0]; }
@@ -127,7 +130,8 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
 
   // ── Pause ────────────────────────────────────────────────────────────────
   // The quick sliders drive the real settings inputs, so there is one source of truth.
-  const QUICK: [string, string][] = [["sens-slider", "Mouse sensitivity"], ["opt-vol-master", "Volume"], ["opt-vol-music", "Music"], ["opt-fov", "Field of view"]];
+  const touch = () => document.body.classList.contains("touch-device");
+  const QUICK = (): [string, string][] => [touch() ? ["pref-touchSens", "Look speed"] : ["sens-slider", "Mouse sensitivity"], ["opt-vol-master", "Volume"], ["opt-vol-music", "Music"], ["opt-fov", "Field of view"]];
   const syncPause = () => {
     const run = hooks.run();
     const memory = [...MEMORIES].reverse().find(m => m.wave <= loadCareer().bestWaveCleared);
@@ -137,7 +141,7 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
       + `<div class="mm-quick"></div>`
       + (memory ? `<blockquote><p>${escape(memory.short)}</p><cite>${escape(memory.who)}</cite></blockquote>` : "");
     const quick = pause.querySelector(".mm-quick")!;
-    for (const [id, label] of QUICK) {
+    for (const [id, label] of QUICK()) {
       const source = document.getElementById(id) as HTMLInputElement | null;
       if (!source) continue;
       const row = el("label", "", `<span>${label}</span>`);

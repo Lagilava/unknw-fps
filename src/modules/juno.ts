@@ -126,7 +126,8 @@ function style() {
     .rb-keys { position: absolute; z-index: 3; left: 0; right: 0; bottom: 2.4vh; display: flex; justify-content: center; gap: 28px; opacity: 0; transition: opacity .5s; }
     .rb-keys.on { opacity: 1; } .rb-keys button { all: unset; cursor: pointer; font-size: clamp(13px, 1.8vh, 17px); color: #d9d4c8; padding: 6px 4px; }
     .rb-keys button:focus-visible { outline: 2px solid #f3efe6; outline-offset: 2px; }
-    .rb-keys kbd { font: inherit; font-weight: 600; color: #fff; background: none; border: 2px solid #f3efe6; padding: 1px 8px; height: auto; margin-right: 8px; }`;
+    .rb-keys kbd { font: inherit; font-weight: 600; color: #fff; background: none; border: 2px solid #f3efe6; padding: 1px 8px; height: auto; margin-right: 8px; }
+    body.touch-device .rb-keys kbd { display: none; } body.touch-device .rb-keys { bottom: max(0px, env(safe-area-inset-bottom)); } body.touch-device .rb-keys button { min-height: 44px; box-sizing: border-box; padding: 12px 18px; font-size: 17px; }`;
   document.head.append(node);
 }
 

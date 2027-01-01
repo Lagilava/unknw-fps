@@ -45,6 +45,7 @@ Room breach fps11/
 │   │   ├── audio_engine.ts                     ← `audio`: Web Audio graph, 3D voices, rooms, ducking
 │   │   ├── footfalls.ts                       ← When the player's feet land, read off the running clips
 │   │   ├── hud_icons.ts                       ← HUD heart, perk flags and gun rack 
+│   │   ├── touch_hud.ts                       ← Everything a thumb presses on a phone, and the phone HUD's layout
 │   │   ├── relay_glitch.ts                    ← The HUD tearing apart while you stand in the relay
 │   │   ├── ferry_ui.ts                        ← Shared UI drawings: ship's bow, boat, ten-wave punch card
 │   │   ├── music_director.ts                   ← Reactive score: layers, stingers, cutscene cues
@@ -564,6 +565,16 @@ translucent panels, tracked-out tiny capitals, eyebrow labels, card grids with i
 - It must stay cheap: static SVG and CSS, and only `transform` animates.
 - The stylesheet is linked **last** in both HTML entry points and overrides their older inline styles, which
   is what the `!important`s are for. The file name is historical.
+
+- **Phones** (asked for: "an emulated duplicate of cod mobile's hud ... but in our own style"). Things stand where Call of Duty: Mobile has them; they look like a ferry's
+  safety signs. `modules/touch_hud.ts` builds all of it in `#touch-controls`, with its own styles and the phone layout of the shared HUD.
+  - Lifebuoys fire (large right, small left), the blue disc aims, green boards move the body, the yellow hourglass is slow time and counts its recharge, the stick is an engine telegraph:
+    pushed past its ring you run, let go on the running figure and the run stays on. Dragging on a trigger or the aim disc turns the view too. "Use" shows only when there is something to use.
+  - Chart top left and mirrored, perks beside it, week and objective top centre, health and two guns bottom centre (tap the yellow one for all of them).
+  - Places are in pixels of a picture 384 high (`CONTROLS`, `touchScale`). Players move and resize them: Settings → Controls → "Move the buttons". A new action needs a `CONTROLS` entry.
+  - `on: "touch"` / `"mouse"` in `PREF_DEFS` shows a setting on one kind of device only. Help with aiming (the view slows over an enemy) is on by default.
+  - Menus on phones: "PHONES, held sideways" in `menu_halo.css` (`max-height: 560px`, landscape). Buttons at least 44px high, no key names on a phone. Upright shows "Turn your phone sideways".
+  - Judge it at 832 x 384 (Galaxy A26), 667 x 375 and a tablet. A browser whose window was resized reports touches at 0, 0: start it again.
 
 - **Loading screen**: the night you go on air, in four shots on the story scenes' film look: the crane and the unfinished
   floors at dusk, Juno in the one lit window of her block, your rifle and hat on a table, one Warden straight on. Two sets were sent back: small backs in

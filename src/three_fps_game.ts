@@ -49,6 +49,7 @@ import { recordWaveCleared, recordRunEnd } from "./modules/career";
 import { autosave, countUp, finishRun, latestSave, markCounted, type SavedRun } from "./modules/save_game";
 import { installSaveScreen } from "./modules/save_screen";
 import { createWeaponHud } from "./modules/weapon_hud";
+import { createTouchHud } from "./modules/touch_hud";
 import { AIM_PROFILES, getWeaponAdsFov, createAimSight } from "./modules/weapon_ads";
 import { WEAPON_SIGHTS, fitSights, setSightFront, splitArms } from "./modules/weapon_sights";
 import { RECOIL_FEEL } from "./modules/recoil_feel";
@@ -1347,6 +1348,7 @@ declare module "three" {
   // directly to yaw/pitch by the touch handlers. sprint is a latch toggle.
   const isTouchDevice = (("ontouchstart" in window) || (navigator.maxTouchPoints || 0) > 0)
     && /Mobi|Android|iPhone|iPad|iPod|Touch/i.test(navigator.userAgent);
+  let touchHud: ReturnType<typeof createTouchHud> | null = null;
   const touchInput = { move: { x: 0, y: 0, active: false }, sprint: false, active: isTouchDevice };
   const raycaster = new THREE.Raycaster();
   raycaster.far = MAX_SHOT_RANGE;
@@ -17333,7 +17335,8 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function drawWaypoint(root: HTMLElement, { buoy, arrow, label }: { buoy: HTMLElement; arrow: HTMLElement; label: HTMLElement }, x: number, y: number, z: number, text: string) {
     const { sx, sy, offScreen, angle } = placeWaypoint(x, y, z);
-    root.style.display = "flex";
+    // A phone has room for one arrow at the edge, the relay's; the box is on the chart.
+    root.style.display = isTouchDevice && offScreen && root.id === "box-waypoint" ? "none" : "flex";
     // Never on top of the thing being aimed at.
     const inSights = viewState.ads > 0.5 && Math.hypot(sx - window.innerWidth / 2, sy - window.innerHeight / 2) < window.innerHeight * 0.2;
     root.style.opacity = inSights ? "0.12" : "";
@@ -17363,7 +17366,8 @@ async function spawnEnemies(wave, options: any = {}) {
     if (behind) { sx = width - sx; sy = height - sy; }
 
     const margin = 46;
-    const minX = margin, maxX = width - margin, minY = margin, maxY = height - margin;
+    // On a phone, clear of the thumbs: the second trigger sits on the left edge.
+    const minX = isTouchDevice ? Math.min(150, width * .17) : margin, maxX = width - margin, minY = isTouchDevice ? 92 : margin, maxY = height * (isTouchDevice ? .56 : 1) - (isTouchDevice ? 0 : margin);
     const offScreen = behind || sx < minX || sx > maxX || sy < minY || sy > maxY;
     let angle = 0;
     if (offScreen) {
@@ -17380,8 +17384,11 @@ async function spawnEnemies(wave, options: any = {}) {
       sy = cy + dy * (Number.isFinite(scale) ? scale : 0);
     }
 
-    // Keep the marker off the mission lines (top left) and the chart (top right).
-    if (sy < 170 && sx < 380) sy = 170;
+    // Keep the marker off the mission lines (top left) and the chart (top right). A phone has its chart on the left and its signs on the right.
+    if (isTouchDevice) {
+      if (sx < 190 && sy < height * .46) sx = 190;
+      else if (sx > width - 110 && sy > height * .36) sy = height * .36;
+    } else if (sy < 170 && sx < 380) sy = 170;
     else if (sy < 240 && sx > width - 260) sy = 240;
     return { sx, sy, offScreen, angle };
   }
@@ -17937,6 +17944,7 @@ async function spawnEnemies(wave, options: any = {}) {
     keys.clear();
     mouse.down = false;
     mouse.aiming = false;
+    touchHud?.drop();
     setOverlayMode("pause");
     if (isCoopHost()) sendHostSessionState();
     overlay?.classList.remove("hidden");
@@ -24174,6 +24182,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const wasActive = !!lastInteractPrompt;
     lastInteractPrompt = raw;
     ensureInteractPromptParts(el);
+    touchHud?.offer("");
     if (!raw) {
       el.classList.remove("active", "has-key");
       return;
@@ -24190,12 +24199,13 @@ async function spawnEnemies(wave, options: any = {}) {
       cost.textContent = m[2] ? `${m[2]} XP` : "";
       cost.style.display = m[2] ? "" : "none";
       el.classList.add("has-key");
+      touchHud?.offer(m[1], cost.textContent);
     } else if (raw === "NEW: SLOW TIME") {
       el.querySelector("#pack-prompt-key").textContent = (inputBindings.KeyG || "KeyG").replace("Key", "");
       action.textContent = "Slow down time";
       cost.textContent = `Everything but you, for ${slowTime.lasts} seconds`;
       cost.style.display = "";
-      el.classList.add("has-key");
+      el.classList.toggle("has-key", !isTouchDevice); // on a phone it has a sign of its own to press
     } else {
       action.textContent = raw;
       cost.textContent = "";
@@ -24227,6 +24237,22 @@ async function spawnEnemies(wave, options: any = {}) {
     endBlock.appendChild(weaponSlotsRow);
     return weaponSlotsRow;
   }
+  const gunNames = { ...Object.fromEntries(Object.values(GUNS).map(g => [g, GUN_SPECS[g].name])), flame: "Flamethrower" };
+  /** What the phone's own controls show: the guns and their rounds, and which of them are on. */
+  function updateTouchHud(flame: { fuel: number | null } | null) {
+    const low = gunState.mag / Math.max(1, gunState.magSize) <= .25, count = (v: number) => player.unlimitedAmmo ? "\u221e" : String(v);
+    touchHud!.update({
+      guns: darkWaveActive ? ["flame"] : [...Object.values(GUNS).filter(ownsWeapon), ...(keptFlame.owned ? ["flame"] : [])],
+      gun: flame ? "flame" : currentGun, names: gunNames,
+      mag: flame ? flame.fuel === null ? "\u221e" : `${Math.ceil(flame.fuel * 100)}%` : count(gunState.mag),
+      reserve: flame || player.unlimitedAmmo ? "" : String(gunState.ammo),
+      otherAmmo: slot => slot === "flame" ? `${Math.ceil(keptFlame.fuel * 100)}%` : count(allGuns[slot]?.mag ?? 0),
+      ammo: flame || player.unlimitedAmmo ? "ready" : gunState.reloadTimer > 0 ? "reloading" : gunState.mag <= 0 ? "empty" : low ? "low" : "ready",
+      reload: 1 - gunState.reloadTimer / Math.max(.01, gunState.reloadTime),
+      aiming: mouse.aiming, crouched: touchCrouch,
+      slow: slowUnlocked() ? { left: slowTime.left, recharge: slowTime.recharge, total: slowTime.recharge / Math.max(.001, 1 - slowTime.charge) } : undefined,
+    }, player.xp);
+  }
   function updateWeaponSlots() {
     const row = ensureWeaponSlots();
     if (!row) return;
@@ -24235,8 +24261,6 @@ async function spawnEnemies(wave, options: any = {}) {
     const sig = currentGun + "|" + flameOut + darkWaveActive + keptFlame.owned + "|" + [...player.ownedWeapons].sort().join(",");
     if (sig === weaponSlotsSig) return;
     weaponSlotsSig = sig;
-    const flameBtn = document.getElementById("tc-flame");
-    if (flameBtn) flameBtn.style.display = keptFlame.owned ? "" : "none";
     for (const chip of row.children) {
       const g = chip.dataset.slot;
       const isFlame = g === "flame";
@@ -24275,7 +24299,7 @@ async function spawnEnemies(wave, options: any = {}) {
       chip.innerHTML = perkFlag(perk.id, perk.name);
       perkHudRow.appendChild(chip);
     }
-    healthBlock.appendChild(perkHudRow);
+    (isTouchDevice ? document.getElementById("hud")! : healthBlock).appendChild(perkHudRow); // beside the chart on a phone
     return perkHudRow;
   }
   function updatePerkHud() {
@@ -24401,6 +24425,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // Second wind's flag fades once it is used, until the next wave.
     if (perkHudRow) { const spent = String(player.windWave === game.wave); if (perkHudRow.dataset.spent !== spent) perkHudRow.dataset.spent = spent; }
     updateWeaponReadout(currentGun, gunState, player.unlimitedAmmo, gunUpgradeLevels[currentGun] || 0, flameHud);
+    if (touchHud) updateTouchHud(flameHud);
     const relayHud = activeRelay();
     if (hud.ammoVal && flameHud) setClassIfChanged(hud.ammoVal, "hud-value");
     updateGameReadout({ hp: player.hp, maxHp: player.maxHp, unlimitedHealth: player.unlimitedHealth,
@@ -24581,15 +24606,16 @@ async function spawnEnemies(wave, options: any = {}) {
     const w = mmCanvas.width, h = mmCanvas.height;
     // The chart fills the top-right corner of the screen and is cut on the left to the
     // rake of the ship's bow, like the menu. FOOT is where that edge meets the bottom.
-    const FOOT = w * 0.3, EDGE = 5, floor = h - EDGE;
-    const cx = w * 0.57, cy = h * 0.46;
+    // On a phone it fills the top-left corner instead, the same shape turned round.
+    const FOOT = w * 0.3, EDGE = 5, floor = h - EDGE, side = isTouchDevice ? -1 : 1, from = (x: number) => side < 0 ? w - x : x;
+    const cx = from(w * 0.57), cy = h * 0.46;
     const R  = h * 0.46;
     const pcx = cx, pcy = cy + R * 0.20;   // the player, a little below centre
     const rake = Math.hypot(h, FOOT);
     /** How far (0..1, >1 = off) an offset from the centre is towards the chart's edge, less a margin. */
     const outward = (ox, oy, pad) => Math.max(
-      ox / (w - cx - pad), oy / (floor - cy - pad), -oy / (cy - pad),
-      (-ox * h + oy * FOOT) / rake / ((cx * h - cy * FOOT) / rake - EDGE - pad));
+      ox * side / (w * 0.43 - pad), oy / (floor - cy - pad), -oy / (cy - pad),
+      (-ox * side * h + oy * FOOT) / rake / ((w * 0.57 * h - cy * FOOT) / rake - EDGE - pad));
     const ctx = mmCtx;
     const nowSec = now / 1000;
 
@@ -24634,7 +24660,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(0, 0); ctx.lineTo(w, 0); ctx.lineTo(w, floor); ctx.lineTo(FOOT, floor); ctx.closePath();
+    ctx.moveTo(from(0), 0); ctx.lineTo(from(w), 0); ctx.lineTo(from(w), floor); ctx.lineTo(from(FOOT), floor); ctx.closePath();
     ctx.clip();
     ctx.fillStyle = "#0b2d27";
     ctx.fillRect(0, 0, w, h);
@@ -24777,7 +24803,7 @@ async function spawnEnemies(wave, options: any = {}) {
     // ── The cut edge, painted like the boot-top, and north on the border ──
     ctx.strokeStyle = "#edf1e8";
     ctx.lineWidth = EDGE;
-    ctx.beginPath(); ctx.moveTo(EDGE * 0.5, 0); ctx.lineTo(FOOT, floor); ctx.lineTo(w, floor); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(from(EDGE * 0.5), 0); ctx.lineTo(from(FOOT), floor); ctx.lineTo(from(w), floor); ctx.stroke();
     const reach = 1 / outward(sinA, -cosA, 15); // world −z, turned with the chart
     const nx = cx + sinA * reach, ny = cy - cosA * reach;
     ctx.beginPath(); ctx.arc(nx, ny, 12, 0, Math.PI * 2);
@@ -27191,10 +27217,6 @@ async function spawnEnemies(wave, options: any = {}) {
   /** Once per frame, before anything moves. */
   function updateSlowTime(dt) {
     if (game.state === "paused") return;
-    if (isTouchDevice) {
-      const button = document.getElementById("tc-slow"), shown = slowUnlocked() ? "" : "none";
-      if (button && button.style.display !== shown) button.style.display = shown;
-    }
     if (slowPending > 0) {
       if (game.state !== "playing" || player.pvpDead || cutscene.active) slowPending = 0;
       else if ((slowPending -= dt) <= 0) { slowPending = 0; strikeSlowTime(); }
@@ -28987,11 +29009,15 @@ async function spawnEnemies(wave, options: any = {}) {
     const spike = jump > 500 && jump > lastMouseJump * 8;
     lastMouseJump = jump;
     if (spike) return;
-    const aimScale = (player.heldBy ? HOLD.turn : 1) * adsLookScale * (1 + (prefs.adsSens / 100 - 1) * (viewState.ads || 0));
-    yaw.rotation.y -= e.movementX * lookSens.x * aimScale * (prefs.invertX ? -1 : 1);
-    pitch.rotation.x -= e.movementY * lookSens.y * aimScale * (prefs.vertSens / 100) * (invertY ? -1 : 1);
-    pitch.rotation.x = Math.max(-1.2, Math.min(1.2, pitch.rotation.x));
+    turnView(e.movementX * lookSens.x, e.movementY * lookSens.y);
   });
+  /** Turns the view by radians, as a mouse or a finger asked for it. */
+  function turnView(x: number, y: number) {
+    const aimScale = (player.heldBy ? HOLD.turn : 1) * adsLookScale * (1 + (prefs.adsSens / 100 - 1) * (viewState.ads || 0));
+    yaw.rotation.y -= x * aimScale * (prefs.invertX ? -1 : 1);
+    pitch.rotation.x -= y * aimScale * (prefs.vertSens / 100) * (invertY ? -1 : 1);
+    pitch.rotation.x = Math.max(-1.2, Math.min(1.2, pitch.rotation.x));
+  }
 
   // Clicking either the canvas OR the click-to-play prompt acquires pointer lock.
   if (clickToPlayEl) {
@@ -29021,171 +29047,62 @@ async function spawnEnemies(wave, options: any = {}) {
   canvas.addEventListener("contextmenu", e => e.preventDefault());
 
   // ── Touch controls (mobile) ────────────────────────────────────────────────
-  // Left half = movement (dynamic joystick), right side = look-drag, with action
-  // buttons overlaid. Drives the same input state as keyboard/mouse so all game
-  // systems (movement, bob, networking, ADS, fire) work identically.
-  function setupTouchControls() {
-    if (!isTouchDevice) return;
-    document.body.classList.add("touch-device");
-
-    const moveZone = document.getElementById("tc-move");
-    const lookZone = document.getElementById("tc-look");
-    const moveBase = document.getElementById("tc-move-base");
-    const moveKnob = document.getElementById("tc-move-knob");
-    if (!moveZone || !lookZone) return;
-
-    const LOOK_SENS  = 0.0040;  // radians per px of drag
-    const JOY_RADIUS = 56;      // px max stick travel
-
-    let moveId = null, moveOX = 0, moveOY = 0;
-    let lookId = null, lookLX = 0, lookLY = 0;
-
-    const setKey = (code, on) => { if (on) keys.add(code); else keys.delete(code); };
-
-    function updateJoystick(cx, cy) {
-      let dx = cx - moveOX, dy = cy - moveOY;
-      const dist = Math.hypot(dx, dy);
-      if (dist > JOY_RADIUS) { dx = dx / dist * JOY_RADIUS; dy = dy / dist * JOY_RADIUS; }
-      const nx = dx / JOY_RADIUS, ny = dy / JOY_RADIUS;
-      touchInput.move.x = nx;
-      touchInput.move.y = ny;
-      touchInput.move.active = true;
-      if (moveKnob) moveKnob.style.transform = `translate(${moveOX + dx}px, ${moveOY + dy}px)`;
-      // Mirror to WASD so cosmetic checks (bob, sprint indicator, anim) react too.
-      setKey("KeyW", -ny > 0.3); setKey("KeyS", -ny < -0.3);
-      setKey("KeyD",  nx > 0.3); setKey("KeyA",  nx < -0.3);
+  // modules/touch_hud.ts draws them and listens; here is what each one does. They drive the same
+  // input state as keyboard and mouse, so movement, aiming, firing and co-op work identically.
+  let aimHelpAt = 0, aimHelpNow = 1;
+  const aimHelpPoint = new THREE.Vector3();
+  /** The view turns more slowly while it passes over an enemy: a thumb is not a mouse. It never moves the aim by itself. */
+  function touchAimHelp() {
+    if (!prefs.touchAimHelp) return 1;
+    const now = performance.now();
+    if (now - aimHelpAt < 50) return aimHelpNow;
+    aimHelpAt = now; aimHelpNow = 1;
+    for (const enemy of enemies) {
+      if (!enemy.alive || !enemy.mesh?.visible) continue;
+      getEnemyHitCenter(enemy, aimHelpPoint);
+      const away = aimHelpPoint.distanceTo(yaw.position);
+      if (away > 45) continue;
+      aimHelpPoint.project(camera);
+      if (aimHelpPoint.z > 1) continue;
+      const reach = .9 / Math.max(2, away) / Math.tan(camera.fov * Math.PI / 360); // about a body and a half
+      if (Math.hypot(aimHelpPoint.x * camera.aspect, aimHelpPoint.y) < reach + .03) { aimHelpNow = .55; break; }
     }
-
-    function resetMove() {
-      touchInput.move.x = 0; touchInput.move.y = 0; touchInput.move.active = false;
-      setKey("KeyW", false); setKey("KeyS", false); setKey("KeyA", false); setKey("KeyD", false);
-      document.body.classList.remove("tc-move-active");
-    }
-
-    function applyLook(dx, dy) {
-      if (game.state !== "playing") return;
-      const heavy = player.heldBy ? HOLD.turn : 1;                  // something hangs on your arm
-      yaw.rotation.y   -= dx * LOOK_SENS * lookSensMul * heavy;
-      pitch.rotation.x -= dy * LOOK_SENS * lookSensMul * heavy;
-      pitch.rotation.x = Math.max(-1.2, Math.min(1.2, pitch.rotation.x));
-    }
-
-    moveZone.addEventListener("touchstart", e => {
-      e.preventDefault();
-      if (moveId !== null) return;
-      const t = e.changedTouches[0];
-      moveId = t.identifier; moveOX = t.clientX; moveOY = t.clientY;
-      if (moveBase) moveBase.style.transform = `translate(${moveOX}px, ${moveOY}px)`;
-      document.body.classList.add("tc-move-active");
-      updateJoystick(t.clientX, t.clientY);
-    }, { passive: false });
-
-    lookZone.addEventListener("touchstart", e => {
-      e.preventDefault();
-      if (lookId !== null) return;
-      const t = e.changedTouches[0];
-      lookId = t.identifier; lookLX = t.clientX; lookLY = t.clientY;
-    }, { passive: false });
-
-    window.addEventListener("touchmove", e => {
-      let handled = false;
-      for (const t of e.changedTouches) {
-        if (t.identifier === moveId) { updateJoystick(t.clientX, t.clientY); handled = true; }
-        else if (t.identifier === lookId) {
-          applyLook(t.clientX - lookLX, t.clientY - lookLY);
-          lookLX = t.clientX; lookLY = t.clientY; handled = true;
-        }
-      }
-      if (handled) e.preventDefault();
-    }, { passive: false });
-
-    function endTouch(e) {
-      for (const t of e.changedTouches) {
-        if (t.identifier === moveId) { moveId = null; resetMove(); }
-        if (t.identifier === lookId) { lookId = null; }
-      }
-    }
-    window.addEventListener("touchend", endTouch, { passive: false });
-    window.addEventListener("touchcancel", endTouch, { passive: false });
-
-    // Button helpers ----------------------------------------------------------
-    function holdBtn(id, onDown, onUp) {
-      const el = document.getElementById(id);
-      if (!el) return;
-      el.addEventListener("touchstart", e => { e.preventDefault(); el.classList.add("tc-held"); onDown && onDown(); }, { passive: false });
-      const up = e => { e.preventDefault(); el.classList.remove("tc-held"); onUp && onUp(); };
-      el.addEventListener("touchend", up, { passive: false });
-      el.addEventListener("touchcancel", up, { passive: false });
-    }
-    function tapBtn(id, fn) {
-      const el = document.getElementById(id);
-      if (!el) return;
-      el.addEventListener("touchstart", e => { e.preventDefault(); el.classList.add("tc-held"); }, { passive: false });
-      const up = e => { e.preventDefault(); el.classList.remove("tc-held"); fn && fn(); };
-      el.addEventListener("touchend", up, { passive: false });
-      el.addEventListener("touchcancel", () => el.classList.remove("tc-held"), { passive: false });
-    }
-
-    // Fire (hold for auto-fire) ----------------------------------------------
-    holdBtn("tc-fire",
-      () => { if (game.state === "playing") { mouse.down = true; fireGun(); } },
-      () => { mouse.down = false; });
-    // ADS (hold) --------------------------------------------------------------
-    holdBtn("tc-ads",
-      () => { mouse.aiming = game.state === "playing"; },
-      () => { mouse.aiming = false; });
-    // Jump (hold = keeps hopping while held) -----------------------------------
-    holdBtn("tc-jump", () => setKey("Space", true), () => setKey("Space", false));
-    // Tap actions -------------------------------------------------------------
-    tapBtn("tc-reload", () => { if (game.state === "playing") tryReload(); });
-    tapBtn("tc-w1",     () => switchGun(GUNS.RIFLE));
-    tapBtn("tc-w2",     () => switchGun(GUNS.SHOTGUN));
-    tapBtn("tc-w3",     () => switchGun(GUNS.SNIPER));
-    // The kept flamethrower's button only exists while there is one (updateWeaponSlots).
-    const sniperBtn = document.getElementById("tc-w3");
-    if (sniperBtn && !document.getElementById("tc-flame")) {
-      const flameBtn = sniperBtn.cloneNode() as HTMLElement;
-      flameBtn.id = "tc-flame";
-      flameBtn.textContent = "FT";
-      flameBtn.style.display = "none";
-      sniperBtn.after(flameBtn);
-    }
-    tapBtn("tc-flame",  () => equipFlamethrower());
-    // Slow time gets its button when it is earned (updateSlowTime).
-    const plainBtn = document.getElementById("tc-reload");
-    if (plainBtn && !document.getElementById("tc-slow")) {
-      const slowBtn = plainBtn.cloneNode() as HTMLElement;
-      slowBtn.id = "tc-slow";
-      slowBtn.textContent = "Slow";
-      slowBtn.style.cssText = "display:none;right:36px;bottom:182px;width:58px;height:58px";
-      plainBtn.after(slowBtn);
-    }
-    tapBtn("tc-slow",   () => useSlowTime());
-    if (plainBtn && !document.getElementById("tc-roll")) for (const [id, label, right, bottom] of [["tc-roll", "Roll", 222, 164], ["tc-crouch", "Crouch", 226, 98]] as const) {
-      const button = plainBtn.cloneNode() as HTMLElement;
-      button.id = id; button.textContent = label;
-      button.style.cssText = `right:${right}px;bottom:${bottom}px;width:58px;height:58px;font-size:13px`;
-      plainBtn.after(button);
-    }
-    tapBtn("tc-roll", () => { touchRoll = game.state === "playing"; });
-    tapBtn("tc-crouch", () => { touchCrouch = !touchCrouch && game.state === "playing"; });
-    tapBtn("tc-pack",   () => { if (game.state === "playing") tryInteract(); });
-    tapBtn("tc-pause",  () => {
-      if (game.state === "playing") pauseGame();
-      else if (game.state === "paused") resumeGame();
-    });
-    // Sprint (latch toggle) ---------------------------------------------------
-    const sprintEl = document.getElementById("tc-sprint");
-    if (sprintEl) {
-      sprintEl.addEventListener("touchstart", e => {
-        e.preventDefault();
-        touchInput.sprint = !touchInput.sprint;
-        setKey("ShiftLeft", touchInput.sprint);
-        sprintEl.classList.toggle("tc-held", touchInput.sprint);
-      }, { passive: false });
-    }
+    return aimHelpNow;
   }
-  setupTouchControls();
+  const touchKey = (code: string, on: boolean) => { if (on) keys.add(code); else keys.delete(code); };
+  const touchPlaying = () => game.state === "playing";
+  touchHud = !isTouchDevice ? null : createTouchHud({
+    look(dx, dy, speed) {
+      if (!touchPlaying() || stormWatched() || (cutscene.active && !cutscene.introMode && cutscene.phase < 2)) return;
+      // Slow fingers aim finely, a flick turns you round.
+      const gain = .0046 * Math.min(1.75, .78 + speed * .5) * (prefs.touchSens / 100) * touchAimHelp();
+      turnView(dx * gain, dy * gain);
+    },
+    move(stick, run) {
+      touchInput.move.x = stick?.x || 0; touchInput.move.y = stick?.y || 0; touchInput.move.active = !!stick;
+      // Mirrored to the keys, so everything that only asks for a key (bob, sprint sign, moves) reacts too.
+      touchKey("KeyW", !!stick && stick.y < -.3); touchKey("KeyS", !!stick && stick.y > .3);
+      touchKey("KeyD", !!stick && stick.x > .3); touchKey("KeyA", !!stick && stick.x < -.3);
+      if (run && !touchInput.sprint) touchCrouch = false;
+      touchInput.sprint = run; touchKey("ShiftLeft", run);
+    },
+    fire(on) { mouse.down = on && touchPlaying(); if (mouse.down) fireGun(); },
+    aim(on) { mouse.aiming = on && touchPlaying(); },
+    jump(on) { if (on) touchCrouch = false; touchKey("Space", on && touchPlaying()); },
+    lookBack(on) { touchKey("KeyV", on); },
+    crouch() { touchCrouch = !touchCrouch && touchPlaying(); },
+    roll() { touchRoll = touchPlaying(); },
+    reload() { if (touchPlaying()) tryReload(); },
+    slow() { useSlowTime(); },
+    use() { if (touchPlaying()) tryInteract(); },
+    pause() { if (touchPlaying()) pauseGame(); },
+    gun(slot) { if (slot === "flame") equipFlamethrower(); else switchGun(slot); },
+  });
+  if (touchHud) {
+    document.addEventListener("click", e => { if ((e.target as HTMLElement).id === "touchPlacesBtn") touchHud!.edit(); });
+    // Turned upright there is nothing to play on.
+    window.matchMedia("(orientation: portrait)").addEventListener?.("change", e => { if (e.matches) pauseGame(); });
+  }
 
   if (startBtn) startBtn.onclick = () => {
     setOverlayMode("main");

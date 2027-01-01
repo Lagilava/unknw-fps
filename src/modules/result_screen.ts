@@ -28,6 +28,7 @@ export function renderResult(root: HTMLElement | null, run: RunResult) {
   const panel = root?.querySelector<HTMLElement>("#stats-panel");
   if (!root || !panel) return;
 
+  const onPhone = document.body.classList.contains("touch-device");
   const career = loadCareer();
   const best = career.bestWaveCleared;
   const newBest = run.score > 0 && run.score >= run.bestScore;
@@ -50,9 +51,9 @@ export function renderResult(root: HTMLElement | null, run: RunResult) {
   const retry = root.querySelector<HTMLElement>("#stateRetryBtn"), again = root.querySelector("#stateRestartBtn small");
   if (retry) {
     retry.classList.toggle("hidden", !run.retryWave);
-    retry.innerHTML = `<b>Try wave ${run.retryWave} again</b><small>Space, from your last save</small>`;
+    retry.innerHTML = `<b>Try wave ${run.retryWave} again</b><small>${onPhone ? "From" : "Space, from"} your last save</small>`;
   }
-  if (again) again.textContent = run.retryWave ? "From wave one" : "Space, from wave one";
+  if (again) again.textContent = run.retryWave || onPhone ? "From wave one" : "Space, from wave one";
   root.querySelector<HTMLElement>("#stateReplayBtn")?.classList.toggle("hidden", !run.replay);
 
   const sub = root.querySelector<HTMLElement>("#state-sub");

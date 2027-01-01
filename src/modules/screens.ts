@@ -89,6 +89,22 @@ const KEYS: [string, string[]][] = [
   ["Reload", ["KeyR"]], ["Use", ["KeyE"]], ["Slow time", ["KeyG"]], ["Look back", ["KeyV"]], ["Change shoulder", ["KeyX"]], ["Pause", ["Esc"]],
 ];
 
+/** The same on a phone, where there are signs instead of keys (touch_hud.ts). */
+const HANDS: [string, string][] = [
+  ["Walk", "Left thumb, anywhere on the left side."],
+  ["Run", "Push the stick up past its ring. Slide on to the runner and let go, and you keep running."],
+  ["Look around", "Drag on the right side. You can also drag while you hold fire."],
+  ["Fire", "The lifebuoys, one for each thumb."],
+  ["Aim", "The blue sign. Tap it again to stop."],
+  ["Jump, crouch, roll, reload", "The green signs. Crouch while you run and you slide."],
+  ["Change guns", "Tap the white gun to swap. Tap the yellow one to see them all."],
+  ["Use things", "A yellow button comes up when there is something to use."],
+  ["Slow time", "The yellow hourglass, once you have cleared wave 4."],
+  ["Look behind you", "Hold the arrow beside the pause sign."],
+];
+const onPhone = () => document.body.classList.contains("touch-device");
+const forHands = (text: string) => onPhone() ? text.replace("press G, and", "press the yellow hourglass, and").replace("press E on the generator", "switch on the generator") : text;
+
 export const keyName = (bindings: Record<string, string>, code: string) =>
   (bindings[code] || code).replace(/^(Key|Digit)/, "").replace("ShiftLeft", "Shift");
 
@@ -98,8 +114,8 @@ export function installBriefing(panel: HTMLElement | null, bindings: () => Recor
   const shell = document.createElement("div");
   shell.className = "br-shell";
   shell.innerHTML = `<h2>How to play</h2>
-    <ul class="br-steps">${STEPS.map(([title, text]) => `<li><b>${title}</b><p>${text}</p></li>`).join("")}</ul>
-    <div class="br-side"><h3>Keys</h3><ul class="br-keys"></ul></div>
+    <ul class="br-steps">${STEPS.map(([title, text]) => `<li><b>${title}</b><p>${forHands(text)}</p></li>`).join("")}</ul>
+    <div class="br-side"><h3>${onPhone() ? "Your thumbs" : "Keys"}</h3><ul class="br-keys"></ul></div>
     <section class="br-wide"><h3>What comes for you</h3><ul class="br-threats">${THREATS.map(([art, name, text]) =>
       `<li>${photo(art)}<b>${name}</b><p>${text}</p></li>`).join("")}</ul></section>
     <section class="br-wide br-plan"><div><h3>The building</h3><p class="br-you">You are the red arrow.</p><ol>${PLACES.map(([name, text]) => `<li><b>${name}</b><p>${text}</p></li>`).join("")}</ol></div></section>`;
@@ -107,6 +123,7 @@ export function installBriefing(panel: HTMLElement | null, bindings: () => Recor
   if (scan) shell.querySelector(".br-plan")!.prepend(scan);
   const list = shell.querySelector<HTMLElement>(".br-keys")!;
   const sync = () => {
+    if (onPhone()) { list.className = "br-hands"; list.innerHTML = HANDS.map(([what, how]) => `<li><b>${what}</b><p>${how}</p></li>`).join(""); return; }
     list.innerHTML = KEYS.map(([label, codes]) => `<li><span>${label}</span><span>${codes.map(code => `<kbd>${keyName(bindings(), code)}</kbd>`).join("")}</span></li>`).join("");
   };
   sync();

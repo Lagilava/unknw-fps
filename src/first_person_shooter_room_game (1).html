@@ -2141,108 +2141,9 @@
   /* ═══════════════════════════════════════════════════
      TOUCH CONTROLS
   ═══════════════════════════════════════════════════ */
-  #touch-controls { display: none; }
-  body.touch-device.gameplay-view #touch-controls {
-    display: block;
-    position: fixed; inset: 0;
-    z-index: 60;
-    pointer-events: none;
-    touch-action: none;
-    -webkit-user-select: none; user-select: none;
-    -webkit-tap-highlight-color: transparent;
-  }
-  #tc-look {
-    position: absolute; top: 0; right: 0; bottom: 0; left: 38%;
-    pointer-events: auto;
-  }
-  #tc-move {
-    position: absolute; top: 0; left: 0; bottom: 0; width: 42%;
-    pointer-events: auto;
-  }
-  #tc-move-base, #tc-move-knob {
-    position: absolute; border-radius: 50%;
-    pointer-events: none; opacity: 0;
-    transition: opacity 0.12s ease;
-    will-change: transform, opacity;
-  }
-  #tc-move-base {
-    width: 132px; height: 132px; margin: -66px 0 0 -66px;
-    border: 2px solid rgba(34,211,238,0.55);
-    background: radial-gradient(circle, rgba(34,211,238,0.10), rgba(0,0,0,0.18));
-    box-shadow: 0 0 18px rgba(0,0,0,0.4);
-  }
-  #tc-move-knob {
-    width: 62px; height: 62px; margin: -31px 0 0 -31px;
-    border: 2px solid rgba(103,232,249,0.9);
-    background: radial-gradient(circle, rgba(103,232,249,0.85), rgba(14,116,144,0.6));
-    box-shadow: 0 0 14px rgba(34,211,238,0.6);
-  }
-  body.touch-device.tc-move-active #tc-move-base,
-  body.touch-device.tc-move-active #tc-move-knob { opacity: 0.92; }
-
-  #tc-actions {
-    position: absolute; right: 0; bottom: 0;
-    width: 300px; height: 280px;
-    pointer-events: none;
-  }
-  .tc-btn {
-    position: absolute;
-    display: flex; align-items: center; justify-content: center;
-    border-radius: 50%;
-    font-family: var(--font-mono);
-    font-size: 13px; letter-spacing: 0.04em;
-    color: #cfeef7;
-    background: radial-gradient(circle at 38% 30%, rgba(15,21,30,0.82), rgba(8,12,18,0.74));
-    border: 2px solid rgba(34,211,238,0.55);
-    box-shadow: 0 0 12px rgba(0,0,0,0.45);
-    pointer-events: auto;
-    touch-action: none;
-    -webkit-user-select: none; user-select: none;
-    transition: background 0.08s, border-color 0.08s;
-  }
-  .tc-btn:active, .tc-btn.tc-held {
-    background: radial-gradient(circle at 38% 30%, rgba(34,211,238,0.5), rgba(13,90,110,0.55));
-    border-color: rgba(103,232,249,0.95);
-    box-shadow: 0 0 18px rgba(34,211,238,0.7);
-  }
-  .tc-fire  { right: 30px;  bottom: 110px; width: 96px;  height: 96px; font-size: 16px; }
-  #tc-ads   { right: 138px; bottom: 150px; width: 74px;  height: 74px; }
-  #tc-jump  { right: 150px; bottom: 56px;  width: 66px;  height: 66px; }
-  #tc-reload{ right: 36px;  bottom: 14px;  width: 66px;  height: 66px; }
-  #tc-sprint{ right: 220px; bottom: 30px;  width: 62px;  height: 62px; }
-
-  #tc-top {
-    position: absolute; top: calc(env(safe-area-inset-top, 0px) + 8px);
-    right: 50%; transform: translateX(50%);
-    display: flex; gap: 8px;
-    pointer-events: none;
-  }
-  .tc-mini {
-    pointer-events: auto;
-    min-width: 42px; height: 34px; padding: 0 8px;
-    font-family: var(--font-mono); font-size: 12px;
-    color: #a9e6f2;
-    background: rgba(10,15,22,0.72);
-    border: 1px solid rgba(34,211,238,0.5);
-    border-radius: 6px;
-    touch-action: none;
-    transition: background 0.08s, color 0.08s;
-  }
-  .tc-mini:active, .tc-mini.tc-held {
-    background: rgba(34,211,238,0.4); color: #fff;
-  }
-
-  body.touch-device #click-to-play { display: none !important; }
-  body.touch-device #bottom-hud { transform: scale(0.74); transform-origin: bottom center; bottom: 2px; }
-  body.touch-device #minimap-canvas { transform: scale(0.62); transform-origin: top right; }
-  body.touch-device #center-hud { transform: scale(0.82); transform-origin: top center; }
+  #touch-controls { display: none; } /* modules/touch_hud.ts */
   body.touch-device #xhair { transform: scale(0.85); }
 
-  @media (max-height: 480px) {
-    body.touch-device #bottom-hud { transform: scale(0.64); }
-    .tc-fire  { width: 84px; height: 84px; bottom: 92px; }
-    #tc-actions { height: 240px; }
-  }
 
   /* Scrollbar styling */
   ::-webkit-scrollbar { width: 6px; }
@@ -2376,27 +2277,7 @@
 <div id="mobile-diag" style="display:none; position:fixed; top:2px; left:2px; z-index:200; font:10px/1.3 monospace; color:#7fff9f; background:rgba(0,0,0,0.55); padding:3px 5px; pointer-events:none; max-width:60vw; white-space:pre-wrap;"></div>
 
 <!-- ════════════════ TOUCH CONTROLS (mobile) ════════════════ -->
-<div id="touch-controls" aria-hidden="true">
-  <div id="tc-look"></div>
-  <div id="tc-move">
-    <div id="tc-move-base"></div>
-    <div id="tc-move-knob"></div>
-  </div>
-  <div id="tc-actions">
-    <button id="tc-fire"   class="tc-btn tc-fire" type="button">Fire</button>
-    <button id="tc-ads"    class="tc-btn" type="button">Aim</button>
-    <button id="tc-jump"   class="tc-btn" type="button">Jump</button>
-    <button id="tc-reload" class="tc-btn" type="button">Reload</button>
-    <button id="tc-sprint" class="tc-btn" type="button">Run</button>
-  </div>
-  <div id="tc-top">
-    <button id="tc-w1"    class="tc-mini" type="button">1</button>
-    <button id="tc-w2"    class="tc-mini" type="button">2</button>
-    <button id="tc-w3"    class="tc-mini" type="button">3</button>
-    <button id="tc-pack"  class="tc-mini" type="button">Use</button>
-    <button id="tc-pause" class="tc-mini" type="button">II</button>
-  </div>
-</div>
+<div id="touch-controls"></div> <!-- filled by modules/touch_hud.ts -->
 
 <div id="pvp-hud">
   <div id="pvp-title">// PvP FFA ·</div>
