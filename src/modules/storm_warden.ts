@@ -925,11 +925,15 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     // may have turned since the last render, even on the very last frame.
     body.updateMatrixWorld(true);
     skeleton.update();
-    const indices=body.geometry.attributes.skinIndex;
-    for(let i=0;i<body.geometry.attributes.position.count;i++) {
-      const p=boneOwners[indices.getX(i)];if(!p)continue;
-      body.getVertexPosition(i,deathPoint).applyMatrix4(body.matrixWorld);
-      p.bounds.expandByPoint(p.obj.worldToLocal(deathPoint));
+    // Every corner hangs on one bone, so one matrix per bone takes it from the suit to its part. Asking three for each
+    // corner worked the same thing out thousands of times and held the game up for two frames at every drone shot down.
+    const indices=body.geometry.attributes.skinIndex,places=body.geometry.attributes.position;
+    for(const p of deathParts)p.inverse=new THREE.Matrix4().copy(p.obj.matrixWorld).invert();
+    const into=skeleton.bones.map((bone,b)=>boneOwners[b] && new THREE.Matrix4().copy(boneOwners[b].inverse).multiply(body.matrixWorld)
+      .multiply(body.bindMatrixInverse).multiply(bone.matrixWorld).multiply(skeleton.boneInverses[b]).multiply(body.bindMatrix));
+    for(let i=0;i<places.count;i++) {
+      const b=indices.getX(i),p=boneOwners[b];if(!p)continue;
+      p.bounds.expandByPoint(deathPoint.fromBufferAttribute(places,i).applyMatrix4(into[b]));
     }
     for(const p of deathParts) {
       p.obj.traverse(obj=>{
@@ -939,7 +943,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
         const box=obj.geometry.boundingBox;
         for(let i=0;i<8;i++) {
           deathPoint.set(i&1?box.max.x:box.min.x,i&2?box.max.y:box.min.y,i&4?box.max.z:box.min.z);
-          deathPoint.applyMatrix4(obj.matrixWorld);p.bounds.expandByPoint(p.obj.worldToLocal(deathPoint));
+          deathPoint.applyMatrix4(obj.matrixWorld);p.bounds.expandByPoint(deathPoint.applyMatrix4(p.inverse));
         }
       });
       if(p.bounds.isEmpty())p.bounds.set(new THREE.Vector3(-.06,-.06,-.06),new THREE.Vector3(.06,.06,.06));

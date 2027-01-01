@@ -12,6 +12,7 @@ import { createRecordedFilms } from "./modules/recorded_films";
 import { chooseGraphics, deviceProfileNow, fullProfile, installLiteShading, levelName, lowerAuto } from "./modules/graphics_level";
 import { installSteadyFetch, installSteadyPictures } from "./modules/steady_fetch";
 import { installPictureBudget, leaveWebGL, pictureShows, takeWholeScreen } from "./modules/phone";
+import { fewerChanges, leaveOutDarkGlows, plainerDraws, quickBones, skipHiddenParts } from "./modules/frame_savings";
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
@@ -71,7 +72,7 @@ import {
 import { createGunState, GUNS, GUN_SPECS, type GunType } from "./modules/gun_config";
 import { registerEnemy, unregisterEnemy, setEnemyAlive, enemies as ecsEnemies, liveEnemies } from "./modules/ecs";
 import { initPhysics, buildStaticWallColliders, buildExteriorColliders, syncExteriorColliders, physicsBlocksAt,
-         initDebrisPool, spawnDebrisBurst, spawnCasing, updateDebris, forEachDebris, DEBRIS_POOL_SIZE } from "./modules/physics";
+         initDebrisPool, spawnDebrisBurst, spawnCasing, updateDebris, forEachDebris, rehearseDebris, DEBRIS_POOL_SIZE } from "./modules/physics";
 import { createParticleFX, type ParticleFX } from "./modules/particle_fx";
 import { createStrikeFX, type StrikeFX, type ZoneKind } from "./modules/strike_fx";
 import { createArcFX, type ArcFX } from "./modules/arc_fx";
@@ -619,7 +620,7 @@ declare module "three" {
       // performance prompt can offer to disable shadows if the frame rate tanks.
       renderer.shadowMap.autoUpdate = !lowEndMode;
       // Things that stand still keep their shadows; only bodies are redrawn (modules/render_savings.ts).
-      if (rendererBackend === "webgl") window.__rbShadows = keepStillShadows(THREE, renderer);
+      if (rendererBackend === "webgl") { window.__rbShadows = keepStillShadows(THREE, renderer); window.__rbChanges = fewerChanges(THREE, renderer); quickBones(THREE); }
     }
   } catch (e) {
     console.warn('Failed to apply some renderer settings (non-fatal):', e);
@@ -650,6 +651,7 @@ declare module "three" {
   }, false);
 
   const scene = new THREE.Scene();
+  skipHiddenParts(THREE, scene);
   // Daylight palette. Distance fades to blue haze, so the warm sun has something to play against.
   const SKY_HAZE = 0xb4c5d4;
   const SKY_LIGHT = 0.5; // HDR sky light on every material
@@ -4493,6 +4495,7 @@ function createLightningEffect() {
 
     sanitizeWebGPUMaterials(scene);
     webgpuMaterialSanitizeNextRender = false;
+    if (rendererBackend === "webgl" && !mobileMode) (window as any).__rbPlainer = plainerDraws(THREE, scene);
     try {
       renderer.compile?.(scene, camera);
     } finally {
@@ -4627,11 +4630,12 @@ function createLightningEffect() {
   const streetProbeKey = () => `${(arenaWeather?.night() ?? 0).toFixed(2)}|${(scene.environmentIntensity ?? 0).toFixed(2)}|${darkWaveActive ? 1 : 0}`;
   function setUpStreetProbe() {
     const holder = (window as any).__extStreetProbe;
-    if (!STREET_LOOK || !holder || !arenaWeather || rendererBackend === "webgpu") return;
+    // Very low leaves it out: nothing is wet there, and it costs a second program for every surface.
+    if (!STREET_LOOK || !holder || !arenaWeather || rendererBackend === "webgpu" || deviceProfile.lite) return;
     try {
       streetProbe = createStreetProbe(THREE, renderer, scene, holder, {
         hide: () => [...enemies.map(e => e.mesh), thirdPerson?.root],
-        layers: camera.layers.mask,
+        layers: camera.layers.mask, ownPrograms: !wantsComposer(),
       });
       const t0 = performance.now(), p0 = renderer.info.programs?.length ?? 0;
       streetProbe.bakeNow();
@@ -4641,7 +4645,7 @@ function createLightningEffect() {
   }
   function updateStreetProbe(dt) {
     if (!streetProbe) return;
-    if (streetProbe.busy()) { streetProbe.step(); return; }
+    if (streetProbe.busy()) { if (game.frame % 3 === 0) streetProbe.step(); return; } // spread out: each step draws the street once more
     const key = streetProbeKey();
     if (key !== streetProbeSeen) { streetProbeSeen = key; streetProbeStill = 0; return; }
     if (key !== streetProbeBaked && (streetProbeStill += dt) > 1) { streetProbeBaked = key; streetProbe.retake(); }
@@ -16206,14 +16210,6 @@ async function spawnEnemies(wave, options: any = {}) {
       for (const m of mats) {
         if (Math.abs((m.emissiveIntensity || 0) - pulse) > 0.01) m.emissiveIntensity = pulse;
       }
-      // Ground-level glow sprite: fades in with proximity (visible well before
-      // interact range) and brightens further when purchasable.
-      const sprite = perkMachineState.glowSprite;
-      if (sprite) {
-        const near = clamp01(1 - dist / 24);
-        const target = near * (purchasable ? 0.55 + Math.sin(now * 0.004) * 0.12 : 0.22);
-        sprite.material.opacity += (target - sprite.material.opacity) * Math.min(1, dt * 4);
-      }
     }
   }
 
@@ -27110,7 +27106,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   function updatePhysicsDebris(dt) {
     if (!PHYSICS_DEBRIS || !physicsDebrisMesh) return;
-    updateDebris(dt);
+    if (!updateDebris(dt)) return; // nothing lying about has moved
     let colorDirty = false;
     forEachDebris((i, t, r, color, scale) => {
       if (t) {
@@ -28285,6 +28281,7 @@ async function spawnEnemies(wave, options: any = {}) {
         renderScale: quality.scale,
         jsUpdateMs: +quality.jsUpdateMs.toFixed(2),
         jsFrameMs: +quality.jsFrameMs.toFixed(2),
+        gpuMs: gpuClock?.ms ?? null,
         shadows: !!renderer.shadowMap?.enabled,
         drawCalls: renderer.info?.render?.calls ?? -1,
         triangles: renderer.info?.render?.triangles ?? -1,
@@ -28604,6 +28601,7 @@ async function spawnEnemies(wave, options: any = {}) {
         await restartGame();
         return { state: game.state, wave: game.wave, enemies: enemies.filter(e => e.alive).length };
       },
+      jumpToWave: (wave) => jumpToWave(wave),
       completeWave: () => {
         const live = enemies.filter(e => e.alive);
         for (const enemy of live) killEnemy(enemy);
@@ -29589,6 +29587,9 @@ async function spawnEnemies(wave, options: any = {}) {
       for (let i = getWaveEnemyCount(wave) - 1; i >= 0; i--) { const type = pickEnemyTypeForWave(wave, i); here.set(type, (here.get(type) || 0) + 1); }
       for (const [type, n] of here) most.set(type, Math.max(most.get(type) || 0, n));
     }
+    // Small waves (phones) still need one of each worker: every one of the crew has a surface of their own.
+    const crew = ENEMY_TYPES.find(t => t.name === "Cloned Ghost");
+    most.set(crew, Math.max(most.get(crew) || 0, siteCrew?.bodies?.length || 0));
     const away = mapToWorld(MAP_W - 2, MAP_H - 2);
     for (const [type, n] of most) {
       const pool = enemyPools[type.name];
@@ -29884,7 +29885,7 @@ async function spawnEnemies(wave, options: any = {}) {
           obj.traverse(o => {
             if (o.isMesh && o.material && !Array.isArray(o.material) && o.material.emissive) {
               if (o.material.name.startsWith("Pilot") && !mats.includes(o.material)) {
-                o.material.emissive.setHex(0x22d3ee); // signature cyan
+                o.material.emissive.setHex(0xffb45a); // small warm lamps; the green glow round the statue was removed on request
                 o.material.emissiveIntensity = 0;
                 mats.push(o.material);
               }
@@ -29893,16 +29894,6 @@ async function spawnEnemies(wave, options: any = {}) {
 
           perkMachineState.station = obj;
           perkMachineState.pulseMats = mats;
-          // Soft additive "this is interactive" beacon: reuses the muzzle-flash
-          // sprite pipeline (same material/texture already linked elsewhere —
-          // no new GL program). Opacity is distance-faded in updatePerkMachine
-          // so it reads from range without a real-time light.
-          const glowSprite = createMuzzleFlash(0x22d3ee, 3.2);
-          glowSprite.position.set(0, .638, .207);
-          glowSprite.visible = true;
-          glowSprite.material.opacity = 0;
-          obj.add(glowSprite);
-          perkMachineState.glowSprite = glowSprite;
         }
       } catch (e) {
         console.warn(`[landmarks] failed to load ${def.url}`, e);
@@ -30072,7 +30063,7 @@ async function spawnEnemies(wave, options: any = {}) {
       try { storyBeats = createStoryBeats(THREE, scene, window.__extAddCollider); } catch (e) { console.warn("story beats:", e); }
       // Build the physics-debris InstancedMesh now so its shader warms during
       // compileStartupScene (avoids a first-kill hitch).
-      try { initPhysicsDebrisMesh(); } catch (e) { console.warn("physics debris mesh:", e); }
+      try { initPhysicsDebrisMesh(); rehearseDebris(); } catch (e) { console.warn("physics debris mesh:", e); }
       warmObjectTextures(scene);
       // Bake the static sun shadow map now that the level, buildings and cover all exist.
       if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
@@ -30116,7 +30107,7 @@ async function spawnEnemies(wave, options: any = {}) {
       await prewarmClonedGhostPool({ count: prewarmCount });
       setLoadingProgress("Priming first wave", 0.85);
       await warmFirstWaveEnemyInstances();
-      if (!mobileMode) await fillEnemyPools();
+      await fillEnemyPools();
       await compileStartupScene();
       drawEverythingOnce();
       setUpStreetProbe();
@@ -30134,6 +30125,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (!pictureShows(renderer.getContext()) && leaveWebGL("the picture is black")) return;
       }
       getEnemyNav().survey(); // look at the whole map now, not in the middle of the first chase
+      leaveOutDarkGlows();
       bootComplete = true;
       document.body.dataset.rbReady = "1";
       if (GRADING) await openGradeRoom(); else prepareOpening();

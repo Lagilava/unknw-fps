@@ -467,8 +467,8 @@ Earned the hard way on the flamethrower:
 - **Mystery box** sits inside at (0, 4.95), on the core pillar north of the spawn, with a
   screen waypoint while the player can afford it (`updateBoxWaypoint`).
 - **Exterior interactables** (Pack-a-Punch prompt pattern; unified through
-  `tryInteract()` on KeyE): the landmark STATUE (0,175) sells perks (below; anchored in `loadWorldLandmarks`, emissive-only pulse
-  when you can afford one), and parked-car ALARMS (`window.__extCarAlarms`, 10 s two-tone WebAudio alarm +
+  `tryInteract()` on KeyE): the landmark STATUE (0,175) sells perks (below; anchored in `loadWorldLandmarks`, its small warm lamps pulse
+  when you can afford one; the green glow round it was removed on request, no halo there), and parked-car ALARMS (`window.__extCarAlarms`, 10 s two-tone WebAudio alarm +
   emissive flash, 30 s per-car cooldown, host-only in coop; enemies steer to the
   global `soundLure` while ringing). Wall-buy crates + horde beacon were removed.
   Currency = `player.xp`.
@@ -1378,6 +1378,16 @@ Rules:
 - **Crowds**: `boundEnemyBody` gives skinned bodies a ball so three can leave them out when unseen (new body: same), bodies well outside the picture are posed 15 times a second
   (`outOfSight`), a body in several materials casts its shadow in one draw (`oneMaterial`, `shadowShape`), and a drone's twenty small glowing parts are one draw (`joinLights`; the parts
   themselves are on no layer). A full wave went from about 890 draws to 520 with the same picture. Do not go through a live enemy's whole tree every frame.
+- **Measure on a real chip** with `node src/scripts/measure-frames.cjs` (fixed route, one line per scene; flags in its header). `sums` is the same calculation timed in the
+  game's thread: when it swings, the processor was slowed by Windows, not by the game. `--hollow` compares script time in the sandbox, `--profile` and `--trace` name what held a late frame.
+  `__rbTest.completeWave()` kills everybody in one go and stops the game for that reason; use `killNearest` one at a time.
+- **`modules/frame_savings.ts`** (same picture): `skipHiddenParts`, `quickBones`, `fewerChanges`, and `plainerDraws`, which runs before the shader warm-up: glows are drawn once instead of back and front,
+  glows at opacity 0 are left out (`__rbDarkGlows`), and a material shared by skinned, instanced and plain meshes gets a twin per kind, or three picks its shader anew at every draw.
+- **Big work is spread over frames**: the street's sunlight volume is mixed in eight pieces (`work()` in `street_light.ts`), a chapter's music is decoded one file at a time, and the Archive redraws only while it is open.
+  The simulation takes one step a frame down to 29 fps (`LONGEST_STEP`), so a late frame does not cost two.
+- **Never call `worldToLocal`, `getVertexPosition` or `updateWorldMatrix` once per corner**: that made every drone's death take 35 ms. Work out one matrix per bone (`startDeath` in `storm_warden.ts`).
+- **Phones fill the enemy pools at the start too**, with at least one of each worker. The avenue's reflection picture (`street_probe.ts`) is not taken on Very low, and on levels without the composer it only holds
+  what its first picture held: there the screen and that picture need a program each, and rain or crew linked theirs in the middle of a wave.
 - **Never raycast against `wallMeshes` every frame.** The walls are merged into a
   few large meshes, so `raycaster.intersectObjects` tests thousands of triangles.
   The third-person camera's four collision probes cost ~9 ms/frame this way.

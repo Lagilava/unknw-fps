@@ -11,7 +11,7 @@ test('drone fragments fall in world space, land, settle, and reset on pool reuse
  // Texture generation is the only DOM dependency of the procedural rig.
  const ctx=new Proxy({createLinearGradient:()=>({addColorStop(){}}),createRadialGradient:()=>({addColorStop(){}})},
    {get:(target,key)=>target[key] || (()=>{})});
- global.document={createElement:()=>({getContext:()=>ctx})};
+ global.document={createElement:()=>({getContext:()=>ctx})};global.document.createElementNS=()=>({addEventListener(){},removeEventListener(){},style:{}});
  const data=transformSync(fs.readFileSync('src/modules/celestial_plates.ts','utf8'),{loader:'ts',format:'esm'}).code;
  const {celestialPlates}=await import('data:text/javascript;base64,'+Buffer.from(data).toString('base64'));
  for(const [scale,name] of [[.6,'Blink Seraph'],[1,'Null Cherub'],[1.5,'Storm Warden']]) {
