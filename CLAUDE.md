@@ -44,6 +44,7 @@ Room breach fps11/
 │   │   ├── vey.ts / vey_lines.ts              ← The host talking while you play: when he speaks, and every line
 │   │   ├── audio_engine.ts                     ← `audio`: Web Audio graph, 3D voices, rooms, ducking
 │   │   ├── footfalls.ts                       ← When the player's feet land, read off the running clips
+│   │   ├── hud_picture.ts                     ← The HUD & Crosshair page's picture: a copy of the real HUD on a still
 │   │   ├── hud_icons.ts                       ← HUD heart, perk flags and gun rack 
 │   │   ├── touch_hud.ts                       ← Everything a thumb presses on a phone, and the phone HUD's layout
 │   │   ├── relay_glitch.ts                    ← The HUD tearing apart while you stand in the relay
@@ -745,6 +746,13 @@ Video / Audio / Controls, all applied live and persisted via `saveSettings`:
 - **Audio** — master plus `weapons` / `voices` / `world` / `music` (see "Sound"), and the
   library credit line the CC BY licence requires (`#sound-credit`).
   Plus mute-when-unfocused.
+
+- **HUD & Crosshair** (asked for: "fix the hud and crosshair ui on the main menu"; the old preview was three grey blocks and the colour did nothing in play) stands beside a
+  picture of the game with **a copy of the real `#hud`** on it (`modules/hud_picture.ts`), so every setting shows at once and nothing is drawn twice. The copy is made when the page opens
+  and removed when it closes; `#hud` must stay before the menu in the HTML, because the copy repeats its ids. What is in `KEPT` is shown: a new HUD part needs adding there.
+  - Crosshair colour and edge come only from `crosshairCss` in `player_prefs.ts`: never set them in the HUD's own styles. `rightEdge` keeps chart and gun rack apart at large sizes.
+  - In `PREF_DEFS`: `look` shows options as pictures or colours, `group` starts a heading, `idle` dims a row that changes nothing. Stills: `hud-day`, `hud-night`, `hud-chart.webp` in `assets/textures/menu`
+    (from the grading room's `look`); take them again when the player model changes.
 
 ### Intel Records (`#intelPanel`)
 
