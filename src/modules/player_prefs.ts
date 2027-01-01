@@ -16,6 +16,12 @@ export interface PrefDef {
   max?: number;
   step?: number;
   unit?: string;
+  /** Shown as small pictures or patches of colour instead of words; the word stands beside the label. */
+  look?: "crosshair" | "colour";
+  /** A heading above this row. */
+  group?: string;
+  /** Says when the setting changes nothing, so its row can step back. */
+  idle?: () => boolean;
   /** Only worth showing on a phone, or only with a mouse. */
   on?: "touch" | "mouse";
 }
@@ -34,21 +40,21 @@ export const PREF_DEFS: PrefDef[] = [
   { key: "storyToasts", tab: "Gameplay", label: "Story scenes", def: true, hint: "The opening on the night bus, and Juno's visits between waves." },
   { key: "replays", tab: "Gameplay", label: "Keep replays", def: true, hint: "Records each week so you can watch it again from the pause screen. Turn off if the game is slow." },
 
-  { key: "crosshair", tab: "HUD & Crosshair", label: "Crosshair", def: "crossdot",
-    options: [["crossdot", "Cross + dot"], ["cross", "Cross"], ["dot", "Dot"], ["circle", "Circle"], ["off", "Off"]] },
-  { key: "crosshairColor", tab: "HUD & Crosshair", label: "Crosshair colour", def: "#d7e2ea",
-    options: [["#d7e2ea", "White"], ["#35f0ff", "Cyan"], ["#5dff7a", "Green"], ["#ffe14d", "Yellow"], ["#ff4df0", "Magenta"], ["#ff5050", "Red"]] },
-  { key: "crosshairSize", tab: "HUD & Crosshair", label: "Line length", def: 11, min: 3, max: 16, step: 1, unit: "px" },
-  { key: "crosshairGap", tab: "HUD & Crosshair", label: "Gap in the middle", def: 6, min: 0, max: 16, step: 1, unit: "px" },
-  { key: "crosshairWidth", tab: "HUD & Crosshair", label: "Thickness", def: 2, min: 1, max: 5, step: 1, unit: "px" },
-  pct("crosshairOpacity", "HUD & Crosshair", "Crosshair opacity", 100, 20, 100),
-  pct("hudScale", "HUD & Crosshair", "HUD size", 100, 70, 135),
-  pct("hudOpacity", "HUD & Crosshair", "HUD opacity", 100, 30, 100),
+  { key: "crosshair", tab: "HUD & Crosshair", label: "Shape", def: "crossdot", look: "crosshair", group: "Crosshair",
+    options: [["crossdot", "Cross and dot"], ["cross", "Cross"], ["dot", "Dot"], ["circle", "Circle"], ["off", "No crosshair"]] },
+  { key: "crosshairColor", tab: "HUD & Crosshair", label: "Colour", def: "#ffffff", look: "colour", idle: () => prefs.crosshair === "off",
+    options: [["#ffffff", "White"], ["#35f0ff", "Cyan"], ["#5dff7a", "Green"], ["#ffe14d", "Yellow"], ["#ff4df0", "Magenta"], ["#ff5050", "Red"]] },
+  { key: "crosshairSize", tab: "HUD & Crosshair", label: "Size", def: 11, min: 3, max: 16, step: 1, unit: "px", idle: () => ["off", "dot"].includes(prefs.crosshair) },
+  { key: "crosshairGap", tab: "HUD & Crosshair", label: "Gap in the middle", def: 6, min: 0, max: 16, step: 1, unit: "px", idle: () => ["off", "dot"].includes(prefs.crosshair) },
+  { key: "crosshairWidth", tab: "HUD & Crosshair", label: "Thickness", def: 2, min: 1, max: 5, step: 1, unit: "px", idle: () => prefs.crosshair === "off" },
+  { ...pct("crosshairOpacity", "HUD & Crosshair", "Strength", 100, 20, 100, "Lower lets you see more through it."), idle: () => prefs.crosshair === "off" },
+  { ...pct("hudScale", "HUD & Crosshair", "Size", 100, 70, 135, "Health, ammo, guns and the week."), group: "HUD" },
+  pct("hudOpacity", "HUD & Crosshair", "Strength", 100, 30, 100, "Lower lets you see more through it."),
   { key: "minimap", tab: "HUD & Crosshair", label: "Minimap", def: true },
-  pct("minimapSize", "HUD & Crosshair", "Minimap size", 100, 70, 150),
-  { key: "hitMarkers", tab: "HUD & Crosshair", label: "Hit markers", def: true },
-  { key: "damageNumbers", tab: "HUD & Crosshair", label: "Damage numbers", def: true },
-  { key: "killFeed", tab: "HUD & Crosshair", label: "Kill feed", def: true },
+  { ...pct("minimapSize", "HUD & Crosshair", "Minimap size", 100, 70, 150), idle: () => !prefs.minimap },
+  { key: "hitMarkers", tab: "HUD & Crosshair", label: "Hit markers", def: true, group: "When you hit something", hint: "A small cross when your shot lands." },
+  { key: "damageNumbers", tab: "HUD & Crosshair", label: "Damage numbers", def: true, hint: "How much each shot took off." },
+  { key: "killFeed", tab: "HUD & Crosshair", label: "Messages", def: true, hint: "Short notes under the minimap, such as a bonus you won." },
 
   { key: "fpsCap", tab: "Video", label: "Frame rate limit", def: "0", hint: "A lower limit saves battery and keeps the computer cooler.",
     options: [["0", "Display"], ["120", "120"], ["90", "90"], ["60", "60"], ["30", "30"]] },
@@ -139,6 +145,18 @@ function ensureFilters() {
   document.body.append(holder.firstElementChild!);
 }
 
+/** A thin dark edge, so the crosshair shows against a bright sky too. */
+const EDGE = "0 0 0 1px rgba(0,0,0,.75)";
+
+/** At the largest sizes the chart and the rack of guns would run into each other on the right-hand edge:
+ *  the chart stops at a third of the screen and the rack takes what is left, with room for nine guns. */
+function rightEdge(zoom: number) {
+  if (document.body.classList.contains("touch-device")) return { chart: prefs.minimapSize / 100 * zoom, gun: 0 };
+  const chart = Math.min(prefs.minimapSize / 100 * zoom, Math.max(1, innerHeight * .31 / 200));
+  const room = innerHeight - 206 * zoom - (prefs.minimap ? chart * 200 : 0);
+  return { chart, gun: Math.max(40, Math.floor((room / (9 * zoom) - (innerHeight > 800 ? 5 : 1)) * 264 / 92)) };
+}
+
 export function crosshairCss(scope: string) {
   const { crosshair, crosshairColor: color, crosshairSize: size, crosshairGap: gap, crosshairWidth: width, crosshairOpacity } = prefs;
   const half = `calc(50% - ${width / 2}px)`;
@@ -146,18 +164,19 @@ export function crosshairCss(scope: string) {
   const dot = crosshair === "dot" || crosshair === "crossdot" || crosshair === "circle";
   const radius = gap + size / 2;
   return `
-${scope} .xhair-seg { display:${bars ? "block" : "none"}; background:${color}; }
+${scope} .xhair-seg { display:${bars ? "block" : "none"}; background:${color}; box-shadow:${EDGE}; }
 ${scope} .xhair-v-top, ${scope} .xhair-v-bottom { width:${width}px; height:${size}px; left:${half}; }
 ${scope} .xhair-h-left, ${scope} .xhair-h-right { height:${width}px; width:${size}px; top:${half}; }
 ${scope} .xhair-v-top { top:auto; bottom:calc(50% + ${gap}px); }
 ${scope} .xhair-v-bottom { bottom:auto; top:calc(50% + ${gap}px); }
 ${scope} .xhair-h-left { left:auto; right:calc(50% + ${gap}px); }
 ${scope} .xhair-h-right { right:auto; left:calc(50% + ${gap}px); }
-${scope} #xhair-dot, ${scope} .xhair-dot { display:${dot ? "block" : "none"}; background:${color}; width:${width + 1}px; height:${width + 1}px; }
-${scope} .xhair-ring { display:${crosshair === "circle" ? "block" : "none"}; position:absolute; left:calc(50% - ${radius}px); top:calc(50% - ${radius}px); width:${radius * 2}px; height:${radius * 2}px; border:${width}px solid ${color}; border-radius:50%; box-shadow:0 0 3px #000; }
+${scope} #xhair-dot, ${scope} .xhair-dot { display:${dot ? "block" : "none"}; background:${color}; box-shadow:${EDGE}; width:${width + 1}px; height:${width + 1}px; }
+${scope} .xhair-ring { display:${crosshair === "circle" ? "block" : "none"}; position:absolute; left:calc(50% - ${radius}px); top:calc(50% - ${radius}px); width:${radius * 2}px; height:${radius * 2}px; border:${width}px solid ${color}; border-radius:50%; box-shadow:${EDGE},inset ${EDGE}; }
 ${scope} > * { opacity:${crosshairOpacity / 100}; }`;
 }
 
+let watching = false;
 export function applyPrefStyles() {
   if (typeof document === "undefined" || !document.body) return;
   let style = document.getElementById("rb-pref-style");
@@ -170,12 +189,16 @@ export function applyPrefStyles() {
   if (xhair && !xhair.querySelector(".xhair-ring")) {
     const ring = document.createElement("div"); ring.className = "xhair-ring"; xhair.append(ring);
   }
-  const zoom = prefs.hudScale / 100, fade = prefs.hudOpacity / 100;
+  if (!watching) { watching = true; window.addEventListener("resize", applyPrefStyles); }
+  const zoom = prefs.hudScale / 100, fade = prefs.hudOpacity / 100, edge = rightEdge(zoom);
+  const usual = innerHeight > 800 ? 101 : innerHeight > 700 ? 76 : 58;
   style.textContent = crosshairCss("#xhair") + `
 ${prefs.crosshair === "off" ? "#xhair { display:none !important; }" : ""}
 #bottom-hud, #center-hud { zoom:${zoom}; }
 #bottom-hud, #center-hud, #minimap-canvas { opacity:${fade}; }
-#minimap-canvas { zoom:${prefs.minimapSize / 100 * zoom}; ${prefs.minimap ? "" : "display:none !important;"} }
+${edge.gun && edge.gun < usual ? `#hud #weapon-slots { --w:${edge.gun}px; }` : ""}
+${edge.gun && edge.chart > 1 ? `#hud.combat-hud #kill-feed { top:${Math.round(edge.chart * 200 + 36)}px; } #hud.combat-hud #tracker-caption { top:${Math.round(edge.chart * 200 + 6)}px; }` : ""}
+#minimap-canvas { zoom:${edge.chart}; ${prefs.minimap ? "" : "display:none !important;"} }
 ${prefs.hitMarkers ? "" : "#hit-marker { display:none !important; }"}
 ${prefs.killFeed ? "" : "#kill-feed { display:none !important; }"}
 #damage-vignette { filter:opacity(${prefs.damageFlash / 100}); }

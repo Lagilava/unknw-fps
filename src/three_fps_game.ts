@@ -2208,8 +2208,9 @@ declare module "three" {
   /** The colour grading room (?grade): which look and values to draw with, and from where. */
   let gradeRoom: any = null;
   const pictureWidth = () => gradeRoom?.width ?? window.innerWidth, pictureHeight = () => gradeRoom?.height ?? window.innerHeight;
+  let replayDrawing = false; // a replay is on screen: the camera meters it as it did in play
   let storm: any = null; // the main switch has been thrown (updateStorm)
-  const meterFree = () => gradeRoom ? !darkWaveActive : (game.state === "playing" || game.state === "transition") && !darkWaveActive && !cutscene.active && !menuBackdropActive() && !storm;
+  const meterFree = () => gradeRoom ? !darkWaveActive : (replayDrawing || game.state === "playing" || game.state === "transition") && !darkWaveActive && !cutscene.active && !menuBackdropActive() && !storm;
   const meterState = () => ({ key: arenaWeather?.meter() ?? -3, sun: arenaWeather?.sunLevel() ?? 99, free: arenaWeather && meterFree() ? 1 : 0, cut: cutscene.active || menuBackdropActive() || gradeRoom?.settling > 0 });
   /** The lower graphics levels have no picture to meter: there the camera only opens up under a deck by day. */
   function guessExposure(dt: number) {
@@ -25023,6 +25024,7 @@ async function spawnEnemies(wave, options: any = {}) {
     const outer = danger ? "255,0,0" : "255,60,60";
     const mid = danger ? `rgba(255,0,0,${Math.min(0.42, opacity * 0.48)}) 72%, ` : "";
     player.hurtTimer = duration;
+    replay.note("hurt", options);
     if (hud.damageVig) {
       // If a directional offset was provided, nudge the radial center
       if (options.dir && Array.isArray(options.dir) && options.dir.length >= 2) {
@@ -27384,6 +27386,14 @@ async function spawnEnemies(wave, options: any = {}) {
   const GUN_LIST = Object.values(GUNS) as string[];
   const replayLookQ = new THREE.Quaternion(), replayLookPart = new THREE.Quaternion(), replayEyeAt = new THREE.Vector3();
   const replayRings = new Map<number, any>();
+  const replayFlashAt = new THREE.Vector3();
+  let replayHurt = 0;
+  function clearHurtOverlay() {
+    replayHurt = 0;
+    hud.damageVig?.style.setProperty("opacity", "0", "important");
+    hud.damageVig?.style.setProperty("visibility", "hidden", "important");
+    hud.damageVig?.style.removeProperty("background");
+  }
   let replayRingSerial = 0, replayWeatherMoved = false;
   const replay = createReplay(THREE, {
     scene,
@@ -27431,6 +27441,11 @@ async function spawnEnemies(wave, options: any = {}) {
       out[VIEW.hp] = player.hp; out[VIEW.maxHp] = player.maxHp;
       out[VIEW.mag] = gunState.mag; out[VIEW.ammo] = gunState.ammo;
       out[VIEW.score] = game.score; out[VIEW.kills] = player.totalKills;
+      gunFlash.getWorldPosition(replayFlashAt);
+      out[VIEW.flash] = gunFlash.intensity;
+      out[VIEW.flashX] = replayFlashAt.x; out[VIEW.flashY] = replayFlashAt.y; out[VIEW.flashZ] = replayFlashAt.z;
+      out[VIEW.flashColor] = gunFlash.color.getHex(); out[VIEW.flashReach] = gunFlash.distance;
+      out[VIEW.exposure] = renderer.toneMappingExposure;
     },
     eye: () => camera.getWorldPosition(replayEyeAt),
     putView: (v, back, side) => {
@@ -27452,6 +27467,13 @@ async function spawnEnemies(wave, options: any = {}) {
         camera.quaternion.premultiply(replayLookQ);
       }
       yaw.updateMatrixWorld(true);
+      // The flash light is a child of the camera: put it back where it stood in the world.
+      gunFlash.intensity = v[VIEW.flash];
+      gunFlash.color.setHex(Math.round(v[VIEW.flashColor]));
+      gunFlash.distance = v[VIEW.flashReach];
+      camera.worldToLocal(gunFlash.position.set(v[VIEW.flashX], v[VIEW.flashY], v[VIEW.flashZ]));
+      renderer.toneMappingExposure = v[VIEW.exposure];
+      viewState.ads = v[VIEW.ads]; // what the picture is focused by
       const gun = GUN_LIST[Math.round(v[VIEW.gun])] || currentGun;
       updateAimSight(gun as GunType, v[VIEW.ads], back < 0.08, 0, 0, { sights: v[VIEW.sight] > 0, spread: 0, range: 0, eyeX: 0, eyeY: 0 });
       if (cinematicPass) cinematicPass.uniforms.uAim.value = gun === GUNS.SNIPER ? 0 : v[VIEW.sight];
@@ -27459,7 +27481,11 @@ async function spawnEnemies(wave, options: any = {}) {
     saveView: () => {
       const p = yaw.position.clone(), ry = yaw.rotation.y, px = pitch.rotation.x;
       const cp = camera.position.clone(), cq = camera.quaternion.clone(), fov = camera.fov;
+      const ads = viewState.ads, exposure = renderer.toneMappingExposure, hurt = player.hurtTimer;
+      const flash = { at: gunFlash.position.clone(), color: gunFlash.color.getHex(), reach: gunFlash.distance, power: gunFlash.intensity };
       return () => {
+        viewState.ads = ads; renderer.toneMappingExposure = exposure; player.hurtTimer = hurt;
+        gunFlash.position.copy(flash.at); gunFlash.color.setHex(flash.color); gunFlash.distance = flash.reach; gunFlash.intensity = flash.power;
         yaw.position.copy(p); yaw.rotation.y = ry; pitch.rotation.x = px;
         camera.position.copy(cp); camera.quaternion.copy(cq); camera.fov = fov; camera.updateProjectionMatrix();
         yaw.updateMatrixWorld(true);
@@ -27467,7 +27493,8 @@ async function spawnEnemies(wave, options: any = {}) {
       };
     },
     cover: (() => {
-      let overlayWasShown = false, resultWasShown = false, fade = "";
+      let overlayWasShown = false, resultWasShown = false, fade = "", hurtLook = "", fires = 0;
+      let rings: any[] = [], numbers: any[] = [];
       return (on: boolean) => {
         if (on) {
           overlayWasShown = !!overlay && !overlay.classList.contains("hidden");
@@ -27477,6 +27504,21 @@ async function spawnEnemies(wave, options: any = {}) {
           fade = deathFadeEl?.style.display ?? "";
           if (deathFadeEl) deathFadeEl.style.display = "none";
           document.body.classList.add("replaying");
+          // What was on the screen and in the air when the game stopped is not part of the recording.
+          replayDrawing = true;
+          hurtLook = hud.damageVig?.style.cssText ?? "";
+          clearHurtOverlay();
+          damageIndicators.clear();
+          numbers = damageNumbers.filter(n => n.sprite.visible).map(n => n.sprite);
+          for (const sprite of numbers) sprite.visible = false;
+          fires = arenaPass?.fire.count ?? 0;
+          if (arenaPass) arenaPass.fire.count = 0;
+          rings = activeTelegraphRings.splice(0).map(ring => {
+            const look = { ring, shown: ring.mesh.visible, zone: ring.zone };
+            if (ring.zone) { strikeFX.removeZone(ring.zone); ring.zone = null; }
+            ring.mesh.visible = false;
+            return look;
+          });
           document.exitPointerLock?.();
           keys.clear(); mouse.down = false; mouse.aiming = false;
         } else {
@@ -27484,6 +27526,20 @@ async function spawnEnemies(wave, options: any = {}) {
           if (resultWasShown) stateOverlay?.classList.add("active");
           if (deathFadeEl) deathFadeEl.style.display = fade;
           document.body.classList.remove("replaying");
+          replayDrawing = false;
+          if (hud.damageVig) hud.damageVig.style.cssText = hurtLook;
+          for (const sprite of numbers) sprite.visible = true;
+          if (arenaPass) arenaPass.fire.count = fires;
+          for (const { ring, shown, zone } of rings) {
+            ring.mesh.visible = shown;
+            if (zone) {
+              ring.zone = strikeFX.addZone(zone.x, zone.z, zone.radius, zone.color, zone.kind, zone.y);
+              ring.zone.progress = zone.progress; ring.zone.fade = zone.fade;
+              if (zone.kind !== "safe" && (zone.color & 255) > zone.color >> 16) arcFX?.warn(ring.zone);
+            }
+            activeTelegraphRings.push(ring);
+          }
+          rings = []; numbers = [];
           keys.clear();
         }
       };
@@ -27497,8 +27553,14 @@ async function spawnEnemies(wave, options: any = {}) {
       updateBulletHoles(dt);
       flameJetFX?.updateResidue(dt);
       updateArenaWeather(dt);
+      damageIndicators.update(dt, yaw.position.x, yaw.position.z, yaw.rotation.y, true);
+      if (replayHurt > 0 && (replayHurt -= dt) <= 0) clearHurtOverlay();
     },
     clearFx: () => {
+      clearHurtOverlay();
+      damageIndicators.clear();
+      abilityImpacts?.clear();
+      celestialFX.clear();
       particleFX?.clear();
       armourDebris?.clear();
       arcFX?.clear();
@@ -27533,6 +27595,8 @@ async function spawnEnemies(wave, options: any = {}) {
   for (const m of ["spawn", "beam", "shell", "ripple"]) replay.wrap(abilityImpacts, m, "strike_" + m);
   replay.wrap(celestialFX, "burst", "celestial");
   replay.wrap(armourDebris, "burst", "armour");
+  replay.wrap(damageIndicators, "hit", "hurtFrom");
+  replay.on("hurt", options => { showDamageFlash(options); replayHurt = player.hurtTimer; });
   replay.on("tracer", (start, end, gun) => spawnBulletTracer(start, end, gun));
   replay.on("ring", (id, x, z, radius, color, charge, opts) => replayRings.set(id, spawnTelegraphRing(x, z, radius, color, charge, opts)));
   replay.on("ringEnd", (id, how) => {
@@ -27745,6 +27809,8 @@ async function spawnEnemies(wave, options: any = {}) {
           if (step === steps - 1 && game.frame % 3 === 0) renderMinimap(now);
           frameProfileAccum.minimap += performance.now() - _pf8;
         } else {
+          // Nothing runs the gun once you are down: a flash that was lit at that moment would stay lit.
+          if (game.state === "dead") gunFlash.intensity = 0;
           updateTracers(dt);
           updateDamageNumbers(dt);
           if (game.state === "transition") {

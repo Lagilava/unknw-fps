@@ -1,7 +1,8 @@
 // Turns the settings panel into tabs and adds the preference rows. The original
 // rows are moved, not rebuilt, so their ids and bindings stay as they were.
 import { GRAPHICS_LEVELS, levelName, readGraphics, type GraphicsChoice } from "./graphics_level";
-import { PREF_DEFS, DIFFICULTY, prefs, setPref, resetPrefs, onPrefs, crosshairCss, type PrefDef, type PrefTab } from "./player_prefs";
+import { PREF_DEFS, DIFFICULTY, prefs, setPref, resetPrefs, onPrefs, type PrefDef, type PrefTab } from "./player_prefs";
+import { createHudPicture } from "./hud_picture";
 
 const TABS: PrefTab[] = ["Gameplay", "HUD & Crosshair", "Video", "Audio", "Controls", "Accessibility"];
 
@@ -14,6 +15,11 @@ const EXISTING: Record<string, PrefTab> = {
   "opt-vol-world": "Audio", "opt-mute-blur": "Audio",
   "sens-slider": "Controls", "opt-inverty": "Controls", "opt-toggleads": "Controls",
   "opt-subtitles": "Accessibility", "opt-motion": "Accessibility",
+};
+
+const BARS = '<path d="M16 3v8M16 21v8M3 16h8M21 16h8"/>', DOT = '<circle class="solid" cx="16" cy="16" r="2.500"/>';
+const SHAPES: Record<string, string> = {
+  crossdot: BARS + DOT, cross: BARS, dot: DOT, circle: '<circle cx="16" cy="16" r="10"/>' + DOT, off: '<path d="M6 26 26 6"/>',
 };
 
 function buildRow(def: PrefDef) {
@@ -35,16 +41,23 @@ function buildRow(def: PrefDef) {
 
   if (options) {
     control = document.createElement("span");
-    control.className = "set-choice" + (options.length > 3 ? " set-choice-wrap" : "");
+    control.className = "set-choice" + (def.look ? " set-choice-" + def.look : options.length > 3 ? " set-choice-wrap" : "");
     const current = () => typeof def.def === "boolean" ? (prefs[def.key] ? "on" : "off") : prefs[def.key];
     for (const [value, text] of options) {
       const button = document.createElement("button");
-      button.type = "button"; button.dataset.value = value; button.textContent = text;
+      button.type = "button"; button.dataset.value = value; 
+      if (def.look) { button.setAttribute("aria-label", text); button.title = text; } else button.textContent = text;
+      if (def.look === "crosshair") button.innerHTML = `<svg viewBox="0 0 32 32" aria-hidden="true">${SHAPES[value]}</svg>`;
+      if (def.look === "colour") button.style.setProperty("--swatch", value);
       button.addEventListener("click", () => { setPref(def.key, typeof def.def === "boolean" ? value === "on" : value); });
       control.append(button);
     }
     sync = () => {
-      for (const button of control.querySelectorAll("button")) button.classList.toggle("on", button.dataset.value === current());
+      for (const button of control.querySelectorAll("button")) {
+        const on = button.dataset.value === current();
+        button.classList.toggle("on", on); button.setAttribute("aria-pressed", String(on));
+      }
+      if (def.look) out.textContent = options.find(([value]) => value === current())?.[1] || "";
       if (def.key === "difficulty") out.textContent = "×" + DIFFICULTY[prefs.difficulty].score;
     };
   } else {
@@ -64,8 +77,9 @@ function buildRow(def: PrefDef) {
   }
   control.dataset.pref = def.key;
   row.append(label, control, out);
-  onPrefs(key => { if (key === def.key) sync(); });
-  sync();
+  const rest = () => { if (def.idle) row.classList.toggle("idle", def.idle()); };
+  onPrefs(key => { if (key === def.key) sync(); rest(); });
+  sync(); rest();
   return row;
 }
 
@@ -107,12 +121,24 @@ export function installSettingsTabs(panel: HTMLElement | null) {
   host.className = "set-pages";
   const pages = {} as Record<PrefTab, HTMLElement>;
 
+  // The HUD page stands beside a picture of the game with the real HUD on it, which shows every change.
+  const picture = createHudPicture();
+  let shown: PrefTab = "Gameplay", looking = false;
+  const look = () => {
+    const now = shown === "HUD & Crosshair" && panel.classList.contains("active");
+    if (now !== looking) { looking = now; if (now) picture.show(); else picture.hide(); }
+  };
+  new MutationObserver(look).observe(panel, { attributeFilter: ["class"] });
+  onPrefs(key => picture.react(key));
+
   const show = (tab: PrefTab) => {
     for (const button of bar.querySelectorAll<HTMLButtonElement>("button")) {
       button.classList.toggle("on", button.dataset.tab === tab);
       button.setAttribute("aria-selected", String(button.dataset.tab === tab));
     }
     for (const name of TABS) pages[name].hidden = name !== tab;
+    panel.dataset.tab = tab === "HUD & Crosshair" ? "hud" : "";
+    shown = tab; look();
   };
 
   for (const tab of TABS) {
@@ -127,7 +153,14 @@ export function installSettingsTabs(panel: HTMLElement | null) {
   }
 
   pages.Video.append(graphicsRow(panel));
-  for (const def of PREF_DEFS) pages[def.tab].append(buildRow(def));
+  const rows = document.createElement("div");
+  pages["HUD & Crosshair"].classList.add("set-hud");
+  pages["HUD & Crosshair"].append(rows, picture.root);
+  for (const def of PREF_DEFS) {
+    const into = def.tab === "HUD & Crosshair" ? rows : pages[def.tab];
+    if (def.group) { const title = document.createElement("div"); title.className = "set-group-title"; title.textContent = def.group; into.append(title); }
+    into.append(buildRow(def));
+  }
   // Phones: the signs can be dragged to where a thumb wants them (touch_hud.ts opens on this button).
   const move = document.createElement("div");
   move.className = "set-row"; move.dataset.on = "touch";
@@ -144,17 +177,6 @@ export function installSettingsTabs(panel: HTMLElement | null) {
   const syncNote = () => { note.textContent = DIFFICULTY[prefs.difficulty].note; };
   onPrefs(syncNote); syncNote();
   pages.Gameplay.querySelector('[data-pref="difficulty"]')?.closest(".set-row")?.after(note);
-
-  // Live crosshair preview, drawn by the same CSS the HUD uses.
-  const preview = document.createElement("div");
-  preview.className = "xhair-preview";
-  preview.innerHTML = `<div class="xhair-sample"><div class="xhair-seg xhair-v-top"></div><div class="xhair-seg xhair-v-bottom"></div>`
-    + `<div class="xhair-seg xhair-h-left"></div><div class="xhair-seg xhair-h-right"></div><div class="xhair-dot"></div><div class="xhair-ring"></div></div><style></style>`;
-  const sheet = preview.querySelector("style")!;
-  const sample = preview.querySelector<HTMLElement>(".xhair-sample")!;
-  const syncPreview = () => { sheet.textContent = crosshairCss(".xhair-sample"); sample.hidden = prefs.crosshair === "off"; };
-  onPrefs(syncPreview); syncPreview();
-  pages["HUD & Crosshair"].prepend(preview);
 
   const bindings = panel.querySelector("#keybinding-list");
   if (bindings) {

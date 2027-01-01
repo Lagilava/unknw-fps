@@ -70,7 +70,7 @@ export function createGameHud(doc = document) {
     #hud.combat-hud #wave-badge { font:900 38px/1 var(--slab); letter-spacing:-.03em; text-transform:lowercase; white-space:nowrap; }
     #hud.combat-hud #wave-badge::first-letter { text-transform:uppercase; }
     #hud.combat-hud #wave-val { font:inherit; color:inherit; margin:0; letter-spacing:inherit; text-shadow:inherit; }
-    #hud.combat-hud #score-badge { font-size:0; opacity:.85; }
+    #hud.combat-hud #score-badge { white-space:nowrap; font-size:0; opacity:.85; }
     #hud.combat-hud #score-badge::before { content:'Score '; text-transform:none; font:600 16px/1 var(--grot); font-stretch:85%; }
     #hud.combat-hud #score-val { font:700 20px/1 var(--grot); font-stretch:75%; color:inherit; margin:0; letter-spacing:0; text-shadow:inherit; }
     #hud.combat-hud .score-best,#mission-caption,#enemies-cleared { display:none; }
@@ -89,8 +89,8 @@ export function createGameHud(doc = document) {
     #encounter-summary { position:absolute; left:212px; margin-top:-13px; font:700 17px/1.1 var(--grot); font-stretch:80%; white-space:nowrap; }
     #hud.combat-hud[data-pvp="true"] #objective,#hud.combat-hud[data-pvp="true"] #wave-badge,#hud.combat-hud[data-pvp="true"] #encounter-summary { display:none; }
 
-    #hud.combat-hud .xhair-seg { background:#fff; box-shadow:0 0 0 1px rgba(0,0,0,.75); }
-    #hud.combat-hud #xhair-dot { background:#fff; border-color:#fff; box-shadow:0 0 0 1px rgba(0,0,0,.75); }
+    /* The crosshair's colour and edge are the player's: player_prefs.ts. */
+    #hud.combat-hud #xhair { filter:none; }
     #hud.combat-hud #hit-marker::before,#hud.combat-hud #hit-marker::after { background:#fff; box-shadow:0 0 0 1px rgba(0,0,0,.6); }
     #hud.combat-hud #hit-marker.head::before,#hud.combat-hud #hit-marker.head::after { background:var(--buoy); }
     #hud.combat-hud #hit-marker.kill::before,#hud.combat-hud #hit-marker.kill::after { background:var(--lead); }
