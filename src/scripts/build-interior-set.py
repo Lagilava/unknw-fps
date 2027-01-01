@@ -3,6 +3,7 @@
     pip install numpy pillow embreex
     python src/scripts/build-interior-set.py
     node src/scripts/pack-weapons.mjs assets/world/interior-set.glb     # always run last
+    python src/scripts/build-interior-set.py --colliders                # only the colliders changed: seconds, and nothing to pack
 
 Writes assets/world/interior-set.glb (geometry, colliders and roofs in the scene
 extras) and assets/world/interior-sky.png (how much sky each spot of slab sees).
@@ -735,15 +736,16 @@ def props():
     P(-14, 80, 0, jersey, 2); P(14, 81, 0, blocks, 2, 2); P(0, 88, 0, sand, 2.4, 2., 1.2, 'sand', 3); P(34, 66, 0, skip, 'blue'); P(42, 66, 90, portaloo); P(42, 68, 90, portaloo, 'green'); P(56, 66, 0, half_wall, 5., 1.5)
     P(-16, 100, 0, blocks, 3, 1); P(-10.5, 103, 90, half_wall, 4., 1.4); P(16, 100, 0, jersey, 2); P(21, 103.5, 90, timber); P(-52, 96, 0, skip); P(-40, 100, 0, drum); P(-58, 106, 90, blocks, 2, 1)
     P(54, 97, 0, cement); P(52, 85, 90, blocks, 2, 1); P(22.6, 89, 0, skip, 'blue_chute'); P(34, 106, 0, generator); P(-30, 106, 90, jersey, 1); P(-28, 74, 0, half_wall, 5., 1.4); P(28, 76, 90, jersey, 1)
-    # Dressing with no collider: flat, or too small to matter
+    # Dressing: flat or too small to matter has no collider, anything you would walk into has one
     for x, z, a in ((-6, 12, 10), (9, 18, -20), (-20, 24, 80), (18, 58, 5), (-10, 56, 40), (44, 18, 0), (-44, 20, 15), (6, 94, 60), (-36, 70, 0), (38, 100, 90), (0, -8, 0), (-34, -30, 0), (34, -34, 90)):
         with at(x, 0, z, a): ply_sheets(int(rng.integers(2, 5)))
     for x, z, a in ((20, 24, 0), (-12, 66 - 40, 90), (8, 54, 12), (-46, 36, 90), (46, 60, 0), (-48, 88, 0), (52, -30, 0), (10, 108, 0)):
         with at(x, 0, z, a): mesh_mat(); mesh_mat(y=.07) if a else None
     for x, z in ((-8, 8), (8, 8), (-8, 16), (8, 16), (4, 44), (-6, 43.6), (-30, 58), (31, 60), (-20, 106), (24, 108), (40, 14), (-42, 14)): cone(x, z)
-    for x, z, c in ((-40.4, -26.6, 'blue'), (-39.8, -26.9, 'rust'), (38.6, 47.4, 'blue'), (39.3, 47.6, 'green'), (33, 107.2, 'rust'), (-24.4, 30.4, 'blue')): barrel(x, z, c)
-    for x, z, a in ((-27.4, 31.4, 40), (0, 45.8, 160), (3, 90.8, 70), (19, 13, 200)):
+    for x, z, c in ((-40.4, -26.6, 'blue'), (-39.8, -26.9, 'rust'), (38.6, 47.4, 'blue'), (39.3, 47.6, 'green'), (33, 107.2, 'rust'), (-24.4, 30.4, 'blue')): barrel(x, z, c); collider(x, z, .58, .58, .9)
+    for x, z, a, w, d in ((-27.4, 31.4, 40, 1.4, 1.3), (0, 45.8, 160, 1.7, 1.), (3, 90.8, 70, 1., 1.6), (19, 13, 200, 1.7, 1.)):
         with at(x, 0, z, a): barrow()
+        collider(x + (.1 if x == 0 else .2 if x == 19 else -.1 if x < 0 else 0), z + .1, w, d, .7)       # it stands askew: its outline, lined up with the map
     for x, z, rx, rz, q in ((-36.5, 33.5, 5.5, 4, 11), (0, 89, 4.6, 4, 12), (18, 34, 3, 2, 13), (-12, 92, 2.6, 3, 14), (44, 58, 3.4, 2.4, 15), (-50, 70, 3, 4, 16)): heap(x, z, rx, rz, .05, 'sand' if q % 2 else 'gravel', seed=q)
     cable([(-41, -27), (-41.6, -22), (-39, -16), (-42, -10)]); cable([(39, 45), (36, 42), (37, 36), (31, 30), (24, 31)]); cable([(-18, 37), (-16, 33), (-19, 28), (-25, 28)]); cable([(34, 105), (29, 103), (28, 98)])
     # Shutters and ladders against real wall faces
@@ -769,7 +771,7 @@ def starters():
                             for q in (-.3, 0, .3): beam((q, .02, .45), (q, 3.92, .45), .1, .07, 'wood', 'beam', bevel=.004)
                             for h in (.4, 1.2, 2.1, 3.1): beam((-.62, h, .53), (.62, h, .53), .1, .06, 'paint', 'redox')
                     for a in (20, 110):
-                        with at(0, 0, 0, a - 20): tube((0, 2.9, .5), (0, .06, 1.75), .036, 'galv', seg=7); box(0, 0, 1.78, .24, .03, .3, 'paint', 'galv', bevel=.004)
+                        with at(0, 0, 0, a - 20): tube((0, 2.9, .5), (0, .06, 1.75), .036, 'galv', seg=7); box(0, 0, 1.78, .24, .03, .3, 'paint', 'galv', bevel=.004); collider(0, 1., .2, .8, 1.9); collider(0, 1.6, .2, .4, .8)     # the prop leans: lower further out
                     rebar_cage(0, 0, 3.9, 1.1, .6); collider(0, 0, 1.15, 1.15, 3.95)
                 else:
                     box(0, 0, 0, .74, .16, .74, 'cast', 'cast', bevel=.02); h = 1.25 if k % 2 else 3.2; rebar_cage(0, 0, .16, h, .64, 4)
@@ -939,10 +941,19 @@ def export(ao):
         f.write(struct.pack('<4sII', b'glTF', 2, 28 + len(js) + len(blob)) + struct.pack('<I4s', len(js), b'JSON') + js + struct.pack('<I4s', len(blob), b'BIN\0') + blob)
     print(f'{kept} of {total} triangles kept, {len(meshes)} meshes')
 
+def write_colliders():
+    """Only the colliders changed, so only they are written: the model in the repository keeps its faces and its baked light."""
+    path = OUT / 'interior-set.glb'; raw = path.read_bytes(); size = struct.unpack_from('<I', raw, 12)[0]
+    doc = json.loads(raw[20:20 + size]); old = doc['scenes'][0]['extras']['colliders']; doc['scenes'][0]['extras']['colliders'] = COLLIDERS
+    js = json.dumps(doc, separators=(',', ':')).encode(); js += b' ' * (-len(js) % 4); rest = raw[20 + size:]
+    path.write_bytes(struct.pack('<4sII', b'glTF', 2, 20 + len(js) + len(rest)) + struct.pack('<I4s', len(js), b'JSON') + js + rest)
+    print(f'{len(old)} colliders became {len(COLLIDERS)}, {len([c for c in old if c not in COLLIDERS])} of the old ones gone')
+
 if __name__ == '__main__':
     north_frame(); crane(); core(-34, -6, 4, 14.); core(34, -6, 5, 11.); long_block(-52); long_block(52); west_gallery(); south_east_frame()
     wall_pour(-18, 66); site_office(18, 66); steel_frame(-30, 90); hoist(30, 90); ring(); gates(); lamps(); props(); starters()
     for x in (-18, 18): rebar_cage(x, 42, WALL_H, 3.2, 2.2, 5)
     check()
+    if '--colliders' in sys.argv: write_colliders(); sys.exit()
     separate()
     if '--check' not in sys.argv: export(bake())

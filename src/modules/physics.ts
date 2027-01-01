@@ -69,8 +69,8 @@ export function buildExteriorColliders(footprints: any[], height = 16): number {
   if (!world || !Array.isArray(footprints)) return 0;
   const hy = height / 2;
   let count = 0;
-  // The list only grows. Cars, trees and story props are registered after their models load, often after this first
-  // call, and were missing from the physics world: the player walked straight through them. syncExteriorColliders adds them.
+  // The list only grows. What is registered after this first call (the brown story door) was missing from the
+  // physics world, so the player could walk into it: syncExteriorColliders adds it.
   const from = Math.min(mirroredFootprints, footprints.length);
   mirroredFootprints = footprints.length;
   for (let i = from; i < footprints.length; i++) {

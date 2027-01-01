@@ -2532,7 +2532,9 @@
       const plastic = std({color:0x282a2c,roughness:.48});
       const bags = (x, z, n) => {
         for (let i=0;i<n;i++) {
-          const radius=.3+rng()*.14, px=x+(rng()-.5)*.9, pz=z+(rng()-.5)*.9, yaw=rng()*6;
+          const radius=.3+rng()*.14, px=x+(rng()-.5)*.9, pz=z+(rng()-.5)*.9, yaw=rng()*6, half=radius*.85;
+          // Low things go in the list that knows heights: you can jump on them, and shots pass over.
+          scene.userData.propColliders?.push({ minX: px-half, maxX: px+half, minZ: pz-half, maxZ: pz+half, minY: 0, maxY: .62 });
           if (furniture) { placeKit(i % 2 ? "BagA" : "BagB", px, 0, pz, yaw, radius * 2.9); contact(px, 0, pz, radius * 2.7, radius * 2.7); continue; }
           const bag=new THREE.SphereGeometry(radius,14,10);
           const v=bag.attributes.position;

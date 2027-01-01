@@ -778,11 +778,13 @@ through the Rapier physics world (`modules/physics.ts`), not the MAP-grid sample
 - **`propBlocksAt` stays on its own 3D-aware AABB check** (props have vertical extent —
   you can stand on / jump over them — which a 2D ball query can't model). Grid-native
   systems (LOS sampling, spawn cells) also stay on the MAP grid intentionally.
-- **Bodies are solid** (reported: the player ran through enemies, zombies most): `solveBodies` pushes the player out of every live enemy's torso
-  (`bodyGap`) on each movement sub-step, and `tryMoveEnemy` refuses an enemy step deeper into the player. A zombie holding you, a mid-blink
-  Seraph and cutscenes are left out; during a blow the gap shrinks to .45 m.
-- Exterior footprints registered after boot (cars, trees, story props load late) reach Rapier through `syncExteriorColliders`, called every
-  frame: before, the player walked through them.
+- **Bodies are solid** (reported: the player ran through enemies, zombies most): `solveBodies` pushes the player out of every live enemy on each
+  movement sub-step, and `tryMoveEnemy` refuses an enemy step deeper into the player. Gaps are `BODY_GAP` (zombie .95 m, others .8, a roll .6); during a claw
+  blow it is the room that blow was measured to need (`roomAt`), a hold comes to .45, and `settleGaps` opens them slowly so nobody is thrown.
+  A zombie holding you, a mid-blink Seraph and cutscenes are left out.
+- **Nothing knee-high or taller may lack a collider** (reported: the player walked through objects). Low things go in `scene.userData.propColliders`, which knows
+  heights. Site set: `collider(...)` in `build-interior-set.py`; if only those changed, `--colliders` writes them into the GLB without a new bake.
+  Street footprints registered after boot reach Rapier through `syncExteriorColliders`, called every frame.
 - Rapier is `@dimforge/rapier3d-compat` (inlined WASM), served locally from
   `node_modules` via the importmaps (CDN was flaky for the 2.2MB module).
 
