@@ -2,9 +2,15 @@
 // They know nothing of three.js: an enemy is anything with a position, a heading and a name, so all of it runs in Node.
 
 import type { Shock } from "./warden_fall";
+import type { Part } from "./squad_calls";
 
 export interface Point { x: number; z: number }
-export interface Target extends Point { id: string; vx: number; vz: number }
+export interface Target extends Point {
+  id: string; vx: number; vz: number;
+  /** Where the player's eye is and which way it looks, flat, as a unit vector. */
+  look?: { x: number; z: number; dirX: number; dirZ: number } | null;
+  reloading?: boolean;
+}
 
 /** patrol: no idea. investigate: heard something. confirmed: told by a mate. engage: sees it. lost: it just went. */
 export type Awareness = "patrol" | "suspicious" | "investigate" | "confirmed" | "engage" | "lost" | "search";
@@ -40,6 +46,10 @@ export interface Mind {
   pushUntil: number;
   /** Its part in the moment a Warden falls (warden_fall.ts). */
   shock: Shock | null;
+  /** What it is in the middle of, for everybody to see (squad_calls.ts). */
+  acts: Part[] | null;
+  /** Seconds the crosshair has been on it. */
+  aimed: number;
   /** It is being told the way (relay rush, blackout): nothing shakes it. */
   driven: boolean;
 }

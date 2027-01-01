@@ -67,6 +67,10 @@ export interface DroneInput {
   hurt: number;
   /** Its Warden just fell and nobody has the link: it hangs there until this goes false. */
   cut?: boolean;
+  /** Getting out of the crosshair: 1 to its own left, -1 to its right. Its slip plays once as this begins. */
+  slip?: number;
+  /** Arms up on purpose, not because it is being hit. */
+  guard?: boolean;
 }
 
 export function createDronePerformance(kind: DroneKind) {
@@ -88,7 +92,7 @@ export function createDronePerformance(kind: DroneKind) {
   /** Moves worth hearing: the game empties this list and plays them (`playBodyCue`). */
   const cues: string[] = [];
   const cue = (name: string) => { if (cues.length < 8) cues.push(name); };
-  let guarding = false;
+  let guarding = false, slipped = 0;
   let isCut = false, cutFor = 0;
   let glitch = 0, glitchIn = 2, spin = 0, spinSpeed = .12;
 
@@ -207,7 +211,11 @@ export function createDronePerformance(kind: DroneKind) {
 
     // ── Under fire it covers up, and when left alone it has habits ──────────
     pressure = Math.max(0, pressure - dt * .85); dodgeIn = Math.max(0, dodgeIn - dt); shock = Math.max(0, shock - dt * 1.9);
-    const covering = !acting && !cut && !layers.length ? ease((pressure - 1.1) / 1.4) * .92 : 0;
+    const slip = cut ? 0 : input.slip || 0;
+    if (slip && !slipped && !reeling) { play(slip > 0 ? "slipL" : "slipR", .08); cue("dodge"); dodgeIn = 1.4; }
+    slipped = slip;
+    if (input.guard && !acting) { pressure = Math.max(pressure, 2.6); for (const l of layers) if (/^(habit|quick)/.test(l.name) && !l.leaving) l.leaving = .15; }
+    const covering = !acting && !cut && !layers.some(l => !l.leaving || !input.guard) ? ease((pressure - 1.1) / 1.4) * .92 : 0;
     cover += (covering - cover) * (1 - Math.exp(-(covering > cover ? 11 : 4) * dt));
     if (pressure > 1.7 && !guarding) { guarding = true; if (!reeling) cue("guard"); } else if (pressure < .5) guarding = false;
     if (input.aggroed && !wasAggroed && !acting && entering <= 0 && !input.staged && !cut) { play("notice", .12); cue("notice"); habitIn = 5 + Math.random() * 4; }
@@ -328,6 +336,8 @@ export function createDronePerformance(kind: DroneKind) {
 
   return { cues, motion, update, strike, reset, enter, perform: (name: string) => { layers = []; play(name, .1); }, get moves() { return Object.keys(moves); }, get spin() { return spin; },
     /** What it is doing right now, for tests and the lab. */
+    /** Still in the middle of an attack or a hit, so there are no arms to put up. */
+    get occupied() { return busy || layers.some(l => !/^(habit|quick)/.test(l.name)); },
     get doing() { return top()?.name ?? (cover > .4 ? "guard" : "flight"); },
     /** 0..1: how badly the last blow upset its power. */
     get shock() { return shock; } };

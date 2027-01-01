@@ -6,6 +6,8 @@ import type { Habits } from "./player_habits";
 import type { createCoverResolver, Wish } from "./cover_resolver";
 import { flat } from "./types";
 import { shocked } from "./warden_fall";
+import { busy } from "./squad_calls";
+import { characterOf } from "./crew_characters";
 
 export interface Situation {
   now: number; target: Point; velocity: Point; habits: Habits;
@@ -36,12 +38,21 @@ function pickRole(e: Fighter, mind: Mind, s: Situation, taken: Record<Role, numb
   }
   // The crew. How hurt someone is never changes their role: nobody falls back because of it.
   if (e === s.leader) return "leader";
+  if (e.trade === "groundworker") return "assault";                 // straight at you, whatever the others do
+  if (e.trade === "welder") return "suppressor";
   if (chase && taken.hunter < 2) return "hunter";
   const flankers = s.habits.still > .55 || s.habits.hidden > .55 ? 2 : 1, off = Math.sin(Math.atan2(e.mesh.position.z - s.target.z, e.mesh.position.x - s.target.x) - s.front);
   if (!taken.suppressor && mind.sees) return "suppressor";
-  if (taken.flanker < flankers && !s.wary && (Math.abs(off) > .3 || taken.suppressor)) return "flanker";
+  if (e.trade === "foreman") return "suppressor";
+  if (taken.flanker < flankers && firstToFlank(e, s) && !s.wary && (Math.abs(off) > .3 || taken.suppressor)) return "flanker";
   if (taken.suppressor < 2 && (s.habits.close > .5 || s.wary)) return "suppressor";
   return taken.assault <= taken.suppressor ? "assault" : "suppressor";
+}
+
+/** Is there nobody better at it who could go? */
+function firstToFlank(e: Fighter, s: Situation): boolean {
+  const own = characterOf(e).flanks;
+  return own >= 0 && !s.members.some(m => m !== e && m.mind!.kind === "clone" && m !== s.leader && m.mind!.order.role !== "flanker" && characterOf(m).flanks >= 0 && characterOf(m).flanks < own);
 }
 
 /** Deals roles to those whose time is up, or to all of them when `again`. */
@@ -50,6 +61,7 @@ export function dealRoles(s: Situation, again: boolean, world: World): void {
   for (const e of s.members) {
     const o = e.mind!.order;
     if (shocked(e.mind!.shock, s.now)) { taken[o.role]++; continue; }                         // still taking in what happened
+    if (busy(e.mind!, s.now)) { taken[o.role]++; continue; }                                // in the middle of something
     if (again && o.role !== "defender" || s.now >= o.until || (e === s.leader) !== (o.role === "leader")) due.push(e); else taken[o.role]++;
   }
   for (const e of due) {
@@ -85,7 +97,9 @@ export function wishFor(e: Fighter, mind: Mind, s: Situation): Wish | null {
     return { ...base, range: s.habits.close > .4 ? 13 : 12, slack: 2, walk: 16, cover: .8, sight: 1.8, bearing: w ? Math.atan2(w.z - s.target.z, w.x - s.target.x) : s.front, turn: w ? .9 : .3 };
   }
   if (mind.kind === "seraph") return role === "hunter" ? null : { ...base, range: 8.5, slack: 3, walk: 18, cover: .2, sight: 1.3, bearing: s.front + side * 1.9, turn: 1.4 };
-  const cautious = (s.wary ? .5 : 0) + s.habits.far * .5;
+  const cautious = (s.wary ? .5 : 0) + s.habits.far * .5 + (e.trade === "carpenter" ? 1 : 0);
+  if (e.trade === "groundworker" && role !== "hunter" && role !== "leader") return { ...base, range: 7, slack: 2.6, walk: 16, cover: 0, sight: 2 };
+  if (e.trade === "foreman" && role !== "hunter") return { ...base, range: 16, slack: 4, walk: 14, cover: 1.6, sight: 1.7, bearing: s.front, turn: .4 };
   switch (role) {
     case "defender": return { ...base, range: 19, slack: 7, walk: 18, cover: 2.4, sight: -1.2 };
     case "suppressor": return { ...base, range: s.habits.close > .5 ? 15 : 13, slack: 5, walk: 13, cover: 1.6 + cautious, sight: 1.7 };

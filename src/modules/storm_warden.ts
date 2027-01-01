@@ -1193,7 +1193,9 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       windUp: windUpTimer > 0 ? windUpProgress : -1, barrage: enemyRef?.barrageActive === true, barrageBeat: beat,
       channel: channelBlend > .02 && (enemyRef?.megaBlastTimer || 0) > 0 ? channelBlend : 0, empCharge, phaseOut,
       lookYaw, lookPitch, hurt: rageBlend, cut: enemyRef?.shock === "cut",
+      slip: enemyRef?.act === "slip" ? Math.sign(Math.cos(enemyRef.actWay) * cos - Math.sin(enemyRef.actWay) * sin) : 0, guard: enemyRef?.act === "guard",
     });
+    if (enemyRef) enemyRef.handsFull = performance.occupied;
     if (mesh && performance.cues.length) mesh.userData.cues = [...(mesh.userData.cues || []), ...performance.cues.splice(0)].slice(-8);
     warden.position.y = baseY + HOVER_BASE + separation * 0.18;
     putPose(performance.motion, pose);
