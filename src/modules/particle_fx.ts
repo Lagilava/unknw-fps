@@ -380,8 +380,6 @@ void main() {
   vColor = aColorAlpha;
   vStyle = aStyle;
   vFire = aFire;
-  // Water uses the heat slot for how far it moves while the eye sees one picture, as a share of its own length.
-  if (shape > 16.5) vFire.y = shape < 17.5 ? clamp(length(aMotion.xyz) * 0.028 / max(size, 0.1), 0.0, 0.3) : 0.05;
   vAge = aMotion.w;
   bool flipbook = shape > 11.5;
   vec4 mv = viewMatrix * vec4(aPosSize.xyz, 1.0);
@@ -472,16 +470,12 @@ void main() {
   if (shape > 16.5) {
     float f = floor(vFire.x);
     float clip = shape > 17.5 ? 1.0 : 0.0;
-    // Fast water is never seen sharp: it is drawn out along its way, or the drops read as solid beads.
-    vec4 d = vec4(0.0);
-    float shade = 0.0, jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-    for (int i = 0; i < 5; i++) {
-      vec4 one = waterFrame(clip, mod(float(i), 2.0) < vFire.x - f ? min(f + 1.0, 31.0) : f, vUv + vec2(0.0, (float(i) - 2.0 + jitter - 0.5) * 0.2 * vFire.y));
-      d += vec4(one.r * one.g, one.g, one.b, 0.0); shade += one.g;
-    }
-    d = vec4(d.r / max(shade, 0.001), d.g * 0.2, d.b * 0.2, 0.0);
+    // Streaks are in the bake, as long as the drops are fast. Smearing it here as well made it soft, and soft water looks like milk.
+    vec4 d = waterFrame(clip, f, vUv), e = waterFrame(clip, min(f + 1.0, 31.0), vUv);
+    float k = vFire.x - f, g = mix(d.g, e.g, k);
+    d = vec4(mix(d.r * d.g, e.r * e.g, k) / max(g, 0.001), g, mix(d.b, e.b, k), 0.0);
     // Standing on the ground a card must not show where it ends.
-    if (clip > 0.5) d.g *= smoothstep(0.02, 0.16, vUv.y);
+    if (clip > 0.5) d.g *= smoothstep(0.0, 0.05, vUv.y);
     a = waterCover(d) * vColor.a * clamp(vAboveFloor, 0.0, 1.0);
     col = waterLight(d, vColor.rgb, vFire.z);
   } else if (shape > 11.5) {
@@ -514,7 +508,9 @@ void main() {
     a *= vColor.a;
     col = vColor.rgb;
   }
-  if (uPremultiplied < 0.5) col *= mix(vec3(1.0), uAmbient, cover);
+  // Water has no colour of its own to take the lamp's or the sunset's: under warm light a white tint went cream.
+  vec3 air = shape > 16.5 ? mix(vec3(pow(dot(uAmbient, vec3(0.3, 0.55, 0.15)), 0.65)), uAmbient, 0.25) : uAmbient;
+  if (uPremultiplied < 0.5) col *= mix(vec3(1.0), air, cover);
   gl_FragColor = vec4(col, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
