@@ -4077,6 +4077,7 @@ function createLightningEffect() {
     const ring = telegraphRingPool.length ? telegraphRingPool.pop() : createTelegraphRing();
     ring.replayId = ++replayRingSerial;
     replay.note("ring", ring.replayId, x, z, radius, color, chargeDur, opts);
+    ring.notedX = x; ring.notedZ = z; ring.notedRadius = radius;
     // With WebGL the ring is only the clock: strike_fx draws the warning itself.
     ring.zone = strikeFX?.addZone(x, z, radius, color, (opts.kind ?? "strike") as ZoneKind) ?? null;
     ring.mesh.visible = !ring.zone;
@@ -4141,6 +4142,12 @@ function createLightningEffect() {
       } else if (r.mode === "fade") {
         r.mesh.material.opacity = Math.max(0, r.mesh.material.opacity - dt * 2.4);
         if (r.mesh.material.opacity <= 0.005) { releaseTelegraphRing(r); continue; }
+      }
+      // Some marks follow you, or close in: a replay has to see that as well.
+      const ringAt = r.mesh.position;
+      if (Math.abs(ringAt.x - r.notedX) + Math.abs(ringAt.z - r.notedZ) + Math.abs(r.radius - r.notedRadius) > .05) {
+        r.notedX = ringAt.x; r.notedZ = ringAt.z; r.notedRadius = r.radius;
+        replay.note("ringAt", r.replayId, ringAt.x, ringAt.z, r.radius);
       }
       if (r.zone) {
         const zone = r.zone;
@@ -27599,6 +27606,10 @@ async function spawnEnemies(wave, options: any = {}) {
   replay.on("hurt", options => { showDamageFlash(options); replayHurt = player.hurtTimer; });
   replay.on("tracer", (start, end, gun) => spawnBulletTracer(start, end, gun));
   replay.on("ring", (id, x, z, radius, color, charge, opts) => replayRings.set(id, spawnTelegraphRing(x, z, radius, color, charge, opts)));
+  replay.on("ringAt", (id, x, z, radius) => {
+    const ring = replayRings.get(id);
+    if (ring) { ring.mesh.position.x = x; ring.mesh.position.z = z; ring.radius = radius; }
+  });
   replay.on("ringEnd", (id, how) => {
     const ring = replayRings.get(id);
     if (!ring) return;
@@ -27634,7 +27645,8 @@ async function spawnEnemies(wave, options: any = {}) {
     if (wave !== undefined) { const rec = list.filter(r => r.wave === wave).pop(); return rec ? replayScreen.open(rec) : false; }
     return { playing: replay.playing, recording: replay.recording && { wave: replay.recording.wave, seconds: +replay.recording.duration.toFixed(1), megabytes: +(replay.recording.bytes / 1e6).toFixed(1) },
       kept: list.map(r => ({ wave: r.wave, seconds: +r.duration.toFixed(1), frames: r.frames, bodies: r.actors.length, events: r.events.length, megabytes: +(r.bytes / 1e6).toFixed(1), outcome: r.outcome, full: r.full })),
-      status: replay.status() && { t: replay.status()!.t, speed: replay.status()!.speed, paused: replay.status()!.paused } };
+      status: replay.status() && { t: replay.status()!.t, speed: replay.status()!.speed, paused: replay.status()!.paused },
+      marks: [...replayRings.values()].map(r => [+r.mesh.position.x.toFixed(1), +r.mesh.position.z.toFixed(1)]) };
   };
 
   const animationLabMode = new URLSearchParams(window.location.search).has("animationLab");

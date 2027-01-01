@@ -727,7 +727,7 @@ Never a free camera: the view is always the player's own camera as it was, and V
   enemy body, change-only (a still bone costs one key), plus the camera BEFORE the look-back swing (`replayEye`, taken in `updateCameraFX`) and the
   HUD numbers. Playback moves the same objects and puts everything back afterwards; `animate()` hands the whole frame to it, so the fight stands still.
 - **Effects are recorded where they start**: `replay.wrap(object, method, kind)` for `audio.play` (not loops, menu or music), `particleFX.emit/spawn`,
-  bullet holes, arcs, strikes, `celestialFX`, armour debris; `replay.note(...)` + `replay.on(...)` for tracers and warning rings (their ends too).
+  bullet holes, arcs, strikes, `celestialFX`, armour debris; `replay.note(...)` + `replay.on(...)` for tracers and warning rings (their moves and ends too).
   Effects started inside a recorded one are not recorded again. A new kind of effect that is not under one of these needs its own wrap or note,
   or it is missing from replays. Material fades and moving props are not recorded.
   - A frame also keeps the shared flash light (`gunFlash`) and the exposure, and the camera meters during playback as in play; the red hurt flash and
