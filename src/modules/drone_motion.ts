@@ -77,14 +77,14 @@ export function mixMove(pose: MotionPose, move: Move | undefined, time: number, 
       const a = f * 4, b = a + 4, same = track[a] * track[b] + track[a + 1] * track[b + 1] + track[a + 2] * track[b + 2] + track[a + 3] * track[b + 3] < 0 ? -k : k;
       x = track[a] * (1 - k) + track[b] * same; y = track[a + 1] * (1 - k) + track[b + 1] * same; z = track[a + 2] * (1 - k) + track[b + 2] * same; s = track[a + 3] * (1 - k) + track[b + 3] * same;
     }
-    const n = 1 / (Math.hypot(x, y, z, s) || 1); x *= n; y *= n; z *= n; s *= n;
+    const n = 1 / (Math.sqrt(x * x + y * y + z * z + s * s) || 1); x *= n; y *= n; z *= n; s *= n;
     // The short way round, at an even pace.
     let dot = q[o] * x + q[o + 1] * y + q[o + 2] * z + q[o + 3] * s;
     if (dot < 0) { dot = -dot; x = -x; y = -y; z = -z; s = -s; }
     let from = 1 - w, to = w;
     if (dot < .9995) { const angle = Math.acos(dot), sin = Math.sin(angle); from = Math.sin(from * angle) / sin; to = Math.sin(to * angle) / sin; }
     x = q[o] * from + x * to; y = q[o + 1] * from + y * to; z = q[o + 2] * from + z * to; s = q[o + 3] * from + s * to;
-    const m = 1 / (Math.hypot(x, y, z, s) || 1); q[o] = x * m; q[o + 1] = y * m; q[o + 2] = z * m; q[o + 3] = s * m;
+    const m = 1 / (Math.sqrt(x * x + y * y + z * z + s * s) || 1); q[o] = x * m; q[o + 1] = y * m; q[o + 2] = z * m; q[o + 3] = s * m;
     const t = j * 3, move3 = move.shift[j];
     for (let axis = 0; axis < 3; axis++) {
       const v = move3 ? move3[f * 3 + axis] * (1 - k) + move3[f * 3 + 3 + axis] * k : 0;

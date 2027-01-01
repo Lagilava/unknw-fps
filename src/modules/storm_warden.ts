@@ -107,11 +107,12 @@ function joinLights(THREE: any, mergeGeometries: any, parts: any[]) {
   mesh.name = "StormWardenLights";
   mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = false;
   mesh.onBeforeRender = (_renderer: any, _scene: any, camera: any) => {
-    parts.forEach((part, i) => {
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
       seen.multiplyMatrices(camera.matrixWorldInverse, part.matrixWorld).toArray(at.value, i * 16);
       const { color, opacity } = part.material;
       tint.value[i * 4] = color.r; tint.value[i * 4 + 1] = color.g; tint.value[i * 4 + 2] = color.b; tint.value[i * 4 + 3] = part.visible ? opacity : 0;
-    });
+    }
   };
   for (const part of parts) part.layers.disableAll();
   return mesh;

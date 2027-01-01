@@ -84,26 +84,38 @@ export function createWeaponHandFitter() {
 
   // Child transforms change during dual-pistol reloads and after async asset
   // replacement. Rebuild once per pose, reusing the buffer for all IK passes.
-  const samples: number[] = [];
+  // Written in place, never pushed: growing a list anew for every gunman was a tenth of a big fight's thrown-away memory.
+  let samples = new Float64Array(6000), sampled = 0;
+  const pointsOf = new WeakMap<any, Float32Array>(); // the same corners of each shape, picked out once
   let headActive=false;
   function headSamples(gun) {
-    samples.length=0;
-    gun.updateMatrixWorld(true); inverse.copy(gun.matrixWorld).invert(); const pts=samples;
+    sampled = 0;
+    gun.updateMatrixWorld(true); inverse.copy(gun.matrixWorld).invert();
     gun.traverse(o => {
       if (!o.isMesh || !o.geometry?.attributes?.position) return;
       for (let parent = o; parent && parent !== gun; parent = parent.parent) {
         if (!parent.visible || parent === gun.userData.fpHands?.left || parent === gun.userData.fpHands?.right) return;
       }
-      const pos = o.geometry.attributes.position, step = Math.max(1, Math.floor(pos.count / 400));
-      matrix.multiplyMatrices(inverse, o.matrixWorld);
-      for (let i = 0; i < pos.count; i += step) { samplePoint.fromBufferAttribute(pos, i).applyMatrix4(matrix); pts.push(samplePoint.x, samplePoint.y, samplePoint.z); }
+      let points = pointsOf.get(o.geometry);
+      if (!points) {
+        const pos = o.geometry.attributes.position, step = Math.max(1, Math.floor(pos.count / 400)), list: number[] = [];
+        for (let i = 0; i < pos.count; i += step) { samplePoint.fromBufferAttribute(pos, i); list.push(samplePoint.x, samplePoint.y, samplePoint.z); }
+        pointsOf.set(o.geometry, points = new Float32Array(list));
+      }
+      if (sampled + points.length > samples.length) { const more = new Float64Array((sampled + points.length) * 2); more.set(samples); samples = more; }
+      const e = matrix.multiplyMatrices(inverse, o.matrixWorld).elements; // turned and moved, never in perspective
+      for (let i = 0; i < points.length; i += 3) {
+        const x = points[i], y = points[i + 1], z = points[i + 2];
+        samples[sampled++] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        samples[sampled++] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        samples[sampled++] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      }
     });
-    return pts;
   }
   // Deepest penetration of the gun into the head sphere (0 when clear) and the gun point that is deepest.
   function headPenetration(gun, head) {
     const pts = samples; let deepest = 0;
-    for (let i = 0; i < pts.length; i += 3) {
+    for (let i = 0; i < sampled; i += 3) {
       samplePoint.set(pts[i], pts[i + 1], pts[i + 2]).applyMatrix4(gun.matrixWorld);
       const depth = HEAD_RADIUS + HEAD_MARGIN - samplePoint.distanceTo(head);
       if (depth > deepest) { deepest = depth; nearest.copy(samplePoint); }

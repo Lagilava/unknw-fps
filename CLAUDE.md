@@ -1385,6 +1385,8 @@ Rules:
   glows at opacity 0 are left out (`__rbDarkGlows`), and a material shared by skinned, instanced and plain meshes gets a twin per kind, or three picks its shader anew at every draw.
 - **Big work is spread over frames**: the street's sunlight volume is mixed in eight pieces (`work()` in `street_light.ts`), a chapter's music is decoded one file at a time, and the Archive redraws only while it is open.
   The simulation takes one step a frame down to 29 fps (`LONGEST_STEP`), so a late frame does not cost two.
+- **Throwaway memory counts** (a big fight made 1.3 MB a frame, now 0.9): in code run per bone, per corner or per enemy use `Math.sqrt`, not `Math.hypot`, never grow a list anew each frame, and do not let an
+  inner function change the outer one's numbers. Lists that thousands of parts keep must not all grow in the same frame: that made the replay recorder stop a fight for 15 ms now and then (`Keys` in `replay.ts`).
 - **Never call `worldToLocal`, `getVertexPosition` or `updateWorldMatrix` once per corner**: that made every drone's death take 35 ms. Work out one matrix per bone (`startDeath` in `storm_warden.ts`).
 - **Phones fill the enemy pools at the start too**, with at least one of each worker. The avenue's reflection picture (`street_probe.ts`) is not taken on Very low, and on levels without the composer it only holds
   what its first picture held: there the screen and that picture need a program each, and rain or crew linked theirs in the middle of a wave.
