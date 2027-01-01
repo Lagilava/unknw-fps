@@ -11,8 +11,8 @@ type Obj = any;
 
 /** Frames a second kept. Playback draws between them, so this is smoothness of fast moves, not frame rate. */
 export const REPLAY_RATE = 30;
-/** Bodies further than this from the camera are kept a third as often. */
-const NEAR = 32;
+/** Bodies further than this from the camera are kept half as often, and those beyond FAR a third as often. They take turns. */
+const NEAR = 12, FAR = 32;
 /** How long the fall is kept after the player goes down, and how much of the wave clear. */
 export const REPLAY_TAIL = 3.5;
 
@@ -23,28 +23,34 @@ export const VIEW = {
 } as const;
 export const VIEW_SIZE = 24;
 
+const NO_FRAMES = new Uint32Array(0), NO_VALS = new Float32Array(0);
+let onlyFrame = NO_FRAMES; // shared by everything first seen in the same frame, never written to again
+
 /** One value over time, kept only where it changed. */
 class Keys {
-  frames = new Uint32Array(2);
-  vals: Float32Array;
+  // Made only when something moves: an enemy has a hundred parts, most of them never do, and a whole wave comes at once.
+  frames = NO_FRAMES;
+  vals = NO_VALS;
   n = 0;
   private last: Float32Array;
   private prev: Float32Array;
   private prevFrame = -1;
   constructor(readonly w: number, readonly thr: number, readonly quat = false) {
-    this.vals = new Float32Array(2 * w);
-    this.last = new Float32Array(w);
-    this.prev = new Float32Array(w);
+    this.last = this.prev = NO_VALS;
   }
   get bytes() { return this.frames.byteLength + this.vals.byteLength; }
   private store(frame: number, v: ArrayLike<number>) {
-    if (this.n === this.frames.length) {
-      const frames = new Uint32Array(this.n * 2); frames.set(this.frames); this.frames = frames;
-      const vals = new Float32Array(this.n * 2 * this.w); vals.set(this.vals); this.vals = vals;
+    const n = this.n, w = this.w;
+    if (n === this.frames.length) {
+      // What moves at all moves often: from one straight to 64, as thousands of these growing 2, 4, 8, 16, 32 held up fights.
+      const room = Math.max(64, n * 2);
+      const frames = new Uint32Array(room); frames.set(this.frames); this.frames = frames;
+      const vals = new Float32Array(room * w); vals.set(this.vals); this.vals = vals;
     }
-    this.frames[this.n] = frame;
-    for (let i = 0; i < this.w; i++) { this.vals[this.n * this.w + i] = v[i]; this.last[i] = v[i]; }
-    this.n++;
+    this.frames[n] = frame;
+    const vals = this.vals, last = this.last;
+    for (let i = 0, o = n * w; i < w; i++) last[i] = vals[o + i] = v[i];
+    this.n = n + 1;
   }
   /** Returns the bytes this push added. `v` may be turned round (a quaternion and its negative are one turn). */
   push(frame: number, v: Float32Array): number {
@@ -54,17 +60,23 @@ class Keys {
       for (let i = 0; i < 4; i++) dot += v[i] * this.last[i];
       if (dot < 0) for (let i = 0; i < 4; i++) v[i] = -v[i];
     }
-    if (!this.n) this.store(frame, v);
-    else {
+    if (!this.n) {
+      // One small list for all three until it moves: the second key copies them out (store grows) before anything changes.
+      this.vals = this.last = this.prev = v.slice(0, w);
+      this.frames = onlyFrame[0] === frame ? onlyFrame : (onlyFrame = new Uint32Array([frame]));
+      this.n = 1;
+    } else {
       let moved = false;
       for (let i = 0; i < w; i++) if (Math.abs(v[i] - this.last[i]) > this.thr) { moved = true; break; }
       if (moved) {
+        if (this.prev === this.last) this.prev = this.last.slice();
         // The frame before the move, so the line drawn between keys starts when the move did.
         if (this.prevFrame > this.frames[this.n - 1]) this.store(this.prevFrame, this.prev);
         this.store(frame, v);
       }
     }
-    this.prev.set(v); this.prevFrame = frame;
+    if (this.prev !== this.last) this.prev.set(v);
+    this.prevFrame = frame;
     return (this.n - before) * (4 + 4 * w);
   }
   private find(f: number) {
@@ -291,12 +303,13 @@ export function createReplay(THREE: any, hooks: ReplayHooks) {
     if (body) keepActor(actorFor(body, false), frame, true);
     for (const a of attachSet) keepActor(actorFor(a, true), frame, true);
     const present = new Set<Obj>();
+    let turn = 0;
     for (const root of hooks.enemies()) {
       if (!root || present.has(root)) continue;
       present.add(root);
       const actor = actorFor(root, false);
-      const far = Math.hypot(root.position.x - eye.x, root.position.z - eye.z) > NEAR;
-      keepActor(actor, frame, !far || frame - actor.kept >= 3);
+      const away = Math.hypot(root.position.x - eye.x, root.position.z - eye.z), every = away > FAR ? 3 : away > NEAR ? 2 : 1;
+      keepActor(actor, frame, frame - actor.kept >= every && (frame - actor.kept > every || (frame + turn++) % every === 0));
     }
     // Bodies that left the world since: say so once, or they would stand there to the end.
     for (const actor of r.actors) if (!actor.attached && actor.root !== body && !present.has(actor.root)) {

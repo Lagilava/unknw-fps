@@ -238,7 +238,7 @@ export const PEOPLE: Person[] = [
   { id: "warden", wave: 10, name: "Warden", role: "One of the show's star machines",
     bio: "Watch the ground under your feet. The Warden burns the spot it marks, so move as soon as the mark appears.", line: "" },
   { id: "seraph", wave: 10, name: "Seraph", role: "One of the show's star machines",
-    bio: "When the Seraph disappears, check your flanks. It strikes from beside you.", line: "" },
+    bio: "When the Seraph disappears, look behind you. It lets you see it once, then it strikes from your back.", line: "" },
   { id: "cherub", wave: 10, name: "Cherub", role: "One of the show's star machines",
     bio: "The Cherub closes in the safe area around you. Its pulse can briefly disable sprinting and reloading.", line: "" },
 ];

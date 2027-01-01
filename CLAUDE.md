@@ -449,9 +449,16 @@ Earned the hard way on the flamethrower:
   aiPhase in `storm_warden.js`. Clones move via a virtual-WASD resolver mirroring the
   player's key mechanics; zombies layer an upper-body attack clip over running legs.
 - **Angel ability kits** (telegraph-ring pool + pooled lightning only — no new lights):
-  Warden = Judgment Lance / Rolling Barrage / knockback Bulwark; Seraph = Blink Strike
-  (phase-out → flank arrival) / Afterimage Feint; Cherub = Sanctuary Collapse (shrinking
-  safe ring) / Null Field EMP (disables sprint+reload via `player.nullLockTimer`).
+  Warden = Judgment Lance / Rolling Barrage / knockback Bulwark; Seraph = the hunt (below) / Afterimage Feint; Cherub = Sanctuary Collapse (shrinking
+  safe ring) / Null Field EMP (disables sprint+reload via `player.nullLockTimer`). Only the Seraph teleports.
+- **The Seraph's hunt** (`modules/ai/seraph_hunt.ts`; asked for: its teleport was "underutilised and should be much more menacing"; the old one never hit anybody). It comes apart, is gone,
+  stands 7 to 10 m in front of you and stares (none, one or two times), is gone again, and comes out behind you, low enough to look you in the face (`enemy.stoop`), for one blade stroke.
+  - Every step can be read: sparks run over the floor to the next place, the `stalk` sound and a mark on the ground say where it comes out, a ring shows its reach. Stepping out, rolling or
+    breaking its stance beats it, and then it stands still for .9 s. Keep those ways out if you change a number in `HUNT`.
+  - While it is gone (`isAway`, `phaseOut` 2 or 3) it is really not there: no body, health bar, radar mark, hum, or hits. Anything new that finds enemies must ask `isAway`.
+  - It uses the drone's own Blender moves. Guests work out the ground warnings themselves (`warnGuest`). Test: `seraph-hunt.test.cjs` in `npm run test:enemies`.
+- **The Cherub's reach** (asked for: "area of effect is too small"): the null field is 8.5 m and takes `EMP_SECONDS` (also written in `storm_warden.ts` and `celestial_fx.ts`) to fill, so it can be
+  outrun; its bolts (`SKY_STRIKE`) fall up to 12 m out and never into the shelter.
 - **Using the Pack-a-Punch and the mystery box** (asked for: both "lack luster"; "from an animation standpoint what could make it way better?"). The player walks up, feeds the
   gun to the press with both hands and grabs it back, or throws the lid up and takes the gun out of the air, while the camera stands aside. About 2.8 s and 4 s.
   - `modules/workbench.ts` is the one clock (press, shutter, lid, the guns that come up), without three.js. The press falls on the two hammer blows of `pack_upgrade`: that sound
@@ -1396,6 +1403,8 @@ Rules:
   glows at opacity 0 are left out (`__rbDarkGlows`), and a material shared by skinned, instanced and plain meshes gets a twin per kind, or three picks its shader anew at every draw.
 - **Big work is spread over frames**: the street's sunlight volume is mixed in eight pieces (`work()` in `street_light.ts`), a chapter's music is decoded one file at a time, and the Archive redraws only while it is open.
   The simulation takes one step a frame down to 29 fps (`LONGEST_STEP`), so a late frame does not cost two.
+- **Throwaway memory counts** (a big fight made 1.3 MB a frame, now 0.9): in code run per bone, per corner or per enemy use `Math.sqrt`, not `Math.hypot`, never grow a list anew each frame, and do not let an
+  inner function change the outer one's numbers. Lists that thousands of parts keep must not all grow in the same frame: that made the replay recorder stop a fight for 15 ms now and then (`Keys` in `replay.ts`).
 - **Never call `worldToLocal`, `getVertexPosition` or `updateWorldMatrix` once per corner**: that made every drone's death take 35 ms. Work out one matrix per bone (`startDeath` in `storm_warden.ts`).
 - **Phones fill the enemy pools at the start too**, with at least one of each worker. The avenue's reflection picture (`street_probe.ts`) is not taken on Very low, and on levels without the composer it only holds
   what its first picture held: there the screen and that picture need a program each, and rain or crew linked theirs in the middle of a wave.

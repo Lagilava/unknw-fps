@@ -162,17 +162,17 @@ export function keepStillShadows(THREE: typeof ThreeTypes, renderer: any) {
     for (const o of moving) {
       if (o.isInstancedMesh || !o.isMesh) return null;
       let r = SKIN_MARGIN, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      const reach = () => {
-        centre.applyMatrix4(cam.matrixWorldInverse);
-        x0 = Math.min(x0, centre.x); x1 = Math.max(x1, centre.x); y0 = Math.min(y0, centre.y); y1 = Math.max(y1, centre.y);
-      };
       if (o.isSkinnedMesh) {
         // A rig's origin says little about where its body is: go by the bones.
-        for (const bone of o.skeleton.bones) { centre.setFromMatrixPosition(bone.matrixWorld); reach(); }
+        for (const bone of o.skeleton.bones) { // in line: a helper that changed these numbers made every one of them an object
+          centre.setFromMatrixPosition(bone.matrixWorld).applyMatrix4(cam.matrixWorldInverse);
+          x0 = Math.min(x0, centre.x); x1 = Math.max(x1, centre.x); y0 = Math.min(y0, centre.y); y1 = Math.max(y1, centre.y);
+        }
       } else {
         if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
         sphere.copy(o.geometry.boundingSphere).applyMatrix4(o.matrixWorld);
-        centre.copy(sphere.center); r = sphere.radius + .1; reach();
+        centre.copy(sphere.center).applyMatrix4(cam.matrixWorldInverse); r = sphere.radius + .1;
+        x0 = x1 = centre.x; y0 = y1 = centre.y;
       }
       const b: Box = [
         Math.max(0, Math.floor((x0 - r - cam.left) * perMetre)), Math.max(0, Math.floor((y0 - r - cam.bottom) * perMetreY)),

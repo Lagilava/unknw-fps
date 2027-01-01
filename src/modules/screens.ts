@@ -74,8 +74,8 @@ const STEPS = [
 ];
 const THREATS = [
   ["warden", "Siege Drone", "Slow, with a lot of armour. It marks the ground and then burns it, so keep moving sideways."],
-  ["seraph", "Blink Seraph", "Disappears, then attacks from beside you. Turn around as soon as it goes."],
-  ["cherub", "Null Cherub", "Shrinks the safe ground around you, and can stop you sprinting and reloading."],
+  ["seraph", "Blink Seraph", "Vanishes, shows itself for a moment, then strikes from behind. When it is gone, turn round and keep moving."],
+  ["cherub", "Null Cherub", "Shrinks the safe ground around you. Run when the ground lights up under it: that stops you sprinting and reloading."],
   ["clone", "Cloned Ghost", "Runs, hides and shoots like another player. Get behind something before you reload."],
 ];
 /** Numbered on the plan by renderOverlayScan, in this order. */

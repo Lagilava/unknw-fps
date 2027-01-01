@@ -97,12 +97,12 @@ const noise = (a: number, b: number) => { const s = Math.sin(a * 127.1 + b * 311
 /** Halved and pushed aside `deep` times: 2^deep pieces, as rough close up as from afar. */
 function jagged(a: P3, b: P3, deep: number, rough: number, floor = -1e3): Float32Array {
   const n = 1 << deep, p = new Float32Array((n + 1) * 3);
-  p.set([a.x, a.y, a.z], 0); p.set([b.x, b.y, b.z], n * 3);
+  p[0] = a.x; p[1] = a.y; p[2] = a.z; p[n * 3] = b.x; p[n * 3 + 1] = b.y; p[n * 3 + 2] = b.z;
   for (let step = n; step > 1; step >>= 1) {
     const h = step >> 1;
     for (let i = h; i < n; i += step) {
       const l = (i - h) * 3, r = (i + h) * 3, o = i * 3;
-      const dx = p[r] - p[l], dy = p[r + 1] - p[l + 1], dz = p[r + 2] - p[l + 2], long = Math.hypot(dx, dy, dz) || 1e-4;
+      const dx = p[r] - p[l], dy = p[r + 1] - p[l + 1], dz = p[r + 2] - p[l + 2], long = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-4;
       // Pushed square to the line, by a share of its own length.
       let ux = bell(), uy = bell(), uz = bell(); const d = (ux * dx + uy * dy + uz * dz) / (long * long);
       ux -= dx * d; uy -= dy * d; uz -= dz * d;
