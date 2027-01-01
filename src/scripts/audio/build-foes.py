@@ -369,6 +369,24 @@ def hunt():
     out(f'seraph_stalk_{i+1}',place(L,*it,(swell,-4,0),(bowed(stop,(0,-9),(stop,-4+2*i),k=i,atk=.5,grit=10,rel=.006),-7,0)),-13,'hit',window=.15)
 
 @g
+def drop():
+  """The Warden's drop, on the seconds of src/modules/ai/warden_drop.ts: folds up 0, tears itself off the ground .5, hangs over you, the mark
+  stops 2.0 and everything it has goes up into its fists; it lets go 2.45, and there is nothing but air until it lands 2.65."""
+  D,A=73.4,55.0; L=2.65
+  def air(a,b,lo,hi,k=0):
+    n=int((b-a)*SR); u=np.linspace(0,1,n)[:,None].astype(np.float32); x=np.tile(m(398077,.2+.3*k,3.2),(2,1))[:n]; return bp(x,*lo)*(1-u)+bp(x,*hi)*u,u
+  for i in range(2):
+    up,u=air(0,.95,(200,1100),(700,5000),i); up=level(up*(u**.6)*(1-u)**.8,-14)
+    hang,u=air(0,1.5,(140,800),(260,1500),i); hang=level(hang*(.3+.7*u),-14)
+    n=int(.45*SR); t=np.arange(n)/SR; ph=2*np.pi*np.cumsum(60*(210/60)**(t/.45))/SR; wind=np.stack([sum(np.sin(k*ph)/k**.8 for k in range(1,7))]*2,1).astype(np.float32)*((t/.45)**1.3)[:,None].astype(np.float32)
+    fall,u=air(0,.2,(300,1500),(1500,9000),i); fall=level(fall*u,-14)
+    out(f'warden_soar_{i+1}',place(L,(clamp(-9,i),-3,0),(creak(i,-12),-6,.12),(shape(pitch(at(406197,.31,1.2),-4-i),.3),-2,.48),(up,-1,.45),(horn(A,.9,sag=-4,k=i,grit=13,atk=.03,rel=.2),0,.5),
+      (hang,-10,.95),(horn(D*(1,.75)[i],1.0,k=i+1,sag=-.6,grit=11,atk=.25,rel=.15),-4,1.2),(clamp(-7,1),-6,2.0),(fade(level(wind,-14),.02,.01),-4,2.0),(fade(fall,.01,.004),-1,2.45)),-12.5,'hit',window=.25)
+    rush=np.tile(m(398077,.5+.4*i,3.2),(1,1))[:int(.9*SR)]; u=np.linspace(0,1,len(rush))[:,None].astype(np.float32); rush=level((bp(rush,120,700)*(1-u)+bp(rush,500,3500)*u)*(1-u)**1.4,-14)
+    out(f'warden_crash_{i+1}',mix((shape(pitch(at(406197,.31,1.2),-9-i),.4),0),(shape(pitch(at(48980,.05,.8),-9),.25),-2),(shape(pitch(at(*((386306,.05),(386238,.05))[i],.5),-8),.2),-2),
+      (level(sweep(120,30,.9,.28),-14),-3),(rush,-7,.03),(lp(m(396240,.9,2.6),7000),-11,.25),(creak(i,-13),-9,.7)),-9.5,'big',window=.15)
+
+@g
 def fallen():
   """The Warden's link is cut. The Seraph: one string snaps, the note slides off its pitch, and its beat comes apart."""
   out('seraph_lost_1',place(2.3,(blade(1,3,.22),-1,0),(click(1,2),0,0),(bowed(1.3,(0,12),(.1,4),(.35,5),(1.3,-9),k=1,grit=12,rel=.45),-1,.05),

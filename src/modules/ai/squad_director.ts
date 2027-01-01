@@ -255,7 +255,7 @@ export function createSquadDirector(world: World) {
     },
     release: (e: Fighter, type?: AttackType) => attacks.release(e, type),
     /** Its blow falls `seconds` from now: nothing else big may start on that player until it has. */
-    lands: (e: Fighter, seconds: number) => attacks.lands(e.mind?.target?.id || "", "teleport", now + seconds),
+    lands: (e: Fighter, seconds: number, type: AttackType = "teleport") => attacks.lands(e.mind?.target?.id || "", type, now + seconds),
 
     /**
      * What someone does at its place: up and shooting, down and waiting, in turns that nobody else keeps time with.

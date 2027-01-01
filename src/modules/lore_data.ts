@@ -236,7 +236,7 @@ export const PEOPLE: Person[] = [
     bio: "She lives downstairs. She says you owe nine months, not eight. She also leaves a plate of dinner outside your sister's door most nights, and says it's leftovers.",
     line: "Take her up some dinner." },
   { id: "warden", wave: 10, name: "Warden", role: "One of the show's star machines",
-    bio: "Watch the ground under your feet. The Warden burns the spot it marks, so move as soon as the mark appears.", line: "" },
+    bio: "Watch the ground under your feet. The Warden's mark follows you. Move the moment it stops, and if the Warden flies up, run.", line: "" },
   { id: "seraph", wave: 10, name: "Seraph", role: "One of the show's star machines",
     bio: "When the Seraph disappears, look behind you. It lets you see it once, then it strikes from your back.", line: "" },
   { id: "cherub", wave: 10, name: "Cherub", role: "One of the show's star machines",

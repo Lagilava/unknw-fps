@@ -11,11 +11,12 @@ const LIMITS: Record<AttackType, { most: (n: number) => number; gap: number; hol
   area: { most: () => 1, gap: 2, hold: 9 },
   emp: { most: () => 1, gap: .9, hold: 1.5 },
   teleport: { most: () => 1, gap: 1.1, hold: 5 },
+  drop: { most: () => 1, gap: 4, hold: 4 },
   burst: { most: n => n >= 9 ? 3 : 2, gap: .12, hold: 1.5 },
   melee: { most: n => n >= 8 ? 3 : 2, gap: .14, hold: .9 },
 };
 /** What needs the whole of the player's attention. None of these may start within REACT of another. */
-const DEMANDING: AttackType[] = ["heavy", "emp", "teleport", "area"], REACT = .55;
+const DEMANDING: AttackType[] = ["heavy", "emp", "teleport", "area", "drop"], REACT = .55;
 
 export function createAttackCoordinator() {
   const held: AttackReservation[] = [], last = new Map<string, number>();

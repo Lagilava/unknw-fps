@@ -117,6 +117,7 @@ import { createSquadDirector, type SquadDirector } from "./modules/ai/squad_dire
 import { SHOCK_ACTS } from "./modules/ai/warden_fall";
 import { ACTS, CALLS, dodgeSpeed, isCall, isDodge } from "./modules/ai/squad_calls";
 import { GONE, HUNT, LAST, shows, startHunt, stepHunt, travelled } from "./modules/ai/seraph_hunt";
+import { DROP, DROP_STAGES, startDrop, stepDrop, heightOf, bodyAt, waveReaches, lanceLock, lanceAim, barrageShells, shellAt, BARRAGE } from "./modules/ai/warden_drop";
 import { characterOf } from "./modules/ai/crew_characters";
 import { watchProgress, wayOut } from "./modules/ai/navigation_recovery";
 import { createAiDebug } from "./modules/ai/ai_debug";
@@ -9756,7 +9757,7 @@ function createLightningEffect() {
   }
   function solidToPlayer(enemy) {
     if (!enemy?.alive || !enemy.mesh || enemy.mesh.visible === false || enemy === player.heldBy) return false;
-    if ((enemy.phaseOut || 0) > .5 || (enemy.strike?.held && holding(enemy.strike))) return false;
+    if ((enemy.phaseOut || 0) > .5 || (enemy.soar || 0) > 1.6 || (enemy.strike?.held && holding(enemy.strike))) return false;
     if (game.state !== "playing" || player.pvpDead || cutscene.active) return false;
     return player.jumpOffset < (enemy.mesh.userData.collisionMaxY ?? PLAYER_H) - .25;          // up on a crate, above their shoulders
   }
@@ -10196,7 +10197,7 @@ function createLightningEffect() {
       case "anchor":  enemy.aiAdvanceMul = winding ? 0.0 : 0.42; enemy.aiLateralMul = winding ? 0 : 0.6; break;
       case "recover": enemy.aiAdvanceMul = 0.3;  enemy.aiLateralMul = 6.0;  break; // hard sideways drift
     }
-    enemy.aiRetreat = false; // too-close retreat handled by the siege smart plan
+    enemy.aiRetreat = false; // it never gives ground
   }
 
   // Blink Seraph: teleporting skirmisher. Orbits an attack band (~5–11 m) with heavy
@@ -10312,8 +10313,9 @@ function createLightningEffect() {
     let target = null;
     if (siegeTooClose) {
       target = {
-        x: enemy.mesh.position.x - dirNormX * 4.5 + -dirNormZ * enemy.unstuckTurnDir * 2.1,
-        z: enemy.mesh.position.z - dirNormZ * 4.5 + dirNormX * enemy.unstuckTurnDir * 2.1,
+        // It gives no ground: it goes round you and the next discharge is at arm's length.
+        x: enemy.mesh.position.x - dirNormZ * enemy.unstuckTurnDir * 3,
+        z: enemy.mesh.position.z + dirNormX * enemy.unstuckTurnDir * 3,
       };
     } else if (canDirectChase) {
       target = { x: enemy.lastSeenX, z: enemy.lastSeenZ };
@@ -11843,7 +11845,7 @@ function createLightningEffect() {
     enemy.impact = null;
     enemy.deathVisualRemaining = 0;
     enemy.verticalLift = 0;
-    enemy.stoop = 0;
+    enemy.stoop = enemy.soar = enemy.soarFall = 0;
     enemy.liftTimer = 0.65 + Math.random() * 1.6;
     enemy.liftPhase = 0;
     enemy.liftDuration = 0;
@@ -11942,6 +11944,8 @@ function createLightningEffect() {
     enemy.blinkHold = 0;
     enemy.phaseOut = 0;
     enemy.hunt = null;
+    if (enemy.dropRing) releaseTelegraphRing(enemy.dropRing);
+    enemy.drop = enemy.dropRing = null; enemy.dropEarly = false; enemy.dropPhase = 0; enemy.dropCooldown = 4 + Math.random() * 4;
     enemy.feintCooldown = 1 + Math.random();
     if (enemy.mesh.userData.clonedGhost) {
       enemy.mesh.userData.clonedGhost.muzzleTimer = 0;
@@ -12374,14 +12378,14 @@ async function spawnEnemies(wave, options: any = {}) {
   const impactChestTmp = new THREE.Vector3();
   /** What it is in the middle of: that decides how easily it is knocked out of it. */
   function enemyAction(enemy): BodyAction {
-    if (enemy.lightningWindUp > 0 || enemy.empWindUp > 0) return "windUp";
+    if (enemy.lightningWindUp > 0 || enemy.empWindUp > 0 || (enemy.drop && enemy.drop.stage !== "spent")) return "windUp";
     if (enemy.barrageActive) return "barrage";
     if (enemy.megaBlastTimer > 0) return "channel";
     return "none";
   }
   /** Ends whatever it was casting and takes its warnings off the ground. For a broken stance, and for a death. */
   function dropEnemyAbilities(enemy) {
-    for (const key of ["telegraphRing", "sanctuaryRing", "empRing", "blinkRing"]) {
+    for (const key of ["telegraphRing", "sanctuaryRing", "empRing", "blinkRing", "dropRing"]) {
       if (enemy[key]) { fadeTelegraphRing(enemy[key]); enemy[key] = null; }
     }
     if (enemy.barrageQueue) { for (const s of enemy.barrageQueue) fadeTelegraphRing(s.ring); enemy.barrageQueue.length = 0; }
@@ -12389,7 +12393,7 @@ async function spawnEnemies(wave, options: any = {}) {
     enemy.lightningWindUp = 0;
     enemy.empWindUp = 0;
     enemy.sanctR = 0;
-    endHunt(enemy); if (enemy.mesh) enemy.mesh.visible = true;
+    endDrop(enemy); endHunt(enemy); if (enemy.mesh) enemy.mesh.visible = true;
     if (enemy.megaBlastTimer > 0) hideMegaBlast(enemy);
     if (enemy.isProxy) return;
     if (enemy.alive) getSquadAI().release(enemy); else getSquadAI().fell(enemy);
@@ -12996,6 +13000,12 @@ async function spawnEnemies(wave, options: any = {}) {
   function sfxStrikeMark(x, z, seconds = .7) {
     audio.play("pw_strikeMark", { at: pointAt(x, .3, z), volume: .5, rate: .7 / seconds, jitter: 0, near: 6, gap: .06, priority: .7 });
   }
+  /** The Warden comes down. */
+  function sfxDropLands(enemy) {
+    enemy.mouth?.voice.stop(.05);
+    playFoe("warden_crash", pointAt(enemy.mesh.position.x, .6, enemy.mesh.position.z), { volume: 1, near: 9, jitter: 0, priority: .95 });
+    audio.duck(["music"], .5 * clamp01(1 - Math.hypot(enemy.mesh.position.x - yaw.position.x, enemy.mesh.position.z - yaw.position.z) / 24), .05, .6);
+  }
   /** A bolt from the sky, heard where it lands. */
   function sfxSkyStrike(x, z, volume = .6) {
     if (!audio.play("pw_skyStrike", { at: pointAt(x, .5, z), volume, near: 7, carry: true, gap: .06, jitter: .05, priority: .8 })) return;
@@ -13013,7 +13023,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function newEnemySound(enemy, now: number) {
     const p = enemy.mesh.position;
     return {
-      hum: null as Voice | null, charge: null as Voice | null, beam: null as Voice | null,
+      hum: null as Voice | null, charge: null as Voice | null, beam: null as Voice | null, soar: null as Voice | null, drop: 0,
       hp: enemy.hp, pulse: 0, x: p.x, z: p.z, distance: 0, walked: 0, speed: 0,
       idleAt: now + 1 + Math.random() * 5, hurtAt: 0, attackAt: 0, moveAt: 0, chaseAt: now + 1 + Math.random(), screamAt: now + 1.5, burnAt: 0,
       blow: "", gone: false, near: 0, pushAt: now + 6 + Math.random() * 8,
@@ -13022,8 +13032,8 @@ async function spawnEnemies(wave, options: any = {}) {
     };
   }
   function silenceEnemy(s: ReturnType<typeof newEnemySound>) {
-    s.hum?.stop(.5); s.charge?.stop(.08); s.beam?.stop(.3);
-    s.hum = s.charge = s.beam = null;
+    s.hum?.stop(.5); s.charge?.stop(.08); s.beam?.stop(.3); s.soar?.stop(.1);
+    s.hum = s.charge = s.beam = s.soar = null;
   }
   let enemySoundTimer = 0, nextIdleAt = 0, nextScreamAt = 0;
   /**
@@ -13077,6 +13087,12 @@ async function spawnEnemies(wave, options: any = {}) {
       if (s.distance < 6) audio.duck(["music"], .8, .12, 1.4);
     }
     s.phase = phase;
+
+    const drop = enemy.dropPhase || 0;
+    if (drop === 1 && s.drop < 1) { s.soar?.stop(.05); s.soar = own("soar", 1, { near: 9, jitter: 0, priority: .95 }); }
+    else if (!drop && s.drop > 0 && s.drop < 5) { s.soar?.stop(.08); cry("drone_fizzle", .6); }
+    if (!drop) s.soar = null;
+    s.soar?.move(at); s.drop = drop;
 
     const barrage = !!enemy.barrageActive;
     if (barrage && !s.barrage) playSpell("rollingBarrage", p.x, p.z);
@@ -14099,7 +14115,7 @@ async function spawnEnemies(wave, options: any = {}) {
     else celestialFX.burst(celestialKind(enemy.typeName),'release',getEnemyHitCenter(enemy,celestialContact),1.18);
 
     // Close → radial nova (punish crowding); otherwise → aimed arc lance.
-    if (dist < 6.2) fireWardenStormNova(enemy, px, pz, spec, targetInfo, canDamagePlayer, nodes);
+    if (enemy.castNova ?? dist < 6.2) fireWardenStormNova(enemy, px, pz, spec, targetInfo, canDamagePlayer, nodes);
     else fireWardenArcLance(enemy, px, pz, spec, targetInfo, canDamagePlayer, nodes);
 
   }
@@ -14115,15 +14131,13 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!enemy.barrageQueue) enemy.barrageQueue = [];
     const dist = Math.hypot(aimX - enemy.mesh.position.x, aimZ - enemy.mesh.position.z);
 
-    if (!enemy.barrageActive && enemy.aggroed && enemy.stability.staggered <= 0 && enemy.barrageCooldown <= 0 && dist > 7 && dist < 26 && enemy.mind?.memory) {
-      if (!getSquadAI().may(enemy, "area")) { enemy.barrageCooldown = 0.5; return; }
+    if (!enemy.barrageActive && enemy.aggroed && enemy.stability.staggered <= 0 && enemy.barrageCooldown <= 0 && dist > 4 && dist < 26 && enemy.mind?.memory) {
+      if (enemy.drop || !getSquadAI().may(enemy, "area")) { enemy.barrageCooldown = 0.5; return; }
       enemy.barrageActive = true;
       enemy.barrageSpawned = 0;
       enemy.barrageSpawnTimer = 0.35; // beat between the rise and the first ring
       enemy.barrageOriginX = enemy.mesh.position.x;
       enemy.barrageOriginZ = enemy.mesh.position.z;
-      enemy.barrageTargetX = aimX;
-      enemy.barrageTargetZ = aimZ;
       enemy.barrageCooldown = 11 + Math.random() * 3;
       enemy.liftPhase = Math.max(enemy.liftPhase || 0, 1.0);
       enemy.liftDuration = Math.max(enemy.liftDuration || 0, 2.4);
@@ -14132,17 +14146,16 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     if (!enemy.barrageActive) return;
 
-    // Queue the 4 rings sequentially, walking from mid-line toward the player.
+    // Two shells walk up to you; after that it hunts: one where you are, one where you are going.
     enemy.barrageSpawnTimer -= dt;
-    if (enemy.barrageSpawned < 4 && enemy.barrageSpawnTimer <= 0) {
-      const i = enemy.barrageSpawned++;
-      enemy.barrageSpawnTimer = 0.25;
-      const t = 0.35 + (i / 3) * 0.65;
-      const sx = enemy.barrageOriginX + (enemy.barrageTargetX - enemy.barrageOriginX) * t + (Math.random() - 0.5) * 2.4;
-      const sz = enemy.barrageOriginZ + (enemy.barrageTargetZ - enemy.barrageOriginZ) * t + (Math.random() - 0.5) * 2.4;
-      const ring = spawnTelegraphRing(sx, sz, 2.2, 0x77cfff, 0.7, { peak: 0.6 });
-      sfxStrikeMark(sx, sz, 0.7);
-      enemy.barrageQueue.push({ x: sx, z: sz, t: 0.7, ring });
+    const shells = barrageShells(game.wave);
+    enemy.barrageMercy = Math.max(0, (enemy.barrageMercy || 0) - dt);
+    if (enemy.barrageSpawned < shells && enemy.barrageSpawnTimer <= 0) {
+      const at = shellAt(enemy.barrageSpawned++, { x: enemy.barrageOriginX, z: enemy.barrageOriginZ }, { x: aimX, z: aimZ, vx: targetInfo?.vx, vz: targetInfo?.vz } as any, Math.random);
+      enemy.barrageSpawnTimer = BARRAGE.gap;
+      const ring = spawnTelegraphRing(at.x, at.z, BARRAGE.radius, 0x77cfff, BARRAGE.fuse, { peak: 0.6 });
+      sfxStrikeMark(at.x, at.z, BARRAGE.fuse);
+      enemy.barrageQueue.push({ x: at.x, z: at.z, t: BARRAGE.fuse, ring });
     }
 
     // Detonate strikes whose telegraph has elapsed.
@@ -14165,8 +14178,9 @@ async function spawnEnemies(wave, options: any = {}) {
       if (!strikeFX) spawnImpactParticles(new THREE.Vector3(s.x, 0.05, s.z), lanceUpTmp, 3, "energyImpact");
       lightingState.lightningFlash = Math.max(lightingState.lightningFlash, 0.35);
       const hd = Math.hypot(px - s.x, pz - s.z);
-      if (hd < 2.2) {
-        const dmg = (24 + Math.random() * 10) * (0.6 + (1 - hd / 2.2) * 0.5);
+      if (hd < BARRAGE.radius && enemy.barrageMercy <= 0) {
+        enemy.barrageMercy = BARRAGE.mercy; // one shell knocks you about; the next one may not finish you on the spot
+        const dmg = (24 + Math.random() * 10) * (0.6 + (1 - hd / BARRAGE.radius) * 0.5);
         const localHit = applyCoopTargetDamage(targetInfo, dmg, { staminaDamage: 14, sx: s.x, sz: s.z });
         if (localHit) {
           wardenAttackHitFeedback(targetInfo, 0.8, s.x, s.z);
@@ -14176,7 +14190,85 @@ async function spawnEnemies(wave, options: any = {}) {
         cameraFX.damageShake = Math.min(1, cameraFX.damageShake + 0.12); // near-miss concussion
       }
     }
-    if (enemy.barrageSpawned >= 4 && enemy.barrageQueue.length === 0) enemy.barrageActive = false;
+    if (enemy.barrageSpawned >= shells && enemy.barrageQueue.length === 0) enemy.barrageActive = false;
+  }
+
+  // ── THE DROP (Warden signature, modules/ai/warden_drop.ts) ──────────────────
+  const dropGround = { open: (x, z) => huntGround.open(x, z) && !dropRoofed(x, z), sky: (x, z) => !dropRoofed(x, z) };
+  function dropRoofed(x, z) {
+    const env = window.RoomBreachEnvironment;
+    for (let i = 0; i < 4; i++) if (env.roofedAt?.(scene, x + (i & 1 ? 1.4 : -1.4), z + (i & 2 ? 1.4 : -1.4))) return true;
+    return false;
+  }
+  function tryDrop(enemy, target, dist, los) {
+    if ((game.wave < DROP.first && !enemy.dropEarly) || enemy.drop || enemy.dropCooldown > 0 || !los || !enemy.aggroed || !enemy.mind || enemy.stability.staggered > 0) return;
+    if (enemy.lightningWindUp > 0 || enemy.barrageActive || enemy.act || enemy.soar > 0 || enemy.relayRushTimer > 0 || dist < DROP.near || dist > DROP.far) return;
+    const p = enemy.mesh.position;
+    // Open sky all the way, and a place to land.
+    let clear = dropGround.open(target.x, target.z);
+    for (let i = 0; i < 6 && clear; i++) clear = !dropRoofed(p.x + (target.x - p.x) * i / 6, p.z + (target.z - p.z) * i / 6);
+    if (!clear) { enemy.dropCooldown = 1; return; }
+    if (!getSquadAI().may(enemy, "drop")) { enemy.dropCooldown = .5; return; }
+    enemy.drop = startDrop(p, target); enemy.dropPhase = 1;
+    enemy.attackPulse = Math.max(enemy.attackPulse, 1.2);
+    enemy.smoothVelX = enemy.smoothVelZ = 0;
+  }
+  function endDrop(enemy) {
+    if (!enemy.drop) return;
+    enemy.drop = null; enemy.dropPhase = 0; enemy.smartPlanValid = false;
+    enemy.dropCooldown = DROP.rest[0] + Math.random() * (DROP.rest[1] - DROP.rest[0]);
+    enemy.lightningStreamTimer = Math.max(enemy.lightningStreamTimer || 0, .8);
+    enemy.barrageCooldown = Math.max(enemy.barrageCooldown || 0, 2.5);
+    if (enemy.dropRing) { fadeTelegraphRing(enemy.dropRing); enemy.dropRing = null; }
+  }
+  /** Knocked out of it up there, it simply falls. */
+  function fallBack(enemy, dt) {
+    if (!(enemy.soar > 0)) { enemy.soar = Math.min(0, (enemy.soar || 0) + dt * 1.5); return; }
+    enemy.soarFall = (enemy.soarFall || 0) + JUMP_GRAVITY * dt; enemy.soar -= enemy.soarFall * dt;
+    if (enemy.soar > 0) return;
+    const p = enemy.mesh.position;
+    enemy.soar = enemy.soarFall = 0;
+    impactFx(p.x, .08, p.z, getLightningTint(enemy).ring, 1.6, "blink");
+  }
+  /** Returns true when the player died of it. */
+  function updateDrop(enemy, target, dt) {
+    const d = enemy.drop, p = enemy.mesh.position;
+    enemy.smoothVelX = enemy.smoothVelZ = 0;
+    const event = stepDrop(d, target, dropGround, dt), at = bodyAt(d);
+    enemy.dropPhase = DROP_STAGES.indexOf(d.stage) + 1;
+    if (d.stage !== "spent") { p.x = at.x; p.z = at.z; }
+    enemy.soar = heightOf(d); enemy.soarFall = 0;
+    if (event === "over") { endDrop(enemy); return false; }
+    if (event === "rise") enemy.dropRing = spawnTelegraphRing(d.x, d.z, DROP.reach, 0x77cfff, DROP.rise + DROP.hang + DROP.lock, { peak: .6 });
+    if (event === "lock") { sfxStrikeMark(d.x, d.z, DROP.lock); getSquadAI().lands(enemy, DROP.lock, "drop"); }
+    enemy.dropRing?.mesh.position.set(d.x, .06, d.z);
+    const hd = Math.hypot(target.x - d.x, target.z - d.z);
+    if (event === "crash") {
+      enemy.isAttacking = true; enemy.attackPulse = 1.3;
+      if (enemy.dropRing) { detonateTelegraphRing(enemy.dropRing); enemy.dropRing = null; }
+      dropLands(enemy, d.x, d.z);
+      if (hd < DROP.reach) { d.passed = true; return dropHits(enemy, target, (24 + Math.random() * 8) * (1.1 - .35 * hd / DROP.reach), 10, d); }
+    } else if (waveReaches(d, hd) && (target.y ?? PLAYER_H) - PLAYER_H < DROP.hop && hasLineOfSightWorld(d.x, d.z, target.x, target.z, .16))
+      return dropHits(enemy, target, 11 + Math.random() * 4, 5.5, d);
+    return false;
+  }
+  /** Three hundred kilos out of the sky, and the wave it sends over the floor. Guests see it from `dropPhase`. */
+  function dropLands(enemy, x, z) {
+    const tint = getLightningTint(enemy);
+    impactFx(x, .08, z, tint.ring, 3.6, "strike");
+    sfxDropLands(enemy);
+    arcFX?.ring(x, .35, z, DROP.wave, tint.ring, (DROP.wave - DROP.reach) / DROP.waveSpeed, 1.2);
+    strikeFX?.shell(x, 0, z, DROP.reach * 1.3, tint.ring, .3, 0, .4);
+    if (!strikeFX) spawnImpactParticles(new THREE.Vector3(x, .05, z), lanceUpTmp, 3, "energyImpact");
+    lightingState.lightningFlash = Math.max(lightingState.lightningFlash, .45);
+    cameraFX.damageShake = Math.min(1, cameraFX.damageShake + .6 * clamp01(1 - Math.hypot(yaw.position.x - x, yaw.position.z - z) / 20));
+  }
+  function dropHits(enemy, target, damage, push, d) {
+    if (!applyCoopTargetDamage(target, damage, { staminaDamage: 18, sx: d.x, sz: d.z })) return false;
+    wardenAttackHitFeedback(target, .9, d.x, d.z);
+    const from = enemy.mesh.position, dx = target.x - from.x, dz = target.z - from.z, far = Math.hypot(dx, dz) || 1;
+    player.velX = (player.velX || 0) + dx / far * push; player.velZ = (player.velZ || 0) + dz / far * push;
+    return game.state !== "playing";
   }
 
   // ── THE HUNT (Seraph signature, modules/ai/seraph_hunt.ts) ──────────────────
@@ -22692,9 +22784,9 @@ async function spawnEnemies(wave, options: any = {}) {
         enemy.hitKnockZ = 0;
       }
 
-      freeBlockedEnemy(enemy, dt);
+      if (!(enemy.soar > 0)) freeBlockedEnemy(enemy, dt);
 
-      if (farEnemy && !enemy.hunt && ((game.frame + enemyIndex) % lowEndWaveBudget !== 0)) {
+      if (farEnemy && !enemy.hunt && !enemy.drop && !(enemy.soar > 0) && ((game.frame + enemyIndex) % lowEndWaveBudget !== 0)) {
         enemy.attackCooldown = Math.max(0, enemy.attackCooldown - dt * 0.5);
         enemy.strafeTimer = Math.max(0, enemy.strafeTimer - dt * 0.5);
         enemy.rangedCooldown = Math.max(0, (enemy.rangedCooldown || 0) - dt * 0.5);
@@ -22738,6 +22830,11 @@ async function spawnEnemies(wave, options: any = {}) {
       if (shock === "lift") enemy.attackCooldown = Math.max(enemy.attackCooldown || 0, .2);
       if (enemy.teleport && mind && squadMind.broken(enemy)) { enemy.teleportCooldown = Math.max(enemy.teleportCooldown || 0, .4); enemy.feintCooldown = Math.max(enemy.feintCooldown || 0, .4); }
       if (enemy.hunt && updateHunt(enemy, enemyTarget, dt)) return;
+      if (enemy.typeName === "Siege Drone") {   // the simple one of the lowest graphics level too
+        enemy.dropCooldown = Math.max(0, (enemy.dropCooldown || 0) - dt);
+        if (shock === "cut" || enemy.act) enemy.dropCooldown = Math.max(enemy.dropCooldown, .4);
+        if (!enemy.drop) fallBack(enemy, dt); else if (updateDrop(enemy, enemyTarget, dt)) return;
+      }
       const px = mind ? mind.beliefX : trueX;
       const pz = mind ? mind.beliefZ : trueZ;
       const focusId = enemyTarget.id ?? "alarm";
@@ -22859,10 +22956,10 @@ async function spawnEnemies(wave, options: any = {}) {
         }
 
         if (isCharacterEnemy) {
-          enemy.mesh.position.y = -(enemy.stoop || 0);
+          enemy.mesh.position.y = (enemy.soar || 0) - (enemy.stoop || 0);
           enemy.mesh.scale.setScalar(1 + enemy.attackPulse * 0.015 + (enemy.hitFlash || 0) * 0.012);
         } else {
-          enemy.mesh.position.y = profile.hoverBase + enemy.verticalLift + Math.sin(t * 0.72 + enemy.animSeed) * 0.028 + enemy.attackPulse * 0.02;
+          enemy.mesh.position.y = (enemy.soar || 0) + profile.hoverBase + enemy.verticalLift + Math.sin(t * 0.72 + enemy.animSeed) * 0.028 + enemy.attackPulse * 0.02;
           enemy.mesh.scale.setScalar(1 + enemy.attackPulse * 0.03 + (enemy.hitFlash || 0) * 0.026);
         }
         if (lodUpdate) {
@@ -22989,9 +23086,10 @@ async function spawnEnemies(wave, options: any = {}) {
           }
         }
       }
-      // Warden signature: creeping artillery line (independent of the lance cooldown).
+      // Warden signatures: the drop, and the barrage that hunts you (both apart from the bolt's cooldown).
       if (isSmartSiege && !megaBlasting) {
-        updateWardenBarrage(enemy, dt, trueX, trueZ, enemyTarget, px + (los ? (enemyTarget.vx || 0) * 0.7 : 0), pz + (los ? (enemyTarget.vz || 0) * 0.7 : 0));
+        if (!lured) tryDrop(enemy, enemyTarget, trueDist, los);
+        updateWardenBarrage(enemy, dt, trueX, trueZ, enemyTarget, px, pz);
         if (game.state !== "playing") return;
       }
       // Simple lightning strike on a fixed cooldown (no rage stream spam).
@@ -23000,11 +23098,11 @@ async function spawnEnemies(wave, options: any = {}) {
       // JUDGMENT LANCE: the Warden's ranged strike gets a long, gorgeous 0.85s
       // telegraph (rod fan flares + ground ring) and hits harder+honest for it.
       // Close-range nova keeps a short fuse; the Seraph casts at 0.45s.
-      const _windUpDuration  = isSmartSiege ? (dist < 6.2 ? 0.5 : 0.85)
+      const _windUpDuration  = isSmartSiege ? (dist < 6.2 ? 0.5 : 1)
         : enemy.typeName === "Blink Seraph" ? 0.45 : 0.34;
       const _maxCooldown     = enemy.lightning?.cooldown || 4.0;       // out-of-range clamp = full cooldown
 
-      if (enemy.hunt) { /* its blade is out, or it is not there */ }
+      if (enemy.hunt || enemy.drop) { /* its blade is out, or it is not there */ }
       else if (!megaBlasting && enemy.lightning && enemy.aggroed && los && dist <= _lightningRange) {
         if (enemy.lightningStreamTimer <= 0 && enemy.stability.staggered <= 0) {
           if (!enemy.lightningWindUp && !squadMind.may(enemy, "heavy")) enemy.lightningStreamTimer = 0.25 + Math.random() * 0.35;
@@ -23020,19 +23118,31 @@ async function spawnEnemies(wave, options: any = {}) {
             // Ground telegraph ring at the locked strike zone (self-centred for the
             // close-range nova) — the readability layer for every lightning cast.
             if (enemy.telegraphRing) releaseTelegraphRing(enemy.telegraphRing);
-            const selfCentred = isSmartSiege && dist < 6.2;
+            const selfCentred = enemy.castNova = isSmartSiege && dist < 6.2;
             const ringColor = isSmartSiege ? 0x77cfff : enemy.typeName === "Blink Seraph" ? 0xb28cff : 0x62ffd6;
             const ringRadius = selfCentred ? Math.max(5.0, (enemy.lightning.radius || 1.2) * 4.0) : (enemy.lightning.radius || 1.2) + 0.7;
             enemy.telegraphRing = spawnTelegraphRing(
               selfCentred ? enemy.mesh.position.x : px,
               selfCentred ? enemy.mesh.position.z : pz,
               ringRadius, ringColor, _windUpDuration, { peak: 0.55 });
-            if (!selfCentred) sfxStrikeMark(px, pz, _windUpDuration);
+            if (!selfCentred && !isSmartSiege) sfxStrikeMark(px, pz, _windUpDuration);
           }
           const casting = enemy.lightningWindUp > 0;
           const fuse = enemy.lightningWindUp || 0;
           enemy.lightningWindUp = Math.max(0, fuse - dt);
-          if (arcFX && isSmartSiege && dist >= 6.2 && fuse >= .08 && enemy.lightningWindUp < .08 && enemy.lightningWindUp > 0 && Number.isFinite(enemy.lightningAimX)) {
+          // The Warden's mark comes after you, a little ahead of where you run, and then it stops. That is when to change your mind.
+          const lock = lanceLock(game.wave);
+          if (isSmartSiege && !enemy.castNova && fuse > lock) {
+            const aim = lanceAim({ x: enemy.lightningAimX, z: enemy.lightningAimZ }, { x: px, z: pz, vx: enemyTarget.vx, vz: enemyTarget.vz } as any, enemy.lightningWindUp, dt, game.wave);
+            enemy.lightningAimX = aim.x; enemy.lightningAimZ = aim.z;
+            enemy.telegraphRing?.mesh.position.set(aim.x, .06, aim.z);
+            if (enemy.lightningWindUp <= lock) {
+              sfxStrikeMark(aim.x, aim.z, lock);
+              getTeslaStrikeOrigin(enemy, 0, enemyShotOriginTmp);
+              arcFX?.leader(enemyShotOriginTmp, lanceAimTmp.set(aim.x, .06, aim.z), getLightningTint(enemy).ring, .12);
+            }
+          }
+          if (arcFX && isSmartSiege && !enemy.castNova && fuse >= .08 && enemy.lightningWindUp < .08 && enemy.lightningWindUp > 0 && Number.isFinite(enemy.lightningAimX)) {
             getTeslaStrikeOrigin(enemy, 0, enemyShotOriginTmp);
             arcFX.leader(enemyShotOriginTmp, lanceAimTmp.set(enemy.lightningAimX, .06, enemy.lightningAimZ), getLightningTint(enemy).ring, .08);
           }
@@ -23150,7 +23260,7 @@ async function spawnEnemies(wave, options: any = {}) {
           if (walkAction) walkAction.timeScale = SIEGE_DRONE_WALK_TIME_SCALE * (0.62 + speedT * 0.58 + enemy.attackPulse * 0.08);
 
           enemy.mesh.scale.setScalar(1 + enemy.attackPulse * 0.014 + (enemy.hitFlash || 0) * 0.012);
-          enemy.mesh.position.y = -(enemy.stoop || 0);
+          enemy.mesh.position.y = (enemy.soar || 0) - (enemy.stoop || 0);
           if (rig) {
             const rightX = Math.cos(enemy.mesh.rotation.y);
             const rightZ = -Math.sin(enemy.mesh.rotation.y);
@@ -23176,7 +23286,7 @@ async function spawnEnemies(wave, options: any = {}) {
         }
       } else {
         enemy.mesh.scale.setScalar(1 + hover * 0.026 + enemy.attackPulse * 0.065 + (enemy.hitFlash || 0) * 0.03 + wingBeat * 0.012);
-        enemy.mesh.position.y = profile.hoverBase + enemy.verticalLift + hover * 0.085 + enemy.attackPulse * 0.055 + (enemy.hitFlash || 0) * 0.04 + wingBeat * 0.025;
+        enemy.mesh.position.y = (enemy.soar || 0) + profile.hoverBase + enemy.verticalLift + hover * 0.085 + enemy.attackPulse * 0.055 + (enemy.hitFlash || 0) * 0.04 + wingBeat * 0.025;
       }
 
       if (rig && !isCharacterSiege) {
@@ -23273,7 +23383,7 @@ async function spawnEnemies(wave, options: any = {}) {
       const striking = isZombie && !lured && !megaBlasting ? updateZombieStrike(enemy, enemyTarget, trueX, trueZ, los, dt) : "";
       if (striking === "killed") return;
       if (striking) { /* the blow carries it */ }
-      else if (enemy.hunt) { /* it stands, or it is not there */ }
+      else if (enemy.hunt || enemy.drop || enemy.soar > 0) { /* it stands, it is up in the air, or it is not there */ }
       else if (enemy.act && moveDodge(enemy, dt)) { /* nor anything else while it jumps aside */ }
       else if (isZombie && dist < STAND.near - .1 && dist > .01) {                  // walk into it and it gives way: nobody goes through anybody
         const v = Math.min(4, (STAND.near - dist) * 8);
@@ -23358,8 +23468,7 @@ async function spawnEnemies(wave, options: any = {}) {
           const rushBoost = 1 + enemy.lungeBoost * profile.lungeBoost;
           let advanceMul = tooClose ? 0.8 : dist > tactics.preferRange ? tactics.aggression : 0.35;
           if (isSmartSiege) {
-            // Phase machine output (hunt/advance/anchor/recover) — the smart plan's
-            // too-close retreat still overrides so it always backs out of point-blank.
+            // Phase machine output (hunt/advance/anchor/recover). At arm's length it circles, slowly.
             advanceMul = siegeTooClose ? 0.35 : Number.isFinite(enemy.aiAdvanceMul) ? enemy.aiAdvanceMul : 1.0;
           } else if (isClonedGhost) {
             // Rifleman brain: close / band-hold / anchor-to-fire / fallback speeds.
@@ -26183,7 +26292,7 @@ async function spawnEnemies(wave, options: any = {}) {
         hi: e.netHit && now < e.netHit.until ? e.netHit.data : undefined,
         // Visual state only; clients never use this to deal ability damage.
         av: [e.lightningWindUp || 0, e.lightningWindUpDuration || 0.34,
-          e.empWindUp || 0, e.phaseOut || 0, e.megaBlastTimer || 0, e.barrageActive ? 1 : 0],
+          e.empWindUp || 0, e.phaseOut || 0, e.megaBlastTimer || 0, e.barrageActive ? 1 : 0, e.dropPhase || 0, e.drop ? +e.drop.x.toFixed(2) : 0, e.drop ? +e.drop.z.toFixed(2) : 0],
       });
     }
     const sb = pendingSpeedBonus;
@@ -26317,6 +26426,7 @@ async function spawnEnemies(wave, options: any = {}) {
       proxy.phaseOut = visualValue(3, LAST);
       proxy.megaBlastTimer = visualValue(4, 10);
       proxy.barrageActive = ability[5] === 1;
+      proxy.dropPhase = visualValue(6, DROP_STAGES.length); proxy.dropX = finiteNumber(ability[7], sx); proxy.dropZ = finiteNumber(ability[8], sz);
       setEnemyAlive(proxy, true);
       proxy.removed = false;
       proxy.deathQueued = false;
@@ -26349,7 +26459,7 @@ async function spawnEnemies(wave, options: any = {}) {
       proxy.empWindUp = 0;
       proxy.phaseOut = 0;
       proxy.mesh.visible = true;
-      proxy.hunt = null;
+      proxy.hunt = proxy.drop = null; proxy.soar = proxy.dropPhase ? Math.max(0, proxy.mesh.position.y) : 0; proxy.dropPhase = 0; proxy.dropCooldown = 6;
       proxy.blinkHold = 0;
       proxy.megaBlastTimer = 0;
       proxy.barrageActive = false;
@@ -26380,6 +26490,14 @@ async function spawnEnemies(wave, options: any = {}) {
     else if (phase < LAST && proxy.blinkRing) { detonateTelegraphRing(proxy.blinkRing); proxy.blinkRing = null; }
     if (phase < .5 && was >= LAST && proxy.lightningWindUp > 0) proxy.telegraphRing = spawnTelegraphRing(p.x, p.z, HUNT.reach, 0xb28cff, HUNT.strike, { peak: .6 });
     else if (proxy.telegraphRing && !(proxy.lightningWindUp > 0)) { detonateTelegraphRing(proxy.telegraphRing); proxy.telegraphRing = null; }
+    const drop = proxy.dropPhase || 0, dropped = proxy.dropSeen || 0;
+    proxy.dropSeen = drop;
+    if (drop >= 2 && drop <= 4) {
+      proxy.dropRing ||= spawnTelegraphRing(proxy.dropX, proxy.dropZ, DROP.reach, 0x77cfff, DROP.rise + DROP.hang + DROP.lock, { peak: .6 });
+      proxy.dropRing.mesh.position.set(proxy.dropX, .06, proxy.dropZ);
+      if (drop === 4 && dropped < 4) sfxStrikeMark(proxy.dropX, proxy.dropZ, DROP.lock);
+    } else if (proxy.dropRing) { if (drop) detonateTelegraphRing(proxy.dropRing); else fadeTelegraphRing(proxy.dropRing); proxy.dropRing = null; }
+    if (drop === 5 && dropped > 1 && dropped < 5) dropLands(proxy, proxy.dropX, proxy.dropZ);
     if (!proxy.emp) return;
     const field = proxy.empWindUp || 0;
     if (field > 0) {
@@ -28073,6 +28191,12 @@ async function spawnEnemies(wave, options: any = {}) {
         return { active: abilityImpacts?.activeCount, light: abilityImpacts?.lightIntensity };
       },
       // The whole thing as players see it: bolt, shaft of light, then the ground.
+      /** The first Warden does this next, as soon as it may, and nothing else before it. */
+      wardenNext: (what: "drop" | "barrage" | "bolt") => {
+        const e = enemies.find((e: any) => e.alive && e.typeName === "Siege Drone") as any; if (!e) return false;
+        e.dropEarly = what === "drop"; e.dropCooldown = what === "drop" ? 0 : 60; e.barrageCooldown = what === "barrage" ? 0 : 60; e.lightningStreamTimer = what === "bolt" ? 0 : 60;
+        return true;
+      },
       castDroneStrike: (kind: 'strike' | 'blink', x: number, z: number) => {
         const tint = LIGHTNING_TINTS[kind === 'blink' ? "Blink Seraph" : "Siege Drone"];
         spawnLightningEffect(new THREE.Vector3(kind === 'blink' ? x - 5 : x, kind === 'blink' ? 0 : 34, z), new THREE.Vector3(x, 0.06, z),
@@ -28682,7 +28806,7 @@ async function spawnEnemies(wave, options: any = {}) {
       /** The enemies as this player has them (a host's own, a guest's copies), for comparing the two sides. */
       combatView: () => [...(isCoopGuest() ? coopProxies.values() : enemies)].map((e: any) => ({
         id: e.netId, type: e.typeName, alive: !!e.alive, hp: Math.round(e.hp), hits: e.hitSerial || 0, weapon: e.impact?.weapon ?? null, region: e.impact?.region ?? null,
-        staggered: (e.stability?.staggered || 0) > 0, mind: !!e.mind, shock: e.shock ?? null, act: e.act ?? null, phaseOut: e.phaseOut || 0, hunt: e.hunt?.stage ?? null, field: e.empWindUp || 0, seen: !!e.mesh.visible, y: e.mesh.position.y, trade: e.mesh.userData.clonedGhost?.worker ?? null, x: e.mesh.position.x, z: e.mesh.position.z })),
+        staggered: (e.stability?.staggered || 0) > 0, mind: !!e.mind, shock: e.shock ?? null, act: e.act ?? null, phaseOut: e.phaseOut || 0, hunt: e.hunt?.stage ?? null, drop: e.drop?.stage ?? DROP_STAGES[(e.dropPhase || 0) - 1] ?? null, field: e.empWindUp || 0, seen: !!e.mesh.visible, y: e.mesh.position.y, trade: e.mesh.userData.clonedGhost?.worker ?? null, x: e.mesh.position.x, z: e.mesh.position.z })),
       applyCoopSnapshotForTest: () => {
         gameMode = "coop";
         net = {

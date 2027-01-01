@@ -73,7 +73,7 @@ const STEPS = [
   ["Use what is lying around", "Shoot the gas bottles when machines are next to them, or drop the crane's load on their heads. Soak them with a hydrant or a water tap, then press E on the generator beside it: electricity hits wet machines far harder and jumps between them."],
 ];
 const THREATS = [
-  ["warden", "Siege Drone", "Slow, with a lot of armour. It marks the ground and then burns it, so keep moving sideways."],
+  ["warden", "Siege Drone", "A lot of armour. Its mark on the ground follows you, so wait until it stops, then get out. If it flies up, it is about to land on you."],
   ["seraph", "Blink Seraph", "Vanishes, shows itself for a moment, then strikes from behind. When it is gone, turn round and keep moving."],
   ["cherub", "Null Cherub", "Shrinks the safe ground around you. Run when the ground lights up under it: that stops you sprinting and reloading."],
   ["clone", "Cloned Ghost", "Runs, hides and shoots like another player. Get behind something before you reload."],

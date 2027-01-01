@@ -146,7 +146,7 @@ export function dodge(book: CallBook, e: Fighter, target: Point, off: number, no
   let p: Part | null = null;
   if (mind.kind === "warden") {
     // Only between two spells, once its arms are its own again: the next spell then waits for the arms to come down.
-    if (e.handsFull || e.lightningWindUp > 0 || e.barrageActive || e.megaBlastTimer > 0 || (e.lightningStreamTimer ?? 9) < .3 || (e.barrageCooldown ?? 9) < .3) return false;
+    if (e.handsFull || e.drop || e.lightningWindUp > 0 || e.barrageActive || e.megaBlastTimer > 0 || (e.lightningStreamTimer ?? 9) < .3 || (e.barrageCooldown ?? 9) < .3) return false;
     p = part("guard", now, CALLS.guard);
   } else {
     if (mind.order.hide || e.lightningWindUp > 0 || e.blinkHold > 0 || e.hunt) return false;

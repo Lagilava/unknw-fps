@@ -127,6 +127,24 @@ WARDEN = dict(
     barrageEnd=dict(seconds=1.6, weight=heft("warden", None, 0, .13, 1.6, slack=.4, sag=.3, drop=.2), keys=[X(0, **W_UP), X(.12, **{**W_SLAM, "py": -.12, "hx": .3}), K(.3, py=-.2, sx=.38, Ly=-.7, Lz=.5, Ry=-.62, Rz=.4, nx=.05), K(.62, py=-.18, hx=.16, sx=.32, cx=.18, nx=.42, Lx=.12, Ly=-.9, Lz=.2, Lf=.15, Rx=.1, Ry=-.78, Rz=.16, wo=-.3, wl=-.35, fan=-.5),
                                        K(.95, py=-.1, nx=.36, sx=.26), K(1.6)]),
     reelL=dict(seconds=1.45, keys=W_REEL), reelR=dict(seconds=1.45, keys=mirror(W_REEL)),
+    # The drop (src/modules/ai/warden_drop.ts, the same seconds: gather .5, rise .5, hang 1, lock .65 with the fall in its last .2). It folds up,
+    # tears itself off the ground, and up there it opens like a door and looks straight down at you. Then both fists, and all of it after them.
+    soar=dict(seconds=2, keys=[
+        K(0), K(.2, py=-.1, hx=.14, sx=.22, nx=.1), X(.44, **{**W_GUARD, "py": -.3, "hx": .34, "sx": .4, "cx": .2, "nx": -.28, "Lx": -.3, "Ly": -.5, "Rx": -.28, "Ry": -.5, "wo": 1.0, "wl": -.3}),
+        X(.58, py=.3, hx=-.06, sx=-.14, cx=-.1, nx=-.3, Lx=.3, Ly=-.9, Lz=-.24, Le=.5, Lw=.2, Lf=0, Rx=.3, Ry=-.78, Rz=-.2, Re=.5, uL=.06, uR=.06, wo=-.2, wl=-.5, wc=-.1, fan=-.8),
+        K(.86, py=.2, wl=-.2, Lx=.5, Ly=-.6, Rx=.44, Ry=-.5),
+        K(1.25, py=.04, hx=.3, sx=.2, cx=.14, nx=.34, Lx=.84, Ly=.16, Lz=.22, Le=.8, Lw=-.5, Lf=0, Rx=.72, Ry=.12, Rz=.2, Re=.8, uL=.08, uR=.08, wo=.1, wl=.75, wc=.35, fan=1.5),
+        K(1.6, ny=.1, Lx=.8, Ly=.34, Rx=.68, Ry=.28, wl=.66), K(2, py=.08, hx=.24, sx=.1, cx=.04, nx=.4, ny=0, Lx=.62, Ly=.6, Lz=.14, Rx=.52, Ry=.52, Rz=.12, wl=.8)]),
+    plunge=dict(seconds=.65, keys=[
+        X(0, **{**W_UP, "py": .08, "hx": .24, "sx": .1, "cx": .04, "nx": .4, "Lx": .62, "Ly": .6, "Lz": .14, "Rx": .52, "Ry": .52, "Rz": .12, "wl": .8}),
+        K(.34, py=.26, hx=-.1, sx=-.26, cx=-.2, nx=.3, Lx=.14, Ly=.9, Lz=-.1, Lf=1, Rx=.12, Ry=.76, Rz=-.06, wo=.2, wl=.9, wc=.4, fan=1.6), K(.43, Ly=.92, Lz=-.16, Rz=-.12, sx=-.3),
+        X(.57, py=.1, hx=.42, sx=.3, cx=.2, nx=-.3, Lx=.12, Ly=.2, Lz=.86, Rx=.1, Ry=.12, Rz=.76, wo=-.7, wl=.5, fan=-.6), X(.65, py=0, hx=.46, sx=.42, cx=.24, nx=-.34, Ly=-.5, Lz=.8, Lw=.3, Ry=-.44, Rz=.68, wl=.7)]),
+    # It kneels in what it made, its weight still coming down after it, and is slow to get up.
+    crash=dict(seconds=1.5, weight=heft("warden", None, 0, .05, 1.5, slack=.5, sag=.3, drop=.3), keys=[
+        X(0, **{**W_SLAM, "py": 0, "hx": .46, "sx": .42, "cx": .24, "nx": -.34, "Lx": .12, "Ly": -.5, "Lz": .8, "Rx": .1, "Ry": -.44, "Rz": .68, "wl": .7}),
+        X(.07, py=-.52, hx=.5, sx=.5, cx=.26, nx=-.1, Lx=.16, Ly=-.84, Lz=.42, Lw=.4, Lf=1, Rx=.16, Ry=-.72, Rz=.36, uL=.1, uR=.1, wo=-.2, wl=-.6, wc=-.25, fan=-1),
+        K(.22, py=-.6, hx=.46, sx=.52, nx=.34, wl=-.66), K(.62, py=-.54, hx=.4, sx=.46, cx=.2, nx=.42, nz=.08, Lx=.18, Ly=-.9, Lz=.3, uL=.04, uR=.02, wl=-.5, fan=-.6),
+        K(.95, py=-.34, hx=.28, sx=.3, nx=-.05, nz=-.06, ny=.06, Lf=.6, wo=.05, wl=-.1), K(1.2, py=-.1, sx=.14, nx=-.02, nz=0, ny=0, wl=.25, fan=.4), K(1.5)]),
     enter=dict(seconds=2.2, keys=[
         X(0, **{**W_GUARD, "hx": .3, "sx": .34, "nx": .45, "wo": 1.0, "Ly": -.3, "Ry": -.4}), K(.5, hx=.34, sx=.36, nx=.2),
         X(.72, py=-.3, hx=.26, sx=.34, cx=.16, nx=-.04, Lx=.5, Ly=-.72, Lz=.22, Le=.9, Lw=-.8, Lf=0, Rx=.42, Ry=-.62, Rz=.24, Re=.9, uL=.1, uR=.1, wo=-.1, wl=.8, wc=.35, fan=1.3), K(.92, py=-.24, wl=.5, uL=.05, uR=.05),

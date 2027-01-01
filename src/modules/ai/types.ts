@@ -15,7 +15,7 @@ export interface Target extends Point {
 /** patrol: no idea. investigate: heard something. confirmed: told by a mate. engage: sees it. lost: it just went. */
 export type Awareness = "patrol" | "suspicious" | "investigate" | "confirmed" | "engage" | "lost" | "search";
 export type Role = "leader" | "assault" | "flanker" | "suppressor" | "defender" | "disruptor" | "hunter" | "reserve";
-export type AttackType = "heavy" | "teleport" | "emp" | "area" | "melee" | "burst";
+export type AttackType = "heavy" | "drop" | "teleport" | "emp" | "area" | "melee" | "burst";
 export type Kind = "warden" | "seraph" | "cherub" | "clone" | "zombie";
 
 /** Where a target was, as far as this enemy knows. `sure` is 1 when seen, less when heard or told. */

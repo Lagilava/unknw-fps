@@ -76,7 +76,7 @@ export const FOE_VOICES: Record<string, Record<string, number>> = {
   stooper: zombieLines({ rakeTwo: 2, backhand: 2, chop: 2, latch: 2, leap: 2 }),
   scuttler: zombieLines({ lowClaw: 2, climb: 2, leap: 2 }),
   brute: zombieLines({ hammer: 2, chop: 2, thrash: 2, backhand: 2 }),
-  warden: droneLines, seraph: { ...droneLines, lost: 1, stare: 2, stalk: 2 }, cherub: { ...droneLines, lost: 1 },          // `lost`: its Warden just fell; `stare`, `stalk`: its hunt
+  warden: { ...droneLines, soar: 2, crash: 2 }, seraph: { ...droneLines, lost: 1, stare: 2, stalk: 2 }, cherub: { ...droneLines, lost: 1 },          // `lost`: its Warden just fell; `stare`, `stalk`: its hunt; `soar`, `crash`: the Warden's drop
 };
 const FOE_BODIES: Record<string, number> = {
   ...Object.fromEntries(["zombie", "clone", "warden", "seraph", "cherub"].flatMap(k => [[`struck_${k}`, 5], [`struck_${k}Heavy`, 5], [`struck_${k}Torn`, 5], [`struck_${k}Head`, 4]])),

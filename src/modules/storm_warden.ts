@@ -1195,7 +1195,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     const pose = performance.update(dt, {
       time: elapsed, vx: velX * cos - velZ * sin, vz: velX * sin + velZ * cos, ax: accX * cos - accZ * sin, az: accX * sin + accZ * cos,
       climb, turnRate: visualTurn, phase: enemyRef?.aiPhase || null, aggroed: !!enemyRef?.aggroed, staged: !!enemyRef?.staged,
-      windUp: windUpTimer > 0 ? windUpProgress : -1, barrage: enemyRef?.barrageActive === true, barrageBeat: beat,
+      windUp: windUpTimer > 0 ? windUpProgress : -1, barrage: enemyRef?.barrageActive === true, barrageBeat: beat, drop: enemyRef?.dropPhase || 0,
       channel: channelBlend > .02 && (enemyRef?.megaBlastTimer || 0) > 0 ? channelBlend : 0, empCharge, phaseOut,
       lookYaw, lookPitch, hurt: rageBlend, cut: enemyRef?.shock === "cut",
       slip: enemyRef?.act === "slip" ? Math.sign(Math.cos(enemyRef.actWay) * cos - Math.sin(enemyRef.actWay) * sin) : 0, guard: enemyRef?.act === "guard",

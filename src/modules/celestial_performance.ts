@@ -56,6 +56,8 @@ export interface DroneInput {
   /** 0..1 through the cast telegraph, -1 when not casting. */
   windUp: number;
   barrage: boolean;
+  /** The Warden's drop: 0 none, 1 to 3 folding up and up in the air, 4 coming down, 5 in its crater. */
+  drop?: number;
   /** Goes up by one with every shell of the barrage. */
   barrageBeat: number;
   channel: number;
@@ -87,7 +89,7 @@ export function createDronePerformance(kind: DroneKind) {
   // Each drone runs a little fast or slow, so no two breathe together.
   let tempo = 1, offset = 0, clock = 0, ready = false, reeling = false, busy = false, last = "";
   let rocking: { move: string; time: number; most: number } | null = null;
-  let wasWinding = false, wasOut = false, wasEmp = false, wasBarrage = false, wasChannel = false, stiff = 1;
+  let wasWinding = false, wasOut = false, wasEmp = false, wasBarrage = false, wasChannel = false, wasDrop = 0, stiff = 1;
   let wasAggroed = false, habitIn = 3, pressure = 0, cover = 0, other = false, entering = 0, dodgeIn = 0, shock = 0;
   /** Moves worth hearing: the game empties this list and plays them (`playBodyCue`). */
   const cues: string[] = [];
@@ -99,7 +101,7 @@ export function createDronePerformance(kind: DroneKind) {
   function reset() {
     tempo = .92 + Math.random() * .16; offset = Math.random() * 60; clock = offset;
     layers = []; rocking = null; ready = reeling = busy = false; stiff = 1; glitch = 0; glitchIn = 1 + Math.random() * 3; spin = 0; spinSpeed = .12;
-    wasWinding = wasOut = wasEmp = wasBarrage = wasChannel = false;
+    wasWinding = wasOut = wasEmp = wasBarrage = wasChannel = false; wasDrop = 0;
     wasAggroed = other = isCut = false; cutFor = 0; habitIn = 2 + Math.random() * 4; cover = pressure = entering = dodgeIn = shock = 0;
     x.fill(0); v.fill(0);
   }
@@ -181,7 +183,7 @@ export function createDronePerformance(kind: DroneKind) {
     clock += dt * tempo;
     goal.fill(0);
     let speedUp = 1;
-    const acting = input.windUp >= 0 || input.barrage || input.channel > 0 || input.empCharge > 0 || input.phaseOut > .5;
+    const acting = input.windUp >= 0 || input.barrage || input.channel > 0 || input.empCharge > 0 || input.phaseOut > .5 || (input.drop || 0) > 0;
     busy = acting;
     const cut = !!input.cut && !input.staged;
 
@@ -258,6 +260,14 @@ export function createDronePerformance(kind: DroneKind) {
         if (input.barrageBeat) play("hammer", .04);                  // every shell is thrown, not just waited for
       } else if (wasBarrage) play("barrageEnd", .07);
       wasBarrage = input.barrage;
+      const air = input.drop || 0;
+      if (air !== wasDrop) {
+        if (!air) { drop("soar", .2); drop("plunge", .2); }
+        else if (air === 4) play("plunge", .1, true);
+        else if (air === 5) play("crash", .03);
+        else if (!wasDrop) play("soar", .1, true);
+      }
+      wasDrop = air;
     } else if (kind === "seraph") {
       const gone = input.phaseOut > .5;
       if (gone && !wasOut) play("vanish", .05, true);

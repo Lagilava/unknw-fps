@@ -23,9 +23,10 @@ const REAL = `updateEnemies updateEnemyBrain updateZombieCombatState updateClone
   getWaveSpeedScale scaleDamageRange clamp clamp01 dampValue angleDelta yawFromDirection
   enemyRouteTarget steerEnemyVelocity freeBlockedEnemy getEnemyNav enemyNavBlocked
   getSquadAI enemySees solidHeightAt getSolidProps takeStation recoverEnemy playShock beginShock playAct beginAct moveDodge giveCharacter dropEnemyAbilities enemyAction isAway tryHunt endHunt huntArrives updateHunt huntCuts fadeTelegraphRing
+  updateWardenBarrage fireSiegeLightning fireWardenArcLance fireWardenStormNova dropRoofed tryDrop endDrop fallBack updateDrop dropHits
   updateZombieStrike landEnemyBlow heldAlready slipsAway letGo bodyOf frameOf canHold
   updateEnemySounds updateBlowVoice updateDroneSounds newEnemySound silenceEnemy playBodyCue enemyVoiceKind sfxEnemyVoice sfxHit playFoe crewSay`.split(/\s+/);
-const REAL_CONSTS = `BODY_GAP huntGround huntFrom huntTo EMP_SECONDS SIEGE_SMART_THINK_MIN SIEGE_SMART_THINK_MAX SIEGE_SMART_UNSTUCK_SCAN_INTERVAL
+const REAL_CONSTS = `BODY_GAP dropGround JUMP_GRAVITY huntGround huntFrom huntTo EMP_SECONDS SIEGE_SMART_THINK_MIN SIEGE_SMART_THINK_MAX SIEGE_SMART_UNSTUCK_SCAN_INTERVAL
   ANGEL_MAX_DRIFT_MUL formationClock neighbourGrid spareCells ENEMY_TYPES
   CLONED_GHOST_TYPE_NAME PLAYER_FOOT_CLEARANCE enemyNav enemyNavColliders squadAI solidProps steeredVelocity ENEMY_WALK_RADIUS_MAX
   HOVER_VOLUME CHARGE_SECONDS LINE_RANK ON_THE_FRAME BADLY_HURT HEAVY_GUNS enemySounds enemySoundTimer nextIdleAt nextScreamAt HUM_RANGE STEP_RANGE`.split(/\s+/);
@@ -120,7 +121,7 @@ const TYPE_BODY = {
   "Cloned Ghost": { clonedGhostModel: true, collisionRadius: 0.36, collisionMinY: 0.3, collisionMaxY: 1.65 },
 };
 
-async function createSim({ seed = 1, hunts = false, audio = { play() {} } } = {}) {
+async function createSim({ seed = 1, hunts = false, arms = false, audio = { play() {} } } = {}) {
   const world = await loadWorld();
   const { env } = world, half = env.CELL / 2;
   const boxes = world.footprints.filter(c => c.hw > 0 && c.hd > 0).map(c => ({ x: c.x, z: c.z, hw: c.hw, hd: c.hd }));
@@ -136,7 +137,7 @@ async function createSim({ seed = 1, hunts = false, audio = { play() {} } } = {}
   const live = [], blows = [];
   const scope = Object.assign(Object.create(null), {
     ...loadModule("modules/enemy_nav.ts"), ...loadModule("modules/combat_impact.ts"), ...loadModule("modules/zombie_hold.ts"),
-    ...loadModule("modules/ai/squad_director.ts"), ...loadModule("modules/ai/squad_calls.ts"), ...loadModule("modules/ai/seraph_hunt.ts"), ...loadModule("modules/ai/crew_characters.ts"), MOVES: loadModule("modules/body_moves.ts").MOVES, ...loadModule("modules/ai/navigation_recovery.ts"),
+    ...loadModule("modules/ai/squad_director.ts"), ...loadModule("modules/ai/squad_calls.ts"), ...loadModule("modules/ai/seraph_hunt.ts"), ...loadModule("modules/ai/warden_drop.ts"), ...loadModule("modules/ai/crew_characters.ts"), MOVES: loadModule("modules/body_moves.ts").MOVES, ...loadModule("modules/ai/navigation_recovery.ts"),
     THREE, Math: math, Number, Object, Array, Map, Set, Infinity, NaN, undefined, Float32Array, Int16Array, console,
     performance: { now: () => clock * 1000 }, slowTime: { get clock() { return clock; }, scale: 1 },
     window: world.window, scene: { userData: { propColliders: world.props } },
@@ -153,7 +154,7 @@ async function createSim({ seed = 1, hunts = false, audio = { play() {} } } = {}
     ZOMBIE_MOVES: loadZombieMoves().moves, audio, chestOf: e => ({ x: e.mesh.position.x, y: e.mesh.position.y + 1.4, z: e.mesh.position.z }), pointAt: (x, y, z) => ({ x, y, z }),
     ...loadModule("modules/gun_config.ts"),
     getLightningTint: () => ({}), updateNullCherubMegaBlast: () => false, blackoutGodMode: () => false, moves: { safe: false, rolling: false, sliding: false, stand() {} },
-    applyCoopTargetDamage: (_target, amount) => { blows.push({ time: clock, amount }); return false; },
+    applyCoopTargetDamage: (_target, amount, _options) => { blows.push({ time: clock, amount, by: _options?.sx }); return false; },
     liveEnemies: live, enemies: live, setEnemyAlive: (e, alive) => { e.alive = alive; },
     cutscene: { active: false }, darkWaveActive: false, remotePlayers: new Map(), soundLure: { until: 0 }, game: { state: "playing", wave: 1, frame: 0 },
     ai: { initialized: false }, lightingState: {}, cameraFX: {}, player: { hp: 100, radius: .32, jumpOffset: 0, grounded: true, auraTimer: 0, auraDamageTick: 0, unlimitedHealth: true, speed: 3.5, sprintSpeed: 6.3 },
@@ -182,7 +183,8 @@ async function createSim({ seed = 1, hunts = false, audio = { play() {} } } = {}
       game.prepareEnemyForSpawn(e, type, { x, z }, wave, 1);
       e.lightning = e.emp = null; e.ranged = type.ranged ? { ...type.ranged } : null;
       if (!hunts) e.teleport = null;
-      if (type.lightning) e.lightning = { range: 0, cooldown: 4 };
+      if (type.lightning) e.lightning = arms ? { ...type.lightning } : { range: 0, cooldown: 4 };
+      if (!arms) e.barrageCooldown = e.dropCooldown = Infinity;
       live.push(e);
       return e;
     },

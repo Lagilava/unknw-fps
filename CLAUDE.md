@@ -449,8 +449,15 @@ Earned the hard way on the flamethrower:
   aiPhase in `storm_warden.js`. Clones move via a virtual-WASD resolver mirroring the
   player's key mechanics; zombies layer an upper-body attack clip over running legs.
 - **Angel ability kits** (telegraph-ring pool + pooled lightning only — no new lights):
-  Warden = Judgment Lance / Rolling Barrage / knockback Bulwark; Seraph = the hunt (below) / Afterimage Feint; Cherub = Sanctuary Collapse (shrinking
+  Warden = bolt / barrage / drop (below) and a blast up close; Seraph = the hunt (below) / Afterimage Feint; Cherub = Sanctuary Collapse (shrinking
   safe ring) / Null Field EMP (disables sprint+reload via `player.nullLockTimer`). Only the Seraph teleports.
+- **The Warden** (`modules/ai/warden_drop.ts`; asked for: it "needs to feel more dangerous"; its bolt used to land behind anybody who walked). Every mark comes after you and then STOPS:
+  that is the moment to change direction. Keep a stop of at least half a second, or nobody can react. Numbers are in `DROP`, `LANCE`, `BARRAGE`. Damage per hit is the old one.
+  - The bolt's mark leads a runner; the barrage puts every other shell where you are going; it no longer backs away up close. The drop, from week 2 and only under open sky: it flies up, hangs 7 m in front of you
+    (so that it is in the picture), and comes down fists first, 1.5 m short of the mark so that it never stands in the player. A wave runs out over the floor: jump it. Breaking its stance up there cancels it.
+  - `enemy.soar` is its height, `dropPhase` what guests are told (`warnGuest`). It must work for the simple drones of Very low too (it stalled there once). While it is up there it is not solid to the player.
+  - Simulated, one Warden at week 5, damage a minute: walking without looking 175 before, about 460 now; somebody who reacts in .25 s about 140. `arms: true` in `enemy-sim.cjs` gives it its attacks.
+  - Film it: `__rbTest.wardenNext("drop" | "barrage" | "bolt")`. Moves `soar`, `plunge`, `crash`; sounds `warden_soar`, `warden_crash`.
 - **The Seraph's hunt** (`modules/ai/seraph_hunt.ts`; asked for: its teleport was "underutilised and should be much more menacing"; the old one never hit anybody). It comes apart, is gone,
   stands 7 to 10 m in front of you and stares (none, one or two times), is gone again, and comes out behind you, low enough to look you in the face (`enemy.stoop`), for one blade stroke.
   - Every step can be read: sparks run over the floor to the next place, the `stalk` sound and a mark on the ground say where it comes out, a ring shows its reach. Stepping out, rolling or
@@ -1063,7 +1070,7 @@ model finishes loading (~3 s) — it's absent very early in a session.
 
 See any of it without booting the game in `src/anim_lab.html` (`src/tests/static-server.cjs`, :8000). A move
 cannot be judged from one still: film it as a strip.
-- **The drones are animated in Blender** (asked for: "the animation work needs to be done on blender"). `choreography/drone_moves.py` holds 65 moves
+- **The drones are animated in Blender** (asked for: "the animation work needs to be done on blender"). `choreography/drone_moves.py` holds 68 moves
   as poses, `drones.py` builds the rigs, writes `Drone-Motion.blend` and `assets/models/drones/motion.json.gz` (15 s; see `choreography/README.md`).
   Never add a pose in the code: change the move and export again. `modules/drone_motion.ts` plays the file, `modules/celestial_performance.ts` picks
   the move (flight blend, then one action on top) and adds only what depends on the fight, by springs: hits, braking, looking, damage.
