@@ -69,6 +69,7 @@ Room breach fps11/
 │   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
 │   │   ├── drone_finish.ts                     ← The drones' lacquer, steel, gold and crystal
+│   │   ├── drone_head.ts                      ← The drones' sculpted heads and necks
 │   │   ├── drone_motion.ts                     ← Plays the drones' Blender moves (choreography/)
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── perks.ts / perk_screen.ts          ← The perks the statue sells, and the screen that sells them
@@ -801,6 +802,15 @@ once per enemy per frame returns its `mind`; `update` once per frame runs one sq
   Everyone it was leading answers within half a second, `mind.shock`: a drone is `cut` (jerks, drifts, casts nothing), of the crew the nearest one shouts (`call`), one fires over
   your head (`wild`) and the rest run (`flee`, always away from you), zombies stop and lift their heads (`lift`), then all come at once (`rush`). `shake` deals it, `playShock` /
   `beginShock` in the game carry it out, guests get it in the snapshot (`sh`). Not in relay rushes or blackouts. Damage, health and top speed never change.
+- **Decisions a player can see** (`squad_calls.ts`, `crew_characters.ts`; asked for as "smarter enemy fights"): about one every five seconds, each with a tell. `mind.acts` holds them,
+  `act(enemy)` is the one now; `playAct` / `beginAct` / `moveDodge` in the game carry them out, guests get them in the snapshot (`ac`). None in relay rushes or blackouts (`quiet`).
+  - Calls: sending one round (`flank`, then `go` and somebody's `cover` fire; `off` if he falls), you reloading in sight (`empty`), out of sight (`where`), the foreman shot (`rattled`).
+    The arm goes straight up, then well out to the side he is sent (`call` in `crew_body.ts`): an arm that only pointed could not be told from aiming at 18 m.
+  - Getting out of your aim: the crosshair held on one about .6 s. One per squad, then 4 to 6 s of peace, and a quick shot always beats it. Crew `step` or `dive` (the player's recorded roll),
+    the Seraph `slip`, the Warden `guard`, only once its arms are free (`handsFull`), or nobody sees it. The Cherub and zombies do not care.
+  - The six are characters: foreman orders, rigger goes round first, groundworker walks at you, welder fires long bursts and never dodges, sprayer is jumpy, carpenter fires single shots.
+    They differ in choices, never in health, damage or shots a minute (tested). `enemy.trade`, `enemy.ranged` are set in `giveCharacter`.
+  - Lines: `act-crew-more.py`; takes and `picks.json` are in `/mnt/project-files/audio/crew-takes/fight`. Look: `__rbTest.filmFace("foreman", [[.4, "order-80"]], { away: 5 })`, `spawnAt(type, x, z, trade)`.
 - `enemy_morale.ts`: a dead Warden cuts its squad's link for 5.5 s. `player_habits.ts`: what the player is seen to do, fading. It may
   change where they go and when, never damage, accuracy or health.
 - `navigation_recovery.ts`: steps for someone going nowhere. Nobody is moved by hand where a player could see.
@@ -1080,7 +1090,14 @@ cannot be judged from one still: film it as a strip.
 - **Real cloth** (`REAL` in `build-site-crew.py`, all six workers; the foreman was the approved sample): shirt, trousers and what goes over them are simulated in Blender
   (`cloth_folds.py`) instead of the sine `folds`, painted with the `*_real` functions, and the red channel of the roughness map says what each
   texel wears so `wearThread` in `site_crew.ts` can add thread close up. Muted, worn colours; the hex dome and the glow stay, they are the show's set.
-  - The painted creases were far too dark ("camouflage"): `wearThread` brings them back to the cloth's own tone, on clothes only.
+  - The painted creases were far too dark ("camouflage"): keep them faint in the script; `wearThread` only adds thread, and fades it before it turns to moire.
+- **The crew up close** (asked for: "better characters up close"): hats with a brim and a worn shell, six different faces (`reshape`, `skin`, `beard`, `iris` in `CREW`), beards and hair as cards
+  (`grow_hair`, `paint_strands`), gloves per trade. Cells on the right half of the sheet must not reach the left sleeve (it begins at .312 down), or holes open under the arm.
+  After a rebuild of the groundworker carry his face over from the old GLB: `python3 src/scripts/face/carry-face.py <old.glb> groundworker`, then `npm run test:faces`. `CREW_OUT` builds elsewhere.
+- **Living skin** is `skinGLSL` in `environment.js` (pores that fade by about two metres, red light at the shadow's edge), shared by the player, the crew (roughness red under .2 means bare skin) and the
+  zombies (`deadSkin`, with wet patches). None of it on Very low.
+- **The drones' heads** are sculpted in `modules/drone_head.ts`, one face each: Warden a knight, Seraph a blade, Cherub a porcelain child. `userData.round` on a part tells `measurePlate` how far
+  faces may turn and still be one curved surface; .1 means moulded, nothing in it chips.
 - **The crew's acting** (`modules/crew_body.ts`) sits on the player's clips the way `zombie_body.ts` sits on the zombie's:
   kneeling to fire (`enemy.kneels`), spotting you, recoil, flinches, reloads, a trade's habits on patrol. Order each frame:
   `restore` → mixer → `save` → `update` → weapon fit → `hands`. While `body.free`, the weapon fit leaves the left hand

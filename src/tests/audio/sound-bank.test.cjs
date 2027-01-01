@@ -40,7 +40,7 @@ test("every sound the game plays by name exists", async () => {
     for (const body of ["zombie", "clone", "warden", "seraph", "cherub"]) for (const how of ["", "Heavy", "Torn", "Head"]) wanted.add(`struck_${body}${how}_${place}`);
   }
   const { CREW } = await manifest("site_crew");
-  for (const worker of CREW) for (const part of ["spot", "reload", "down", "push", "idle", "hurt", "death"]) wanted.add(`crew_${worker}_${part}`);
+  for (const worker of CREW) for (const part of ["spot", "reload", "down", "push", "lost", "idle", "hurt", "death", "flank", "cover", "where", "empty", "off"]) wanted.add(`crew_${worker}_${part}`);
   for (const [, name] of game.matchAll(/\bworld\("(\w+)"/g)) wanted.add(name);
   const ambience = fs.readFileSync("src/modules/ambience.ts", "utf8");
   for (const [, name] of ambience.matchAll(/"((?:amb|site|city|dark|door|thunder)_\w+)"/g)) wanted.add(name);

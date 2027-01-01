@@ -1,3 +1,4 @@
+import { droneHead } from "./drone_head.js";
 import { createDronePerformance } from './celestial_performance.js';
 import type { DroneKind } from './celestial_performance.js';
 import { MOTION_JOINTS } from './drone_motion.js';
@@ -151,6 +152,13 @@ function shareCorners(THREE: any, geometry: any, names = Object.keys(geometry.at
   return out;
 }
 
+/** The tall fins that stand beside the head, out of the old set of head plates. */
+function headFin(v: number[]) {
+  let low = 9, top = -9, near = 9;
+  for (let i = 0; i < v.length; i += 3) { low = Math.min(low, v[i + 2]); top = Math.max(top, v[i + 2]); near = Math.min(near, Math.abs(v[i])); }
+  return near > .08 && top < .1;
+}
+
 export function createStormWarden(THREE: any, mergeGeometries: any, options: any = {}) {
   const palette = options.palette || {};
   const DIAG = !!options.diagnostics; // when true, expose rig.gait for warden_diagnostics.mjs
@@ -280,7 +288,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   addMesh(chest, new THREE.BoxGeometry(0.1, 0.5, 0.12), matMetalSteel, [0, 0.22, 0.24], [0.06, 0, 0]);
   addMesh(chest, new THREE.BoxGeometry(0.05, 0.5, 0.05), matMetalGold, [0, 0.24, 0.31], [0.06, 0, 0]);
   // Collar / gorget ring at the throat.
-  addMesh(chest, new THREE.TorusGeometry(0.16, 0.03, 8, 18), matMetalGold, [0, 0.52, 0], [Math.PI / 2, 0, 0]);
+  addMesh(chest, new THREE.TorusGeometry(0.16, 0.03, 10, 32), matMetalGold, [0, 0.52, 0], [Math.PI / 2, 0, 0]);
   // Segmented abdominal plates with a gold belt line.
   addMesh(rig.waist0, new THREE.BoxGeometry(0.52, 0.12, 0.4), matMetalDark, [0, -0.14 - WAIST[0], 0.02]);
   addMesh(rig.waist1, new THREE.BoxGeometry(0.4, 0.1, 0.36), matMetalScorch, [0, -0.26 - WAIST[1], 0.02]);
@@ -293,18 +301,18 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     const r = big ? 0.27 : 0.22, pad = rig[sx > 0 ? "padL" : "padR"], at = (x, y, z) => [x - sx * PAD_HINGE.x, y - PAD_HINGE.y, z];
     // Raised ribs follow the dome instead of intersecting the rotating arm.
     for (const angle of [-.67, 0, .67]) {
-      const arc = new THREE.TorusGeometry(r+.003, .009, 5, 10, 1.44);
+      const arc = new THREE.TorusGeometry(r+.003, .009, 6, 18, 1.44);
       arc.rotateZ(.04);
       arc.rotateY(angle - Math.PI/2);
       addMesh(pad, arc, matMetalGold, at(sx*.5,.42,0));
     }
-    addMesh(pad, new THREE.TorusGeometry(r*.972,.014,5,16),matMetalScorch,at(sx*.5,.42-r*.22,0),[Math.PI/2,0,0]);
+    addMesh(pad, new THREE.TorusGeometry(r*.972,.014,6,30),matMetalScorch,at(sx*.5,.42-r*.22,0),[Math.PI/2,0,0]);
     for (const a of [-.87,-.31,.31,.87]) {
       addMesh(pad,new THREE.SphereGeometry(.019,6,4),matMetalGold,at(sx*.5+Math.sin(a)*r*.98,.42-r*.18,Math.cos(a)*r*.98));
     }
-    addMesh(pad, new THREE.SphereGeometry(r, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62), matMetalSteel, at(sx * 0.5, 0.42, 0));
-    addMesh(pad, new THREE.TorusGeometry(r * 0.92, 0.028, 8, 16, Math.PI), matMetalGold, at(sx * 0.5, 0.42, 0), [Math.PI / 2, 0, 0]);
-    addMesh(pad, new THREE.SphereGeometry(r * 0.6, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), matMetalDark, at(sx * 0.5, 0.5, 0));
+    addMesh(pad, new THREE.SphereGeometry(r, 22, 11, 0, Math.PI * 2, 0, Math.PI * 0.62), matMetalSteel, at(sx * 0.5, 0.42, 0));
+    addMesh(pad, new THREE.TorusGeometry(r * 0.92, 0.028, 10, 26, Math.PI), matMetalGold, at(sx * 0.5, 0.42, 0), [Math.PI / 2, 0, 0]);
+    addMesh(pad, new THREE.SphereGeometry(r * 0.6, 18, 7, 0, Math.PI * 2, 0, Math.PI * 0.55), matMetalDark, at(sx * 0.5, 0.5, 0));
     if (big) {
       addMesh(pad, new THREE.ConeGeometry(0.06, 0.36, 5), matMetalScorch, at(sx * 0.64, 0.58, 0), [0, 0, sx * -0.4]);
       addMesh(pad, new THREE.ConeGeometry(0.04, 0.22, 4), matMetalGold, at(sx * 0.58, 0.62, 0.06), [0, 0, sx * -0.5]);
@@ -316,11 +324,11 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   // Reactor core (energy)
   const reactorGroup = new THREE.Group();
   reactorGroup.position.set(0, 0.18, 0.368);
-  addMesh(reactorGroup,new THREE.CylinderGeometry(.15,.15,.07,24),matMetalScorch,[0,0,-.034],[Math.PI/2,0,0]);
+  addMesh(reactorGroup,new THREE.CylinderGeometry(.15,.15,.07,40),matMetalScorch,[0,0,-.034],[Math.PI/2,0,0]);
   chest.add(reactorGroup);
-  addMesh(reactorGroup, new THREE.TorusGeometry(0.14, 0.025, 8, 20), matMetalGold);
-  addMesh(reactorGroup, new THREE.TorusGeometry(0.1, 0.012, 8, 24), matMetalSteel);
-  rig.reactorCore = addMesh(reactorGroup, new THREE.IcosahedronGeometry(0.085, 1), matCoreGlow, [0, 0, 0.02]);
+  addMesh(reactorGroup, new THREE.TorusGeometry(0.14, 0.025, 12, 44), matMetalGold);
+  addMesh(reactorGroup, new THREE.TorusGeometry(0.1, 0.012, 8, 40), matMetalSteel);
+  rig.reactorCore = addMesh(reactorGroup, new THREE.IcosahedronGeometry(0.085, 2), matCoreGlow, [0, 0, 0.02]);
   // The six chest veins never move apart, so they are one mesh: one draw call instead of
   // six, same triangles (additive, no depth write, so the merge cannot change blending).
   const veinGeos = [];
@@ -342,32 +350,10 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   const head = new THREE.Group();
   neck.add(head);
   rig.head = head;
-  // Helm — a rounded skull with a knightly/celestial visor read instead of a
-  // bare octahedron. Gold brow crest gives the menacing sentinel silhouette.
-  addMesh(head, new THREE.SphereGeometry(0.16, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.8), matMetalSteel, [0, 0.1, 0], [0, 0, 0], [1, 1.12, 0.98]);
-  // Angled faceplate housing the visor.
-  addMesh(head, new THREE.BoxGeometry(0.2, 0.17, 0.09), matMetalDark, [0, 0.08, 0.09], [0.18, 0, 0]);
-  // Gold brow crest sweeping back over the crown.
-  addMesh(head, new THREE.BoxGeometry(0.05, 0.05, 0.24), matMetalGold, [0, 0.24, -0.01], [-0.2, 0, 0]);
-  addMesh(head, new THREE.ConeGeometry(0.045, 0.16, 4), matMetalGold, [0, 0.26, -0.14], [-1.35, 0, 0]);
-  // Temple pivots, swept cheek guards and an inset respirator. These join
-  // the existing rigid skin batches so they follow the head through a hit.
-  for (const side of [-1, 1]) {
-    addMesh(head, new THREE.CylinderGeometry(.078,.078,.043,10),matMetalScorch,[side*.147,.1,0],[0,0,Math.PI/2]);
-    addMesh(head, new THREE.CylinderGeometry(.057,.057,.017,10),matMetalGold,[side*.171,.1,0],[0,0,Math.PI/2]);
-    addMesh(head, new THREE.CylinderGeometry(.036,.036,.02,8),matVeinGlow,[side*.176,.1,0],[0,0,Math.PI/2]);
-    addMesh(head, new THREE.BoxGeometry(.044,.176,.072),matMetalGold,[side*.102,.053,.123],[.23,side*.19,-side*.34]);
-    addMesh(head, new THREE.BoxGeometry(.035,.135,.05),matMetalScorch,[side*.101,.048,.14],[.23,side*.19,-side*.34]);
-    addMesh(head, new THREE.BoxGeometry(.148,.027,.05),matMetalGold,[side*.068,.147,.148],[0,side*.28,side*.28]);
-    addMesh(head, new THREE.ConeGeometry(.031,.19,4),matMetalGold,[side*.162,.233,-.037],[-.5,0,-side*.23]);
-  }
-  addMesh(head,new THREE.BoxGeometry(.115,.075,.04),matMetalScorch,[0,.029,.141],[.2,0,0]);
-  for(let i=-2;i<=2;i++) addMesh(head,new THREE.BoxGeometry(.011,.04,.009),matMetalSteel,[i*.02,.03,.163],[.2,0,0]);
-  // Cheek fins framing the face.
-  addMesh(head, new THREE.ConeGeometry(0.03, 0.17, 4), matMetalScorch, [0.11, 0.05, 0.02], [0, 0, -0.5]);
-  addMesh(head, new THREE.ConeGeometry(0.03, 0.17, 4), matMetalScorch, [-0.11, 0.05, 0.02], [0, 0, 0.5]);
-  // Visor slit — the glowing eye band recessed into the faceplate.
-  rig.faceCore = addMesh(head, new THREE.BoxGeometry(0.15, 0.028, 0.02), matCoreGlow, [0, 0.09, 0.16], [0.18, 0, 0]);
+  // Helmet, face, eyes and neck: drone_head.ts.
+  const face = droneHead(THREE, kind), headMats = [matMetalDark, matMetalSteel, matMetalScorch, matMetalGold];
+  for (const [geo, slot] of face.neck) addMesh(chest, geo, headMats[slot]);
+  rig.faceCore = addMesh(head, face.visor, matCoreGlow);
   // Visor slit gets its own cloned energy material so it can quick-pulse on
   // attacks independently of the bulk glow pass (clone at rig-build time only —
   // same MeshBasicMaterial program, no new shaders).
@@ -402,9 +388,9 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
 
     const upperArm = new THREE.Group();
     shoulderPivot.add(upperArm);
-    addMesh(upperArm, new THREE.CylinderGeometry(0.1 * scale, 0.09 * scale, 0.42 * length, 8), matMetalSteel, [0, -0.21 * length, 0]);
+    addMesh(upperArm, new THREE.CylinderGeometry(0.1 * scale, 0.09 * scale, 0.42 * length, 14), matMetalSteel, [0, -0.21 * length, 0]);
     // Rounded shoulder cap plate seating the arm into the pauldron.
-    addMesh(upperArm, new THREE.SphereGeometry(0.12 * scale, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.62), matMetalDark, [0, 0.0, 0]);
+    addMesh(upperArm, new THREE.SphereGeometry(0.12 * scale, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), matMetalDark, [0, 0.0, 0]);
     addMesh(upperArm, new THREE.BoxGeometry(0.16 * scale, 0.12 * scale, 0.16 * scale), matMetalDark, [0, -0.02, 0]);
     addMesh(upperArm, new THREE.CylinderGeometry(0.022, 0.022, 0.4 * length, 6), matVeinGlow, [0.07 * scale, -0.21 * length, 0.06]);
 
@@ -414,7 +400,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
 
     const forearm = new THREE.Group();
     elbowPivot.add(forearm);
-    addMesh(forearm, new THREE.CylinderGeometry(0.085 * scale, 0.075 * scale, 0.4 * length, 8), matMetalSteel, [0, -0.2 * length, 0]);
+    addMesh(forearm, new THREE.CylinderGeometry(0.085 * scale, 0.075 * scale, 0.4 * length, 14), matMetalSteel, [0, -0.2 * length, 0]);
     // Armored vambrace plate with a gold cuff.
     addMesh(forearm, new THREE.BoxGeometry(0.16 * scale, 0.3 * length, 0.14 * scale), matMetalDark, [0, -0.2 * length, 0.012]);
     for (let j=0;j<3;j++) {
@@ -431,7 +417,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       forearm.add(cannon);
       addMesh(cannon, new THREE.CylinderGeometry(0.1, 0.14, 0.3, 6), matMetalDark, [0, -0.14, 0]);
       addMesh(cannon, new THREE.CylinderGeometry(0.06, 0.1, 0.16, 6), matMetalScorch, [0, -0.32, 0]);
-      addMesh(cannon, new THREE.TorusGeometry(0.1, 0.018, 8, 14), matMetalGold, [0, -0.26, 0], [Math.PI / 2, 0, 0]);
+      addMesh(cannon, new THREE.TorusGeometry(0.1, 0.018, 10, 28), matMetalGold, [0, -0.26, 0], [Math.PI / 2, 0, 0]);
       rig.muzzle = addMesh(cannon, new THREE.SphereGeometry(0.065, 10, 10), matCoreGlow, [0, -0.41, 0]);
       rig["cannon" + side] = cannon;
     } else {
@@ -553,7 +539,9 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
   allMaterials.push(matCrystal);
   energyMats.push(matCrystal);
   const shellMats = [matMetalDark,matMetalSteel,matMetalScorch,matMetalGold,matCrystal];
+  for (const [geo, slot] of face.parts) { const m = addMesh(rig.head, geo, shellMats[slot]); m.userData.relief = true; m.userData.round = geo.userData.moulded ? .1 : .7; }
   for (const [joint, slot, vertices, triangles] of options.plates ?? []) {
+    if (joint === "head" && !headFin(vertices)) continue;     // the old flat helmet, brow and cheeks: only the fins beside the head stay
     let anchor=rig[joint], hinge=null;
     const loose=loosePart(joint,vertices);
     if(loose){anchor=rig[loose];hinge=anchor.position;}
@@ -574,7 +562,8 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     if(wings.has(joint)) geo.translate(0,-.21,.29);
     else if(hinge) geo.translate(-hinge.x,-hinge.y+(loose.startsWith("waist")?.42:0),-hinge.z);
     geo.computeVertexNormals();
-    addMesh(anchor,geo,shellMats[slot]).userData.relief=true;
+    const plate=addMesh(anchor,geo,shellMats[slot]); plate.userData.relief=true;
+    if(joint.startsWith("shoulder")||loose?.startsWith("pad")) plate.userData.round=.72; // the shoulder shells are domes
   }
 
   const boneKeys = [
@@ -631,7 +620,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       for (let i = 0; i < vCount; i++) { skinIndex[i * 4] = boneIdx; skinWeight[i * 4] = 1; }
       geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(skinIndex, 4));
       geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(skinWeight, 4));
-      if (!bodies[kind]) { measurePlate(THREE, geo, prepared.length); geo.deleteAttribute("uv"); }
+      if (!bodies[kind]) { measurePlate(THREE, geo, prepared.length, mesh.userData.round); geo.deleteAttribute("uv"); }
       prepared.push({ geo, materialIndex: matIndexOf(mesh.material) });
       mesh.parent.remove(mesh);
       mesh.geometry?.dispose?.();
@@ -1204,7 +1193,9 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
       windUp: windUpTimer > 0 ? windUpProgress : -1, barrage: enemyRef?.barrageActive === true, barrageBeat: beat,
       channel: channelBlend > .02 && (enemyRef?.megaBlastTimer || 0) > 0 ? channelBlend : 0, empCharge, phaseOut,
       lookYaw, lookPitch, hurt: rageBlend, cut: enemyRef?.shock === "cut",
+      slip: enemyRef?.act === "slip" ? Math.sign(Math.cos(enemyRef.actWay) * cos - Math.sin(enemyRef.actWay) * sin) : 0, guard: enemyRef?.act === "guard",
     });
+    if (enemyRef) enemyRef.handsFull = performance.occupied;
     if (mesh && performance.cues.length) mesh.userData.cues = [...(mesh.userData.cues || []), ...performance.cues.splice(0)].slice(-8);
     warden.position.y = baseY + HOVER_BASE + separation * 0.18;
     putPose(performance.motion, pose);

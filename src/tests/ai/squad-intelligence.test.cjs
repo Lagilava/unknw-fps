@@ -230,3 +230,74 @@ test("on the real map the crew runs from it, the drones hang there, and the figh
   let shot = false; for (let i = 0; i < 12 / DT; i++) { sim.step(DT); shot ||= [a, b].some(e => e.mind.sees && !e.holdFire); assert.ok(!a.shock || i < 3 / DT); }
   assert.ok(shot, "they come back into it");
 });
+
+// ── Decisions a player can see (squad_calls.ts, crew_characters.ts) ──────────────────────────
+const { callFlank, newCallBook, CALLS, ACTS } = loadModule("modules/ai/squad_calls.ts");
+const { CHARACTERS } = loadModule("modules/ai/crew_characters.ts");
+const worker = (trade, x, z, look) => Object.assign(enemy("Cloned Ghost", x, z, look), { trade });
+const looking = (p, at) => { const d = Math.hypot(at.x - p.x, at.z - p.z); p.look = { x: p.x, z: p.z, dirX: (at.x - p.x) / d, dirZ: (at.z - p.z) / d }; };
+
+test("sending someone round is shouted, pointed at and covered, and called off if he falls", () => {
+  const me = player(-30, 0), pack = [worker("foreman", -14, -4, me), worker("rigger", -14, 0, me), worker("welder", -14, 4, me), worker("groundworker", -12, 7, me)], ai = createSquadDirector(floor());
+  let at = null; const seen = {};
+  for (let t = 0; t < 14 && !at; t += DT) { run(ai, pack, me, DT); if (ai.act(pack[0])?.act === "flank") at = t; }
+  assert.ok(at !== null, "nobody was sent");
+  const arm = ai.act(pack[0]).way, goal = pack[1].mind.order.point, p = pack[0].mesh.position;
+  assert.ok(Math.abs(Math.atan2(Math.sin(arm - Math.atan2(goal.z - p.z, goal.x - p.x)), Math.cos(arm - Math.atan2(goal.z - p.z, goal.x - p.x)))) < .01, "the arm points where he is going");
+  assert.equal(ai.act(pack[1]), null, "he lets the shout go first");
+  run(ai, pack, me, CALLS.tell + .1);
+  assert.equal(ai.act(pack[1])?.act, "go"); assert.equal(ai.act(pack[2])?.act, "cover", "the welder keeps your head down");
+  ai.fell(pack[1]); pack[1].alive = false;
+  run(ai, pack, me, .5, () => { for (const e of pack) if (e.mind) { const a = ai.act(e)?.act; if (a) seen[a] = 1; } });
+  assert.ok(seen.off, "nobody called it off");
+});
+
+test("a crosshair held on someone is noticed, one at a time, and a quick shot always beats it", () => {
+  for (const [who, trade, want] of [["Cloned Ghost", "rigger", "dive"], ["Cloned Ghost", "sprayer", "dive"], ["Cloned Ghost", "carpenter", "step"], ["Cloned Ghost", "foreman", "step"], ["Blink Seraph", null, "slip"],
+    ["Cloned Ghost", "groundworker", null], ["Cloned Ghost", "welder", null], ["Null Cherub", null, null], ["Zombie", null, null]]) {
+    const me = player(-30, 0), e = Object.assign(enemy(who, -18, 0, me), { trade }), other = enemy(who === "Zombie" ? "Zombie" : "Cloned Ghost", -16, 8, me), ai = createSquadDirector(floor());
+    run(ai, [e, other], me, 1.2);
+    looking(me, e.mesh.position); let first = null, count = 0, last = null;
+    for (let t = 0; t < 3.5; t += DT) { run(ai, [e, other], me, DT); const a = ai.act(e)?.act ?? null; if (a && first === null) { first = t; assert.equal(a, want, `${trade || who}`); } if (a && a !== last) count++; last = a; }
+    if (!want) { assert.equal(first, null, `${trade || who} does not care`); continue; }
+    assert.ok(first > .35 && first < .8, `${trade || who} noticed after ${first}`);
+    assert.equal(count, 1, "and then not again for a while");
+  }
+  // Nobody dodges what it cannot see.
+  const me = player(12, 0), e = worker("rigger", -12, 0, { x: -30, z: 0 }), ai = createSquadDirector(floor()); looking(me, e.mesh.position);
+  run(ai, [e], me, 3, () => assert.equal(ai.act(e), null));
+});
+
+test("nobody jumps into a wall", () => {
+  const me = player(-14, 0), e = worker("carpenter", -2, 0, me), ai = createSquadDirector({ ...floor(), open: (x, z) => Math.abs(z) < 1.4 }); looking(me, e.mesh.position);
+  run(ai, [e, worker("welder", -2, 1, me)], me, 3, () => assert.ok(!["step", "dive"].includes(ai.act(e)?.act)));
+});
+
+test("reloading in their sight brings one of them forward, and hiding makes them ask", () => {
+  const me = player(-34, 0), pack = [worker("foreman", -14, -4, me), worker("rigger", -14, 2, me), worker("welder", -14, 6, me)], ai = createSquadDirector(floor()), seen = {};
+  const watch = () => { for (const e of pack) { const a = ai.act(e)?.act; if (a) seen[a] = 1; } };
+  run(ai, pack, me, 1.2); me.reloading = true; run(ai, pack, me, 1.2, watch);
+  assert.ok(seen.empty && seen.go, JSON.stringify(seen));
+  me.reloading = false; run(ai, pack, me, 6);
+  const hidden = player(12, 0); hidden.id = "me"; run(ai, pack, hidden, 4, watch);
+  assert.ok(seen.where, JSON.stringify(seen));
+});
+
+test("losing the foreman rattles the crew for a moment; blackouts and relay rushes have none of this", () => {
+  const make = () => { const me = player(-30, 0); return { me, pack: [worker("foreman", -14, -4, me), worker("rigger", -14, 0, me), worker("carpenter", -14, 4, me)], ai: createSquadDirector(floor()) }; };
+  { const { me, pack, ai } = make(); run(ai, pack, me, 1); ai.fell(pack[0]); pack[0].alive = false; run(ai, pack, me, .6);
+    for (const e of pack.slice(1)) assert.equal(ai.act(e)?.act, "rattled"); run(ai, pack, me, 2.4); for (const e of pack.slice(1)) assert.notEqual(ai.act(e)?.act, "rattled"); }
+  { const { me, pack, ai } = make(); ai.quiet = true; looking(me, pack[1].mesh.position); run(ai, pack, me, 6, t => { me.reloading = t > 2; for (const e of pack) assert.equal(ai.act(e), null); }); ai.fell(pack[0]); pack[0].alive = false; run(ai, pack, me, 1, () => assert.equal(ai.act(pack[1]), null)); }
+});
+
+test("the six differ in what they choose, not in how much they shoot", () => {
+  const rate = c => { const n = (c.burst[0] + c.burst[1]) / 2; return n / (c.pause * 1.045 + (n - 1) * .12); };
+  for (const [name, c] of Object.entries(CHARACTERS)) assert.ok(Math.abs(rate(c) / 1.5 - 1) < .2, `${name} fires ${rate(c).toFixed(2)} a second`);
+  assert.equal(new Set(ACTS).size, ACTS.length);
+});
+
+test("a Warden puts its arms up only when they are free", () => {
+  const me = player(-30, 0), w = enemy("Siege Drone", -14, 0, me), ai = createSquadDirector(floor()); Object.assign(w, { lightningStreamTimer: 3, barrageCooldown: 6, handsFull: true });
+  run(ai, [w], me, 1); looking(me, w.mesh.position); run(ai, [w], me, 2, () => assert.equal(ai.act(w), null));
+  w.handsFull = false; run(ai, [w], me, .1); assert.equal(ai.act(w)?.act, "guard");
+});

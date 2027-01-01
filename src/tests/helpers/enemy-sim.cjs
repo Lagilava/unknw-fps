@@ -22,7 +22,7 @@ const REAL = `updateEnemies updateEnemyBrain updateZombieCombatState updateClone
   choosePassingLane updateSquadFormations pickSquadOrbitDir prepareEnemyForSpawn getDroneAnimProfile
   getWaveSpeedScale scaleDamageRange clamp clamp01 dampValue angleDelta yawFromDirection
   enemyRouteTarget steerEnemyVelocity freeBlockedEnemy getEnemyNav enemyNavBlocked
-  getSquadAI enemySees solidHeightAt getSolidProps takeStation recoverEnemy playShock beginShock dropEnemyAbilities enemyAction
+  getSquadAI enemySees solidHeightAt getSolidProps takeStation recoverEnemy playShock beginShock playAct beginAct moveDodge giveCharacter dropEnemyAbilities enemyAction
   updateZombieStrike landEnemyBlow heldAlready slipsAway letGo bodyOf frameOf canHold
   updateEnemySounds updateBlowVoice updateDroneSounds newEnemySound silenceEnemy playBodyCue enemyVoiceKind sfxEnemyVoice sfxHit playFoe crewSay`.split(/\s+/);
 const REAL_CONSTS = `SIEGE_SMART_THINK_MIN SIEGE_SMART_THINK_MAX SIEGE_SMART_UNSTUCK_SCAN_INTERVAL
@@ -136,7 +136,7 @@ async function createSim({ seed = 1, audio = { play() {} } } = {}) {
   const live = [], blows = [];
   const scope = Object.assign(Object.create(null), {
     ...loadModule("modules/enemy_nav.ts"), ...loadModule("modules/combat_impact.ts"), ...loadModule("modules/zombie_hold.ts"),
-    ...loadModule("modules/ai/squad_director.ts"), ...loadModule("modules/ai/navigation_recovery.ts"),
+    ...loadModule("modules/ai/squad_director.ts"), ...loadModule("modules/ai/squad_calls.ts"), ...loadModule("modules/ai/crew_characters.ts"), MOVES: loadModule("modules/body_moves.ts").MOVES, ...loadModule("modules/ai/navigation_recovery.ts"),
     THREE, Math: math, Number, Object, Array, Map, Set, Infinity, NaN, undefined, Float32Array, Int16Array, console,
     performance: { now: () => clock * 1000 }, slowTime: { get clock() { return clock; }, scale: 1 },
     window: world.window, scene: { userData: { propColliders: world.props } },
@@ -171,7 +171,7 @@ async function createSim({ seed = 1, audio = { play() {} } } = {}) {
     return { ${names.map(n => `${n}: typeof ${n} === "undefined" ? undefined : ${n}`).join(", ")} }; })(); }`)(lookup);
 
   return {
-    world, boxes, player, live, blows, game, missing,
+    world, boxes, player, live, blows, game, missing, scope,
     get time() { return clock; },
     spawn(typeName, x, z, wave = 1) {
       const type = game.ENEMY_TYPES.find(t => t.name === typeName) || game.ENEMY_TYPES.find(t => t.clonedGhost);

@@ -40,9 +40,10 @@ export const ZOMBIE_ONCE_ANIMATIONS = new Set(["scream", "dying", "death"]);
 export function deadSkin(material: any) {
   material.metalness = 0;
   material.roughness = .72;
-  material.customProgramCacheKey = () => "dead-skin";
+  material.customProgramCacheKey = () => "dead-skin2";
   material.onBeforeCompile = (shader: any) => {
-    shader.fragmentShader = shader.fragmentShader.replace("#include <roughnessmap_fragment>", `
+    const lite = !!(window as any).__rbLite;
+    shader.fragmentShader = "float rbFlesh = 0.;\n" + (lite ? shader.fragmentShader : (window as any).RoomBreachEnvironment.skinGLSL.put(shader.fragmentShader)).replace("#include <roughnessmap_fragment>", `
       #include <roughnessmap_fragment>
       {
         float light = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) + .003;
@@ -50,7 +51,13 @@ export function deadSkin(material: any) {
         float cloth = smoothstep(.12, .35, (diffuseColor.b - diffuseColor.r) / light);                            // the denim
         // Without the false metal the scan is a healthy pink: take blood out of the skin, keep it in the wounds.
         diffuseColor.rgb = mix(mix(vec3(dot(diffuseColor.rgb, vec3(.3, .6, .1))) * vec3(1.04, 1., .9), diffuseColor.rgb, .62) * .56, diffuseColor.rgb * .8, max(raw, cloth));
-        roughnessFactor = mix(mix(roughnessFactor + .10 * smoothstep(.25, .02, light), .40, raw), .95, cloth);
-      }`);
+        roughnessFactor = mix(mix(roughnessFactor + .10 * smoothstep(.25, .02, light), .30, raw), .95, cloth);
+        ${lite ? "" : `// Sweat, slime and seeping: whole patches of the skin are wet, more of it round the wounds, and it breaks up along the pores.
+        rbFlesh = 1. - cloth;
+        vec2 sk = vMapUv * 2000.; float seep = skNoise(sk * .011) * .65 + skNoise(sk * .042 + 3.) * .35, wet = smoothstep(.50, .66, seep + raw * .12) * rbFlesh;
+        roughnessFactor = mix(roughnessFactor, .30 + .16 * skNoise(sk * .5), wet * .85); diffuseColor.rgb *= 1. - .22 * wet;`}
+      }`).replace("#include <normal_fragment_maps>", `
+      #include <normal_fragment_maps>
+      ${lite ? "" : "normal = skPores(normal, vMapUv * 2000., faceDirection, 2.4 * rbFlesh);"}`);
   };
 }
