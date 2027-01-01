@@ -4623,11 +4623,12 @@ function createLightningEffect() {
   const streetProbeKey = () => `${(arenaWeather?.night() ?? 0).toFixed(2)}|${(scene.environmentIntensity ?? 0).toFixed(2)}|${darkWaveActive ? 1 : 0}`;
   function setUpStreetProbe() {
     const holder = (window as any).__extStreetProbe;
-    if (!STREET_LOOK || !holder || !arenaWeather || rendererBackend === "webgpu") return;
+    // Very low leaves it out: nothing is wet there, and it costs a second program for every surface.
+    if (!STREET_LOOK || !holder || !arenaWeather || rendererBackend === "webgpu" || deviceProfile.lite) return;
     try {
       streetProbe = createStreetProbe(THREE, renderer, scene, holder, {
         hide: () => [...enemies.map(e => e.mesh), thirdPerson?.root],
-        layers: camera.layers.mask,
+        layers: camera.layers.mask, ownPrograms: !wantsComposer(),
       });
       const t0 = performance.now(), p0 = renderer.info.programs?.length ?? 0;
       streetProbe.bakeNow();
@@ -29363,11 +29364,14 @@ async function spawnEnemies(wave, options: any = {}) {
   /** Enough of every kind for the largest wave that sends it, so nobody is ever built in the middle of a fight. */
   async function fillEnemyPools() {
     const most = new Map<any, number>();
-    for (let wave = 1; wave <= juno.LAST_WEEK; wave++) {
+for (let wave = 1; wave <= juno.LAST_WEEK; wave++) {
       const here = new Map<any, number>();
       for (let i = getWaveEnemyCount(wave) - 1; i >= 0; i--) { const type = pickEnemyTypeForWave(wave, i); here.set(type, (here.get(type) || 0) + 1); }
       for (const [type, n] of here) most.set(type, Math.max(most.get(type) || 0, n));
     }
+    // Small waves (phones) still need one of each worker: every one of the crew has a surface of their own.
+    const crew = ENEMY_TYPES.find(t => t.name === "Cloned Ghost");
+    most.set(crew, Math.max(most.get(crew) || 0, siteCrew?.bodies?.length || 0));
     const away = mapToWorld(MAP_W - 2, MAP_H - 2);
     for (const [type, n] of most) {
       const pool = enemyPools[type.name];
@@ -29895,7 +29899,7 @@ async function spawnEnemies(wave, options: any = {}) {
       await prewarmClonedGhostPool({ count: prewarmCount });
       setLoadingProgress("Priming first wave", 0.85);
       await warmFirstWaveEnemyInstances();
-      if (!mobileMode) await fillEnemyPools();
+      await fillEnemyPools();
       await compileStartupScene();
       drawEverythingOnce();
       setUpStreetProbe();

@@ -126,7 +126,7 @@ function browserStops(name) { // read in pieces: the file is longer than one str
       if (has("--profile")) await cdp.send("Profiler.start");
       const clock = await page.evaluate(() => { const from = performance.now(); let n = 0; (function markerForClock() { while (performance.now() - from < 30) n += Math.sqrt(n); })(); window.__frames.rows = []; window.__frames.on = true; return n < 0 ? 0 : from; });
       if (has("--trace")) { await browser.startTracing(page, { path: traceFile, categories: ["toplevel", "v8", "devtools.timeline", "blink.user_timing", "gpu", "gpu.angle", "webaudio", "disabled-by-default-v8.gc"] }); await page.evaluate(() => performance.mark("rb-from")); }
-      if (act === "next") { await page.waitForTimeout(1500); await page.evaluate(() => window.__rbTest.completeWave()); }
+      if (act === "next") { await page.waitForTimeout(1500); await page.evaluate(() => { const one = setInterval(() => { if (!window.__rbTest.killNearest()) { clearInterval(one); window.__rbTest.completeWave(); } }, 250); }); } // one after another, as a player would
       await page.waitForTimeout(seconds * 1000 * (act === "next" ? 1.6 : 1));
       const rows = await page.evaluate(() => { window.__frames.on = false; clearInterval(window.__trigger); return window.__frames.rows; });
       if (has("--trace")) { await browser.stopTracing(); browserStops(name); }
