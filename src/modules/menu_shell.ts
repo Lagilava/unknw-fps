@@ -18,7 +18,7 @@ export interface RunSnapshot {
   multiplayer: boolean;
 }
 
-interface ShellHooks { run: () => RunSnapshot; onMove?: () => void; }
+interface ShellHooks { run: () => RunSnapshot; onMove?: () => void; /** Is there a replay to watch from the pause screen? */ replays?: () => boolean; }
 
 /** `stock` is the card colour; the screen a ticket opens is printed on the same card. */
 const ENTRIES: Record<string, { label: string; sub: string; stock: string; desc: string; photo?: string }> = {
@@ -27,6 +27,7 @@ const ENTRIES: Record<string, { label: string; sub: string; stock: string; desc:
   resumeBtn: { label: "Resume", sub: "Back in", stock: "yellow", desc: "Go back to where you were standing." },
   restartBtn: { label: "Restart", sub: "Wave one", stock: "white", desc: "Start again from the first wave. Your last save is kept." },
   savesBtn: { label: "Load a game", sub: "Saves", stock: "blue", desc: "Every run you have kept. The game also saves itself each time you clear a wave." },
+  replaysBtn: { label: "Watch a replay", sub: "This week", stock: "green", desc: "This week so far, or the ones before it, seen through your own eyes. V looks behind you." },
   multiplayerBtn: { label: "Multiplayer", sub: "With friends", stock: "orange", photo: "clone", desc: "Fight the waves together, or each other. One of you hosts, the rest type in the code." },
   intelBtn: { label: "Archive", sub: "Story", stock: "pink", photo: "vey", desc: "Voice messages, letters and logs, and the people in them." },
   loadoutBtn: { label: "Armory", sub: "Weapons", stock: "green", photo: "rifle", desc: "The pistol you start with, and the guns the mystery box can give you." },
@@ -81,7 +82,7 @@ export function installMenuShell(overlay: HTMLElement | null, hooks: ShellHooks)
   // Continue only exists while there is something to continue, and then it is the big one.
   const syncSaves = () => {
     const save = latestSave(), paused = overlay.dataset.mode === "pause";
-    for (const [id, shown] of [["continueBtn", !!save && !paused], ["savesBtn", !!save || paused]] as const) {
+    for (const [id, shown] of [["continueBtn", !!save && !paused], ["savesBtn", !!save || paused], ["replaysBtn", paused && !!hooks.replays?.()]] as const) {
       const item = document.getElementById(id);
       if (item && item.classList.contains("hidden-menu") === shown) item.classList.toggle("hidden-menu", !shown);
     }
