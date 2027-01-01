@@ -254,7 +254,8 @@ export function installArchive(panel: HTMLElement | null, hooks: ArchiveHooks = 
     if (active) show(current);
     else chapterId = ""; // next visit starts at the shelf
   }).observe(panel, { attributes: true, attributeFilter: ["class"] });
-  window.addEventListener("rb:career", () => show(current));
+  // In a fight nobody is reading it: drawing it there cost a frame at every wave that was cleared.
+  window.addEventListener("rb:career", () => { if (wasActive) show(current); });
   window.addEventListener("rb:open-chapter", event => { chapterId = (event as CustomEvent<string>).detail; show("chronicle"); });
   show(current);
 }

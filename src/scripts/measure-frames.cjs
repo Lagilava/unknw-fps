@@ -47,7 +47,7 @@ const r = v => +v.toFixed(1);
   const server = spawn(process.execPath, ["src/tests/static-server.cjs"], { cwd: root, env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1" }, stdio: "ignore" });
   await new Promise(go => setTimeout(go, 1500));
   const flags = ["--ignore-gpu-blocklist", option("--gpu", "high") === "low" ? "--force_low_power_gpu" : "--force_high_performance_gpu", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
-    "--disable-backgrounding-occluded-windows", "--autoplay-policy=no-user-gesture-required", `--window-size=${w + 16},${h + 90}`, "--window-position=0,0",
+    "--disable-backgrounding-occluded-windows", "--disable-features=UseEcoQoSForBackgroundProcess", "--autoplay-policy=no-user-gesture-required", `--window-size=${w + 16},${h + 90}`, "--window-position=0,0",
     ...(has("--free") ? ["--disable-gpu-vsync", "--disable-frame-rate-limit"] : []), ...(windows ? [] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])];
   const browser = await chromium.launch({ headless: !windows, args: flags, ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : windows ? { channel: "chrome" } : {}) });
   try {
@@ -94,6 +94,16 @@ const r = v => +v.toFixed(1);
       }, [wave, add, spots, act, seconds]);
       await page.waitForTimeout(3000);
       if (act === "fire" && !phone) { await page.mouse.move(w / 2, h / 2); await page.evaluate(() => { window.__trigger = setInterval(() => window.__rbTest.fireForTest?.(), 110); }); }
+      // The same sums every time, in the game's own thread: how fast this processor is right now, in milliseconds (less is faster).
+      const sums = await page.evaluate(() => {
+        const size = 4096 * 16, a = new Float32Array(size).fill(.5), b = new Float32Array(size), times = [];
+        for (let turn = 0; turn < 12; turn++) {
+          const from = performance.now();
+          for (let again = 0; again < 20; again++) for (let i = 0; i < size; i += 4) { const x = a[i], y = a[i + 1], z = a[i + 2]; b[i] = x * .9 + y * .1; b[i + 1] = y * .9 + z * .1; b[i + 2] = z * .9 + Math.sqrt(x); a[i] = b[(i * 7) % size]; }
+          times.push(performance.now() - from);
+        }
+        return times.sort((x, y) => x - y)[6];
+      });
       if (has("--profile")) await cdp.send("Profiler.start");
       const clock = await page.evaluate(() => { const from = performance.now(); let n = 0; (function markerForClock() { while (performance.now() - from < 30) n += Math.sqrt(n); })(); window.__frames.rows = []; window.__frames.on = true; return n < 0 ? 0 : from; });
       if (act === "next") { await page.waitForTimeout(1500); await page.evaluate(() => window.__rbTest.completeWave()); }
@@ -104,7 +114,7 @@ const r = v => +v.toFixed(1);
       rows.shift();
       const gaps = rows.map(x => x.gap).sort((a, b) => a - b), js = rows.map(x => x.js).sort((a, b) => a - b), aim = Math.max(refresh, 1000 / 60);
       const late = rows.filter(x => x.gap > aim * 1.5), draws = rows.map(x => (x.gl.drawElements || 0) + (x.gl.drawArrays || 0) + (x.gl.drawElementsInstanced || 0) + (x.gl.drawArraysInstanced || 0)).sort((a, b) => a - b);
-      const scene = report.scenes[name] = { frames: rows.length, fps: r(rows.length / rows.reduce((t, x) => t + x.gap, 0) * 1000), gap: [.5, .95, .99].map(p => r(at(gaps, p))), worst: r(gaps.at(-1) || 0), latePercent: r(late.length / rows.length * 100), over50: rows.filter(x => x.gap > 50).length,
+      const scene = report.scenes[name] = { sums: r(sums), frames: rows.length, fps: r(rows.length / rows.reduce((t, x) => t + x.gap, 0) * 1000), gap: [.5, .95, .99].map(p => r(at(gaps, p))), worst: r(gaps.at(-1) || 0), latePercent: r(late.length / rows.length * 100), over50: rows.filter(x => x.gap > 50).length,
         js: [.5, .95, .99].map(p => r(at(js, p))), jsWorst: r(js.at(-1) || 0), gpu: stats.gpuMs && r(stats.gpuMs), scale: r(stats.renderScale * 100), draws: at(draws, .5), enemies: stats.enemies, wave: stats.wave, shadows: stats.shadows, parts: stats.parts };
       console.log(name.padEnd(10), JSON.stringify(scene));
       const worst = rows.map((x, i) => ({ ...x, before: rows[i - 1] })).sort((a, b) => Math.max(b.gap, b.js) - Math.max(a.gap, a.js)).slice(0, 10);

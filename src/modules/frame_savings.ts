@@ -110,3 +110,52 @@ export function fewerChanges(THREE: typeof ThreeTypes, renderer: any) {
   };
   return { stats };
 }
+
+const quiet = { on: false };
+/** From now on glows at zero are left out. Not before: behind the loading screen everything has to be drawn once. */
+export const leaveOutDarkGlows = (on = true) => { quiet.on = on; (window as any).__rbDarkGlows = leaveOutDarkGlows; };
+
+/**
+ * Same picture, fewer draws. Run it when everything is built and before the shaders are made.
+ * - three draws see-through things with two sides twice, the backs first. Light that is only added up, and flat cards, come
+ *   out the same in one go.
+ * - A glow at zero adds nothing, and the drones carry several each.
+ * - One material on a body with bones and on a loose part makes three pick its shader again for every draw: the loose parts get
+ *   a twin that reads everything from the first one.
+ */
+export function plainerDraws(THREE: typeof ThreeTypes, root: any) {
+  const list = (o: any): any[] => Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+  const flat = /^(Plane|Circle|Ring)Geometry$/, kinds = new Map<any, Map<string, any[]>>();
+  const count = { once: 0, glows: 0, twins: 0 }, builtIn = THREE.Material.prototype.onBeforeCompile;
+  root.traverse((o: any) => {
+    for (const m of list(o)) {
+      if (m.transparent && !m.isShaderMaterial) {
+        const adds = m.blending === THREE.AdditiveBlending && !m.depthWrite;
+        if (m.side === THREE.DoubleSide && !m.forceSinglePass && (adds || flat.test(o.geometry?.type))) { m.forceSinglePass = true; count.once++; }
+        const simple = (m.isMeshBasicMaterial || m.isLineBasicMaterial || m.isSpriteMaterial) && m.onBeforeCompile === builtIn;
+        if (adds && simple && !m.premultipliedAlpha && !m.rbGlow) {
+          m.rbGlow = true; count.glows++;
+          let shown = m.visible;
+          Object.defineProperty(m, "visible", { configurable: true, enumerable: true, set(v) { shown = v; }, get() { return shown && !(quiet.on && this.opacity <= 0); } });
+        }
+      }
+      if (!m.isMeshStandardMaterial || !(o.isMesh || o.isInstancedMesh)) continue;
+      const colour = m.vertexColors ? o.geometry.attributes.color?.itemSize === 4 ? 4 : 3 : 0;
+      const kind = [!!o.isSkinnedMesh, !!o.isInstancedMesh, !!o.instanceColor, colour, !!o.geometry.morphAttributes.position].join();
+      const of = kinds.get(m) ?? new Map<string, any[]>(); kinds.set(m, of);
+      const users = of.get(kind) ?? []; of.set(kind, users); users.push(o);
+    }
+  });
+  for (const [m, of] of kinds) {
+    if (of.size < 2) continue;
+    const groups = [...of.values()].sort((a, b) => Number(b.some((o) => Array.isArray(o.material))) - Number(a.some((o) => Array.isArray(o.material))) || b.length - a.length);
+    for (const users of groups.slice(1)) {
+      if (users.some((o) => Array.isArray(o.material))) continue;
+      const twin = Object.create(m);
+      Object.defineProperty(twin, "id", { value: new THREE.Material().id });
+      for (const o of users) o.material = twin;
+      count.twins++;
+    }
+  }
+  return count;
+}

@@ -33,8 +33,18 @@
 
   // ── Collision (runs immediately) ──────────────────────────────────────────
   const colliders = [];
+  // Who stands in each 4 m square: every enemy asks many times a frame, and there are hundreds of footprints.
+  const SQUARE = 4, squares = new Map();
+  const squareAt = (x, z) => Math.floor(x / SQUARE) * 4096 + Math.floor(z / SQUARE);
   function addCollider(cx, cz, w, d) {
-    colliders.push({ x: cx, z: cz, hw: w * 0.5, hd: d * 0.5 });
+    const c = { x: cx, z: cz, hw: w * 0.5, hd: d * 0.5 };
+    colliders.push(c);
+    const fromX = Math.floor((Math.max(cx - c.hw, PLAY_X_MIN)) / SQUARE), toX = Math.floor(Math.min(cx + c.hw, PLAY_X_MAX) / SQUARE);
+    const fromZ = Math.floor((Math.max(cz - c.hd, EXT_Z_NEAR)) / SQUARE), toZ = Math.floor(Math.min(cz + c.hd, PLAY_Z_FAR) / SQUARE);
+    for (let i = fromX; i <= toX; i++) for (let j = fromZ; j <= toZ; j++) {
+      const key = i * 4096 + j, there = squares.get(key);
+      if (there) there.push(c); else squares.set(key, [c]);
+    }
   }
   function extWallAt(px, pz) {
     // Solid outside the exterior box on every side. The near edge (pz < EXT_Z_NEAR)
@@ -42,8 +52,9 @@
     // grid and never delegates here. Without this check the side "wings" beside the
     // interior and the empty space north of it read as open and the player escapes.
     if (px < PLAY_X_MIN || px > PLAY_X_MAX || pz > PLAY_Z_FAR || pz < EXT_Z_NEAR) return true;
-    for (let i = 0; i < colliders.length; i++) {
-      const c = colliders[i];
+    const near = squares.get(squareAt(px, pz));
+    if (near) for (let i = 0; i < near.length; i++) {
+      const c = near[i];
       if (Math.abs(px - c.x) < c.hw && Math.abs(pz - c.z) < c.hd) return true;
     }
     return false;

@@ -12,7 +12,7 @@ import { createRecordedFilms } from "./modules/recorded_films";
 import { chooseGraphics, deviceProfileNow, fullProfile, installLiteShading, levelName, lowerAuto } from "./modules/graphics_level";
 import { installSteadyFetch, installSteadyPictures } from "./modules/steady_fetch";
 import { installPictureBudget, leaveWebGL, pictureShows, takeWholeScreen } from "./modules/phone";
-import { fewerChanges, quickBones, skipHiddenParts } from "./modules/frame_savings";
+import { fewerChanges, leaveOutDarkGlows, plainerDraws, quickBones, skipHiddenParts } from "./modules/frame_savings";
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
@@ -70,7 +70,7 @@ import {
 import { createGunState, GUNS, GUN_SPECS, type GunType } from "./modules/gun_config";
 import { registerEnemy, unregisterEnemy, setEnemyAlive, enemies as ecsEnemies, liveEnemies } from "./modules/ecs";
 import { initPhysics, buildStaticWallColliders, buildExteriorColliders, syncExteriorColliders, physicsBlocksAt,
-         initDebrisPool, spawnDebrisBurst, spawnCasing, updateDebris, forEachDebris, DEBRIS_POOL_SIZE } from "./modules/physics";
+         initDebrisPool, spawnDebrisBurst, spawnCasing, updateDebris, forEachDebris, rehearseDebris, DEBRIS_POOL_SIZE } from "./modules/physics";
 import { createParticleFX, type ParticleFX } from "./modules/particle_fx";
 import { createStrikeFX, type StrikeFX, type ZoneKind } from "./modules/strike_fx";
 import { createArcFX, type ArcFX } from "./modules/arc_fx";
@@ -4488,6 +4488,7 @@ function createLightningEffect() {
 
     sanitizeWebGPUMaterials(scene);
     webgpuMaterialSanitizeNextRender = false;
+    if (rendererBackend === "webgl" && !mobileMode) (window as any).__rbPlainer = plainerDraws(THREE, scene);
     try {
       renderer.compile?.(scene, camera);
     } finally {
@@ -29835,7 +29836,7 @@ async function spawnEnemies(wave, options: any = {}) {
       try { storyBeats = createStoryBeats(THREE, scene, window.__extAddCollider); } catch (e) { console.warn("story beats:", e); }
       // Build the physics-debris InstancedMesh now so its shader warms during
       // compileStartupScene (avoids a first-kill hitch).
-      try { initPhysicsDebrisMesh(); } catch (e) { console.warn("physics debris mesh:", e); }
+      try { initPhysicsDebrisMesh(); rehearseDebris(); } catch (e) { console.warn("physics debris mesh:", e); }
       warmObjectTextures(scene);
       // Bake the static sun shadow map now that the level, buildings and cover all exist.
       if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
@@ -29897,6 +29898,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (!pictureShows(renderer.getContext()) && leaveWebGL("the picture is black")) return;
       }
       getEnemyNav().survey(); // look at the whole map now, not in the middle of the first chase
+      leaveOutDarkGlows();
       bootComplete = true;
       document.body.dataset.rbReady = "1";
       if (GRADING) await openGradeRoom(); else prepareOpening();
