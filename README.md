@@ -77,7 +77,7 @@ Parked cars have alarms. Shoot one and enemies go after the noise for 10 seconds
 | | |
 |---|---|
 | ![Siege Drone](docs/media/enemy_warden.jpg) | **Siege Drone.** Slow and heavy. Stops to charge a big beam attack, so keep moving. |
-| ![Blink Seraph](docs/media/enemy_seraph.jpg) | **Blink Seraph.** Teleports to your side when you hit it. |
+| ![Blink Seraph](docs/media/enemy_seraph.jpg) | **Blink Seraph.** Vanishes, lets you see it once, then strikes from behind. |
 | ![Null Cherub](docs/media/enemy_cherub.jpg) | **Null Cherub.** Fires from range and can switch off your sprint and reload for a few seconds. |
 | ![Zombies](docs/media/enemy_zombies.jpg) | **Zombies.** Fast and in groups. They rush you. |
 | ![Clones](docs/media/enemy_ghost.jpg) | **Clones.** Construction workers with rifles. They take cover and shoot back. |

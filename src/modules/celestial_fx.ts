@@ -87,7 +87,7 @@ export function createCelestialFX(T:typeof Three,scene:Three.Scene,camera:Three.
     const slot=charges.find(s=>s.owner===owner) ?? charges.find(s=>!s.owner);
     if(!slot)return;
     const t=phasing ? 1-(enemy.blinkHold??.18)/.35 :
-      enemy.empWindUp>0 ? 1-enemy.empWindUp/.6 :
+      enemy.empWindUp>0 ? 1-enemy.empWindUp/1.3 :
       channel ? .68+.23*Math.sin(enemy.megaBlastTimer*11) :
       enemy.barrageActive ? .72 : 1-enemy.lightningWindUp/(enemy.lightningWindUpDuration||.34);
     if(!slot.owner)slot.spin=0;
