@@ -29364,7 +29364,7 @@ async function spawnEnemies(wave, options: any = {}) {
   /** Enough of every kind for the largest wave that sends it, so nobody is ever built in the middle of a fight. */
   async function fillEnemyPools() {
     const most = new Map<any, number>();
-for (let wave = 1; wave <= juno.LAST_WEEK; wave++) {
+    for (let wave = 1; wave <= juno.LAST_WEEK; wave++) {
       const here = new Map<any, number>();
       for (let i = getWaveEnemyCount(wave) - 1; i >= 0; i--) { const type = pickEnemyTypeForWave(wave, i); here.set(type, (here.get(type) || 0) + 1); }
       for (const [type, n] of here) most.set(type, Math.max(most.get(type) || 0, n));
