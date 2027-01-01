@@ -87,12 +87,15 @@ const STUN_SERVERS = [
 // docs/multiplayer-relay.md). Either three lines, as the relay's own site gives them:
 //   host[:port]  /  username  /  password
 // or one https address that answers with the login, as a plain list (Metered) or
-// as { iceServers } (Cloudflare).
+// as { iceServers } (Cloudflare). Or both, the address first: the lines after it are used when it does not answer.
+// The game's own server (server/, docs/multiplayer-server.md) answers `broker: true` as well: then the rooms are there too.
 const RELAY: string = ((import.meta as any).env?.VITE_RELAY || "").trim();
-const RELAY_URL = /^https:\/\/\S+$/.test(RELAY) ? RELAY : "";
+const RELAY_URL = RELAY.match(/^(https:\/\/|http:\/\/127\.0\.0\.1:)\S+/)?.[0] || "";
 const RELAY_WAIT_MS  = 6_000;
 const RELAY_FRESH_MS = 30 * 60_000; // Ask again after this long: logins run out.
-let relayServers = RELAY_URL ? [] : readRelay(RELAY);
+const SPARE_RELAY = readRelay(RELAY.slice(RELAY_URL.length).trim());
+let relayServers = SPARE_RELAY;
+let ownBroker: null | { host: string; port: number; path: string; secure: boolean } = null;
 let relayFetchedAt = -Infinity;
 
 function readRelay(text) {
@@ -123,9 +126,12 @@ export async function prepareRelay() {
     const relays = (Array.isArray(list) ? list : []).filter(s => s?.username && s?.credential && s?.urls);
     if (!relays.length) throw new Error("no relay in the answer");
     relayServers = relays;
+    const at = new URL(RELAY_URL), secure = at.protocol === "https:";
+    ownBroker = body?.broker ? { host: at.hostname, port: Number(at.port) || (secure ? 443 : 80), path: "/peerjs", secure } : null;
     relayFetchedAt = performance.now();
   } catch (err) {
     console.warn("[netcode] the relay did not answer:", err);
+    relayServers = SPARE_RELAY; ownBroker = null;
   } finally {
     clearTimeout(timer);
   }
@@ -244,6 +250,7 @@ export function createNetwork() {
         config: iceConfig(secure ? STUN_SERVERS : STUN_SERVERS.slice(0, 1)),
       };
     }
+    if (ownBroker) return { ...ownBroker, debug: 0, config: iceConfig() };
     // Public broker.
     return { debug: 0, config: iceConfig() };
   }

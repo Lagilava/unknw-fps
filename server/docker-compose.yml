@@ -1,0 +1,20 @@
+# Started by setup.sh, which writes .env. See docs/multiplayer-server.md
+services:
+  rooms:
+    build: .
+    restart: unless-stopped
+    environment: { HOST: "${HOST}", SECRET: "${SECRET}", ORIGINS: "${ORIGINS}" }
+  web: # https, with a certificate it fetches and renews by itself
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: { HOST: "${HOST}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "certificates:/data"]
+    depends_on: [rooms]
+  relay: # passes the game on between two networks that refuse a direct link
+    image: coturn/coturn:4.6-alpine
+    restart: unless-stopped
+    network_mode: host
+    volumes: ["./turnserver.conf:/etc/coturn/turnserver.conf:ro"]
+    command: ["-c", "/etc/coturn/turnserver.conf", "--static-auth-secret=${SECRET}", "--realm=${HOST}", "--external-ip=${PUBLIC_IP}/${PRIVATE_IP}", "--allowed-peer-ip=${PRIVATE_IP}"]
+volumes: { certificates: {} }

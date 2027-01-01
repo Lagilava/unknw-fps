@@ -26,3 +26,5 @@ the allowance. Use an account for nothing else, and change the password if that 
 
 **Testing it alone:** add `?relay=only` to the address in two windows on one
 computer. The direct way is then refused, so if they join, the relay works.
+
+A server of your own instead: [multiplayer-server.md](multiplayer-server.md).

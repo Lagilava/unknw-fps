@@ -1764,6 +1764,7 @@ Before a build:
   A computer that stood still must not take the others for gone (the heartbeat).
 - **Two homes need a relay** (reported: co-op worked locally, never between countries). Its login is the repository secret `RELAY`, put in by the deploy
   (`docs/multiplayer-relay.md`); without it only direct links work. `prepareRelay()` comes before `host` / `join`. `?relay=only` tests it from one computer.
+- `server/` is an optional Linux server (rooms, coturn, https; `docs/multiplayer-server.md`). Its address goes on the first line of `RELAY`; the lines after it are the spare.
 - Let go of a `Peer` with `dropPeer()`: its own "close" used to hide why a join failed and to end the game for the guest taking over as host.
 - Test: `npm run test:network` is a made-up internet with 8 players, lag, lost packets, dropouts, floods and frozen computers (seconds). The type check does not read
   `three_fps_game.ts` closely: a name used twice only shows when it runs. Lag over the free relay is distance, not code.

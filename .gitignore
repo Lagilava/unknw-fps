@@ -64,3 +64,4 @@ __pycache__/
 # Editable story characters: 50 MB, rebuilt by build-story-people.py --blend
 art/story-people.blend
 *.blend1
+server/.env
