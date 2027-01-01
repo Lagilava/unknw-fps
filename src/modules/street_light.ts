@@ -8,7 +8,9 @@ type Size = [number, number, number];
 
 export interface StreetLight {
   /** `from` and `to` are WEATHER indexes, `k` how far the change has come. */
-  set(from: number, to: number, k: number, sun: { r: number; g: number; b: number }, sunPower: number, night: number, dark: boolean): void;
+  set(from: number, to: number, k: number, sun: { r: number; g: number; b: number }, sunPower: number, night: number, dark: boolean, whole?: boolean): void;
+  /** Once a frame: a piece of the change that is on its way. */
+  work(): void;
 }
 
 /** Null when the file is missing or the browser cannot unpack it: the street then keeps its plain light. */
@@ -43,16 +45,23 @@ export async function loadStreetLight(THREE: typeof ThreeTypes, atmo: any): Prom
   const street = atmo.street;
   street.sky.value = sky; street.lamp.value = lamp; street.sun.value = sun;
 
-  let shown = "";
+  // A change is worked out a piece a frame, and goes to the chip when it is whole. All of it in one frame could be felt.
+  const PIECE = Math.ceil(mixed.length / 8);
+  let shown = "", wanted = "", at2 = mixed.length, a = suns[0], b = suns[0], next = { from: 0, to: 0, step: 0 }, t = 0;
+  const work = (piece = PIECE) => {
+    if (at2 === mixed.length) {
+      if (shown === wanted) return;
+      shown = wanted; a = suns[next.from]; b = suns[next.to]; t = next.step / 12; at2 = 0;
+    }
+    for (const end = Math.min(mixed.length, at2 + piece); at2 < end; at2++) mixed[at2] = a[at2] + (b[at2] - a[at2]) * t;
+    if (at2 === mixed.length) sun.needsUpdate = true;
+  };
   return {
-    set(from, to, k, color, power, night, dark) {
-      const step = Math.round(k * 12), key = `${from}>${to}@${step}`;
-      if (key !== shown) {
-        shown = key;
-        const a = suns[from], b = suns[to], t = step / 12;
-        for (let i = 0; i < mixed.length; i++) mixed[i] = a[i] + (b[i] - a[i]) * t;
-        sun.needsUpdate = true;
-      }
+    work,
+    set(from, to, k, color, power, night, dark, whole) {
+      const step = Math.round(k * 12);
+      wanted = `${from}>${to}@${step}`; next = { from, to, step };
+      if (whole && !(shown === wanted && at2 === mixed.length)) { at2 = mixed.length; shown = ""; work(mixed.length); }
       // Above the true value on purpose: it has to be seen through the colour grade.
       const gain = dark ? 0 : power * head.sunGain / Math.PI * 5;
       street.sunColor.value.x = color.r * gain; street.sunColor.value.y = color.g * gain; street.sunColor.value.z = color.b * gain;

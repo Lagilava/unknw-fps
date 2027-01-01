@@ -30,6 +30,7 @@ export const PREF_DEFS: PrefDef[] = [
     options: [["sights", "Down the sights"], ["shoulder", "Over the shoulder"]] },
   { key: "skipIntro", tab: "Gameplay", label: "Skip the story opening", def: false, hint: "A new game starts with the drones arriving." },
   { key: "storyToasts", tab: "Gameplay", label: "Story scenes", def: true, hint: "The opening on the night bus, and Juno's visits between waves." },
+  { key: "replays", tab: "Gameplay", label: "Keep replays", def: true, hint: "Records each week so you can watch it again from the pause screen. Turn off if the game is slow." },
 
   { key: "crosshair", tab: "HUD & Crosshair", label: "Crosshair", def: "crossdot",
     options: [["crossdot", "Cross + dot"], ["cross", "Cross"], ["dot", "Dot"], ["circle", "Circle"], ["off", "Off"]] },

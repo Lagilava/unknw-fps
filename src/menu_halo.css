@@ -521,7 +521,7 @@ kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; 
 #state-actions .state-action-btn b { display: block; font: 900 24px/1 var(--slab); letter-spacing: -.02em; }
 #state-actions .state-action-btn small { display: block; margin-top: 6px; font: 600 15px/1.2 var(--grot); }
 #state-actions :is(#stateRestartBtn, #stateRetryBtn) { min-width: 220px; background: var(--yellow); }
-#state-actions #stateRetryBtn.hidden { display: none; }
+#state-actions :is(#stateRetryBtn, #stateReplayBtn).hidden { display: none; }
 #state-actions #stateRetryBtn:not(.hidden) + #stateRestartBtn { min-width: 0; background: var(--white); }
 #state-actions .state-action-btn:is(:hover, :focus-visible) { transform: translateY(3px); color: var(--ink); background: var(--orange); box-shadow: 0 1px 0 rgba(6, 30, 36, .7); }
 #state-overlay > #stats-panel { grid-area: 1 / 2 / 6 / 3; align-self: center; display: block; min-width: 0; margin: 0; padding: clamp(20px, 3.6vh, 40px) clamp(20px, 2.4vw, 46px); color: var(--ink); background: var(--pink); border: 0; border-radius: 0; box-shadow: 0 5px 0 rgba(6, 30, 36, .7); --hole: #0c3c48; }
@@ -660,3 +660,43 @@ kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; 
 /* Slow time where the graphics level has no passes to draw it with (three_fps_game.ts, updateSlowTime). */
 #gameCanvas { transition: filter .18s linear; }
 body.slow-held #gameCanvas { filter: saturate(.28) contrast(1.05) !important; }
+
+/* ═══════════════ REPLAY ══════════════════════════════════════════════════ */
+/* Watching a week again (replay_screen.ts). The week and your numbers are lettered straight on the picture like the HUD;
+   the controls are one strip of white card along the bottom, its timeline punched where you killed something. */
+.rp { position: fixed; inset: 0; z-index: 60; pointer-events: auto; cursor: pointer; color: #fff; font-family: var(--grot); font-variant-numeric: tabular-nums;
+  --lift: 0 0 2px rgba(5, 18, 15, .95), 0 1px 3px rgba(5, 18, 15, .85), 0 0 14px rgba(5, 18, 15, .45); }
+.rp.hidden { display: none; }
+body.replaying #hud, body.replaying #crosshair, body.replaying #mission-help { display: none !important; }
+.rp-head { position: absolute; top: max(24px, env(safe-area-inset-top)); left: max(30px, env(safe-area-inset-left)); text-shadow: var(--lift); }
+.rp-head h2 { margin: 0; font: 900 clamp(30px, 4.4vh, 46px)/1 var(--slab); letter-spacing: -.02em; }
+.rp-how { margin: 8px 0 0; font: 600 16px/1.2 var(--slab); color: var(--shallow); }
+.rp-facts { position: absolute; top: max(24px, env(safe-area-inset-top)); right: max(30px, env(safe-area-inset-right)); margin: 0; display: flex; gap: 22px;
+  font: 600 16px/1 var(--grot); text-shadow: var(--lift); }
+.rp-facts b { font: 800 30px/1 var(--grot); font-stretch: 70%; margin-right: 4px; }
+.rp-view { position: absolute; left: 50%; top: 18%; margin: 0; transform: translateX(-50%) rotate(-2deg); font: 900 30px/1 var(--slab); color: var(--buoy); text-shadow: var(--lift); }
+.rp-view:empty { display: none; }
+.rp-card { position: absolute; left: max(24px, env(safe-area-inset-left)); right: max(24px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom));
+  padding: 14px 18px 12px; background: var(--white); color: var(--ink); box-shadow: 0 4px 0 rgba(6, 30, 36, .7); cursor: default; }
+.rp-track { position: relative; height: 26px; cursor: pointer; touch-action: none; }
+.rp-line { position: absolute; left: 0; right: 0; top: 11px; height: 4px; background: rgba(19, 38, 33, .22); overflow: hidden; }
+.rp-fill { position: absolute; inset: 0; background: var(--ink); transform-origin: 0 50%; transform: scaleX(0); }
+.rp-head-pin { position: absolute; left: -7px; top: 2px; width: 14px; height: 22px; background: var(--lead); }
+.rp-marks { position: absolute; inset: 0; pointer-events: none; }
+.rp-mark { position: absolute; top: 8px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--hull-deep); border: 2px solid var(--white); }
+.rp-mark.is-headshot { background: var(--lead); }
+.rp-mark.is-down { top: 3px; width: 4px; height: 20px; margin-left: -2px; border: 0; border-radius: 0; background: var(--alarm); }
+.rp-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.rp-row button { display: inline-flex; align-items: baseline; gap: 7px; padding: 8px 12px; border: 0; border-radius: 0; background: transparent; color: var(--ink); cursor: pointer;
+  font: 800 17px/1 var(--slab); transition: transform .12s; }
+.rp-row button small { font: 600 13px/1 var(--grot); color: var(--ink-soft); }
+.rp-row button:hover:not(:disabled) { transform: translateY(-2px); }
+.rp-row button:disabled { opacity: .35; cursor: default; }
+.rp-row .rp-play { min-width: 112px; background: var(--yellow); }
+.rp-row .rp-look { background: var(--green); }
+.rp-row .rp-exit { background: var(--ink); color: var(--white); }
+.rp-row .rp-exit small { color: var(--shallow); }
+.rp-time, .rp-speed { font: 600 15px/1 var(--grot); white-space: nowrap; }
+.rp-time { min-width: 96px; }
+.rp-gap { flex: 1; }
+@media (max-width: 820px) { .rp-facts { top: auto; bottom: 150px; left: max(24px, env(safe-area-inset-left)); right: auto; } .rp-row .rp-slow, .rp-row .rp-fast, .rp-speed { display: none; } }

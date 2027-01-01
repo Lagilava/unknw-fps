@@ -12,6 +12,7 @@ import { createRecordedFilms } from "./modules/recorded_films";
 import { chooseGraphics, deviceProfileNow, fullProfile, installLiteShading, levelName, lowerAuto } from "./modules/graphics_level";
 import { installSteadyFetch, installSteadyPictures } from "./modules/steady_fetch";
 import { installPictureBudget, leaveWebGL, pictureShows, takeWholeScreen } from "./modules/phone";
+import { fewerChanges, leaveOutDarkGlows, plainerDraws, quickBones, skipHiddenParts } from "./modules/frame_savings";
 import { graphicsChip, hardwareShadows, keepFinishedPictureSmall, keepStillShadows, skipHiddenSurfaces, skipIdleLights } from "./modules/render_savings";
 import { showGraphicsChipNotice } from "./modules/chip_notice";
 import { createStoryBeats } from "./modules/story_beats";
@@ -35,6 +36,8 @@ import { blastDebris, createMuzzleFlashFX, defineBlastDebris, type MuzzleFlashFX
 import { createGameHud } from "./modules/game_hud";
 import { askFlameChoice, flameChoiceOpen } from "./modules/flame_choice";
 import { prefs, onPrefs, applyPrefStyles, DIFFICULTY } from "./modules/player_prefs";
+import { createReplay, VIEW } from "./modules/replay";
+import { installReplayScreen } from "./modules/replay_screen";
 import { installSettingsTabs } from "./modules/settings_screen";
 import { installResultScreen, renderResult } from "./modules/result_screen";
 import { installArmory, installBriefing, showCoach } from "./modules/screens";
@@ -69,7 +72,7 @@ import {
 import { createGunState, GUNS, GUN_SPECS, type GunType } from "./modules/gun_config";
 import { registerEnemy, unregisterEnemy, setEnemyAlive, enemies as ecsEnemies, liveEnemies } from "./modules/ecs";
 import { initPhysics, buildStaticWallColliders, buildExteriorColliders, syncExteriorColliders, physicsBlocksAt,
-         initDebrisPool, spawnDebrisBurst, spawnCasing, updateDebris, forEachDebris, DEBRIS_POOL_SIZE } from "./modules/physics";
+         initDebrisPool, spawnDebrisBurst, spawnCasing, updateDebris, forEachDebris, rehearseDebris, DEBRIS_POOL_SIZE } from "./modules/physics";
 import { createParticleFX, type ParticleFX } from "./modules/particle_fx";
 import { createStrikeFX, type StrikeFX, type ZoneKind } from "./modules/strike_fx";
 import { createArcFX, type ArcFX } from "./modules/arc_fx";
@@ -618,7 +621,7 @@ declare module "three" {
       // performance prompt can offer to disable shadows if the frame rate tanks.
       renderer.shadowMap.autoUpdate = !lowEndMode;
       // Things that stand still keep their shadows; only bodies are redrawn (modules/render_savings.ts).
-      if (rendererBackend === "webgl") window.__rbShadows = keepStillShadows(THREE, renderer);
+      if (rendererBackend === "webgl") { window.__rbShadows = keepStillShadows(THREE, renderer); window.__rbChanges = fewerChanges(THREE, renderer); quickBones(THREE); }
     }
   } catch (e) {
     console.warn('Failed to apply some renderer settings (non-fatal):', e);
@@ -649,6 +652,7 @@ declare module "three" {
   }, false);
 
   const scene = new THREE.Scene();
+  skipHiddenParts(THREE, scene);
   // Daylight palette. Distance fades to blue haze, so the warm sun has something to play against.
   const SKY_HAZE = 0xb4c5d4;
   const SKY_LIGHT = 0.5; // HDR sky light on every material
@@ -4067,6 +4071,8 @@ function createLightningEffect() {
   // sanctuary) — the update loop re-applies them.
   function spawnTelegraphRing(x, z, radius, color, chargeDur, opts: any = {}) {
     const ring = telegraphRingPool.length ? telegraphRingPool.pop() : createTelegraphRing();
+    ring.replayId = ++replayRingSerial;
+    replay.note("ring", ring.replayId, x, z, radius, color, chargeDur, opts);
     // With WebGL the ring is only the clock: strike_fx draws the warning itself.
     ring.zone = strikeFX?.addZone(x, z, radius, color, (opts.kind ?? "strike") as ZoneKind) ?? null;
     ring.mesh.visible = !ring.zone;
@@ -4088,16 +4094,19 @@ function createLightningEffect() {
   }
   function detonateTelegraphRing(ring) {
     if (!ring || ring.mode === "idle") return;
+    replay.note("ringEnd", ring.replayId, "detonate");
     ring.mode = "detonate";
     ring.t = 0;
     ring.dur = 0.16;
   }
   function fadeTelegraphRing(ring) {
     if (!ring || ring.mode === "idle") return;
+    replay.note("ringEnd", ring.replayId, "fade");
     ring.mode = "fade";
   }
   function releaseTelegraphRing(ring) {
     if (!ring || ring.mode === "idle") return;
+    replay.note("ringEnd", ring.replayId, "release");
     ring.mode = "idle";
     ring.mesh.visible = false;
     if (ring.zone) { strikeFX.removeZone(ring.zone); ring.zone = null; }
@@ -4487,6 +4496,7 @@ function createLightningEffect() {
 
     sanitizeWebGPUMaterials(scene);
     webgpuMaterialSanitizeNextRender = false;
+    if (rendererBackend === "webgl" && !mobileMode) (window as any).__rbPlainer = plainerDraws(THREE, scene);
     try {
       renderer.compile?.(scene, camera);
     } finally {
@@ -4623,11 +4633,12 @@ function createLightningEffect() {
   const streetProbeKey = () => `${(arenaWeather?.night() ?? 0).toFixed(2)}|${(scene.environmentIntensity ?? 0).toFixed(2)}|${darkWaveActive ? 1 : 0}`;
   function setUpStreetProbe() {
     const holder = (window as any).__extStreetProbe;
-    if (!STREET_LOOK || !holder || !arenaWeather || rendererBackend === "webgpu") return;
+    // Very low leaves it out: nothing is wet there, and it costs a second program for every surface.
+    if (!STREET_LOOK || !holder || !arenaWeather || rendererBackend === "webgpu" || deviceProfile.lite) return;
     try {
       streetProbe = createStreetProbe(THREE, renderer, scene, holder, {
         hide: () => [...enemies.map(e => e.mesh), thirdPerson?.root],
-        layers: camera.layers.mask,
+        layers: camera.layers.mask, ownPrograms: !wantsComposer(),
       });
       const t0 = performance.now(), p0 = renderer.info.programs?.length ?? 0;
       streetProbe.bakeNow();
@@ -4637,7 +4648,7 @@ function createLightningEffect() {
   }
   function updateStreetProbe(dt) {
     if (!streetProbe) return;
-    if (streetProbe.busy()) { streetProbe.step(); return; }
+    if (streetProbe.busy()) { if (game.frame % 3 === 0) streetProbe.step(); return; } // spread out: each step draws the street once more
     const key = streetProbeKey();
     if (key !== streetProbeSeen) { streetProbeSeen = key; streetProbeStill = 0; return; }
     if (key !== streetProbeBaked && (streetProbeStill += dt) > 1) { streetProbeBaked = key; streetProbe.retake(); }
@@ -11510,6 +11521,7 @@ function createLightningEffect() {
   }
 
   function disposeEnemy(enemy) {
+    if (enemy.mesh) enemy.mesh.userData.replayGone = true; // a replay must not draw what is gone
     scene.remove(enemy.mesh);
     disposeObject3D(enemy.mesh);
   }
@@ -12352,6 +12364,8 @@ async function spawnEnemies(wave, options: any = {}) {
     kickX: 0, kickY: 0, climbX: 0, climbY: 0, // recoil still to come, and recoil to give back
   };
   const viewState: any = { ads: 0, lookBack: 0, lookBackVel: 0, lookBackSide: 1 }; // lookBack: 0 ahead, 1 behind
+  /** The camera as updateCameraFX left it, before the look behind turns it (swingLookBack): what a replay keeps. */
+  const replayEye = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
 
   // ── Hits on enemies (modules/combat_impact.ts) ─────────────────────────────
   const impactContactTmp = new THREE.Vector3();
@@ -13472,6 +13486,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
 
   function spawnBulletTracer(start, end, gunType) {
+    replay.note("tracer", start, end, gunType);
     if (slowTime.active) slowAir?.shot(start, end);
     const spec = GUN_SPECS[gunType];
     tracerDirTmp.copy(end).sub(start);
@@ -16184,14 +16199,6 @@ async function spawnEnemies(wave, options: any = {}) {
       for (const m of mats) {
         if (Math.abs((m.emissiveIntensity || 0) - pulse) > 0.01) m.emissiveIntensity = pulse;
       }
-      // Ground-level glow sprite: fades in with proximity (visible well before
-      // interact range) and brightens further when purchasable.
-      const sprite = perkMachineState.glowSprite;
-      if (sprite) {
-        const near = clamp01(1 - dist / 24);
-        const target = near * (purchasable ? 0.55 + Math.sin(now * 0.004) * 0.12 : 0.22);
-        sprite.material.opacity += (target - sprite.material.opacity) * Math.min(1, dt * 4);
-      }
     }
   }
 
@@ -17487,7 +17494,7 @@ async function spawnEnemies(wave, options: any = {}) {
   function setMenuPanel(panelName = "root") {
     const known = ["root", "briefing", "settings", "loadout", "intel", "saves", "quit"];
     const nextPanel = known.includes(panelName) ? panelName : "root";
-    const navItems = [continueBtn, startBtn, resumeBtn, savesBtn, restartBtn, loadoutBtn, briefingBtn, settingsBtn,
+    const navItems = [continueBtn, startBtn, resumeBtn, savesBtn, document.getElementById("replaysBtn"), restartBtn, loadoutBtn, briefingBtn, settingsBtn,
                       intelBtn, multiplayerBtn, quitBtn].filter(Boolean);
 
     if (panelName === "multiplayer") {
@@ -19792,6 +19799,7 @@ async function spawnEnemies(wave, options: any = {}) {
         audio.music.stinger("sting_clear");
       }
       recordWaveCleared(game.wave);
+      replay.result("cleared");
       payForWave(game.wave);
       if (game.wave >= juno.LAST_WEEK && gameMode !== "pvp") { await finishYear(); return; }
       keepRun(game.wave);
@@ -19902,6 +19910,7 @@ async function spawnEnemies(wave, options: any = {}) {
   // Awards score for a kill, applying headshot and multi-kill bonuses, and
   // surfaces the breakdown in the kill feed. Shared by every kill path.
   function registerKillScore(enemy, headshot) {
+    replay.mark(headshot ? "headshot" : "kill");
     if (game.multiKillTimer > 0) game.multiKillCount++;
     else game.multiKillCount = 1;
     game.multiKillTimer = 1.6;
@@ -20018,6 +20027,7 @@ async function spawnEnemies(wave, options: any = {}) {
     perkScreen.hide(); // a co-op guest can go down while choosing
     juno.hush(); vey.hush();
     if (kind === "dead") {
+      replay.mark("down"); replay.result("down");
       enterLocalDeathView();
       // Fade the 3D view to black (~2.5 s) under the HUD/stats overlay while the
       // death animation plays. Cleared by resetPlayer on restart/new mission.
@@ -20065,6 +20075,7 @@ async function spawnEnemies(wave, options: any = {}) {
       time: timeStr,
       lastWords: kind === "dead" ? lastWords : "",
       retryWave: kind === "dead" && !net?.active && checkpoint ? checkpoint.cleared + 1 : undefined,
+      replay: kind === "dead" && !net?.active && replayScreen.available().length > 0,
     });
   }
 
@@ -24111,6 +24122,7 @@ async function spawnEnemies(wave, options: any = {}) {
     camera.rotation.x = scopeSwayX + Math.max(0, cameraFX.recoil) * CF.recoilPitch * (1 - cameraFX.sightT * 0.75) + cameraMotionScale * (landNod + shakePitch);
     camera.rotation.y = scopeSwayY + cameraMotionScale * shakeYaw;
     camera.rotation.z = cameraMotionScale * (cameraFX.roll * 0.035 + shakeRollNow + strafeLean);
+    replayEye.p.copy(camera.position); replayEye.q.copy(camera.quaternion);
     swingLookBack();
   }
 
@@ -25918,6 +25930,7 @@ async function spawnEnemies(wave, options: any = {}) {
 
     async function wireNet() {
       const lib = await ensureNetLib();
+      await lib.prepareRelay();
       // Tear down any leftover network that failed without triggering fatal.
       if (net) { try { net.close(); } catch (_) { /* ignore */ } net = null; myNetId = null; }
       net = lib.createNetwork();
@@ -27112,7 +27125,7 @@ async function spawnEnemies(wave, options: any = {}) {
   }
   function updatePhysicsDebris(dt) {
     if (!PHYSICS_DEBRIS || !physicsDebrisMesh) return;
-    updateDebris(dt);
+    if (!updateDebris(dt)) return; // nothing lying about has moved
     let colorDirty = false;
     forEachDebris((i, t, r, color, scale) => {
       if (t) {
@@ -27223,12 +27236,219 @@ async function spawnEnemies(wave, options: any = {}) {
     document.body.classList.toggle("slow-held", slowTime.active && !composer); // no passes at all: the page does it
   }
 
+  // ══ Replays ════════════════════════════════════════════════════════════════
+  // Every solo wave is recorded as it is played (modules/replay.ts) and can be watched from the pause screen or the
+  // death screen, always from the player's own camera; V swings it round behind them, as it does in play. The fight
+  // stands still meanwhile: animate() hands the frame to the replay, which poses the same bodies and guns and puts
+  // every recorded sound and effect back. See CLAUDE.md, "Replays".
+  const GUN_LIST = Object.values(GUNS) as string[];
+  const replayLookQ = new THREE.Quaternion(), replayLookPart = new THREE.Quaternion(), replayEyeAt = new THREE.Vector3();
+  const replayRings = new Map<number, any>();
+  let replayRingSerial = 0, replayWeatherMoved = false;
+  const replay = createReplay(THREE, {
+    scene,
+    budget: mobileMode || lowEndMode ? 48e6 : 160e6,
+    keep: mobileMode || lowEndMode ? 2 : 6,
+    now: () => {
+      if (!prefs.replays || net?.active || gradeRoom || animationLabMode || !game.startTime) return null;
+      if (cutscene.active || juno.coversGame() || storm) return null;
+      const base = { wave: game.wave, dark: darkWaveActive, run: game.startTime };
+      if (game.state === "playing") return { ...base, tail: false };
+      // The fall after you go down, and the moment the wave is cleared.
+      if (game.state === "dead" || game.state === "transition") return { ...base, tail: true, outcome: game.state === "dead" ? "down" : "cleared" };
+      return null;
+    },
+    player: () => (thirdPerson.ready ? thirdPerson.root : null),
+    attachments: () => {
+      const out = [];
+      for (const w of thirdPersonWeaponCache.values()) if (w?.gun) out.push(w.gun);
+      if (thirdPerson.reloadClip) out.push(thirdPerson.reloadClip);
+      return out;
+    },
+    enemies: () => {
+      const out = [];
+      for (const e of enemies) if (e?.mesh) out.push(e.mesh);
+      for (const e of enemyRemovalQueue) if (e?.mesh) out.push(e.mesh);
+      return out;
+    },
+    allEnemies: () => {
+      const out = [];
+      for (const e of enemies) if (e?.mesh) out.push(e.mesh);
+      for (const e of enemyRemovalQueue) if (e?.mesh) out.push(e.mesh);
+      for (const pool of Object.values(enemyPools) as any[]) for (const e of pool) if (e?.mesh) out.push(e.mesh);
+      return out;
+    },
+    view: out => {
+      out[VIEW.x] = yaw.position.x; out[VIEW.y] = yaw.position.y; out[VIEW.z] = yaw.position.z;
+      out[VIEW.yaw] = yaw.rotation.y; out[VIEW.pitch] = pitch.rotation.x;
+      out[VIEW.cx] = replayEye.p.x; out[VIEW.cy] = replayEye.p.y; out[VIEW.cz] = replayEye.p.z;
+      out[VIEW.qx] = replayEye.q.x; out[VIEW.qy] = replayEye.q.y; out[VIEW.qz] = replayEye.q.z; out[VIEW.qw] = replayEye.q.w;
+      out[VIEW.fov] = camera.fov;
+      out[VIEW.back] = viewState.lookBack;
+      out[VIEW.side] = viewState.lookBack > 0 ? viewState.lookBackSide : cameraFX.sideTarget < 0 ? -1 : 1;
+      out[VIEW.ads] = viewState.ads; out[VIEW.sight] = cameraFX.sightT || 0;
+      out[VIEW.gun] = Math.max(0, GUN_LIST.indexOf(aimingGun()));
+      out[VIEW.hp] = player.hp; out[VIEW.maxHp] = player.maxHp;
+      out[VIEW.mag] = gunState.mag; out[VIEW.ammo] = gunState.ammo;
+      out[VIEW.score] = game.score; out[VIEW.kills] = player.totalKills;
+    },
+    eye: () => camera.getWorldPosition(replayEyeAt),
+    putView: (v, back, side) => {
+      yaw.position.set(v[VIEW.x], v[VIEW.y], v[VIEW.z]);
+      yaw.rotation.y = v[VIEW.yaw];
+      pitch.rotation.x = v[VIEW.pitch];
+      camera.position.set(v[VIEW.cx], v[VIEW.cy], v[VIEW.cz]);
+      camera.quaternion.set(v[VIEW.qx], v[VIEW.qy], v[VIEW.qz], v[VIEW.qw]);
+      camera.fov = v[VIEW.fov] + CAMERA_FEEL.backFov * (back - v[VIEW.back]) * (1 - v[VIEW.ads]);
+      camera.updateProjectionMatrix();
+      if (back > 0) {
+        // The same swing as swingLookBack, on the recorded pitch.
+        const tilt = v[VIEW.pitch], level = tilt + (clamp(tilt, -0.2, 0.08) - tilt) * back;
+        replayLookQ.setFromAxisAngle(LOOK_BACK_X, -tilt)
+          .multiply(replayLookPart.setFromAxisAngle(LOOK_BACK_Y, back * side * Math.PI))
+          .multiply(replayLookPart.setFromAxisAngle(LOOK_BACK_X, level));
+        camera.rotation.z += Math.sin(Math.PI * back) * side * CAMERA_FEEL.backBank * cameraMotionScale;
+        camera.position.applyQuaternion(replayLookQ);
+        camera.quaternion.premultiply(replayLookQ);
+      }
+      yaw.updateMatrixWorld(true);
+      const gun = GUN_LIST[Math.round(v[VIEW.gun])] || currentGun;
+      updateAimSight(gun as GunType, v[VIEW.ads], back < 0.08, 0, 0, { sights: v[VIEW.sight] > 0, spread: 0, range: 0, eyeX: 0, eyeY: 0 });
+      if (cinematicPass) cinematicPass.uniforms.uAim.value = gun === GUNS.SNIPER ? 0 : v[VIEW.sight];
+    },
+    saveView: () => {
+      const p = yaw.position.clone(), ry = yaw.rotation.y, px = pitch.rotation.x;
+      const cp = camera.position.clone(), cq = camera.quaternion.clone(), fov = camera.fov;
+      return () => {
+        yaw.position.copy(p); yaw.rotation.y = ry; pitch.rotation.x = px;
+        camera.position.copy(cp); camera.quaternion.copy(cq); camera.fov = fov; camera.updateProjectionMatrix();
+        yaw.updateMatrixWorld(true);
+        updateAimSight(aimingGun(), 0, false, 0, 0, { sights: false, spread: 0, range: 0, eyeX: 0, eyeY: 0 });
+      };
+    },
+    cover: (() => {
+      let overlayWasShown = false, resultWasShown = false, fade = "";
+      return (on: boolean) => {
+        if (on) {
+          overlayWasShown = !!overlay && !overlay.classList.contains("hidden");
+          resultWasShown = !!stateOverlay?.classList.contains("active");
+          overlay?.classList.add("hidden");
+          stateOverlay?.classList.remove("active");
+          fade = deathFadeEl?.style.display ?? "";
+          if (deathFadeEl) deathFadeEl.style.display = "none";
+          document.body.classList.add("replaying");
+          document.exitPointerLock?.();
+          keys.clear(); mouse.down = false; mouse.aiming = false;
+        } else {
+          if (overlayWasShown) overlay?.classList.remove("hidden");
+          if (resultWasShown) stateOverlay?.classList.add("active");
+          if (deathFadeEl) deathFadeEl.style.display = fade;
+          document.body.classList.remove("replaying");
+          keys.clear();
+        }
+      };
+    })(),
+    tickFx: dt => {
+      if (dt <= 0) return;
+      updateParticles(dt);
+      updateTracers(dt);
+      updateLightningEffects(dt);
+      updateTelegraphRings(dt);
+      updateBulletHoles(dt);
+      flameJetFX?.updateResidue(dt);
+      updateArenaWeather(dt);
+    },
+    clearFx: () => {
+      particleFX?.clear();
+      armourDebris?.clear();
+      arcFX?.clear();
+      for (const t of tracers) recycleTracer(t);
+      tracers.length = 0;
+      for (const ring of replayRings.values()) releaseTelegraphRing(ring);
+      replayRings.clear();
+    },
+    listen: () => {
+      camera.getWorldDirection(listenerForward);
+      audio.update({
+        position: pointAt(yaw.position.x, 1.6, yaw.position.z),
+        forward: listenerForward.setY(0).normalize(),
+        roomShape: sampleRoom(listenerForward),
+        indoors,
+        health: 1,
+      });
+    },
+    render: () => renderScene(),
+    weather: wave => {
+      if (!arenaWeather || darkWaveActive) return;
+      if (wave !== null && wave !== game.wave && wave % 10 !== 0) { arenaWeather.setWave(wave, true); replayWeatherMoved = true; }
+      else if (wave === null && replayWeatherMoved) { arenaWeather.setWave(game.wave, true); replayWeatherMoved = false; }
+    },
+  });
+  // What is started in the world is recorded where it is started. Sounds that loop, menus and music are left out.
+  replay.wrap(audio, "play", "audio", (_name: string, o: any = {}) => !o.loop && o.bus !== "ui" && o.bus !== "music");
+  replay.wrap(particleFX, "emit", "emit");
+  replay.wrap(particleFX, "spawn", "spawn");
+  replay.wrap(bulletMarks, "add", "hole");
+  for (const m of ["strike", "corona", "ring", "nova", "leader", "crawl"]) replay.wrap(arcFX, m, "arc_" + m);
+  for (const m of ["spawn", "beam", "shell", "ripple"]) replay.wrap(abilityImpacts, m, "strike_" + m);
+  replay.wrap(celestialFX, "burst", "celestial");
+  replay.wrap(armourDebris, "burst", "armour");
+  replay.on("tracer", (start, end, gun) => spawnBulletTracer(start, end, gun));
+  replay.on("ring", (id, x, z, radius, color, charge, opts) => replayRings.set(id, spawnTelegraphRing(x, z, radius, color, charge, opts)));
+  replay.on("ringEnd", (id, how) => {
+    const ring = replayRings.get(id);
+    if (!ring) return;
+    if (how === "detonate") detonateTelegraphRing(ring);
+    else if (how === "fade") fadeTelegraphRing(ring);
+    else { releaseTelegraphRing(ring); replayRings.delete(id); }
+  });
+  onPrefs(key => { if (key === "replays") replay.setEnabled(!!prefs.replays); });
+
+  const replayScreen = installReplayScreen(replay, {
+    isLookKey: code => inputCode(code) === "KeyV",
+    gunName: index => GUN_SPECS[GUN_LIST[Math.round(index)]]?.name || "",
+    canShow: rec => rec.dark === darkWaveActive && (!rec.dark || rec.wave === game.wave),
+  });
+  // The pause screen's entry. Built here so both HTML entry points get it; menu_shell.ts labels it and shows it.
+  {
+    const item = document.createElement("li");
+    item.className = "ov-nav-item hidden-menu";
+    item.id = "replaysBtn";
+    item.setAttribute("role", "button");
+    item.tabIndex = 0;
+    item.innerHTML = `<span class="ov-nav-text">Watch a replay</span>`;
+    document.getElementById("savesBtn")?.after(item);
+    item.addEventListener("click", () => { watchReplay(); });
+  }
+  /** From the pause screen: this wave so far, or the last one. */
+  function watchReplay() {
+    if (replay.playing || net?.active) return false;
+    return replayScreen.open();
+  }
+  (window as any).__rbReplay = (wave?: number) => {
+    const list = replay.list();
+    if (wave !== undefined) { const rec = list.filter(r => r.wave === wave).pop(); return rec ? replayScreen.open(rec) : false; }
+    return { playing: replay.playing, recording: replay.recording && { wave: replay.recording.wave, seconds: +replay.recording.duration.toFixed(1), megabytes: +(replay.recording.bytes / 1e6).toFixed(1) },
+      kept: list.map(r => ({ wave: r.wave, seconds: +r.duration.toFixed(1), frames: r.frames, bodies: r.actors.length, events: r.events.length, megabytes: +(r.bytes / 1e6).toFixed(1), outcome: r.outcome, full: r.full })),
+      status: replay.status() && { t: replay.status()!.t, speed: replay.status()!.speed, paused: replay.status()!.paused } };
+  };
+
   const animationLabMode = new URLSearchParams(window.location.search).has("animationLab");
   let labClipOverride = "", labMeasureSkin = false;
   let animationReviewPaused = false;
   function animate(now) {
     if (gradeRoom) { try { gradeRoom.frame(now); } catch (error) { console.error("Grading room", error); } requestAnimationFrame(animate); return; }
     if (animationReviewPaused) { game.lastTime = now; requestAnimationFrame(animate); return; }
+    // Watching a replay: the fight stands still and the recording is drawn instead.
+    if (replay.playing) {
+      const rawDt = Math.max(0, (now - game.lastTime) / 1000);
+      game.lastTime = now;
+      if (game.startTime && game.state === "paused") game.idleMs += rawDt * 1000;
+      try { replay.frame(rawDt); replayScreen.update(); }
+      catch (err) { console.error("[replay] frame", err); replay.stop(); }
+      requestAnimationFrame(animate);
+      return;
+    }
     // Skip rendering while the WebGL context is lost (handler will resume us).
     if (canvas.parentElement && document.getElementById("rb-context-lost-msg")) {
       requestAnimationFrame(animate);
@@ -27422,6 +27642,7 @@ async function spawnEnemies(wave, options: any = {}) {
         renderer.info.reset();
       }
       const _preRender = performance.now();
+      replay.tick(Math.min(rawDt, 0.1)); // after the steps: the pose and camera this frame will be drawn with
       if ((game.state === "playing" || game.state === "transition") && !menuBackdropActive() && !films.covers(now) && !(isCoopGuest() && hostCoopPaused)) updateWater(dt * steps * worldScale);
       if (!juno.coversGame() && !films.covers(now, { look: lookNow, eye: window.RoomBreachEnvironment.atmo.eye.value, dark: darkWaveActive })) { gpuClock?.begin(); renderScene(); gpuClock?.end(); }
       // CPU-side timing: total JS work (update + render-command issue) this frame.
@@ -28079,6 +28300,7 @@ async function spawnEnemies(wave, options: any = {}) {
         renderScale: quality.scale,
         jsUpdateMs: +quality.jsUpdateMs.toFixed(2),
         jsFrameMs: +quality.jsFrameMs.toFixed(2),
+        gpuMs: gpuClock?.ms ?? null,
         shadows: !!renderer.shadowMap?.enabled,
         drawCalls: renderer.info?.render?.calls ?? -1,
         triangles: renderer.info?.render?.triangles ?? -1,
@@ -28398,6 +28620,7 @@ async function spawnEnemies(wave, options: any = {}) {
         await restartGame();
         return { state: game.state, wave: game.wave, enemies: enemies.filter(e => e.alive).length };
       },
+      jumpToWave: (wave) => jumpToWave(wave),
       completeWave: () => {
         const live = enemies.filter(e => e.alive);
         for (const enemy of live) killEnemy(enemy);
@@ -29031,6 +29254,7 @@ async function spawnEnemies(wave, options: any = {}) {
   installSettingsTabs(document.getElementById("settingsPanel"));
   installResultScreen(stateOverlay);
   document.getElementById("stateRetryBtn")?.addEventListener("click", () => void loadRun(checkpoint));
+  document.getElementById("stateReplayBtn")?.addEventListener("click", () => { if (game.state === "dead") replayScreen.open(); });
   installArmory(document.getElementById("loadoutPanel"));
   installBriefing(document.getElementById("briefingPanel"), () => inputBindings);
   // The licences of one of the sound libraries and of the actors' recordings ask for this line (assets/audio/CREDITS.md, docs/faces.md).
@@ -29055,6 +29279,7 @@ async function spawnEnemies(wave, options: any = {}) {
   if (savesBtn) savesBtn.onclick = () => setMenuPanel("saves");
   installMenuShell(overlay, {
     onMove: sfxMenuMove,
+    replays: () => game.state === "paused" && !net?.active && replayScreen.available().length > 0,
     run: () => ({
       wave: game.wave,
       score: game.score,
@@ -29381,6 +29606,9 @@ async function spawnEnemies(wave, options: any = {}) {
       for (let i = getWaveEnemyCount(wave) - 1; i >= 0; i--) { const type = pickEnemyTypeForWave(wave, i); here.set(type, (here.get(type) || 0) + 1); }
       for (const [type, n] of here) most.set(type, Math.max(most.get(type) || 0, n));
     }
+    // Small waves (phones) still need one of each worker: every one of the crew has a surface of their own.
+    const crew = ENEMY_TYPES.find(t => t.name === "Cloned Ghost");
+    most.set(crew, Math.max(most.get(crew) || 0, siteCrew?.bodies?.length || 0));
     const away = mapToWorld(MAP_W - 2, MAP_H - 2);
     for (const [type, n] of most) {
       const pool = enemyPools[type.name];
@@ -29676,7 +29904,7 @@ async function spawnEnemies(wave, options: any = {}) {
           obj.traverse(o => {
             if (o.isMesh && o.material && !Array.isArray(o.material) && o.material.emissive) {
               if (o.material.name.startsWith("Pilot") && !mats.includes(o.material)) {
-                o.material.emissive.setHex(0x22d3ee); // signature cyan
+                o.material.emissive.setHex(0xffb45a); // small warm lamps; the green glow round the statue was removed on request
                 o.material.emissiveIntensity = 0;
                 mats.push(o.material);
               }
@@ -29685,16 +29913,6 @@ async function spawnEnemies(wave, options: any = {}) {
 
           perkMachineState.station = obj;
           perkMachineState.pulseMats = mats;
-          // Soft additive "this is interactive" beacon: reuses the muzzle-flash
-          // sprite pipeline (same material/texture already linked elsewhere —
-          // no new GL program). Opacity is distance-faded in updatePerkMachine
-          // so it reads from range without a real-time light.
-          const glowSprite = createMuzzleFlash(0x22d3ee, 3.2);
-          glowSprite.position.set(0, .638, .207);
-          glowSprite.visible = true;
-          glowSprite.material.opacity = 0;
-          obj.add(glowSprite);
-          perkMachineState.glowSprite = glowSprite;
         }
       } catch (e) {
         console.warn(`[landmarks] failed to load ${def.url}`, e);
@@ -29864,7 +30082,7 @@ async function spawnEnemies(wave, options: any = {}) {
       try { storyBeats = createStoryBeats(THREE, scene, window.__extAddCollider); } catch (e) { console.warn("story beats:", e); }
       // Build the physics-debris InstancedMesh now so its shader warms during
       // compileStartupScene (avoids a first-kill hitch).
-      try { initPhysicsDebrisMesh(); } catch (e) { console.warn("physics debris mesh:", e); }
+      try { initPhysicsDebrisMesh(); rehearseDebris(); } catch (e) { console.warn("physics debris mesh:", e); }
       warmObjectTextures(scene);
       // Bake the static sun shadow map now that the level, buildings and cover all exist.
       if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
@@ -29908,7 +30126,7 @@ async function spawnEnemies(wave, options: any = {}) {
       await prewarmClonedGhostPool({ count: prewarmCount });
       setLoadingProgress("Priming first wave", 0.85);
       await warmFirstWaveEnemyInstances();
-      if (!mobileMode) await fillEnemyPools();
+      await fillEnemyPools();
       await compileStartupScene();
       drawEverythingOnce();
       setUpStreetProbe();
@@ -29926,6 +30144,7 @@ async function spawnEnemies(wave, options: any = {}) {
         if (!pictureShows(renderer.getContext()) && leaveWebGL("the picture is black")) return;
       }
       getEnemyNav().survey(); // look at the whole map now, not in the middle of the first chase
+      leaveOutDarkGlows();
       bootComplete = true;
       document.body.dataset.rbReady = "1";
       if (GRADING) await openGradeRoom(); else prepareOpening();

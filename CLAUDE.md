@@ -50,6 +50,7 @@ Room breach fps11/
 │   │   ├── music_director.ts                   ← Reactive score: layers, stingers, cutscene cues
 │   │   ├── ambience.ts                         ← Weather, wind and things that happen by themselves
 │   │   ├── save_game.ts / save_screen.ts       ← Saved games: storage, and the sheet that lists them
+│   │   ├── replay.ts / replay_screen.ts       ← Wave replays: the recorder and player, and the strip of controls
 │   │   ├── settings.ts                         ← Persistent localStorage settings
 │   │   ├── dev_engine.ts                       ← Developer preset engine (schema, presets, resolve/apply)
 │   │   ├── dev_presets.ts                      ← Built-in preset library for the dev console
@@ -473,8 +474,8 @@ Earned the hard way on the flamethrower:
 - **Mystery box** sits inside at (0, 4.95), on the core pillar north of the spawn, with a
   screen waypoint while the player can afford it (`updateBoxWaypoint`).
 - **Exterior interactables** (Pack-a-Punch prompt pattern; unified through
-  `tryInteract()` on KeyE): the landmark STATUE (0,175) sells perks (below; anchored in `loadWorldLandmarks`, emissive-only pulse
-  when you can afford one), and parked-car ALARMS (`window.__extCarAlarms`, 10 s two-tone WebAudio alarm +
+  `tryInteract()` on KeyE): the landmark STATUE (0,175) sells perks (below; anchored in `loadWorldLandmarks`, its small warm lamps pulse
+  when you can afford one; the green glow round it was removed on request, no halo there), and parked-car ALARMS (`window.__extCarAlarms`, 10 s two-tone WebAudio alarm +
   emissive flash, 30 s per-car cooldown, host-only in coop; enemies steer to the
   global `soundLure` while ringing). Wall-buy crates + horde beacon were removed.
   Currency = `player.xp`.
@@ -694,6 +695,26 @@ slots) writes that same checkpoint, so nobody is paid twice for half a wave.
 - **New game is always a whole new run** (asked for): clean arena, every visit, and the opening each time. Settings → "Skip the story opening"
   leaves out the story scene, never the arrival. "Go again" and "Restart" are the quick way back to wave one. Per-run state must be reset in `resetPlayer` / `resetStory`.
 - `npm run test:saves` runs the real capture and restore without a browser.
+
+### Replays
+
+Asked for: "allow players to replay their wave gameplays, but only ... the player's POV", with V looking behind them "during gameplay and replay",
+"a proper replay system". Solo only. Each wave is recorded as it is played and kept in memory for the run (six waves on a computer, two on a phone,
+within `budget`); pause → "Watch a replay" plays this week so far, `[` / `]` go to the weeks before, and the death screen has "Watch the replay".
+Never a free camera: the view is always the player's own camera as it was, and V (their look-back key) swings it round behind them.
+- `modules/replay.ts` records and plays; `modules/replay_screen.ts` is the controls (Space, arrows 5 s, `,` `.` speed, V, Esc; click the picture to pause).
+  The game's part is "Replays" just before `animate()`: the hooks, and which effects are recorded.
+- **Nothing is simulated again.** Each frame (30 a second) keeps the local pose of every node under the player, each gun and magazine, and every
+  enemy body, change-only (a still bone costs one key), plus the camera BEFORE the look-back swing (`replayEye`, taken in `updateCameraFX`) and the
+  HUD numbers. Playback moves the same objects and puts everything back afterwards; `animate()` hands the whole frame to it, so the fight stands still.
+- **Effects are recorded where they start**: `replay.wrap(object, method, kind)` for `audio.play` (not loops, menu or music), `particleFX.emit/spawn`,
+  bullet holes, arcs, strikes, `celestialFX`, armour debris; `replay.note(...)` + `replay.on(...)` for tracers and warning rings (their ends too).
+  Effects started inside a recorded one are not recorded again. A new kind of effect that is not under one of these needs its own wrap or note,
+  or it is missing from replays. Material fades and moving props are not recorded.
+- A body that was `disposeEnemy`d is marked `replayGone` and left out. A blackout can only be watched in the dark (weather cannot be swapped into one);
+  other weeks get their own weather for the replay (`arenaWeather.setWave`).
+- Settings → Gameplay → "Keep replays" turns recording off. `window.__rbReplay()` reports what is kept; `__rbReplay(wave)` plays one.
+  Test: `npm run test:replay`.
 
 ### Story beats in the world
 
@@ -1364,6 +1385,16 @@ Rules:
 - **Crowds**: `boundEnemyBody` gives skinned bodies a ball so three can leave them out when unseen (new body: same), bodies well outside the picture are posed 15 times a second
   (`outOfSight`), a body in several materials casts its shadow in one draw (`oneMaterial`, `shadowShape`), and a drone's twenty small glowing parts are one draw (`joinLights`; the parts
   themselves are on no layer). A full wave went from about 890 draws to 520 with the same picture. Do not go through a live enemy's whole tree every frame.
+- **Measure on a real chip** with `node src/scripts/measure-frames.cjs` (fixed route, one line per scene; flags in its header). `sums` is the same calculation timed in the
+  game's thread: when it swings, the processor was slowed by Windows, not by the game. `--hollow` compares script time in the sandbox, `--profile` and `--trace` name what held a late frame.
+  `__rbTest.completeWave()` kills everybody in one go and stops the game for that reason; use `killNearest` one at a time.
+- **`modules/frame_savings.ts`** (same picture): `skipHiddenParts`, `quickBones`, `fewerChanges`, and `plainerDraws`, which runs before the shader warm-up: glows are drawn once instead of back and front,
+  glows at opacity 0 are left out (`__rbDarkGlows`), and a material shared by skinned, instanced and plain meshes gets a twin per kind, or three picks its shader anew at every draw.
+- **Big work is spread over frames**: the street's sunlight volume is mixed in eight pieces (`work()` in `street_light.ts`), a chapter's music is decoded one file at a time, and the Archive redraws only while it is open.
+  The simulation takes one step a frame down to 29 fps (`LONGEST_STEP`), so a late frame does not cost two.
+- **Never call `worldToLocal`, `getVertexPosition` or `updateWorldMatrix` once per corner**: that made every drone's death take 35 ms. Work out one matrix per bone (`startDeath` in `storm_warden.ts`).
+- **Phones fill the enemy pools at the start too**, with at least one of each worker. The avenue's reflection picture (`street_probe.ts`) is not taken on Very low, and on levels without the composer it only holds
+  what its first picture held: there the screen and that picture need a program each, and rain or crew linked theirs in the middle of a wave.
 - **Never raycast against `wallMeshes` every frame.** The walls are merged into a
   few large meshes, so `raycaster.intersectObjects` tests thousands of triangles.
   The third-person camera's four collision probes cost ~9 ms/frame this way.
@@ -1677,6 +1708,9 @@ Before a build:
 **Networking (multiplayer):**
 - PeerJS WebRTC in `modules/netcode.js`
 - Lobby code: `net.host()` / `net.join(code)`
+- **Two homes need a relay** (reported: co-op worked locally, never between countries). Its login is the repository secret `RELAY`, put in by the deploy
+  (`docs/multiplayer-relay.md`); without it only direct links work. `prepareRelay()` comes before `host` / `join`. `?relay=only` tests it from one computer.
+- Let go of a `Peer` with `dropPeer()`: its own "close" used to hide why a join failed and to end the game for the guest taking over as host.
 - State sync: `broadcastVisualFx()`, `broadcastPlayerState()` helpers in game.js
 - Coop ghost players rendered via `thirdPersonGhosts` map
 

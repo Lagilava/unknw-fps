@@ -7,7 +7,7 @@
 // so a window or sign shows in the puddles under where it really is and slides correctly as you move.
 //
 // Cost: nothing per frame but one extra texture read on the road. When the weather changes the picture
-// is taken again, one cube face per frame over seven frames, so no frame pays more than ~1/6 of a bake.
+// is taken again, one cube face every third frame over 21 frames, so no frame pays more than ~1/6 of a bake.
 // The near plane (30 m) leaves out everything standing in the avenue (statue, cars, people, rain):
 // those would only smear over the fronts, since the box projection puts every reflection on the box.
 // No light is added or toggled, so the shader cache's light count never changes.
@@ -19,7 +19,7 @@ export interface StreetProbeHolder {
 }
 
 export function createStreetProbe(THREE: typeof ThreeTypes, renderer: any, scene: ThreeTypes.Scene, holder: StreetProbeHolder,
-  opts: { strength?: number; hide?: () => ThreeTypes.Object3D[]; layers?: number } = {}) {
+  opts: { strength?: number; hide?: () => ThreeTypes.Object3D[]; layers?: number; ownPrograms?: boolean } = {}) {
   const SIZE = 256; // must match the sky light's PMREM (fromScene: 256), so the road's shader program is unchanged
   const cube = new THREE.WebGLCubeRenderTarget(SIZE, { type: THREE.HalfFloatType, generateMipmaps: false,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, colorSpace: THREE.LinearSRGBColorSpace });
@@ -37,7 +37,10 @@ export function createStreetProbe(THREE: typeof ThreeTypes, renderer: any, scene
 
   // Anything whose shader the main view has never linked (pooled effects, the interior slab seen through
   // the gates) would link a new program here, ~0.5 s each. Those stay out of the picture.
-  const linked = (m: any) => !m || !!renderer.properties.get(m)?.currentProgram;
+  // Without the finishing passes (lower levels) the screen and this picture need a program each, so there only what the
+  // first picture held may be in the later ones: rain and crew would link theirs in the middle of a wave.
+  const taken = new WeakSet<object>(); let first = true;
+  const linked = (m: any) => !m || (!!renderer.properties.get(m)?.currentProgram && (first || !opts.ownPrograms || taken.has(m)));
   const holdsLight = (o: any) => { let l = false; o.traverse((c: any) => { if (c.isLight) l = true; }); return l; };
   let unlinked: ThreeTypes.Object3D[] = [];
   function hideActors() {
@@ -49,6 +52,7 @@ export function createStreetProbe(THREE: typeof ThreeTypes, renderer: any, scene
     });
     // Never hide anything that carries a light: the visible-light count is baked into every shader, and one light
     // fewer for these six renders relinked ~70 programs (35 s of loading). Those are left to the near plane.
+    if (first && opts.ownPrograms) scene.traverseVisible((o: any) => { for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m && linked(m)) taken.add(m); });
     hidden = [...(opts.hide?.() ?? []).filter(o => o && !holdsLight(o)), ...unlinked].map(o => ({ o, v: o.visible }));
     for (const h of hidden) h.o.visible = false;
   }
@@ -72,7 +76,7 @@ export function createStreetProbe(THREE: typeof ThreeTypes, renderer: any, scene
   }
   return {
     /** Takes the whole picture now (boot). */
-    bakeNow() { for (let i = 0; i < 6; i++) shoot(i); filter(); face = -1; },
+    bakeNow() { for (let i = 0; i < 6; i++) shoot(i); filter(); face = -1; first = false; },
     /** Starts a spread-out retake; step() finishes it over the next frames. */
     retake() { if (face < 0) face = 0; },
     busy: () => face >= 0,
