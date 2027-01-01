@@ -12,7 +12,7 @@ The site gets its relay from the repository secret **`RELAY`** when it is built
    Name `RELAY`, value on three lines: address, username, password.
 
    ```
-   relay1.expressturn.com:3478
+   free.expressturn.com:3478
    username
    password
    ```
