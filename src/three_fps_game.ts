@@ -18508,9 +18508,13 @@ async function spawnEnemies(wave, options: any = {}) {
       }
       else pendingWeaponSwitch = { gun: gunType, elapsed: 0,
         duration: Math.max(0.16, GUN_SPECS[currentGun].equipTime * 0.65) };
+      // Asking for another gun drops the reload, picture and all: asking straight back
+      // for this one used to leave the animation playing out with no rounds at the end of it.
       gunState.reloadTimer = 0;
       gunState.isAutoReloading = false;
       stopReloadSound();
+      thirdPerson.reloadTimer = 0;
+      if (thirdPerson.reloadClip) thirdPerson.reloadClip.visible = false;
       mouse.aiming = false;
       return;
     }

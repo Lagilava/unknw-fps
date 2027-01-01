@@ -115,7 +115,9 @@ export interface GunVoice {
   casing: "brass" | "shell" | null;
   /** Hand-worked action heard after each shot: [sound, seconds after the shot]. */
   action?: [string, number];
-  /** Reload foley: [sound, fraction of the reload time, volume]. */
+  /** Reload foley: [sound, fraction of the reload time, volume]. The fraction is where the file
+   *  starts; several land their loud hit well after that (the magazine and drum seats), so time
+   *  the hit, not the start, to the animation. */
   reload: Array<[string, number, number]>;
 }
 
@@ -126,15 +128,17 @@ export const GUN_VOICES: Record<GunType, GunVoice> = {
   rifle: { weight: "medium", volume: .8, casing: "brass", reload: magSwap("rifle", "rl_bolt_rifle") },
   smg: { weight: "light", volume: .74, casing: "brass", reload: magSwap("smg", "rl_bolt_smg") },
   lmg: { weight: "heavy", volume: .82, casing: "brass",
-    reload: [["cloth", 0, .4], ["rl_drumout", .1, .9], ["gear", .3, .4], ["rl_drumin", .5, 1], ["rl_bolt_lmg", .8, .9]] },
+    reload: [["cloth", 0, .4], ["rl_drumout", .1, .9], ["gear", .3, .4], ["rl_drumin", .67, 1], ["rl_bolt_lmg", .8, .9]] },
   dmr: { weight: "medium", volume: .9, casing: "brass", reload: magSwap("rifle", "rl_boltdrop_rifle") },
   pistol: { weight: "light", volume: .8, casing: "brass", reload: magSwap("pistol", "rl_slidedrop_pistol") },
   akimbo: { weight: "light", volume: .74, casing: "brass",
-    reload: [...magSwap("pistol", "rl_slide_pistol"), ["rl_magout_pistol", .2, .6], ["rl_magin_pistol", .64, .7]] },
+    // The two magazines go one after the other: left out and back by .58, right from .54 to .87.
+    reload: [["cloth", 0, .35], ["rl_magout_pistol", .1, .8], ["gear", .3, .3], ["rl_magin_pistol", .52, .9],
+      ["rl_magout_pistol", .52, .6], ["rl_magin_pistol", .8, .7], ["rl_slide_pistol", .9, .85]] },
   shotgun: { weight: "heavy", volume: .95, casing: "shell", action: ["rl_pump", .13],
     reload: [["cloth", 0, .35], ["rl_shell", .14, .9], ["rl_shell", .36, .9], ["rl_shell", .58, .9], ["rl_pump", .82, .9]] },
   sniper: { weight: "heavy", volume: 1, casing: "brass", action: ["rl_boltcycle", .32],
-    reload: [["rl_boltup", .04, .8], ["rl_boltback", .14, .85], ["rl_round_in", .44, .9], ["rl_boltfwd", .76, .9]] },
+    reload: [["rl_boltup", .04, .8], ["rl_boltback", .14, .85], ["rl_round_in", .77, .9], ["rl_boltfwd", .84, .9]] },
   flak: { weight: "heavy", volume: .95, casing: "shell",
-    reload: [["cloth", 0, .4], ["rl_drumout", .1, .9], ["gear", .3, .4], ["rl_drumin", .52, 1], ["rl_pump", .82, .9]] },
+    reload: [["cloth", 0, .4], ["rl_drumout", .1, .9], ["gear", .3, .4], ["rl_drumin", .64, 1], ["rl_pump", .82, .9]] },
 };
