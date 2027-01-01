@@ -135,6 +135,10 @@ export function createGameHud(doc = document) {
     #pack-prompt-action { display:inline-block; font:800 21px/1.1 var(--slab); letter-spacing:-.015em; text-transform:lowercase; color:#fff; }
     #pack-prompt-action::first-letter { text-transform:uppercase; }
     #hud.combat-hud #pack-prompt-cost { font:600 17px/1.25 var(--grot); letter-spacing:0; text-transform:none; color:var(--buoy); opacity:1; }
+    /* While a valve is turned: how far it is open. */
+    #pack-prompt-text { position:relative; }
+    #pack-prompt.turning #pack-prompt-text::before,#pack-prompt.turning #pack-prompt-text::after { content:""; position:absolute; left:0; right:0; bottom:-12px; height:5px; background:rgba(5,18,15,.55); }
+    #pack-prompt.turning #pack-prompt-text::after { background:#fff; transform-origin:0 50%; transform:scaleX(var(--turned,0)); }
     #hud.combat-hud #pack-prompt-key,#hud.combat-hud #pack-prompt.pop,#hud.combat-hud #streak-block.active { animation:none; }
 
     /* Channel buoys for the relay and the mystery box. */

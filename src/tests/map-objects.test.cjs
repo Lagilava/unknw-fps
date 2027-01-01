@@ -5,6 +5,7 @@ const { loadModule, loadWorld } = require("./helpers/enemy-sim.cjs");
 
 const { createMapObjects, shockChain, SOAK, BALL, CRANE, GAS, GENERATOR, HYDRANT, VENDING } = loadModule("modules/map_objects.ts");
 const { STORM, createIris, linkBodies } = loadModule("modules/grid_storm.ts");
+const { HIT, LAST, SLOW, createStormFilm } = loadModule("modules/storm_film.ts");
 const { createEnemyNav } = loadModule("modules/enemy_nav.ts");
 const SIZE = { gas: [.34, .31], crane: [.3, .25], vending: [.5, .38], generator: [1.25, .56], hydrant: [.25, .2], switch: [.82, .32] };
 
@@ -155,6 +156,51 @@ test("the camera is blinded by each strike, shuts against the light, and is back
   for (const strike of [STORM.strike, STORM.end]) assert.ok(at(strike + .01) > at(strike - .05) * 1.8 && at(strike + .5) < at(strike - .05), `strike at ${strike}`);
   assert.ok(at(STORM.hush - .05) < .45 && at(STORM.end - .05) > at(STORM.hush - .05) * 1.3, "it opens in the quiet");
   assert.ok(Math.abs(seen.at(-1)[1] - 1) < .05);
+});
+
+test("a valve takes two seconds, closes again if you let go, and a shot one opens by itself as slowly", () => {
+  const { events, objects, run, all } = arena(), [a, b] = all("hydrant"), step = 1 / 60;
+  const turn = seconds => { for (let t = 0; t < seconds - 1e-6; t += step) { objects.turn(a, "me", step); objects.update(step); } };
+  turn(1);
+  assert.ok(Math.abs(a.valve - .5) < .02 && a.state === "ready" && !a.done);
+  assert.ok(objects.flow(a) > 0 && objects.flow(a) < .3, "only a dribble so far");
+  run(1);
+  assert.equal(a.valve, 0);
+  assert.equal(objects.flow(a), 0);
+  turn(HYDRANT.turn - .1);
+  assert.equal(events.length, 0);
+  turn(.15);
+  assert.deepEqual(events.map(e => e.type), ["burst"]);
+  assert.ok(a.done && a.by === "me");
+  run(1);
+  assert.equal(objects.flow(a), 1);
+  run(HYDRANT.seconds);
+  assert.equal(objects.flow(a), HYDRANT.left, "it goes on running");
+  assert.ok(objects.crack(b.id, "you") && !objects.crack(b.id, "you"));
+  run(HYDRANT.turn - .1);
+  assert.equal(b.state, "ready");
+  run(.2);
+  assert.equal(b.state, "on");
+  assert.equal(b.by, "you");
+});
+
+test("the film of the storm: short shots, every death held and let go again, and everybody dies in it", () => {
+  for (const heroes of [0, 1, 3]) {
+    const film = createStormFilm(heroes);
+    film.shots.forEach((s, i) => assert.ok((film.shots[i + 1]?.at ?? film.home) - s.at < 3.8 && (film.shots[i + 1]?.at ?? film.home) > s.at, `${s.kind} ${i}`));
+    const bodies = Array.from({ length: heroes + 6 }, (_, i) => ({ x: i * 4, z: 20 })), links = film.links(bodies, { x: 0, z: 2 }, [...Array(heroes).keys()]);
+    const hits = film.shots.filter(s => s.kind === "hit");
+    hits.forEach((s, i) => {
+      assert.ok(Math.abs(links[i].end - s.at - HIT.strike) < 1e-9, "struck in its own shot");
+      assert.equal(film.rate(links[i].end), 1, "at full speed");
+      assert.ok(Math.abs(film.rate(s.at + 1) - SLOW.hit) < 1e-6 && film.rate(s.at + HIT.back) > 1);
+      // A body thrown at 4.3 m/s is .88 s in the air: still up when time is let go, down before the cut.
+      assert.ok(film.world(s.at + HIT.hold) - film.world(links[i].end) < .5 && film.world(s.at + HIT.seconds) - film.world(links[i].end) > .88);
+    });
+    for (const link of links) assert.ok(link.at < (hits[0]?.at ?? film.hush) && link.end <= film.ended + 1e-9);
+    assert.ok(film.world(film.end + LAST.seconds - LAST.strike) - film.world(film.end) > .95);
+    assert.equal(film.rate(film.seconds), 1);
+  }
 });
 
 test("a machine holds three drinks a wave", () => {

@@ -1,8 +1,9 @@
 // What the things in map_objects.ts look like: the models (src/scripts/build-map-objects.py), the crane's load cut loose from the
 // building-site set, and the water and fire they throw. No lights: the light count must not change (CLAUDE.md).
 import type * as ThreeTypes from "three";
-import { BALL, CRANE, type MapObjects, type Thing } from "./map_objects";
+import { BALL, CRANE, HYDRANT, type MapObjects, type Thing } from "./map_objects";
 import { createGLTFLoader } from "./three_loaders";
+import { createWaterJet } from "./water_jet";
 
 type Three = typeof ThreeTypes;
 const URL_KIT = "../assets/world/map-objects.glb";
@@ -15,6 +16,8 @@ const LOAD = [
 const ROPE_TOP = 13.7;
 /** The main switch open: its blades hang out towards whoever comes to close it. */
 const LEVER_OPEN = 1.95;
+/** The top of a generator, and its beacon from there. */
+const ROOF = 1.345, BEACON = [-.3, 1.0255, -.26];
 
 /** One mesh per model and material, unpacked to plain metres. */
 async function loadKit(THREE: Three, GLTFLoader: any) {
@@ -113,7 +116,7 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
   (scene.userData.nightGlow ||= []).push([lit, .4, 1.15]);
 
   const shape = (piece: string, part = "Painted") => join(THREE, kit[piece][part]);
-  const whole = shape("GasCart"), burnt = shape("GasCartBurnt"), post = shape("CranePost"), machine = shape("Vending"), front = shape("Vending", "Lit"), football = shape("Ball"), standpipe = shape("Standpipe"), board = shape("Switch"), blades = shape("SwitchLever");
+  const whole = shape("GasCart"), burnt = shape("GasCartBurnt"), post = shape("CranePost"), machine = shape("Vending"), front = shape("Vending", "Lit"), football = shape("Ball"), standpipe = shape("Standpipe"), board = shape("Switch"), blades = shape("SwitchLever"), wheel = shape("Wheel"), roofTop = shape("GenTop");
   const add = (geometry: ThreeTypes.BufferGeometry, material: ThreeTypes.Material, thing: Thing, name: string, still = true) => {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = `Thing / ${name}`; mesh.position.set(thing.x, thing.y, thing.z); mesh.rotation.y = thing.ry;
@@ -129,12 +132,21 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
     scene.userData.propColliders.push({ minX: thing.x - a / 2, maxX: thing.x + a / 2, minZ: thing.z - b / 2, maxZ: thing.z + b / 2, minY: 0, maxY: h });
   };
   let lever: ThreeTypes.Mesh | null = null;
+  const wheels = new Map<Thing, ThreeTypes.Mesh>();
   const carts = new Map<Thing, ThreeTypes.Mesh>(), balls = new Map<Thing, ThreeTypes.Mesh>();
   for (const thing of objects.things) {
     if (thing.kind === "gas") { carts.set(thing, add(whole, painted, thing, "gas bottles", false)); block(thing, .68, .62, 1.3); }
     if (thing.kind === "crane") { add(post, painted, thing, "crane control"); block(thing, .6, .5, 1.7); }
     if (thing.kind === "vending") { add(machine, painted, thing, "drinks"); add(front, lit, thing, "drinks front"); block(thing, 1, .76, 1.96); }
-    if (thing.kind === "hydrant" && thing.own) { add(standpipe, painted, thing, "standpipe"); block(thing, .5, .4, 1.2); }
+    if (thing.kind === "hydrant" && thing.own) { 
+      add(standpipe, painted, thing, "standpipe"); block(thing, .5, .4, 1.2);
+      // Its hand wheel turns with the valve. It is the size of a hand: no shadow, or every turn would draw them all again.
+      const valve = add(wheel, painted, thing, "valve", false);
+      valve.position.x += Math.sin(thing.ry) * .15; valve.position.z += Math.cos(thing.ry) * .15; valve.position.y += .5; valve.castShadow = false;
+      wheels.set(thing, valve);
+    }
+    // The mast with the beacon and the sign on a generator's roof. What lights up on it is below.
+    if (thing.kind === "generator") add(roofTop, painted, { ...thing, y: ROOF }, "generator sign");
     if (thing.kind === "switch") {
       add(board, painted, thing, "main switch"); block(thing, 1.9, .86, 2.4);
       lever = add(blades, painted, thing, "main switch lever", false);
@@ -164,16 +176,37 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
     new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, fog: false, name: "Things / soaked mark" }), 24);
   marks.name = "Soaked marks"; marks.count = 0; marks.frustumCulled = false; marks.renderOrder = 6; marks.userData.noInstancing = true;
   const turn = new THREE.Quaternion(), markAt = new THREE.Matrix4(), markSize = new THREE.Vector3(), markPlace = new THREE.Vector3();
-  // The lamps that say how far it has come: one per generator and one for the water on the main switch, and one on each generator.
+  // The lamps that say how far it has come: one per generator and one for the water on the main switch.
   const generators = objects.things.filter(t => t.kind === "generator"), main = objects.things.find(t => t.kind === "switch")!;
   const bulb = new THREE.SphereGeometry(1, 12, 8);
-  const lamps = new THREE.InstancedMesh(bulb, new THREE.MeshBasicMaterial({ name: "Things / lamps" }), 4 + generators.length);
+  const lamps = new THREE.InstancedMesh(bulb, new THREE.MeshBasicMaterial({ name: "Things / lamps" }), 4);
   lamps.name = "Switch lamps"; lamps.userData.noInstancing = true; lamps.frustumCulled = false;
   const lampAt = new THREE.Matrix4(), OFF = new THREE.Color(0x10181c), ON = new THREE.Color(.35, 1.5, 2.6), HOT = new THREE.Color(3, 3.4, 4);
   for (let i = 0; i < 4; i++) lamps.setMatrixAt(i, lampAt.makeScale(.05, .05, .03).setPosition(main.x - .54 + i * .36, main.y + 1.86, main.z - .075));
-  generators.forEach((g, i) => lamps.setMatrixAt(4 + i, lampAt.makeScale(.07, .09, .07).setPosition(g.x + .95, g.y + 1.43, g.z + .3)));
   for (let i = 0; i < lamps.count; i++) lamps.setColorAt(i, OFF);
-  scene.add(group, load, marks, lamps);
+  // What says that a generator runs (asked for: "a proper indication that it is on"): a green beacon that turns, and POWER ON lit up under it.
+  // Dark red and dead letters until then. No lights: the beams are two fans of glow in the air.
+  const plain = (piece: string) => { const g = shape(piece, "Lit"); for (const name of ["color", "bare", "uv"]) g.deleteAttribute(name); return g; };
+  const many = (geometry: ThreeTypes.BufferGeometry, material: ThreeTypes.Material, name: string) => {
+    const mesh = new THREE.InstancedMesh(geometry, material, generators.length);
+    mesh.name = name; mesh.userData.noInstancing = true; mesh.frustumCulled = false;
+    generators.forEach((g, i) => { mesh.setMatrixAt(i, lampAt.makeTranslation(g.x, ROOF, g.z)); mesh.setColorAt(i, OFF); });
+    return mesh;
+  };
+  const glass = new THREE.MeshBasicMaterial({ name: "Things / signs" });
+  const beacons = many(plain("GenLamp"), glass, "Generator beacons"), words = many(plain("GenWords"), glass, "Generator words");
+  const fan = new THREE.BufferGeometry(), fanAt: number[] = [], fanGlow: number[] = [];
+  for (const way of [1, -1]) for (let blade = 0; blade < 4; blade++) for (const side of [1, -1]) {
+    const a = blade / 4 * Math.PI, y = Math.cos(a) * side * .42, z = Math.sin(a) * side * .42, r = 1.9 * way;
+    fanAt.push(0, 0, 0, r, 0, 0, r, y, z); fanGlow.push(1, 1, 1, 0, 0, 0, 0, 0, 0);
+    fanAt.push(0, 0, 0, r, y, z, 0, y * .2, z * .2); fanGlow.push(1, 1, 1, 0, 0, 0, 0, 0, 0);
+  }
+  fan.setAttribute("position", new THREE.Float32BufferAttribute(fanAt, 3)); fan.setAttribute("color", new THREE.Float32BufferAttribute(fanGlow, 3));
+  const beams = many(fan, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false, name: "Things / beacon beams" }), "Generator beams");
+  beams.renderOrder = 6; beams.visible = false;
+  const DEAD = new THREE.Color(.16, .02, .015), GO = new THREE.Color(), WORD = new THREE.Color(.3, 2.6, .75), BLANK = new THREE.Color(.02, .03, .026);
+  const beamTurn = new THREE.Matrix4();
+  scene.add(group, load, marks, lamps, beacons, words, beams);
   env.lightStreet(THREE, group);
   const ropes = group.children.filter(o => o.userData.rope), roll = new THREE.Vector3();
   let hung = 0, lampsNow = "", swung = -1;
@@ -181,7 +214,7 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
   return {
     group, load,
     /** `wet`: the ground is. `blaze` 0..1: the storm is running through the switch. */
-    showChain(wet: boolean, blaze = 0) {
+    showChain(wet: boolean, blaze = 0, clock = 0) {
       // Generators light up in the order they were started, whichever they are.
       const running = generators.filter(g => g.done).length, now = `${generators.map(g => +g.done)}${+wet}${blaze > 0 ? Math.random() : 0}`;
       if (now !== lampsNow) {
@@ -189,8 +222,22 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
         const lit = (on: boolean) => blaze > 0 ? (Math.random() < .8 ? HOT : OFF) : on ? ON : OFF;
         for (let i = 0; i < 3; i++) lamps.setColorAt(i, lit(i < running));
         lamps.setColorAt(3, lit(wet));
-        generators.forEach((g, i) => lamps.setColorAt(4 + i, lit(g.done)));
+        generators.forEach((g, i) => words.setColorAt(i, blaze > 0 ? lit(true) : g.done ? WORD : BLANK));
+        words.instanceColor!.needsUpdate = true;
+        beams.visible = running > 0;
+        generators.forEach((g, i) => { if (!g.done) beacons.setColorAt(i, DEAD); });
+        beacons.instanceColor!.needsUpdate = true;
         lamps.instanceColor!.needsUpdate = true;
+      }
+      if (running) {
+        generators.forEach((g, i) => {
+          if (!g.done) { beams.setMatrixAt(i, lampAt.makeScale(0, 0, 0)); return; }
+          // Once round in a second and a half, flashing as it comes past.
+          const a = clock * 4.2 + i * 2, flash = .55 + .45 * Math.abs(Math.cos(a - Math.atan2(g.x, g.z)));
+          beams.setMatrixAt(i, beamTurn.makeRotationY(a).setPosition(g.x + BEACON[0], ROOF + BEACON[1], g.z + BEACON[2]));
+          beams.setColorAt(i, GO.setRGB(.035, .25, .08)); beacons.setColorAt(i, GO.setRGB(.5 * flash, 4.2 * flash, 1.2 * flash));
+        });
+        beams.instanceMatrix.needsUpdate = beams.instanceColor!.needsUpdate = beacons.instanceColor!.needsUpdate = true;
       }
       // Closed in a fifth of a second with a small bounce; it falls open again by itself afterwards.
       const t = main.t, shut = main.state === "on" ? Math.min(1, (t / .16) ** 2) - (t > .16 && t < .34 ? .09 * Math.sin((t - .16) / .18 * Math.PI) : 0)
@@ -218,6 +265,10 @@ export async function createMapObjectProps(THREE: Three, scene: ThreeTypes.Scene
         if (far > 1e-5 && far < 3) mesh.quaternion.premultiply(turn.setFromAxisAngle(roll.set(dz / far, 0, -dx / far), far / BALL.radius));
         mesh.position.set(thing.x, thing.y, thing.z);
       }
+      for (const [thing, mesh] of wheels) {
+        const open = thing.done || thing.state === "on" ? 1 : thing.valve;
+        if (mesh.userData.open !== open) { mesh.userData.open = open; mesh.rotation.z = -open * Math.PI * 2 * HYDRANT.turn * .9; }
+      }
       const drop = objects.loadDrop();
       if (drop !== hung) {
         hung = drop; load.position.y = -drop;
@@ -242,15 +293,11 @@ const PRESETS: Record<string, any> = {
     color: [0x3a3531, 0x55504a], alpha: .72, gravity: -1.7, drag: 2.1, fadeInAt: .1, attack: .16, jitter: .5, rise: .9, occlusion: .9 },
   gasScrap: { layer: "alpha", shape: 7, count: 12, speed: [6, 14], spread: .8, life: [.9, 1.7], size: [.14, .1], color: [0x3b3936, 0x25221f], alpha: 1,
     gravity: 16, drag: .4, bounce: .35, jitter: .3, rise: .8, occlusion: 1 },
-  // A burst main: a solid column that breaks into ropes and mist, and falls back all round.
-  // Streaks and soft puffs, not the smoke shape: that one starts thin, and thin white over a pale street is nothing at all.
-  mainJet: { layer: "alpha", shape: 1, life: [.8, 1.35], size: [.8, 1.5], color: [0xffffff, 0xdfe9ec], alpha: .9, gravity: 13, drag: .12, attack: 0, stretch: 2.2, occlusion: .55 },
-  mainCore: { layer: "alpha", shape: 4, life: [.55, .85], size: [.5, 2.1], sizePow: .9, color: [0xffffff, 0xe4edf0], alpha: .85, gravity: 13, drag: .2, attack: 0, occlusion: .55 },
-  mainMist: { layer: "alpha", shape: 4, life: [.9, 1.5], size: [.8, 2.9], color: [0xf4f8fa, 0xdde6ea], alpha: .3, gravity: 2.4, drag: 1.2, attack: .2, occlusion: .55 },
   soakDrip: { layer: "alpha", shape: 1, life: [.4, .62], size: [.3, .36], color: [0xffffff, 0xe6f2f6], alpha: 1, gravity: 9.8, drag: .1, attack: 0, stretch: 1.8, occlusion: .4 },
   soakVeil: { layer: "alpha", shape: 4, life: [.5, .8], size: [.45, .95], color: [0xf4fafc, 0xdcebf0], alpha: .3, gravity: 1.6, drag: 1.4, attack: .15, occlusion: .45 },
   soakSteam: { layer: "alpha", shape: 14, life: [.6, 1.1], size: [.5, 1.5], clip: [.2, .9], color: [0xf4f8fa, 0xdde6ea], alpha: .4, gravity: -.8, drag: 1.5, attack: .1, occlusion: .6 },
-  genSmoke: { layer: "alpha", shape: 14, life: [1, 1.9], size: [.16, .85], clip: [.2, .9], color: [0x34322f, 0x5a5650], alpha: .34, gravity: -.5, drag: .8, attack: .1, occlusion: .8 },
+  genSmoke: { layer: "alpha", shape: 14, life: [1.7, 3], size: [.24, 1.6], sizePow: .8, clip: [.08, .9], color: [0x24211f, 0x56514b], alpha: .8, gravity: -.45, drag: .75, attack: .06, turb: 1.2, occlusion: .9 },
+  genBelch: { layer: "alpha", shape: 14, life: [1.8, 3.2], size: [.24, 1.9], sizePow: .6, clip: [.08, .95], color: [0x161412, 0x3e3a36], alpha: .8, gravity: -.5, drag: .9, attack: .04, turb: 1.4, occlusion: .9 },
   gridSpark: { layer: "add", shape: 1, life: [.25, .7], size: [.42, .08], color: [0xf4f9ff, 0x5f9cff], gravity: 13, drag: .6, hard: 2.4 },
   gridFlash: { layer: "add", life: [.16, .22], size: [4.6, .8], color: [0xeaf4ff, 0x6fa8ff], alpha: .8, gravity: 0, hard: 1.3 },
   gridSmoke: { layer: "alpha", shape: 14, life: [1.2, 2.4], size: [.6, 2.3], clip: [.2, .95], color: [0x4a4c50, 0x8b9096], alpha: .5, gravity: -.9, drag: 1.4, attack: .1, occlusion: .8 },
@@ -260,10 +307,7 @@ const PRESETS: Record<string, any> = {
 export function createThingEffects(hands: Hands) {
   const { particles, strike } = hands, up = { x: 0, y: 1, z: 0 }, rand = (a: number, b: number) => a + Math.random() * (b - a);
   for (const [name, preset] of Object.entries(PRESETS)) particles.definePreset(name, preset);
-  const owed = { seep: 0, smoke: 0, jet: 0, mist: 0, splash: 0, drops: 0 };
-  const due = (key: keyof typeof owed, perSecond: number, dt: number) => { owed[key] += perSecond * dt; const n = Math.floor(owed[key]); owed[key] -= n; return Math.min(n, 24); };
-  /** Is there room for the many small drops? */
-  const drops = (n: number, each: (drop: any) => void) => { const w = hands.weather(); if (w?.drop) for (let i = 0; i < n; i++) each(w.drop); };
+  const smoke = new Map<number, number>();
 
   return {
     /** A bottle going off. */
@@ -276,11 +320,13 @@ export function createThingEffects(hands: Hands) {
       for (let i = 0; i < 5; i++) { const a = i * 1.256 + rand(0, .8), d = i ? rand(.7, 2.1) : 0; hands.burn({ x: x + Math.sin(a) * d, y: y + .01, z: z + Math.cos(a) * d }, up, .9); }
     },
 
-    /** The cap flies off the hydrant. */
+    /** The full pressure arrives. */
     burst(x: number, y: number, z: number) {
-      particles.emit("strikeGrit", { x, y: y + .7, z }, up);
-      for (let i = 0; i < 40; i++) { const a = rand(0, 6.283), v = rand(2, 7); particles.spawn("mainSplash", x, y + .7, z, Math.sin(a) * v, rand(1, 5), Math.cos(a) * v, 0, 0, 1.6); }
+      if (this.jet) this.jet.burst(x, y + .72, z, y);
+      for (let i = 0; i < 24; i++) { const a = rand(0, 6.283), v = rand(2, 6); particles.spawn("mainSplash", x, y + .7, z, Math.sin(a) * v, rand(1, 4), Math.cos(a) * v, 0, 0, 1); }
     },
+    /** What comes out of the pipes (water_jet.ts). */
+    jet: createWaterJet(hands),
 
     /** One frame of water running off somebody it caught. */
     drip(x: number, y: number, z: number, wide: number, dt: number) {
@@ -296,17 +342,15 @@ export function createThingEffects(hands: Hands) {
       for (let i = 0; i < 2; i++) particles.spawn("soakSteam", x + rand(-.2, .2), y + rand(-.2, .4), z + rand(-.2, .2), rand(-.4, .4), rand(.4, 1), rand(-.4, .4), 0, 0, 1);
     },
 
-    /** An open hydrant after its first burst: water welling up and running off. */
-    seep(x: number, y: number, z: number, dt: number) {
-      for (let i = due("seep", 26, dt); i > 0; i--) {
-        const a = rand(0, 6.283), v = rand(.3, 1.3);
-        particles.spawn(i % 3 ? "mainSplash" : "soakVeil", x, y + .7, z, Math.sin(a) * v, rand(.8, 2.2), Math.cos(a) * v, 0, 0, 1);
-        const d = rand(.2, 1.1); hands.wake()?.press(x + Math.sin(a) * d, z + Math.cos(a) * d, x + Math.sin(a) * d, z + Math.cos(a) * d, .14, .02);
+    /** One frame of a generator's exhaust. `age`: seconds since it was started. It coughs black, then runs: a hot column, puff by puff, that
+     *  can be seen over the blocks from the other end of the site. */
+    exhaust(id: number, x: number, y: number, z: number, dt: number, age: number) {
+      const cold = Math.max(0, 1 - age / 3.5);
+      let owed = (smoke.get(id) ?? 0) + dt * (11 + 14 * cold);
+      for (; owed > 1; owed--) {
+        particles.spawn(cold > Math.random() * .8 ? "genBelch" : "genSmoke", x - .84, y + 1.72, z + .2, rand(-.15, .15), rand(1.5, 2.3) + 1.6 * cold, rand(-.15, .15), 0, 0, 1 + cold * .7);
       }
-    },
-    /** A generator left running: its exhaust. */
-    exhaust(x: number, y: number, z: number, dt: number) {
-      for (let i = due("smoke", 5, dt); i > 0; i--) particles.spawn("genSmoke", x - .9, y + 1.5, z - .2, rand(-.15, .15), rand(.7, 1.3), rand(-.15, .15), 0, 0, 1);
+      smoke.set(id, owed);
     },
     /** The current goes along the ground. */
     spark(x: number, y: number, z: number, n: number, force = 1) {
@@ -319,19 +363,6 @@ export function createThingEffects(hands: Hands) {
       for (let i = 0; i < 4; i++) particles.spawn("gridSmoke", x + rand(-.3, .3), y + rand(-.6, .5), z + rand(-.3, .3), rand(-.5, .5), rand(.6, 1.8), rand(-.5, .5), 0, 0, 1);
     },
 
-    /** One frame of the column. `force`: a standpipe has less behind it than a street main, and a deck above it. */
-    water(x: number, y: number, z: number, dt: number, t: number, seconds: number, force = 1) {
-      // Full pressure at once; the last second and a half it sinks.
-      const power = force * Math.min(1, t * 6) * Math.min(1, Math.max(.12, (seconds - t) / 1.6)), top = y + .72, wave = 1 + .06 * Math.sin(t * 23) + .05 * Math.sin(t * 9.1);
-      for (let i = due("jet", 165, dt); i > 0; i--) { const a = rand(0, 6.283), v = 2.1 * Math.random() ** 1.5; particles.spawn(i % 2 ? "mainJet" : "mainCore", x, top, z, Math.sin(a) * v, 11.2 * power * wave * rand(.8, 1.04), Math.cos(a) * v, rand(0, dt), 0, 1); }
-      for (let i = due("mist", 16, dt); i > 0; i--) { const a = rand(0, 6.283), v = rand(.4, 1.8); particles.spawn("mainMist", x, top + 4.4 * power * power * rand(.5, 1), z, Math.sin(a) * v, rand(-.6, .8), Math.cos(a) * v, 0, 0, 1); }
-      const ring = () => { const a = rand(0, 6.283), d = .4 + 2.3 * power * Math.sqrt(Math.random()); return [x + Math.sin(a) * d, z + Math.cos(a) * d, Math.sin(a), Math.cos(a)]; };
-      for (let i = due("splash", 90, dt); i > 0; i--) { const [sx, sz, ax, az] = ring(); particles.spawn("mainSplash", sx, .05, sz, ax * rand(.3, 1.6), rand(1.2, 2.8), az * rand(.3, 1.6), 0, 0, 1); hands.wake()?.press(sx, sz, sx, sz, .16, .03); }
-      drops(due("drops", 620, dt), drop => {
-        const a = rand(0, 6.283), v = rand(.3, 2.3);
-        drop(x, top, z, Math.sin(a) * v, 10.8 * power * wave * rand(.72, 1.06), Math.cos(a) * v, rand(.012, .03), rand(1.3, 1.9), Math.random() < .3 ? 1 : 0, y < .1 ? 0 : .12);
-      });
-    },
   };
 }
 export type ThingEffects = ReturnType<typeof createThingEffects>;

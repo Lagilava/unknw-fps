@@ -183,7 +183,7 @@ function director(over = {}) {
     enemies: [], player: {}, allGuns: {}, prefs: { storyToasts: true }, net: null, gameMode: "coop", bootComplete: true, darkWaveActive: false,
     junoHeard: 0, checkpoint: null, setAside: false, cutscene: { active: false }, mouse: {}, keys: new Set(),
     juno: { LAST_WEEK: 52, messageFor: wave => wave === 4 ? "juno_4" : null, visit: async (_, id) => { log.push(id); }, expect() {}, speaking: () => false },
-    storm: null, activeRelay: () => null, isCoopGuest: () => false, isCoopHost: () => false, devVal: (_a, _b, value) => value, latestSave: saves.latestSave, blackoutFor, intro: {}, liveEnemies: [],
+    storm: null, bench: null, activeRelay: () => null, isCoopGuest: () => false, isCoopHost: () => false, devVal: (_a, _b, value) => value, latestSave: saves.latestSave, blackoutFor, intro: {}, liveEnemies: [],
     finishYear: async () => { log.push("the end"); }, startBlackoutCutscene: () => { scope.cutscene.active = true; return true; },
     keepRun: cleared => log.push(`save ${cleared}, heard ${scope.junoHeard}`),
     resetPlayer: () => { scope.checkpoint = null; scope.setAside = false; log.push("reset"); },

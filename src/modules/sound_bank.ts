@@ -55,7 +55,7 @@ const TAKES: Record<Exclude<SoundBus, "music">, Record<string, number>> = {
     crane_drop: 0, crane_land: 0, crane_winch: 0, generator_over: 0, generator_run: 0, switch_throw: 0, hydrant_burst: 0, hydrant_loop: 0, vending: 0, ball_kick: 3, ball_bounce: 3,
   },
   cinema: {
-    cine_boom: 0, cine_grid: 0, cine_air: 0, cine_teleport: 0, cine_hover: 0, cine_rez: 0, grid_storm: 0, cine_tinnitus: 0,
+    cine_boom: 0, cine_grid: 0, cine_air: 0, cine_teleport: 0, cine_hover: 0, cine_rez: 0, grid_storm: 0, storm_run: 0, storm_strike: 0, storm_web: 0, storm_hit: 3, storm_last: 0, cine_tinnitus: 0,
   },
   ui: { ui_hover: 0, ui_select: 0, ui_back: 0, ui_open: 0, ui_start: 0, kill_tick: 0, hit_tick: 0, radio: 3, type: 5 },
 };

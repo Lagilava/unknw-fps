@@ -108,3 +108,28 @@ body = mix((np.zeros((int(N * SR), 2), np.float32), 0), (rush, 0, .3), *rattle(.
            (web, 0, 1.95), (deep, 0, 1.95), *rattle(1.95, 4.08, .07, 2, -2),
            *last, (sweep(80, 22, 2.6, .8), 4, 4.5), *rattle(4.5, 5.3, .05, 3, -1), *rattle(5.4, 7, .3, 4, -12))
 one("grid_storm", body[:int(N * SR)] * env(N, (0, 1), (7, 1), (N, 0)), -9)
+
+# The same storm as a film, for somebody playing alone: one recording per shot, cut to HIT and LAST in modules/storm_film.ts. What is heard
+# while time is held is the blow itself, played far too slowly; then it is wound back up to speed and the body comes down.
+crash = loud(clip(369981, 4.4, 5.6), -12)
+def whole(x, seconds):
+    n = len(env(seconds, (0, 1), (seconds, 1)))
+    return np.pad(x, ((0, max(0, n - len(x))), (0, 0)))[:n]
+def held(seconds, seed, top=620):          # a thunderclap and a mains hum, both nearly stopped
+    low = whole(pitch(loud(thunder[seed % 3], -14), -14), seconds)
+    return whole(mix((lp(low, top), 0), (loud(lp(mains(seconds, 23, 120 + seed), 420), -24), 0)), seconds) * env(seconds, (0, 0), (.12, 1), (seconds - .1, .7), (seconds, .2))
+def wind_up(seconds, seed):                # back to speed: the air coming with it
+    n = noise(seconds, 140 + seed, .3); k = np.linspace(0, 1, len(n))[:, None] ** 2
+    return loud(whole(lp(n, 500) * (1 - k) + bp(n, 500, 4200) * k, seconds) * env(seconds, (0, 0), (seconds * .8, 1), (seconds, 0)), -19)
+def thud(seed):
+    return mix((sweep(118 - seed * 7, 38, .42, .09), 0), (loud(load(OUT / f"body_fall_{seed % 4 + 1}.ogg"), -13), 0), (whole(pitch(crash, -6), .5) * env(.5, (0, 1), (.5, 0)), -15))
+race = loud(mains(1.7, 100, 71), -17) * env(1.7, (0, 0), (.1, .35), (1.6, 1), (1.7, 0))
+one("storm_run", whole(mix((race, 0), (bp(noise(1.7, 141, .4), 240, 2600) * env(1.7, (0, 0), (1.62, .8), (1.7, 0)) ** 1.6, -8), *rattle(.05, 1.6, .1, 5, -3)), 1.75), -14)
+one("storm_strike", whole(mix((whole(thunder[0], .5) * env(.5, (0, 1), (.1, 1), (.4, 0), (.5, 0)), 1), (sweep(95, 26, 1.8, .5), 2), (held(1.1, 0), 2, .07), (wind_up(.34, 0), 0, .8), (thunder[2], -3, 1.08), *rattle(1.05, 1.4, .05, 6, -2)), 3) * env(3, (0, 1), (2.2, .7), (3, 0)), -9)
+one("storm_web", whole(mix((whole(web, 1.3), 0), (whole(deep, 1.3), 0), *rattle(0, 1.2, .05, 7, -1)), 1.35) * env(1.35, (0, 1), (1.2, 1), (1.35, 0)), -13)
+for i in range(3):
+    one(f"storm_hit_{i + 1}", whole(mix((whole(loud(arc[i], -9), .34) * env(.34, (0, 1), (.12, 1), (.34, 0)), 0), (whole(thunder[i], .34) * env(.34, (0, 1), (.1, 1), (.34, 0)), 0), (sweep(88 + i * 6, 30, 1.2, .3), 1),
+        (held(1.28, i + 1), 3, .08), (pitch(loud(arc[(i + 1) % 4], -16), -12), -4, .5 + i * .1), (wind_up(.42, i + 1), 1, .98), (thud(i), 2, 1.57), *rattle(1.4, 1.8, .07, 8 + i, -8)), 2.3) * env(2.3, (0, 1), (2, .8), (2.3, 0)), -10)
+falls = [(thud(i), -1 - i * .8, 3.02 + .085 * i + .03 * (i % 3)) for i in range(7)]
+one("storm_last", whole(mix((reverse(loud(thunder[1], -20))[-int(.48 * SR):], 0), (crash, -2, .5), *[(pitch(thunder[i], -3 + i * 2), 0 - i, .5 + .03 * i) for i in range(3)], (sweep(80, 22, 2.6, .8), 4, .5),
+    (held(2.3, 5, 480), 4, .6), *[(pitch(loud(arc[i], -16), -13 + i), -5, .95 + .4 * i) for i in range(4)], (wind_up(.6, 5), 2, 2.3), *falls, (thunder[2], -5, 3.0)), 6.5) * env(6.5, (0, 1), (4.2, .8), (6.5, 0)), -9)

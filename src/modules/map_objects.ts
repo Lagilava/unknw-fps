@@ -20,6 +20,8 @@ export interface Thing {
   stock: number;
   /** Generators and hydrants: it has been started and stays on until somebody throws the main switch. */
   done: boolean;
+  /** Hydrants: how far the valve is open, 0 to 1. Turned by hand, or by itself once a bullet has cracked it (`leak`). */
+  valve: number; leak: boolean;
   vx: number; vy: number; vz: number;
   /** A ball that was just kicked hard hits once per kick. */
   live: number;
@@ -36,7 +38,8 @@ export type ThingEvent =
 export const GAS = { reach: 6.2, playerReach: 4.6, damage: 170, share: .45, playerDamage: 42, chain: 7 };
 export const CRANE = { x: 8.03, z: 26.7, hang: 10.18, reach: 3.1, fall: 1.44, down: 1.6, winch: 9, rest: 32, damage: 420, share: .9, playerDamage: 60 };
 export const GENERATOR = { reach: 7.5, seconds: 6, every: .5, targets: 3, damage: 26, share: .05, rest: 34 };
-export const HYDRANT = { reach: 5.2, seconds: 10, push: 6.4, rest: 26 };
+/** `turn`: seconds at the valve until it is fully open. `left`: the pressure that stays once the first rush is over. */
+export const HYDRANT = { reach: 5.2, seconds: 10, push: 6.4, rest: 26, turn: 2, left: .2 };
 /** Wet through: how long it lasts, how many times harder a shock hits, and how far it jumps from one wet body to the next. */
 export const SOAK = { seconds: 14, shock: 3.5, jump: 5.5, most: 7 };
 /** The main switch, once every generator runs and the ground is wet. grid_storm.ts is what happens then. */
@@ -96,9 +99,10 @@ export function shockChain<T extends { x: number; z: number; wet: boolean }>(at:
 
 export function createMapObjects(world: ThingWorld) {
   const make = ([kind, x, y, z, ry, own]: typeof PLACES[number], id: number): Thing => ({
-    id, kind, own: !!own, x, y, z, ry, state: "ready", t: 0, fuse: -1, by: null, stock: VENDING.stock, done: false, vx: 0, vy: 0, vz: 0, live: 0, spinX: 0, spinZ: 0 });
+    id, kind, own: !!own, x, y, z, ry, state: "ready", t: 0, fuse: -1, by: null, stock: VENDING.stock, done: false, valve: 0, leak: false, vx: 0, vy: 0, vz: 0, live: 0, spinX: 0, spinZ: 0 });
   const things = PLACES.map(make), of = (kind: ThingKind) => things.filter(t => t.kind === kind);
   const gas = of("gas"), balls = of("ball"), generators = of("generator"), hydrants = of("hydrant"), main = of("switch")[0];
+  const turned = new Set<Thing>();
   const go = (thing: Thing, state: Thing["state"]) => { thing.state = state; thing.t = 0; };
   const floorAt = (x: number, z: number) => z > 122 && Math.abs(x) > 32 ? .12 : 0;
 
@@ -133,7 +137,7 @@ export function createMapObjects(world: ThingWorld) {
       go(thing, "on"); world.on({ type: "thrown", thing });
       return true;
     }
-    thing.done = true;
+    thing.done = true; thing.valve = 0; thing.leak = false;
     go(thing, "on");
     world.on({ type: thing.kind === "crane" ? "drop" : thing.kind === "generator" ? "overload" : "burst", thing });
     return true;
@@ -168,12 +172,34 @@ export function createMapObjects(world: ThingWorld) {
   return {
     things, trigger, chain,
 
+    /** One frame of somebody turning the valve. It only counts while it goes on: let go and it turns back. */
+    turn(thing: Thing, by: string | null, dt: number) {
+      if (thing.kind !== "hydrant" || thing.state !== "ready") return false;
+      turned.add(thing); thing.by = by;
+      thing.valve = Math.min(1, thing.valve + dt / HYDRANT.turn);
+      return thing.valve >= 1 && trigger(thing.id, by);
+    },
+    /** A bullet has cracked it: from here it gives way by itself, as slowly as a hand would do it. */
+    crack(id: number, by: string | null) {
+      const thing = things[id];
+      if (thing?.kind !== "hydrant" || thing.state !== "ready" || thing.leak) return false;
+      thing.leak = true; thing.by = by;
+      return true;
+    },
+    /** The pressure at the mouth, 0 to 1. */
+    flow(thing: Thing) {
+      const left = thing.done ? HYDRANT.left : 0;
+      if (thing.state === "on") return Math.max(left, Math.min(1, .5 + thing.t * 3, (HYDRANT.seconds - thing.t) / 1.6));
+      // At first only air and a dribble, then it climbs.
+      return Math.max(left, thing.valve < .1 ? 0 : .03 + .4 * ((thing.valve - .1) / .9) ** 1.7);
+    },
+
     /** The storm is over: everything is dead, and it can all be started again after a rest. */
     spend() {
       go(main, "rest");
       for (const thing of [...generators, ...hydrants]) {
         if (thing.state === "on") world.on({ type: thing.kind === "generator" ? "calm" : "shut", thing });
-        thing.done = false; go(thing, "rest");
+        thing.done = thing.leak = false; thing.valve = 0; go(thing, "rest");
       }
     },
     /** What has been started, for a saved game, and put back from one. */
@@ -236,9 +262,13 @@ export function createMapObjects(world: ThingWorld) {
         } else if (thing.kind === "generator" && thing.state === "on") {
           if (Math.floor(thing.t / GENERATOR.every) > Math.floor(before / GENERATOR.every)) world.on({ type: "arc", thing });
           if (thing.t >= GENERATOR.seconds) { go(thing, "rest"); world.on({ type: "calm", thing }); }
+        } else if (thing.kind === "hydrant" && thing.state === "ready" && (thing.leak || thing.valve > 0)) {
+          if (thing.leak) { if ((thing.valve = Math.min(1, thing.valve + dt / HYDRANT.turn)) >= 1) trigger(thing.id, thing.by, false, true); }
+          else if (!turned.has(thing)) thing.valve = Math.max(0, thing.valve - dt * 1.4);
         } else if (thing.kind === "hydrant" && thing.state === "on" && thing.t >= HYDRANT.seconds) { go(thing, "rest"); world.on({ type: "shut", thing }); }
         if (thing.state === "rest" && this.wait(thing) <= 0) go(thing, "ready");
       }
+      turned.clear();
       for (const b of balls) stepBall(b, dt);
     },
 

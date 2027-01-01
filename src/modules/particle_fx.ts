@@ -32,6 +32,7 @@
 // entry points (Vite bare import + the legacy importmap) with one THREE instance.
 
 import { FIRE_FLIPBOOK_URL, FIRE_GLSL, loadFireTexture } from "./fire_shading";
+import { WATER_FLIPBOOK_URL, WATER_GLSL } from "./water_shading";
 
 type Vec3Like = { x: number; y: number; z: number };
 
@@ -45,6 +46,8 @@ export interface Preset {
    *  12 burning fuel, 13 standing flame (upright, `pos` is its base), 14 smoke,
    *  15 a wide line of ground fire (upright, 1.7x as wide as `size`),
    *  16 fire wrapped round something (upright, `pos` is low inside it).
+   *  17 a rope of water torn apart in flight, along its way; 18 water thrown up where it lands (upright, `pos` is the floor).
+   *  Those two play the water flipbook (water_shading.ts), tinted by `color`; `gain` is the strength of their glints.
    *  All but 14 get their colour from temperature; `color` is only their WebGPU
    *  stand-in. 14 is `color` shaded by the simulation. */
   shape: number;
@@ -377,6 +380,8 @@ void main() {
   vColor = aColorAlpha;
   vStyle = aStyle;
   vFire = aFire;
+  // Water uses the heat slot for how far it moves while the eye sees one picture, as a share of its own length.
+  if (shape > 16.5) vFire.y = shape < 17.5 ? clamp(length(aMotion.xyz) * 0.028 / max(size, 0.1), 0.0, 0.3) : 0.05;
   vAge = aMotion.w;
   bool flipbook = shape > 11.5;
   vec4 mv = viewMatrix * vec4(aPosSize.xyz, 1.0);
@@ -391,7 +396,15 @@ void main() {
   vec2 up = vec2(-sin(aStyle.y), cos(aStyle.y));
   float len = 1.0;
   vec2 corner = position.xy;
-  if (shape > 12.5 && (shape < 13.5 || shape > 14.5)) {
+  if (shape > 16.5) {
+    // Water. A rope lies along its path; at the top of it, where there is no speed left, it stands up instead of spinning round.
+    vec3 way = shape < 17.5 ? vec3(aMotion.x * aMotion.y, aMotion.y * aMotion.y + 1.5 + abs(aMotion.y) * 0.6, aMotion.z * aMotion.y) : vec3(0.0, 1.0, 0.0);
+    vec3 w = mat3(viewMatrix) * normalize(way);
+    float along = max(0.45, length(w.xy));
+    up = normalize(w.xy + vec2(0.0, 1e-4));
+    if (shape < 17.5) len = along * (1.0 + (aFire.w - 1.0) * min(1.0, abs(aMotion.y) / 6.0));
+    else { len = along; corner.y += 0.5; }
+  } else if (shape > 12.5 && (shape < 13.5 || shape > 14.5)) {
     // Standing flames: rooted at their position, always upright in the WORLD,
     // shorter when seen from above, and blown back when what they burn on moves.
     vec3 w = mat3(viewMatrix) * normalize(vec3(-aMotion.x * 0.12, 1.0, -aMotion.z * 0.12));
@@ -418,7 +431,7 @@ void main() {
   // Soft contact with the ground plane instead of a hard line where a sprite
   // cuts through it.
   vec3 world = (vec4(mv.xyz - viewMatrix[3].xyz, 0.0) * viewMatrix).xyz;
-  vAboveFloor = flipbook && (shape < 12.5 || (shape > 13.5 && shape < 14.5))
+  vAboveFloor = flipbook && (shape < 12.5 || (shape > 13.5 && shape < 14.5) || (shape > 16.5 && shape < 17.5))
     ? (aPosSize.y > 0.0 ? world.y / max(0.05, size * 0.22) : 1.0) : 1.0;
   // Near-camera fade. Close up a particle fills a huge patch of screen and the
   // viewer starts reading the SPRITE instead of the effect. Fading the nearest
@@ -438,9 +451,11 @@ varying float vAge;
 varying float vAboveFloor;
 uniform sampler2D uAtlas;
 uniform sampler2D uFire;
+uniform sampler2D uWater;
 uniform float uPremultiplied;
 uniform vec3 uAmbient;
 ${FIRE_GLSL}
+${WATER_GLSL}
 // One frame of the simulation. Clips are 32 frames, 8 to a row, 4 rows each.
 vec4 fireFrame(float clip, float f, vec2 uv) {
   vec2 cell = vec2(mod(f, 8.0), clip * 4.0 + floor(f / 8.0));
@@ -454,7 +469,22 @@ void main() {
   float shape = vStyle.x;
   vec3 col;
   float a, cover = vStyle.z;
-  if (shape > 11.5) {
+  if (shape > 16.5) {
+    float f = floor(vFire.x);
+    float clip = shape > 17.5 ? 1.0 : 0.0;
+    // Fast water is never seen sharp: it is drawn out along its way, or the drops read as solid beads.
+    vec4 d = vec4(0.0);
+    float shade = 0.0, jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    for (int i = 0; i < 5; i++) {
+      vec4 one = waterFrame(clip, mod(float(i), 2.0) < vFire.x - f ? min(f + 1.0, 31.0) : f, vUv + vec2(0.0, (float(i) - 2.0 + jitter - 0.5) * 0.2 * vFire.y));
+      d += vec4(one.r * one.g, one.g, one.b, 0.0); shade += one.g;
+    }
+    d = vec4(d.r / max(shade, 0.001), d.g * 0.2, d.b * 0.2, 0.0);
+    // Standing on the ground a card must not show where it ends.
+    if (clip > 0.5) d.g *= smoothstep(0.02, 0.16, vUv.y);
+    a = waterCover(d) * vColor.a * clamp(vAboveFloor, 0.0, 1.0);
+    col = waterLight(d, vColor.rgb, vFire.z);
+  } else if (shape > 11.5) {
     // Simulated fire and smoke: blend neighbouring frames so 32 of them play
     // smoothly however long the particle lives.
     float clip = shape > 15.5 ? 3.0 : shape > 14.5 ? 2.0 : shape > 12.5 && shape < 13.5 ? 1.0 : 0.0;
@@ -509,6 +539,8 @@ interface LayerOpts {
   atlas: any;
   /** Uniform object holding the simulated fire flipbook. */
   fire: { value: any };
+  /** And the simulated water. */
+  water: { value: any };
 }
 
 /** One drawable + its SoA particle store. Exactly one draw call. */
@@ -607,7 +639,7 @@ class Layer {
     if (this.shaded) {
       this.mat = new THREE.ShaderMaterial({
         uniforms: {
-          uViewportHeight: { value: 1080 }, uAtlas: { value: opts.atlas }, uFire: opts.fire,
+          uViewportHeight: { value: 1080 }, uAtlas: { value: opts.atlas }, uFire: opts.fire, uWater: opts.water,
           uPremultiplied: { value: opts.additive ? 1 : 0 }, uAmbient: { value: new THREE.Color(1, 1, 1) },
         },
         vertexShader: VERT,
@@ -846,7 +878,7 @@ class Layer {
       out[o + 4] = aCol[i3]; out[o + 5] = aCol[i3 + 1]; out[o + 6] = aCol[i3 + 2]; out[o + 7] = this.aAlpha[i];
       out[o + 8] = shape; out[o + 9] = aStyle[i3 + 1]; out[o + 10] = aStyle[i3 + 2]; out[o + 11] = this.aHard[i];
       out[o + 12] = aMotion[i4]; out[o + 13] = aMotion[i4 + 1]; out[o + 14] = aMotion[i4 + 2]; out[o + 15] = t;
-      out[o + 16] = shape === 13 || shape >= 15
+      out[o + 16] = shape === 13 || shape === 15 || shape === 16
         ? (fire[i7 + 6] + t * this.maxLife[i] * FLAME_FPS) % FLIPBOOK_FRAMES
         : (fire[i7] + (fire[i7 + 1] - fire[i7]) * t) * (FLIPBOOK_FRAMES - 1);
       out[o + 17] = fire[i7 + 2] + (fire[i7 + 3] - fire[i7 + 2]) * t;
@@ -934,6 +966,7 @@ export interface ParticleFX {
   ready: Promise<void>;
   /** The flipbook texture, for uploading it before it is first needed. */
   fireTexture(): any;
+  waterTexture(): any;
 }
 
 export interface CreateOptions {
@@ -961,12 +994,13 @@ export function createParticleFX(THREE: any, scene: any, opts: CreateOptions = {
   const low = !!opts.lowEnd;
   const atlas = createParticleAtlas(THREE);
   const fire = backend === "webgl" ? loadFireTexture(THREE, FIRE_FLIPBOOK_URL) : { uniform: { value: null }, ready: Promise.resolve() };
+  const water = backend === "webgl" ? loadFireTexture(THREE, WATER_FLIPBOOK_URL) : { uniform: { value: null }, ready: Promise.resolve() };
   const tagCounts = new Int32Array(MAX_TAGS);
   const addLayer = new Layer(THREE, {
-    capacity: low ? 520 : 1400, additive: true, backend, renderOrder: 34, atlas, fire: fire.uniform,
+    capacity: low ? 520 : 1400, additive: true, backend, renderOrder: 34, atlas, fire: fire.uniform, water: water.uniform,
   }, tagCounts);
   const alphaLayer = new Layer(THREE, {
-    capacity: low ? 260 : 700, additive: false, backend, renderOrder: 33, atlas, fire: fire.uniform,
+    capacity: low ? 260 : 700, additive: false, backend, renderOrder: 33, atlas, fire: fire.uniform, water: water.uniform,
   }, tagCounts);
   // Per-instance vocabulary, so definePreset/defineEffect never leak between
   // systems (the lab and a test can each build one).
@@ -1124,8 +1158,9 @@ export function createParticleFX(THREE: any, scene: any, opts: CreateOptions = {
 
   return {
     objects: [addLayer.points, alphaLayer.points],
-    ready: fire.ready,
+    ready: Promise.all([fire.ready, water.ready]).then(() => undefined),
     fireTexture: () => fire.uniform.value,
+    waterTexture: () => water.uniform.value,
 
     emit(name, pos, normal, o = {}) {
       const n = normal ?? nx;

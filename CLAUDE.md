@@ -77,6 +77,8 @@ Room breach fps11/
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── perks.ts / perk_screen.ts          ← The perks the statue sells, and the screen that sells them
 │   │   ├── map_objects.ts / map_object_props.ts ← Gas bottles, crane, generators, hydrants, drinks, footballs: rules, and looks
+│   │   ├── water_jet.ts / water_shading.ts    ← The water out of a hydrant, and how its simulated flipbook is lit
+│   │   ├── storm_film.ts                      ← The electrocution as a film: shots, slow motion, both clocks
 │   │   ├── grid_storm.ts                      ← The main switch's lightning: its times, who it reaches, and the bolts
 │   │   ├── slow_time.ts                        ← The G ability: its clock, recharge and numbers
 │   │   ├── slow_air.ts                         ← Stone chips, dust and the paths of shots hanging in the air in slow time
@@ -417,6 +419,7 @@ Earned the hard way on the flamethrower:
    `gain` brightness, `stretch` > 1 draws the sprite out along its velocity. 13, 15 and 16
    are upright in world space and rooted at their position. Do not draw fire by hand: the
    old mask-based flames read as torn paper however they were tuned.
+   **17 (a rope of water in flight, along its way) and 18 (water thrown up off the floor) play the water flipbook**, tinted by `color`; `gain` is their glints.
 4. Hand-drawn masks (0–7) keep a 190 px size cap; past that you see the drawing.
    Shape 1 (streak) always follows the particle's screen-space velocity.
 5. There is a **near-camera alpha fade** (`smoothstep(0.30, 1.90, -mv.z)` in the
@@ -493,6 +496,13 @@ Earned the hard way on the flamethrower:
   (drop it, it winches back up), generators (E: arcs for 6 s, and the noise draws enemies in), hydrants (shoot or E: water that pushes them back and soaks them), vending machines (XP for health) and two footballs.
   - `modules/map_objects.ts` is the rules, numbers and places (`PLACES`), without three.js. `modules/map_object_props.ts` is the models, colliders and effects. The game's part is
     "Things to use on the map" before `tryInteract()`: `onThing` turns each event into damage, sound and picture. They run on `worldDt` and are refilled each wave.
+  - **A generator that runs must be seen to** (asked for: "a proper indication that it is on"): a green beacon turning over its roof with two beams of plain glow, POWER ON lit up, black smoke at
+    the start and a steady plume after it, and a line in the feed (`showChain`, `exhaust`). Dark red and dead letters until then.
+  - **A valve takes two seconds** (asked for; `HYDRANT.turn`): hold E (`turnValve`; on a phone one press), and the water spits, climbs and then bursts out. Let go and it closes again. A shot one
+    (`crack`) opens by itself as slowly. `flow(thing)` is the pressure, 0 to 1.
+  - **The water is simulated** (asked for, "the same way it was done for the flamethrower fire"). `src/scripts/bake-water-flipbook.py` (numba, about 5 min) is two liquid simulations baked to
+    `assets/textures/fx/water-flipbook.webp`, `modules/water_shading.ts` lights them, `modules/water_jet.ts` throws them: every piece leaves the pipe at a real speed and falls again.
+    Sharp, solid pieces looked like popcorn: fast water is drawn out along its way and only many layers together are white.
   - **Water and electricity work together** (asked for). A hydrant or site standpipe soaks whoever it reaches for `SOAK.seconds` (`enemy.soaked`, on hosts and guests alike);
     `shockChain` hits soaked bodies first, 3.5 times as hard, and jumps on from wet to wet. A drop over the head (`mark`, one instanced draw) says who is soaked: drips alone
     could not be seen. Every generator needs water within its reach, and the test checks it. `own` in `PLACES`: the model is ours and does not already stand on the map.
@@ -500,8 +510,13 @@ Earned the hard way on the flamethrower:
     and have all the enemies be electrocuted"). Three generators (exactly three, all on the site), then every hydrant or rain (`RAIN_ENOUGH`), then the switch in front of the
     crane: `chain()` in `map_objects.ts`. **Nothing explains it** (asked for): starting the first generator puts up a blue waypoint and a blue bolt on the map, and each stop leads to the
     next. What is started keeps running over waves and in saves (`done`, `SavedRun.running`); the storm uses it all up (`spend`).
+    - **Alone it is a film** (asked for: "like a zack snyder ... enemies dying in slow motion then revamp to normal, and some nice camera angles", without a strong grade). `modules/storm_film.ts` is every
+      shot and time: the current raced along the ground, the strike from under the crane, all of it from above, up to three deaths of their own, and everybody at once. It has two clocks: the
+      film's (`t`, real seconds: camera, sound) and the arena's (`w` / `world(t)`: bodies, bolts, sparks, through `stormRate`). Every death happens at full speed, time catches on it, the body hangs, and time
+      lets go before it lands. Bodies really fly (`throwBody`, `flyBody`), away from the lens. Places for the lens are looked for at the cut (`stormPlace`); the player is not drawn (`stormHidesPlayer`).
+      No steam, damage numbers or thick bolts in front of whoever it is about. Sounds are `storm_*` in `build-things.py`, one per shot: change `HIT` or `LAST` and build them again.
     - The storm is `startStorm` / `updateStorm` / `aimStormCamera`, on the times in `STORM` (`modules/grid_storm.ts`, which also links the bodies and draws all bolts in one draw).
-      `grid_storm` in `build-things.py` is cut to the same times. It kills everybody. Alone, the camera leaves the player, who cannot be hurt meanwhile (`stormWatched`); in co-op it does not.
+      Those times and `grid_storm` in `build-things.py` are what co-op gets. It kills everybody. Alone, the camera leaves the player, who cannot be hurt meanwhile (`stormWatched`); in co-op it does not.
       The camera answers to the electricity (asked for): blown out by each strike, shut fast, opened slowly (`createIris`). The day goes dark that way, never by lights. `nextWave` waits for it. Test hook: `__rbTest.grid(true)` starts everything, then `setOff(switch id)` and `stepCombat`.
   - Models: `src/scripts/build-map-objects.py`, then `pack-weapons.mjs`. Sounds: `src/scripts/audio/build-things.py`. No lights: blasts borrow the strike's.
   - Parts called `Alloy` in that kit (copper, brass, steel) carry a `bare` attribute, and `bareMetal` gives them a metal's shine inside the one painted material.

@@ -10,7 +10,7 @@ const HOP = 15;
 
 export interface Link { /** Another body in the list, or -1: from the crane. */ from: number; /** When the current reaches it. */ at: number; /** When it dies. */ end: number }
 /** Every body is reached, from its nearest neighbour that already is. Crowds become chains, loners get a bolt of their own. */
-export function linkBodies(bodies: Array<{ x: number; z: number }>, crane: { x: number; z: number }): Link[] {
+export function linkBodies(bodies: Array<{ x: number; z: number }>, crane: { x: number; z: number }, plan: { web: number; linked: number; end: number; ended: number } = STORM): Link[] {
   const out: Link[] = new Array(bodies.length), left = new Set(bodies.keys()), order: number[] = [];
   const far = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
   while (left.size) {
@@ -21,23 +21,23 @@ export function linkBodies(bodies: Array<{ x: number; z: number }>, crane: { x: 
   }
   const n = Math.max(1, order.length - 1);
   // Few of them go one by one; many overlap, so it never takes longer.
-  const step = Math.min(.24, (STORM.linked - STORM.web) / n), fall = Math.min(.09, (STORM.ended - STORM.end) / n);
-  order.forEach((i, k) => { out[i].at = STORM.web + k * step; out[i].end = STORM.end + k * fall; });
+  const step = Math.min(.24, (plan.linked - plan.web) / n), fall = Math.min(.09, (plan.ended - plan.end) / n);
+  order.forEach((i, k) => { out[i].at = plan.web + k * step; out[i].end = plan.end + k * fall; });
   return out;
 }
 
 /**
  * The camera in the middle of it. It answers to the electricity as a real one does: the picture is blown out for an instant by each
- * strike, the iris shuts fast against the light, and opens again slowly once it is dark. `lit`: how many of the bodies burn, 0 to 1.
+ * strike, the iris shuts fast against the light, and opens again slowly once it is dark. `lit`: how many of the bodies burn, 0 to 1. `bright`: how strongly it answers.
  */
-export function createIris() {
+export function createIris(plan: typeof STORM = STORM, bright = 1) {
   let open = 1;
   const glare = (since: number) => since < 0 ? 0 : Math.exp(-since * 7);
   return (dt: number, t: number, lit: number) => {
-    const light = t < STORM.run ? .3 : t < STORM.strike ? .3 + .6 * (t - STORM.run) / (STORM.strike - STORM.run) : t < STORM.hush ? 1 + .7 * lit : t < STORM.end ? .15 : t < STORM.ended ? 2.3 : 0;
-    const want = 1 / (1 + 1.1 * light), speed = want < open ? 7 : t < STORM.ended ? 1.8 : 3.8;
+    const light = bright * (t < plan.run ? .3 : t < plan.strike ? .3 + .6 * (t - plan.run) / (plan.strike - plan.run) : t < plan.hush ? 1 + .7 * lit : t < plan.end ? .15 : t < plan.ended ? 2.3 : 0);
+    const want = 1 / (1 + 1.1 * light), speed = want < open ? 7 : t < plan.ended ? 1.8 : 3.8;
     open += (want - open) * (1 - Math.exp(-dt * speed));
-    return open * (1 + 1.5 * Math.max(glare(t - STORM.strike), glare(t - STORM.end)));
+    return open * (1 + 1.5 * bright * Math.max(glare(t - plan.strike), glare(t - plan.end)));
   };
 }
 

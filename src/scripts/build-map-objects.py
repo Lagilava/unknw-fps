@@ -107,14 +107,39 @@ def standpipe():
         f.lathe([(.03, .04), (.03, .12), (.038, .125), (.038, .16), (.032, .165), (.032, .185)], BRASS, "Alloy", 14, (0, .52, 0), (s, 0, 0)); f.box((s * .105, .575, 0), (.085, .008, .02), RED, r=.003); f.lathe([(.01, 0), (.01, .03)], STEEL, "Alloy", 8, (s * .085, .545, 0))
         for k in (-1, 1): f.box((s * .19, .52 + k * .024, 0), (.014, .012, .018), BRASS, "Alloy", .002)
     f.lathe([(.014, .06), (.014, .15)], STEEL, "Alloy", 10, (0, .50, 0), "z")
-    f.tube([(.085 * math.cos(a), .50 + .085 * math.sin(a), .15) for a in np.linspace(0, math.tau, 21)], .010, RED)
-    for a in (0, 1, 2): f.tube([(.085 * math.cos(a * 1.0472), .50 + .085 * math.sin(a * 1.0472), .15), (-.085 * math.cos(a * 1.0472), .50 - .085 * math.sin(a * 1.0472), .15)], .006, RED)
     f.box((0, .62, -.13), (.05, 1.24, .05), 0x8a6a41, r=.006); f.tube([(-.05, .33, .0), (-.05, .33, -.11), (.05, .33, -.11), (.05, .33, 0)], .006, GALV, "Alloy")
     f.box((0, 1.10, -.098), (.36, .22, .010), BLUE, r=.004); f.text("WATER", (0, 1.125, -.0915), .062, CREAM); f.text("NOT FOR DRINKING", (0, 1.045, -.0915), .024, CREAM)
     pts = []                # the hose: off the right outlet, down, and round three times on the slab
     for t in np.linspace(0, 1, 46): a = t * math.tau * 3 + 1.2; r = .30 - .05 * t; pts.append((.10 + r * math.cos(a), .05 + .028 * t * 2, .30 + r * .8 * math.sin(a)))
     f.tube([(.185, .52, 0), (.26, .50, .02), (.33, .30, .10), (.32, .08, .30), *pts], .017, 0xb08a2a, "Rubber", 8)
     return f
+
+def wheel():
+    """The standpipe's hand wheel, by itself so that it can be turned: about its own z."""
+    f = Forge(60, light=True)
+    f.tube([(.085 * math.cos(a), .085 * math.sin(a), 0) for a in np.linspace(0, math.tau, 25)], .011, RED)
+    for a in range(5): a *= math.tau / 5; f.tube([(.01 * math.cos(a), .01 * math.sin(a), 0), (.085 * math.cos(a), .085 * math.sin(a), 0)], .006, RED)
+    f.lathe([(.02, -.012), (.022, .012), (.012, .016)], BRASS, "Alloy", 10, axis="z"); return f
+
+def generator_top():
+    """Bolted on a generator's roof: a mast with a caged beacon, high enough to be seen over the blocks, and a sign to both sides."""
+    f = Forge(61, light=True)
+    f.box((-.30, .012, -.26), (.16, .024, .16), DARK, r=.004); f.bolts(4, .09, .024, .010, .012, at=(-.30, 0, -.26), phase=.78)
+    f.tube([(-.30, .02, -.26), (-.30, .86, -.26)], .022, GALV, "Alloy", 10); f.tube([(-.30, .42, -.26), (-.30, .02, .02)], .010, GALV, "Alloy", 7); f.tube([(-.30, .42, -.26), (-.05, .02, -.26)], .010, GALV, "Alloy", 7)
+    f.lathe([(.03, .84), (.085, .86), (.095, .875), (.095, .915), (.085, .925), (.07, .925)], DARK, seg=20, at=(-.30, 0, -.26)); f.lathe([(.074, 1.125), (.08, 1.13), (.072, 1.16), (.03, 1.18), (.004, 1.182)], DARK, seg=20, at=(-.30, 0, -.26))
+    for i in range(6): a = i * math.tau / 6; f.tube([(-.30 + .088 * math.sin(a), .91, -.26 + .088 * math.cos(a)), (-.30 + .096 * math.sin(a), 1.02, -.26 + .096 * math.cos(a)), (-.30 + .072 * math.sin(a), 1.14, -.26 + .072 * math.cos(a))], .0045, STEEL, "Alloy", 5, smooth=2)
+    for x in (.0, .86): f.box((x, .09, .18), (.035, .18, .05), DARK, r=.005)
+    f.box((.43, .26, .18), (1.06, .25, .09), DARK, r=.014, seg=2)
+    for s in (-1, 1): f.box((.43, .26, .18 + s * .046), (1.0, .19, .006), 0x0a0c0c, r=0)
+    f.tube([(-.05, .25, .18), (-.14, .20, .05), (-.28, .22, -.22)], .008, RUBBER, "Rubber", 6, smooth=3)
+    return f
+
+def generator_lamp():
+    f = Forge(62, light=True); f.lathe([(.062, .925), (.066, .95), (.066, 1.09), (.055, 1.12), (.0, 1.126)], 0xffffff, "Lit", 20, (-.30, 0, -.26)); return f
+
+def generator_words():
+    f = Forge(63, light=True)
+    f.text("POWER ON", (.43, .26, .2305), .135, 0xffffff, "Lit", deep=.003); f.text("POWER ON", (.43, .26, .1295), .135, 0xffffff, "Lit", deep=.003, ry=math.pi); return f
 
 COPPER, SLATE, CERAMIC, TIMBER = 0xa8633a, 0x33393b, 0x5b2f1f, 0x7d5a34
 
@@ -175,7 +200,7 @@ def ball(R=.15):
         f.take(bm, col, "Rubber", sharp=60, jitter=.03, face=tuple(n))
     return f
 
-props = dict(GasCart=gas_cart(), GasCartBurnt=gas_cart_burnt(), Vending=vending(), CranePost=crane_post(), Standpipe=standpipe(), Switch=switch(), SwitchLever=switch_lever(), Ball=ball())
+props = dict(GasCart=gas_cart(), GasCartBurnt=gas_cart_burnt(), Vending=vending(), CranePost=crane_post(), Standpipe=standpipe(), Switch=switch(), SwitchLever=switch_lever(), Wheel=wheel(), GenTop=generator_top(), GenLamp=generator_lamp(), GenWords=generator_words(), Ball=ball())
 for n, f in props.items():
     if n == "Ball": continue
     lit = [p[3].copy() for p in f.parts]; f.shade(rays=40)
