@@ -723,6 +723,9 @@ Never a free camera: the view is always the player's own camera as it was, and V
   bullet holes, arcs, strikes, `celestialFX`, armour debris; `replay.note(...)` + `replay.on(...)` for tracers and warning rings (their ends too).
   Effects started inside a recorded one are not recorded again. A new kind of effect that is not under one of these needs its own wrap or note,
   or it is missing from replays. Material fades and moving props are not recorded.
+  - A frame also keeps the shared flash light (`gunFlash`) and the exposure, and the camera meters during playback as in play; the red hurt flash and
+    direction arcs are recorded. What was on screen or in the air when the game stopped (hurt overlay, damage numbers, warning rings, fire light) is
+    set aside in `cover` and put back on leaving.
 - A body that was `disposeEnemy`d is marked `replayGone` and left out. A blackout can only be watched in the dark (weather cannot be swapped into one);
   other weeks get their own weather for the replay (`arenaWeather.setWave`).
 - Settings → Gameplay → "Keep replays" turns recording off. `window.__rbReplay()` reports what is kept; `__rbReplay(wave)` plays one.
