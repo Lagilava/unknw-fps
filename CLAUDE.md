@@ -69,6 +69,7 @@ Room breach fps11/
 │   │   ├── story_people.ts                     ← Poses and lights the Blender people in the story scenes
 │   │   ├── storm_warden.ts                     ← Procedural skinned Warden/Seraph/Cherub character rig
 │   │   ├── drone_finish.ts                     ← The drones' lacquer, steel, gold and crystal
+│   │   ├── drone_head.ts                      ← The drones' sculpted heads and necks
 │   │   ├── drone_motion.ts                     ← Plays the drones' Blender moves (choreography/)
 │   │   ├── tron_spawn.ts                       ← The grid drawing a body into the world (intro)
 │   │   ├── perks.ts / perk_screen.ts          ← The perks the statue sells, and the screen that sells them
@@ -1073,7 +1074,14 @@ cannot be judged from one still: film it as a strip.
 - **Real cloth** (`REAL` in `build-site-crew.py`, all six workers; the foreman was the approved sample): shirt, trousers and what goes over them are simulated in Blender
   (`cloth_folds.py`) instead of the sine `folds`, painted with the `*_real` functions, and the red channel of the roughness map says what each
   texel wears so `wearThread` in `site_crew.ts` can add thread close up. Muted, worn colours; the hex dome and the glow stay, they are the show's set.
-  - The painted creases were far too dark ("camouflage"): `wearThread` brings them back to the cloth's own tone, on clothes only.
+  - The painted creases were far too dark ("camouflage"): keep them faint in the script; `wearThread` only adds thread, and fades it before it turns to moire.
+- **The crew up close** (asked for: "better characters up close"): hats with a brim and a worn shell, six different faces (`reshape`, `skin`, `beard`, `iris` in `CREW`), beards and hair as cards
+  (`grow_hair`, `paint_strands`), gloves per trade. Cells on the right half of the sheet must not reach the left sleeve (it begins at .312 down), or holes open under the arm.
+  After a rebuild of the groundworker carry his face over from the old GLB: `python3 src/scripts/face/carry-face.py <old.glb> groundworker`, then `npm run test:faces`. `CREW_OUT` builds elsewhere.
+- **Living skin** is `skinGLSL` in `environment.js` (pores that fade by about two metres, red light at the shadow's edge), shared by the player, the crew (roughness red under .2 means bare skin) and the
+  zombies (`deadSkin`, with wet patches). None of it on Very low.
+- **The drones' heads** are sculpted in `modules/drone_head.ts`, one face each: Warden a knight, Seraph a blade, Cherub a porcelain child. `userData.round` on a part tells `measurePlate` how far
+  faces may turn and still be one curved surface; .1 means moulded, nothing in it chips.
 - **The crew's acting** (`modules/crew_body.ts`) sits on the player's clips the way `zombie_body.ts` sits on the zombie's:
   kneeling to fire (`enemy.kneels`), spotting you, recoil, flinches, reloads, a trade's habits on patrol. Order each frame:
   `restore` → mixer → `save` → `update` → weapon fit → `hands`. While `body.free`, the weapon fit leaves the left hand

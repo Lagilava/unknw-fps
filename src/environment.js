@@ -905,6 +905,34 @@
     material.onBeforeCompile = function (shader, renderer) { prev.call(this, shader, renderer); foldVertices(shader, fold); };
     material.needsUpdate = true;
   }
+  // Living skin, for the player, the crew and the zombies: pores and fine lines the pictures are too coarse for, light that goes
+  // in and comes out red where the shadow starts, and ears that glow with the sun behind them. `mm` is the place on the skin in
+  // millimetres. The pores go before they are smaller than a pixel, so past two metres it costs one comparison.
+  const skinGLSL = {
+    /** The functions below, put where vViewPosition is known. */
+    put: (source) => source.replace("#include <clipping_planes_pars_fragment>", "#include <clipping_planes_pars_fragment>\n" + skinGLSL.head),
+    head: `
+      float skHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+      float skNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f *= f * (3. - 2. * f); return mix(mix(skHash(i), skHash(i + vec2(1., 0.)), f.x), mix(skHash(i + vec2(0., 1.)), skHash(i + 1.), f.x), f.y); }
+      vec3 skPores(vec3 n, vec2 mm, float face, float deep) {
+        float wide = max(length(dFdx(mm)), length(dFdy(mm))), near = 1. - smoothstep(.35, .95, wide);
+        if (near < .01) return n;
+        float a = skNoise(mm * 1.05), b = skNoise(mm * vec2(.45, .62) + 7.), high = (-.055 * smoothstep(.55, .95, a) + .050 * b) * deep * near * .001;
+        vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, n), r2 = cross(n, sx);
+        float det = dot(sx, r1) * face;
+        return normalize(abs(det) * n - sign(det) * (clamp(dFdx(high), -.0015, .0015) * r1 + clamp(dFdy(high), -.0015, .0015) * r2));
+      }`,
+    // amount: how much of this spot is living skin. thin: ears and nostrils.
+    light: (amount, thin) => `
+      #if NUM_DIR_LIGHTS > 0
+        {
+          vec3 skSun = directionalLights[0].direction, skCol = directionalLights[0].color * diffuseColor.rgb * (${amount});
+          float skDot = dot(normal, skSun), skEdge = smoothstep(-.36, .04, skDot) * (1. - smoothstep(.04, .50, skDot));
+          reflectedLight.directDiffuse += skCol * vec3(.32, .085, .045) * skEdge * .30;
+          reflectedLight.directDiffuse += skCol * vec3(.85, .13, .05) * (${thin}) * pow(max(dot(normalize(vViewPosition), -skSun), 0.), 3.) * .55;
+        }
+      #endif`,
+  };
   function workwear(THREE, root) {
     const vest = root.getObjectByName("Ch17_Vest");
     if (!vest?.isSkinnedMesh || vest.userData.siteFabric) return;
@@ -932,13 +960,13 @@
       if (!m.map) continue;
       const cloth = kind === "twill" || kind === "knit";
       if (cloth) letFold(THREE, m); // Shirt, Pants and Vest
-      m.customProgramCacheKey = () => "yard-fabric3-" + kind;
+      m.customProgramCacheKey = () => "yard-fabric4-" + kind;
       m.onBeforeCompile = (shader) => {
         shader.uniforms.clothSheet = clothSheet;
         if (cloth) foldVertices(shader, m.fold);
         shader.vertexShader = "varying vec3 clothPos;\n" + shader.vertexShader.replace("#include <begin_vertex>",
           "#include <begin_vertex>\n clothPos=position;");
-        shader.fragmentShader = "varying vec3 clothPos; uniform sampler2D clothSheet;\n" + shader.fragmentShader.replace("#include <color_fragment>", `
+        shader.fragmentShader = "varying vec3 clothPos; uniform sampler2D clothSheet;\n" + (kind === "skin" && !window.__rbLite ? skinGLSL.put(shader.fragmentShader) : shader.fragmentShader).replace("#include <color_fragment>", `
           float ownRough = texture2D(map, vMapUv).a;
           #include <color_fragment>
           ${cloth ? `vec3 weave = texture2D(clothSheet, vMapUv * ${kind === "knit" ? "46." : "74."}).rgb;` : ""}
@@ -956,16 +984,11 @@
         `).replace("#include <normal_fragment_maps>", `
           #include <normal_fragment_maps>
           ${kind === "twill" && !window.__rbLite /* the lowest graphics level has no bumps, so no tbn */ ? "normal = normalize(normal + tbn * vec3((weave.rg - .502) * .62, 0.));" : ""}
+          ${kind === "skin" && !window.__rbLite ? "normal = skPores(normal, vec2(clothPos.x * 1000. + clothPos.z * 700., clothPos.y * 1000. - clothPos.z * 400.), faceDirection, smoothstep(.2, .3, ownRough));" : ""}
         `).replace("#include <lights_fragment_end>", `
           #include <lights_fragment_end>
           ${kind === "skin" && !window.__rbLite ? `
-          #if NUM_DIR_LIGHTS > 0
-            { // Light goes a little way into skin and comes out red where the shadow starts.
-              float skinSun = dot(normal, directionalLights[0].direction);
-              float skinEdge = smoothstep(-.32, .02, skinSun) * (1. - smoothstep(.02, .42, skinSun));
-              reflectedLight.directDiffuse += diffuseColor.rgb * vec3(.30, .075, .035) * skinEdge * directionalLights[0].color * .22;
-            }
-          #endif` : ""}
+          ${skinGLSL.light("smoothstep(.2, .3, ownRough)", "smoothstep(.066, .078, abs(clothPos.x)) * smoothstep(1.5, 1.52, clothPos.y) * step(abs(clothPos.x), .12)")}` : ""}
           ${kind === "knit" ? `
           #if NUM_DIR_LIGHTS > 0
             { // Glass beads send light back the way it came.
@@ -3421,7 +3444,7 @@
     installInteriorSet,
     roofedAt,
     SITE_FLOODS,
-    shadeActor, foldAlong,
+    shadeActor, foldAlong, skinGLSL,
     layerSurface,
     dressProp,
     useWearSheet,

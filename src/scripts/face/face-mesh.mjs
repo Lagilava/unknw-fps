@@ -31,6 +31,12 @@ if (way === "out") {
   const mat = prim.getMaterial();
   for (const [name, t] of [["colour", mat.getBaseColorTexture()], ["bumps", mat.getNormalTexture()], ["rough", mat.getMetallicRoughnessTexture()]]) if (t) await sharp(Buffer.from(t.getImage())).png().toFile(`${folder}/${name}.png`);
   writeFileSync(`${folder}/mesh.json`, JSON.stringify({ joints: joints.map(j => j.getName()), own }));
+} else if (way === "shapes") {          // the finished face of a file that has one, for carry-face.py
+  const [ownV, ownI] = node.getMesh().getExtras().faceFrom, names = node.getMesh().getExtras().targetNames, put = (name, data) => writeFileSync(`${folder}/${name}.bin`, Buffer.from(data.buffer, data.byteOffset, data.byteLength));
+  for (const [name, a] of [["position", "POSITION"], ["normal", "NORMAL"], ["uv", "TEXCOORD_0"], ["weights", "WEIGHTS_0"], ["joints", "JOINTS_0"]]) put(`add_${name}`, floats(attribute(a)).slice(ownV * attribute(a).getElementSize()));
+  put("add_index", Uint32Array.from(prim.getIndices().getArray()).slice(ownI));
+  prim.listTargets().forEach((t, i) => { put(`shape_${names[i]}_p`, floats(t.getAttribute("POSITION"))); put(`shape_${names[i]}_n`, floats(t.getAttribute("NORMAL"))); });
+  writeFileSync(`${folder}/shapes.json`, JSON.stringify({ shapes: names }));
 } else {
   const info = JSON.parse(readFileSync(`${folder}/face.json`)), read = (name, T = Float32Array) => { const b = readFileSync(`${folder}/${name}.bin`); return new T(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); };
   const buffer = root.listBuffers()[0], [ownV, ownI] = info.own;

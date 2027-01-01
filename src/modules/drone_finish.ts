@@ -194,7 +194,7 @@ export function finishCrystal(material: any) {
 }
 
 /** Measure one part. `geo` must be non-indexed and laid out in the body's own space. Adds the four attributes. */
-export function measurePlate(THREE: any, geo: any, seed: number) {
+export function measurePlate(THREE: any, geo: any, seed: number, round = .84) { // round: faces that turn less than this into one another are one curved surface
   const pos = geo.attributes.position, uvIn = geo.attributes.uv, n = pos.count, T = n / 3;
   const P: any[] = [], F: any[] = [], area: number[] = [], key: number[] = [], ids = new Map<string, number>();
   for (let i = 0; i < n; i++) {
@@ -220,12 +220,14 @@ export function measurePlate(THREE: any, geo: any, seed: number) {
     members[root(t)].push(t);
     for (let e = 0; e < 3; e++) {
       const s = sides.get(sideKey(t, e))!;
-      if (s.length === 2 && F[s[0]].dot(F[s[1]]) > .84) continue;
+      if (round < .5) continue; // moulded in one piece: no edge in it is a corner
+      if (s.length === 2 && F[s[0]].dot(F[s[1]]) > round) continue;
       const a = P[t * 3 + e], b = P[t * 3 + (e + 1) % 3], d = new THREE.Vector3().subVectors(b, a);
       if (d.lengthSq() < 1e-10) continue;
       hard[root(t)].push({ t, a, b, d, long: d.length(), inward: new THREE.Vector3().crossVectors(F[t], d).normalize() });
     }
   }
+  const smooth = round < .5 ? .3 : Math.min(.84, round);
   const normal = new Float32Array(n * 3), soft = new Float32Array(n * 3), edge = new Float32Array(n * 4).fill(9), plateUv = new Float32Array(n * 2), shade = new Float32Array(n * 4);
   const u = new THREE.Vector3(), w = new THREE.Vector3(), q = new THREE.Vector3(), mid = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   // Curved parts keep the shape's own unwrap, stretched to real size.
@@ -257,13 +259,17 @@ export function measurePlate(THREE: any, geo: any, seed: number) {
         .filter((l: any) => l.own || l.side > 0).sort((a: any, b: any) => +b.own - +a.own || a.far - b.far).slice(0, 4);
       for (let e = 0; e < 3; e++) {
         const i = t * 3 + e, p = P[i], c = new THREE.Vector3(), r = new THREE.Vector3();
-        for (const o of at[key[i]]) { r.addScaledVector(F[o], area[o]); if (F[o].dot(F[t]) > .84) c.addScaledVector(F[o], area[o]); }
+        for (const o of at[key[i]]) { r.addScaledVector(F[o], area[o]); if (F[o].dot(F[t]) > smooth) c.addScaledVector(F[o], area[o]); }
         if (c.lengthSq() < 1e-14) c.copy(F[t]); c.normalize().toArray(normal, i * 3);
         r.lengthSq() > 1e-14 ? r.normalize().add(c) : r.copy(c); r.normalize().toArray(soft, i * 3);
         lines.forEach((l: any, k: number) => { edge[i * 4 + k] = q.subVectors(p, l.s.a).dot(l.s.inward); });
         q.subVectors(p, middle); let a = q.dot(u), b = q.dot(w);
         if (turned) [a, b] = [b, a];
-        if (!flat && uvIn) { a = uvIn.getX(i) * stretch; b = uvIn.getY(i) * stretch; }
+        if (!flat && round < .84 && round > .5) { // a sculpted dome has no unwrap worth keeping: look at each triangle from its own side
+          const f = F[t], x = Math.abs(f.x), y = Math.abs(f.y), z = Math.abs(f.z);
+          if (y >= x && y >= z) { a = p.x; b = p.z; } else if (x > z) { a = p.z; b = p.y; } else { a = p.x; b = p.y; }
+        }
+        else if (!flat && uvIn) { a = uvIn.getX(i) * stretch; b = uvIn.getY(i) * stretch; }
         else if (!flat) { a = p.x + p.z; b = p.y; }
         plateUv[i * 2] = a; plateUv[i * 2 + 1] = b;
         shade[i * 4] = 1; shade[i * 4 + 1] = flat ? number : seed % 7 / 7; shade[i * 4 + 2] = feather; shade[i * 4 + 3] = flat ? half : .02;

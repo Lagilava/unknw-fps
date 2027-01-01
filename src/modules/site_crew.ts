@@ -12,25 +12,20 @@ export interface CrewBody { model: any; name: string; tall: number; girth: numbe
 /**
  * Thread, close up. The painted atlas ends at about a millimetre; this carries on from there on workers built with real
  * cloth (REAL in the build script), who say per texel what they wear in the red channel of the roughness map:
- * flannel .35, denim .6, vest .85, anything else 1. It fades out before the threads get smaller than a pixel.
+ * bare skin .12, flannel .35, denim .6, vest .85, anything else 1. It fades out before the threads get smaller than a pixel.
  */
 function wearThread(material: any) {
-  material.customProgramCacheKey = () => "crew-thread";
+  material.customProgramCacheKey = () => "crew-thread2";
   material.onBeforeCompile = (shader: any) => {
-    shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", `
-      #include <map_fragment>
-      { // The creases are painted in far too dark: next to the cloth round them they read as camouflage. Bring them back to
-        // the cloth's own tone, and leave the folds to the light. Clothes only: faces, gloves and kit lie elsewhere on the sheet.
-        const vec3 grey = vec3(.3, .6, .1);
-        float clothes = max(step(.52, vMapUv.y), step(.365, vMapUv.x) * step(vMapUv.x, .5) * step(.31, vMapUv.y));
-        float around = dot(textureLod(map, vMapUv, 6.).rgb, grey), here = dot(diffuseColor.rgb, grey) + .002;
-        diffuseColor.rgb *= pow(clamp(around / here, 1., 4.), .8 * clothes);
-      }`).replace("#include <normal_fragment_maps>", `
+    const skin = (window as any).RoomBreachEnvironment.skinGLSL, lite = !!(window as any).__rbLite;
+    shader.fragmentShader = (lite ? shader.fragmentShader : skin.put(shader.fragmentShader)).replace("#include <normal_fragment_maps>", `
       #include <normal_fragment_maps>
       {
         float worn = texture2D(roughnessMap, vRoughnessMapUv).r;
         vec2 mm = vMapUv * vec2(4850., 2430.);               // about a millimetre each
-        float near = (1. - smoothstep(.25, .9, length(fwidth(mm)) * .55)) * step(worn, .95);
+        vec2 wide = fwidth(mm);
+          float near = (1. - smoothstep(.22, .50, max(wide.x, wide.y))) * step(worn, .95) * step(.24, worn);   // gone before a thread is three pixels wide, or it turns into diamonds
+        near *= 1. - smoothstep(.0007, .0011, length(dFdx(vViewPosition)) / max(length(dFdx(mm)), 1e-5));   // where the sheet is stretched these would be ropes
         if (near > .001) {
           vec2 t = mm / 1.9;
           float threads;
@@ -38,12 +33,15 @@ function wearThread(material: any) {
           else if (worn < .72) threads = sin((t.x + t.y) * 6.283) * .75 + sin(t.x * 12.566) * .25;                    // twill
           else threads = 1. - 2. * smoothstep(.16, .34, length(fract(t * .8) - .5));                                 // holes in the mesh
           float fuzz = fract(52.982 * fract(dot(floor(mm * 1.6), vec2(.06711, .00584)))) - .5;
-          diffuseColor.rgb *= 1. + near * (threads * .13 + fuzz * .20);
+          diffuseColor.rgb *= 1. + near * (threads * .11 + fuzz * .12);
           vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
           float det = dot(sx, r1) * faceDirection, high = threads * .00022 * near;
           normal = normalize(abs(det) * normal - sign(det) * (clamp(dFdx(high), -.004, .004) * r1 + clamp(dFdy(high), -.004, .004) * r2));
         }
-      }`);
+        ${lite ? "" : "float bare = 1. - smoothstep(.16, .24, worn); if (bare > .5) normal = skPores(normal, vMapUv * vec2(2150., 1075.) * 1.3, faceDirection, bare);"}
+      }`).replace("#include <lights_fragment_end>", `
+      #include <lights_fragment_end>
+      ${lite ? "" : skin.light("(1. - smoothstep(.16, .24, texture2D(roughnessMap, vRoughnessMapUv).r))", "0.")}`);
   };
 }
 
