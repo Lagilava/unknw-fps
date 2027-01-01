@@ -72,6 +72,7 @@ function finer(old: THREE.BufferGeometry, sheet: Sheet): THREE.BufferGeometry {
   out.setAttribute("foldNA", new THREE.BufferAttribute(sheet.na, 4, true)); out.setAttribute("foldNB", new THREE.BufferAttribute(sheet.nb, 4, true));
   out.setIndex(new THREE.BufferAttribute(sheet.index, 1));
   out.userData.first = from;
+  out.userData.plain = old; // a quarter of the triangles: teammates wear this one
   return out;
 }
 

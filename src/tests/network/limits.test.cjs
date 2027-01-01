@@ -10,10 +10,10 @@ function setup() {
     constructor() { super(); peer = this; }
     destroy() { this.emit('close'); }
   }
-  const source = fs.readFileSync('src/modules/netcode.ts', 'utf8').replace('import { Peer } from "peerjs";', '');
+  const source = fs.readFileSync('src/modules/netcode.ts', 'utf8').replace(/^import .*$/gm, '');
   const code = transformSync(source, { loader: 'ts', format: 'cjs', logLevel: 'error' }).code;
   const context = { exports: {}, module: { exports: {} }, Peer, performance: { now: () => 100 },
-    TextEncoder, URLSearchParams, location: { search: '' }, console,
+    NET_VERSION: 2, queueMicrotask: run => run(), btoa, atob, TextEncoder, URLSearchParams, location: { search: '' }, console,
     setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
     Math, crypto: require('node:crypto').webcrypto };
   vm.runInNewContext(code, context);
@@ -33,9 +33,17 @@ function setup() {
 test('heartbeat and roster floods disconnect the peer', () => {
   for (const t of ['__ping', '__pong', '__roster']) {
     const { conn } = setup();
-    for (let i = 0; i < 201; i++) conn.emit('data', { t });
+    for (let i = 0; i < 6000; i++) conn.emit('data', { t });
     assert.equal(conn.closed, true, t);
   }
+});
+test('a burst after a lost packet is not taken for a flood', () => {
+  const { net, conn } = setup();
+  let received = 0;
+  net.on('data', () => received++);
+  for (let i = 0; i < 600; i++) conn.emit('data', { t: 'hit', seq: i });
+  assert.equal(received, 600);
+  assert.equal(conn.closed, false);
 });
 test('oversized internal messages are rejected before responding', () => {
   const { conn } = setup();
@@ -59,8 +67,11 @@ test('closing a game ourselves is not reported as a lost connection', () => {
   net.close();
   assert.deepEqual(fatal, []);
 });
-test('a broken room reports its own reason, once', () => {
-  const { peer, fatal } = setup();
+test('a broken room reports its own reason, once, but not while people play', () => {
+  const { net, peer, fatal } = setup();
+  peer.emit('error', { type: 'server-error', message: 'x' });
+  assert.deepEqual(fatal, []);
+  net.kick('guest');
   peer.emit('error', { type: 'server-error', message: 'x' });
   assert.deepEqual(fatal, ['server-error']);
 });

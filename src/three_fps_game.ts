@@ -4,6 +4,8 @@ import { createWeaponMaterials } from "./modules/weapon_materials";
 import { engraveMaterial, placeOnGun, setUpgradeLevel, updateUpgradeMark } from "./modules/weapon_upgrade";
 import { readPlayerAnimationBank } from "./modules/player_animation_bank";
 import { acceptPosition } from "./modules/network_position";
+import { packEnemies, packPlace, unpackEnemies, unpackPlace } from "./modules/net_codec";
+import { NetClock, NetTrack } from "./modules/net_smoothing";
 import { accelerateStaticRaycasts } from "./modules/static_raycast";
 import { loadInteriorSet } from "./modules/interior_set";
 import { loadStreetLight } from "./modules/street_light";
@@ -91,7 +93,7 @@ import { createTurnInPlace } from "./modules/turn_in_place.js";
 import { createMoveBody, createMoves, CROUCH_STEPS, MOVES } from "./modules/body_moves.js";
 import { createStormWarden, loadDroneMotion, STORM_WARDEN_HOVER } from "./modules/storm_warden.js";
 import { createTronSpawn } from "./modules/tron_spawn.js";
-import { createSiteCrew } from "./modules/site_crew.js";
+import { CREW, createSiteCrew } from "./modules/site_crew.js";
 import { createZombieCharacter, ZOMBIE_FALL_SECONDS } from "./modules/zombie_character.js";
 import { prepareZombieClips } from "./modules/zombie_clips";
 import { BLOWS as ZOMBIE_BLOWS, loadZombieMotion, type ZombieMoves } from "./modules/zombie_motion";
@@ -11786,6 +11788,11 @@ function createLightningEffect() {
   function prepareEnemyForSpawn(enemy, type, pos, wave, hpScale) {
     restoreEnemySpawnState(enemy.mesh);
     enemy.soaked = 0;
+    // What co-op keeps on a body: none of it may follow it into its next life.
+    enemy.isProxy = enemy._optimisticDead = enemy._netMegaVisible = enemy.removed = enemy.deathQueued = false;
+    enemy.netId = enemy.netHit = enemy.netMegaBlast = enemy.track = enemy.victimOf = enemy.victim = null;
+    enemy.blinkRing = enemy.telegraphRing = enemy.dropRing = enemy.empRing = null;
+    enemy.netHitSeen = enemy.phaseSeen = enemy.dropSeen = enemy.phaseOut = enemy.dropPhase = enemy.empWindUp = 0;
     enemy.mesh.position.set(pos.x, enemy.mesh.userData.siegeCharacterModel || enemy.mesh.userData.clonedGhostModel || enemy.mesh.userData.zombieCharacterModel ? 0 : 1.18, pos.z);
     if (enemy.mesh.userData.cues) enemy.mesh.userData.cues.length = 0;
     enemy.mesh.visible = true;
@@ -13921,7 +13928,7 @@ async function spawnEnemies(wave, options: any = {}) {
         msg.ex = +options.sx.toFixed(2);
         msg.ez = +options.sz.toFixed(2);
       }
-      net.send(msg);
+      net.sendTo?.(targetInfo.id, msg);
       return false;
     }
     // God mode: report "no local hit" so callers skip the damage flash, the
@@ -19580,7 +19587,7 @@ async function spawnEnemies(wave, options: any = {}) {
       for (const gun of Object.values(allGuns)) gun.ammo = Math.min(gun.ammo + ammoGain, 240);
       perkKill(enemy, enemy.killHeadshot);
     } else if (isCoopHost()) {
-      net.send({
+      net.sendTo?.(killerId, {
         t: "reward",
         id: myNetId,
         seq: nextNetSeq(),
@@ -20069,7 +20076,7 @@ async function spawnEnemies(wave, options: any = {}) {
         addKillFeed(`+${speedBonus} FAST CLEAR`);
         updateScoreHud();
       }
-      if (isCoopHost() && speedBonus > 0) pendingSpeedBonus = speedBonus;
+      pendingSpeedBonus = isCoopHost() ? speedBonus : 0;
       // The blackout is beaten: don't snap to the next wave — the player gets to
       // choose first (keep the flamethrower or not), and the power comes back as a payoff.
       const gridRestored = darkWaveActive && game.wave % 10 === 0 && gameMode !== "pvp";
@@ -22893,13 +22900,14 @@ async function spawnEnemies(wave, options: any = {}) {
 
   const sightFrustum = new THREE.Frustum(), sightMatrix = new THREE.Matrix4(), sightBall = new THREE.Sphere();
   /** Is this body well outside the picture? The margin leaves room for its shadow and for a quick turn. */
+  function seeFrom(eye) { sightFrustum.setFromProjectionMatrix(sightMatrix.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse)); }
   function outOfSight(enemy) {
     sightBall.center.copy(enemy.mesh.position); sightBall.radius = 9;
     return !sightFrustum.intersectsSphere(sightBall);
   }
 
   function updateEnemies(dt) {
-    sightFrustum.setFromProjectionMatrix(sightMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    seeFrom(camera);
     // Blackout cutscene: freeze enemy AI/attacks in place (still rendered). The
     // co-op host keeps broadcasting these frozen positions, so guests stay in sync.
     if (cutscene.active) {
@@ -25262,17 +25270,16 @@ async function spawnEnemies(wave, options: any = {}) {
   let myName = makeDefaultNetName();
   const remotePlayers = new Map(); // peerId -> avatar
   let lastStateSend = 0;
-  // 30 Hz, not 50. Remote avatars interpolate at lerpSpeed 26 (~38ms to target),
-  // so 33ms updates are visually identical to 20ms ones but cost 40% less CPU
-  // (object alloc + JSON serialize/parse + GC) — the work that competes with
-  // rendering on modest laptops. Discrete events (shot/hit) are still instant.
-  const STATE_SEND_INTERVAL = 1000 / 30;
-  let stateSendCount = 0; // used to throttle rarely-changing fields (name)
+  // 20 a second. Others play it back a moment late and smoothed (modules/net_smoothing.ts), so more would only cost
+  // frames and bandwidth. Shots and hits are events of their own and leave at once.
+  const STATE_SEND_INTERVAL = 1000 / 20;
+  const NET_GUNS: string[] = Object.values(GUNS); // the same order for everybody
+  const netPlace = { x: 0, y: 0, z: 0, yaw: 0 }, netPlaceV = new THREE.Vector3();
+  /** The next turn to send, without drifting to every other frame. */
+  const nextTurn = (last: number, now: number, every: number) => now - last > every * 2 ? now : last + every;
   const PVP_MINIMAP_REVEAL_MS = 1250;
-  const HOST_SESSION_BROADCAST_INTERVAL = 300;
   let netSequence = 1;
   let enemySnapshotSequence = 1;
-  let lastHostSessionBroadcast = 0;
   const peerMessageSeq = new Map();
   const netTmpA = new THREE.Vector3();
   const netTmpB = new THREE.Vector3();
@@ -25392,8 +25399,32 @@ async function spawnEnemies(wave, options: any = {}) {
     return sprite;
   }
 
+  /** Bodies of people who left, kept for whoever comes next. Throwing one away also threw away the shape and shaders it
+   *  shares with your own body, and the next frame had to send them to the chip again. */
+  const spareAvatars: any[] = [];
+  function nameRemotePlayer(avatar, name) {
+    if (avatar.tagged === name) return;
+    avatar.tagged = avatar.name = name;
+    const old = avatar.tag, tag = makeNamePlate(name);
+    tag.position.copy(old.position);
+    avatar.root.remove(old); old.material.map?.dispose(); old.material.dispose();
+    avatar.root.add(tag); avatar.tag = tag;
+  }
+
   function createRemotePlayer(id, name) {
-    name = sanitizeName(name);
+    name = sanitizeName(name || "PLAYER");
+    const spare = spareAvatars.pop();
+    if (spare) {
+      Object.assign(spare, { id, gun: GUNS.RIFLE, hp: 100, dead: false, anim: "", lastStateSeq: 0, lastShotSeq: 0, minimapRevealUntil: 0, pendingPosition: null, clock: new NetClock(), track: new NetTrack() });
+      spare.cur.set(yaw.position.x, 0, yaw.position.z); spare.target.copy(spare.cur);
+      Object.assign(spare.runtime.moveState, { f: 0, s: 0, sprinting: false, jumping: false, aiming: false, firing: false, reloading: false });
+      Object.assign(spare.runtime.move, { kind: "", t: 0, crouched: false });
+      spare.root.name = "RemotePlayer:" + id;
+      nameRemotePlayer(spare, name);
+      scene.add(spare.root);
+      remotePlayers.set(id, spare);
+      return spare;
+    }
     const root = new THREE.Group();
     root.name = "RemotePlayer:" + id;
     const model = PLAYER_CHARACTER_FBX && skeletonClone ? skeletonClone(PLAYER_CHARACTER_FBX) : createFallbackThirdPersonModel();
@@ -25415,6 +25446,9 @@ async function spawnEnemies(wave, options: any = {}) {
       obj.castShadow = false;
       obj.receiveShadow = false;
       obj.frustumCulled = true;
+      // The folding clothes are your own, seen from two metres. Eight sets of them were most of what a full room cost to draw,
+      // and as they share one material, every teammate's knees creased your trousers.
+      obj.geometry = obj.geometry.userData.plain || obj.geometry;
     });
 
     const runtime: any = createHumanoidEnemyActions(model);
@@ -25438,9 +25472,8 @@ async function spawnEnemies(wave, options: any = {}) {
     weaponRig.gun.visible = true;
     runtime.weapon = weaponRig;
     window.RoomBreachEnvironment.shadeActor(THREE, root, !lowEndMode);
-    runtime.clothFolds = createClothFolds(model);
 
-    const tag = makeNamePlate(name || "PLAYER");
+    const tag = makeNamePlate(name);
     tag.position.y = PLAYER_H + 0.4;
     root.add(tag);
 
@@ -25461,7 +25494,8 @@ async function spawnEnemies(wave, options: any = {}) {
 
     const avatar = {
       id,
-      name: name || "PLAYER",
+      name,
+      tagged: name,
       root,
       model,
       runtime,
@@ -25471,6 +25505,8 @@ async function spawnEnemies(wave, options: any = {}) {
       target: new THREE.Vector3(yaw.position.x, 0, yaw.position.z),
       curYaw: 0,
       targetYaw: 0,
+      clock: new NetClock(),
+      track: new NetTrack(),
       gun: GUNS.RIFLE,
       hp: 100,
       dead: false,
@@ -25492,12 +25528,24 @@ async function spawnEnemies(wave, options: any = {}) {
     const avatar = remotePlayers.get(id);
     if (!avatar) return;
     scene.remove(avatar.root);
-    disposeObject3D(avatar.root);
+    spareAvatars.push(avatar);
     remotePlayers.delete(id);
     pvpNames.delete(id);
     for (const key of [...peerMessageSeq.keys()]) {
       if (key.startsWith(`${id}:`)) peerMessageSeq.delete(key);
     }
+  }
+
+  /** Whoever takes over as host gets a new id: same person, same body, same frags. */
+  function renamePeer(oldId, id) {
+    if (!oldId || oldId === id) return;
+    for (const list of [pvpNames, pvpScores]) if (list.has(oldId)) { list.set(id, list.get(oldId)); list.delete(oldId); }
+    const avatar = remotePlayers.get(oldId);
+    if (!avatar) return;
+    remotePlayers.delete(oldId);
+    if (remotePlayers.has(id)) removeRemotePlayer(id);
+    avatar.id = id; avatar.lastStateSeq = avatar.lastShotSeq = 0;
+    remotePlayers.set(id, avatar);
   }
 
   function clearRemotePlayers() {
@@ -25508,40 +25556,33 @@ async function spawnEnemies(wave, options: any = {}) {
 
   function sendLocalState(now, moveState) {
     if (!net?.active || !myNetId) return;
-    if (now - lastStateSend < STATE_SEND_INTERVAL) return;
-    lastStateSend = now;
+    if (now - lastStateSend < STATE_SEND_INTERVAL - 2) return;
+    lastStateSend = nextTurn(lastStateSend, now, STATE_SEND_INTERVAL);
     const move = moveState || { f: 0, s: 0, sprinting: false, jumping: false };
-    // Name never changes mid-frame — send it only ~once per second instead of
-    // in all 30 packets/s. Receivers already treat a missing name as "unchanged".
-    const includeName = (stateSendCount++ % 30) === 0;
-    net.send({
-      t: "state",
-      id: myNetId,
+    net.sendState?.(packPlace({
       seq: nextNetSeq(),
-      sentAt: Math.round(now),
-      name: includeName ? myName : undefined,
-      x: +yaw.position.x.toFixed(3),
-      y: +(player.jumpOffset || 0).toFixed(3),
-      camY: +yaw.position.y.toFixed(3),
-      z: +yaw.position.z.toFixed(3),
-      yaw: +yaw.rotation.y.toFixed(3),
-      pitch: +pitch.rotation.x.toFixed(3),
-      f: Math.sign(move.f || 0),
-      s: Math.sign(move.s || 0),
+      sentAt: now,
+      x: yaw.position.x,
+      y: player.jumpOffset || 0,
+      camY: yaw.position.y,
+      z: yaw.position.z,
+      yaw: yaw.rotation.y,
+      pitch: pitch.rotation.x,
+      f: move.f, s: move.s,
       sprinting: !!move.sprinting,
       jumping: !!move.jumping,
       move: moves.kind || (moves.crouched ? "crouch" : ""),
-      moveDir: +Math.atan2(moves.dirX, moves.dirZ).toFixed(2),
+      moveDir: Math.atan2(moves.dirX, moves.dirZ),
       aiming: !!mouse.aiming,
       firing: !!(gunState.muzzleTimer > 0 || thirdPerson.fireTimer > 0 || (mouse.down && !bench)),
       reloading: !!(gunState.reloadTimer > 0 || thirdPerson.reloadTimer > 0),
       thirdPerson: !!thirdPerson.enabled,
-      ads: +viewState.ads.toFixed(3),
+      ads: viewState.ads,
       packActive: !!packState.active,
       gun: currentGun,
-      hp: Math.round(player.hp),
+      hp: player.hp,
       dead: !!player.pvpDead,
-    });
+    }, NET_GUNS));
   }
 
   function broadcastShot() {
@@ -25570,14 +25611,16 @@ async function spawnEnemies(wave, options: any = {}) {
       id: myNetId,
       seq: nextNetSeq(),
       sentAt: Math.round(performance.now()),
-      name: myName,
       fx,
       ...payload,
     });
   }
 
   function broadcastBulletHoleFx(pos, normal, gunType = currentGun, surface: ImpactSurface = "concrete", impact = false, sound = false) {
-    if (!pos || !normal) return;
+    if (!pos || !normal || !net?.active) return;
+    // The others take 30 effects a second from each of us and throw the rest away (acceptFxRate), so do not send them:
+    // a shotgun's eight holes in one message each were most of what co-op sent.
+    if (!acceptFxRate("mine", "hole", 20)) return;
     broadcastVisualFx("bulletHole", {
       gun: gunType,
       surface,
@@ -25865,7 +25908,7 @@ async function spawnEnemies(wave, options: any = {}) {
     }
     if (msg.name) pvpNames.set(id, safeName);
     if (msg.t === "state") {
-      const avatar = getRemotePlayer(id, safeName);
+      const avatar = getRemotePlayer(id, msg.name ? safeName : pvpNames.get(id));
       if (!avatar) return;
       if (Number.isFinite(msg.seq) && msg.seq <= (avatar.lastStateSeq || 0)) return;
       if (Number.isFinite(msg.seq)) avatar.lastStateSeq = msg.seq;
@@ -25879,8 +25922,10 @@ async function spawnEnemies(wave, options: any = {}) {
 
       // y is the jump offset — never below ground, capped at a real jump apex.
       avatar.target.set(nx, clamp(finiteNumber(msg.y, 0), 0, 3), nz);
-      if (positionDecision.snap) avatar.root.position.copy(avatar.target);
-      avatar.targetYaw = clamp(finiteNumber(msg.yaw, avatar.targetYaw), -Math.PI * 2, Math.PI * 2);
+      if (positionDecision.snap) { avatar.track.clear(); avatar.cur.copy(avatar.target); avatar.root.position.copy(avatar.target); }
+      const heardAt = performance.now(), sentAt = finiteNumber(msg.sentAt, heardAt);
+      avatar.clock.heard(sentAt, heardAt);
+      avatar.track.push(sentAt, nx, avatar.target.y, nz, finiteNumber(msg.yaw, avatar.targetYaw));
       avatar.runtime.moveState.f = clamp(finiteNumber(msg.f, 0), -1, 1);
       avatar.runtime.moveState.s = clamp(finiteNumber(msg.s, 0), -1, 1);
       avatar.runtime.moveState.sprinting = !!msg.sprinting;
@@ -25906,7 +25951,7 @@ async function spawnEnemies(wave, options: any = {}) {
         avatar.minimapRevealUntil = performance.now() + PVP_MINIMAP_REVEAL_MS;
       }
     } else if (msg.t === "shot") {
-      const avatar = getRemotePlayer(id, safeName);
+      const avatar = getRemotePlayer(id, pvpNames.get(id));
       if (!avatar) return;
       if (Number.isFinite(msg.seq) && msg.seq <= (avatar.lastShotSeq || 0)) return;
       if (Number.isFinite(msg.seq)) avatar.lastShotSeq = msg.seq;
@@ -25922,7 +25967,7 @@ async function spawnEnemies(wave, options: any = {}) {
       if (msg.surfaceFx !== true) spawnRemoteShotImpact(netTmpA, netTmpB, msg.gun || GUNS.RIFLE);
     } else if (msg.t === "hello") {
       // Refuse to register more remote players than the enforced cap.
-      if (remotePlayers.size < MAX_REMOTE_PLAYERS) getRemotePlayer(id, safeName);
+      if (remotePlayers.has(id) || remotePlayers.size < MAX_REMOTE_PLAYERS) { const avatar = getRemotePlayer(id, safeName); if (avatar) nameRemotePlayer(avatar, safeName); }
       // Immediately unblock the LAUNCH button — don't wait for the 1s interval.
       // NOTE: refreshMultiplayerUi is scoped inside setupMultiplayerUI, so this
       // must go through the module-level handle (a bare identifier here threw a
@@ -26074,23 +26119,26 @@ async function spawnEnemies(wave, options: any = {}) {
     }
   }
 
-  function updateRemotePlayers(dt) {
+  function updateRemotePlayers(frameDt) {
     if (!net?.active || remotePlayers.size === 0) return;
-    const lerpSpeed = 26;
-    const lerp = Math.min(1, dt * lerpSpeed);
+    const netNow = performance.now();
+    seeFrom(camera);
     for (const avatar of remotePlayers.values()) {
       const prevX = avatar.cur.x;
       const prevZ = avatar.cur.z;
-      avatar.cur.lerp(avatar.target, lerp);
-      avatar.runtime.vx = dt > 0 ? (avatar.cur.x - prevX) / dt : 0;
-      avatar.runtime.vz = dt > 0 ? (avatar.cur.z - prevZ) / dt : 0;
-      let dy = avatar.targetYaw - avatar.curYaw;
-      while (dy > Math.PI) dy -= Math.PI * 2;
-      while (dy < -Math.PI) dy += Math.PI * 2;
-      avatar.curYaw += dy * lerp;
+      const place = avatar.track.sample(avatar.clock.tick(netNow, frameDt), netPlace) ? netPlace : null;
+      if (place) avatar.cur.set(place.x, place.y, place.z);
+      avatar.runtime.vx = frameDt > 0 ? (avatar.cur.x - prevX) / frameDt : 0;
+      avatar.runtime.vz = frameDt > 0 ? (avatar.cur.z - prevZ) / frameDt : 0;
+      if (place) avatar.curYaw = place.yaw;
       avatar.root.position.set(avatar.cur.x, avatar.cur.y, avatar.cur.z);
       avatar.root.rotation.y = avatar.curYaw;
 
+      // Where they are is exact every frame. How they stand only needs to be when somebody can see it.
+      const unseen = outOfSight({ mesh: avatar.root }), far = Math.hypot(avatar.cur.x - yaw.position.x, avatar.cur.z - yaw.position.z);
+      avatar.late = (avatar.late || 0) + frameDt;
+      if (avatar.late < (unseen ? 1 / 12 : far > 30 ? 1 / 31 : 0)) continue;
+      const dt = avatar.late; avatar.late = 0;
       const move = avatar.runtime.moveState;
       if (move.firing) avatar.runtime.muzzleTimer = Math.max(avatar.runtime.muzzleTimer || 0, 0.05);
       const moving = (Math.abs(move.f) > 0.05 || Math.abs(move.s) > 0.05) && avatar.runtime.move?.kind !== "slide";
@@ -26134,10 +26182,11 @@ async function spawnEnemies(wave, options: any = {}) {
       if (pose.kind) pose.t = Math.min(pose.t + dt, MOVES[pose.kind].seconds);
       if (!avatar.dead) moveBody?.legs(dt, pose, avatar.curYaw, avatar.runtime.vx, avatar.runtime.vz, GUN_SPECS[avatar.gun]?.gripStyle === "oneHand", !!move.reloading);
       avatar.runtime.netAimPitch = avatar.runtime.netPitch;
+      if (!unseen) {
       const remotePoseDist = Math.max(1, Math.abs(avatar.runtime.netCamY - avatar.root.position.y) + 8);
       updateClonedGhostWeaponPose({ mesh: avatar.root, ranged: { range: 24 }, visualLean: 0 }, dt, remotePoseDist, true);
+      }
       if (!avatar.dead) moveBody?.roll(pose, avatar.curYaw, avatar.runtime.weapon?.gun, !move.reloading);
-      if (avatar.runtime.clothFolds) { avatar.root.updateMatrixWorld(true); avatar.runtime.clothFolds.update(dt); }
     }
   }
 
@@ -26274,10 +26323,15 @@ async function spawnEnemies(wave, options: any = {}) {
         refreshMultiplayerUi();
       });
       net.on("peerleave", id => { removeRemotePlayer(id); setStatus("Somebody left."); refreshMultiplayerUi(); });
+      // Somebody else is in the room: they know you by this, whoever came first.
+      net.on("peerhere", () => net?.send({ t: "hello", id: myNetId, seq: nextNetSeq(), sentAt: Math.round(performance.now()), name: myName, gun: currentGun }));
       net.on("data", (msg, fromId) => handleNetData(msg, fromId));
+      net.on("state", (data, fromId) => { const msg = unpackPlace(data, NET_GUNS); if (msg) handleNetData(msg, fromId); });
+      net.on("world", (data, fromId) => { const msg = isCoopGuest() && game.state === "playing" ? unpackEnemies(data) : null; if (msg) handleNetData(msg, fromId); });
       net.on("error", err => setStatus("Network: " + (err?.message || err?.type || err)));
       net.on("reconnecting", ({ attempt, delayMs }) => {
-        setStatus(`Lost the connection. Trying again in ${Math.round(delayMs / 1000)} s (try ${attempt})…`);
+        setStatus(delayMs ? `Lost the connection. Trying again in ${Math.round(delayMs / 1000)} s (try ${attempt})…` : "Lost the connection. Calling back…");
+        if (!delayMs && game.state === "playing") addKillFeed("CONNECTION LOST, CALLING BACK…");
       });
       net.on("reconnected", () => {
         setStatus("Connected again.");
@@ -26289,9 +26343,13 @@ async function spawnEnemies(wave, options: any = {}) {
         lastEnemySnapshotTime = 0;
         addKillFeed?.("HOST LOST — MIGRATING…");
       });
-      net.on("becamehost", () => {
+      net.on("becamehost", ({ oldId }) => {
         // This peer is now the authoritative host. Take over enemy simulation.
         myNetId = net.selfId;
+        renamePeer(oldId, myNetId);
+        // The others call in within a few seconds. Whoever does not is gone, and must not be left standing there.
+        const mine = net;
+        setTimeout(() => { if (net === mine) for (const id of [...remotePlayers.keys()]) if (!net.peerIds.includes(id)) removeRemotePlayer(id); }, 15000);
         if (gameMode === "coop" && game.state === "playing") {
           promoteCoopProxiesToAuthoritative();
         }
@@ -26301,9 +26359,12 @@ async function spawnEnemies(wave, options: any = {}) {
         setStatus("You are the host now. The game carries on.");
         addKillFeed?.("YOU ARE NOW THE HOST");
       });
-      net.on("hostmigrated", () => {
+      net.on("hostmigrated", ({ hostId, oldId }) => {
         // A follower successfully reconnected to the new host.
         myNetId = net.selfId;
+        renamePeer(oldId, hostId);
+        worldClock = new NetClock();
+        for (const proxy of coopProxies.values()) proxy.track?.clear();
         lastEnemySnapshotTime = performance.now(); // restart watchdog fresh
         lastEnemySnapshotSeq = 0; // accept the new host's snapshot stream from scratch
         setStatus("Connected again. The game has a new host.");
@@ -26423,17 +26484,20 @@ async function spawnEnemies(wave, options: any = {}) {
   let lastEnemySnapshotTime = 0; // wall-clock ms; used for host-down detection
   // If no enemy snapshot arrives for this long while co-op guest is playing,
   // assume the host crashed and surface a clear error instead of hanging silently.
-  const HOST_DOWN_TIMEOUT_MS = 8000;
+  // Long enough for the connection to call back or hand the game to another player first (modules/netcode.ts).
+  const HOST_DOWN_TIMEOUT_MS = 25000;
+  // Closing the page says goodbye, so nobody has to wait for silence to notice.
+  window.addEventListener("pagehide", () => { try { net?.close(); } catch { /* going anyway */ } });
   setInterval(() => {
     if (net?.active && net.isHost) sendHostSessionState();
     if (!isCoopGuest() && hostCoopPaused) { hostCoopPaused = false; betaNotice("host-paused-notice", ""); }
   }, 1000);
-  // 30 Hz. Proxies interpolate at lerpSpeed 26, so this looks identical to 50 Hz
-  // but the host serializes the full enemy list 40% less often — a big win since
-  // this is the heaviest recurring message. Hits/deaths still force an immediate
-  // broadcast (lastEnemyBroadcast = 0), so combat feedback stays instant.
-  const ENEMY_BROADCAST_INTERVAL = 1000 / 30;
-  let pendingSpeedBonus = 0; // set by nextWave, included once in the next enemies broadcast
+  // 20 a second, played back smoothly by the guests. A hit sends the next one early (lastEnemyBroadcast = 0), but never
+  // closer than ENEMY_BROADCAST_SOONEST: eight people shooting used to send the whole pack every frame.
+  const ENEMY_BROADCAST_INTERVAL = 1000 / 20, ENEMY_BROADCAST_SOONEST = 30;
+  let lastEnemySent = 0;
+  let worldClock = new NetClock(); // the host's clock, for all its enemies
+  let pendingSpeedBonus = 0; // set by nextWave, sent along for a while: any one message may get lost
 
   const isCoopGuest = () => !!(net?.active && gameMode === "coop" && !net.isHost);
   const isCoopHost = () => !!(net?.active && gameMode === "coop" && net.isHost);
@@ -26441,48 +26505,48 @@ async function spawnEnemies(wave, options: any = {}) {
   function clearAllEnemiesForCoop() {
     // Remove proxies first via removeCoopProxy which handles scene.remove + disposeObject3D + map cleanup.
     for (const id of [...coopProxies.keys()]) removeCoopProxy(id);
-    // Dispose any remaining non-proxy enemies (solo enemies on the host side).
-    for (const enemy of enemies.splice(0, enemies.length)) {
-      unregisterEnemy(enemy);
-      disposeEnemy(enemy);
-    }
+    // And whatever is left from playing alone: back to the pool, or the next fight has to build them anew.
+    const rest = enemies.splice(0, enemies.length);
+    rest.forEach(unregisterEnemy);
+    recycleEnemiesToPool(rest);
+    worldClock = new NetClock();
     coopMinimapEnemies.length = 0;
   }
 
   function broadcastEnemies(now) {
     if (!isCoopHost() || !myNetId) return;
-    if (now - lastEnemyBroadcast < ENEMY_BROADCAST_INTERVAL) return;
-    lastEnemyBroadcast = now;
+    if (now - lastEnemyBroadcast < ENEMY_BROADCAST_INTERVAL - 2 || now - lastEnemySent < ENEMY_BROADCAST_SOONEST) return;
+    lastEnemyBroadcast = nextTurn(lastEnemyBroadcast, now, ENEMY_BROADCAST_INTERVAL);
+    lastEnemySent = now;
     const list = [];
     for (const e of liveEnemies) {
       ensureCoopEnemyNetId(e);
       const ty = ENEMY_TYPE_INDEX.get(e.typeName) ?? 0;
       list.push({
         i: e.netId, ty,
-        x: +e.mesh.position.x.toFixed(2), y: +e.mesh.position.y.toFixed(2), z: +e.mesh.position.z.toFixed(2),
-        r: +(e.mesh.rotation.y).toFixed(2),
-        hp: Math.max(0, Math.round(e.hp)), mhp: e.maxHp,
+        x: e.mesh.position.x, y: e.mesh.position.y, z: e.mesh.position.z,
+        r: e.mesh.rotation.y,
+        hp: e.hp, mhp: e.maxHp,
+        tr: e.trade ? (CREW as readonly string[]).indexOf(e.trade) : undefined,   // which of the crew: everybody should see the same man
         ag: !!e.aggroed,
-        ap: +(e.attackPulse || 0).toFixed(2),
+        ap: e.attackPulse || 0,
         ia: !!e.isAttacking || e.meleeWindUp >= 0,
         // A zombie's own way of moving, and the blow it is in the middle of.
         zs: e.mesh.userData.zombieAnim?.strainIndex,
-        zb: e.strike ? [ZOMBIE_BLOWS.indexOf(e.strike.name), +e.strike.time.toFixed(2)] : undefined,
-        lb: +(e.lungeBoost || 0).toFixed(2),
-        vl: +(e.verticalLift || 0).toFixed(2),
+        zb: e.strike ? [ZOMBIE_BLOWS.indexOf(e.strike.name), e.strike.time] : undefined,
+        lb: e.lungeBoost || 0,
+        vl: e.verticalLift || 0,
         mb: e.netMegaBlast || null,
         sh: e.shock ? SHOCK_ACTS.indexOf(e.shock) : undefined,          // its Warden just fell
-        ac: e.act ? [ACTS.indexOf(e.act), +(e.actWay || 0).toFixed(2)] : undefined,   // shouting, running round, jumping aside
+        ac: e.act ? [ACTS.indexOf(e.act), e.actWay || 0] : undefined,   // shouting, running round, jumping aside
         // The last hit, for a moment, so everyone sees teammates' rounds land. Each client plays it once.
         hi: e.netHit && now < e.netHit.until ? e.netHit.data : undefined,
         // Visual state only; clients never use this to deal ability damage.
         av: [e.lightningWindUp || 0, e.lightningWindUpDuration || 0.34,
-          e.empWindUp || 0, e.phaseOut || 0, e.megaBlastTimer || 0, e.barrageActive ? 1 : 0, e.dropPhase || 0, e.drop ? +e.drop.x.toFixed(2) : 0, e.drop ? +e.drop.z.toFixed(2) : 0],
+          e.empWindUp || 0, e.phaseOut || 0, e.megaBlastTimer || 0, e.barrageActive ? 1 : 0, e.dropPhase || 0, e.drop ? e.drop.x : 0, e.drop ? e.drop.z : 0],
       });
     }
-    const sb = pendingSpeedBonus;
-    pendingSpeedBonus = 0;
-    net.send({ t: "enemies", id: myNetId, seq: enemySnapshotSequence++, sentAt: Math.round(now), wave: game.wave, killed: game.killed, total: game.totalEnemies, score: game.score, speedBonus: sb || undefined, list });
+    net.sendWorld?.(packEnemies({ seq: enemySnapshotSequence++, sentAt: now, wave: game.wave, killed: game.killed, total: game.totalEnemies, score: game.score, speedBonus: pendingSpeedBonus, list }));
   }
 
   function removeCoopProxy(id, fell = false) {
@@ -26497,9 +26561,18 @@ async function spawnEnemies(wave, options: any = {}) {
     coopProxies.delete(id);
     if (fell) {   // the host only stops sending the dead: let this one fall here too
       scene.add(proxy.mesh);
-      proxy.disposeAfterFall = true;
+      proxy.poolAfterFall = true;
       beginEnemyDeathVisual(proxy);
-    } else disposeEnemy(proxy);
+    } else recycleEnemiesToPool([proxy]);
+  }
+
+  /** A guest's copy of one of the host's enemies. From the pool, like the host's own: building a body takes long enough to
+   *  stop a fight, and a guest used to build every one as it appeared and throw it away as it fell. */
+  function takeProxy(type, trade, pos, wave) {
+    const pool = enemyPools[type.name] || [];
+    let at = pool.length - 1;
+    if (trade) for (let i = at; i >= 0; i--) if (pool[i].mesh.userData.clonedGhost?.worker === trade) { at = i; break; }
+    return at >= 0 ? prepareEnemyForSpawn(pool.splice(at, 1)[0], type, pos, wave, 1) : createEnemy(type, pos, wave, 1);
   }
 
   function applyEnemySnapshot(msg) {
@@ -26511,6 +26584,8 @@ async function spawnEnemies(wave, options: any = {}) {
     if (!Number.isFinite(msg.seq) || msg.seq <= lastEnemySnapshotSeq) return;
     lastEnemySnapshotSeq = msg.seq;
     lastEnemySnapshotTime = performance.now();
+    const sentAt = finiteNumber(msg.sentAt, lastEnemySnapshotTime);
+    worldClock.heard(sentAt, lastEnemySnapshotTime);
     const prevWave = game.wave;
     game.wave = Math.max(1, Math.round(finiteNumber(msg.wave, game.wave)));
     game.killed = Math.max(0, Math.round(finiteNumber(msg.killed, game.killed)));
@@ -26559,19 +26634,20 @@ async function spawnEnemies(wave, options: any = {}) {
       let proxy = coopProxies.get(enemyId);
       if (!proxy) {
         const type = ENEMY_TYPES[s.ty] || ENEMY_TYPES[0];
-        proxy = createEnemy(type, { x: sx, z: sz }, msg.wave || 1, 1);
+        proxy = takeProxy(type, CREW[s.tr], { x: sx, z: sz }, msg.wave || 1);
         proxy.netId = enemyId;
         proxy.isProxy = true;
         proxy.enters = (msg.wave || 1) > 1;
-        proxy.targetPos = new THREE.Vector3(sx, sy, sz);
-        proxy.targetYaw = clamp(finiteNumber(s.r, 0), -Math.PI * 2, Math.PI * 2);
+        proxy.track = new NetTrack();
+        proxy.mesh.position.y = sy;
+        proxy.mesh.rotation.y = finiteNumber(s.r, 0);
         coopProxies.set(enemyId, proxy);
         enemies.push(proxy); registerEnemy(proxy);
         scene.add(proxy.mesh);
         if (proxy.hpBar) scene.add(proxy.hpBar.mesh);
       }
-      proxy.targetPos.set(sx, sy, sz);
-      proxy.targetYaw = clamp(finiteNumber(s.r, proxy.targetYaw || 0), -Math.PI * 2, Math.PI * 2);
+      if (proxy.phaseOut >= GONE && !(s.av?.[3] >= GONE)) proxy.track.clear(); // it comes back somewhere else
+      proxy.track.push(sentAt, sx, sy, sz, finiteNumber(s.r, 0));
       // If we killed this proxy optimistically but the host snapshot says it's still alive,
       // restore it — the host hasn't confirmed the kill yet.
       if (proxy._optimisticDead) {
@@ -26632,7 +26708,7 @@ async function spawnEnemies(wave, options: any = {}) {
     let maxNetId = 0;
     for (const proxy of coopProxies.values()) {
       proxy.isProxy = false;
-      proxy.targetPos = null;          // stop snapshot interpolation; AI owns position now
+      proxy.track = null;              // no more playing back; the AI owns where it is now
       proxy.netMegaBlast = null;
       proxy._netMegaVisible = false;
       // Re-seed AI timers so updateEnemies takes over cleanly without a burst of attacks.
@@ -26691,20 +26767,22 @@ async function spawnEnemies(wave, options: any = {}) {
     } else if (proxy.empRing) { detonateTelegraphRing(proxy.empRing); proxy.empRing = null; }
   }
   function updateCoopProxies(dt, worldDt = dt) {
-    const lerpSpeed = 26;
-    const lerp = Math.min(1, dt * lerpSpeed);
+    const lerp = Math.min(1, dt * 26), shownAt = worldClock.tick(performance.now(), dt), step = worldDt;
+    seeFrom(camera);
     for (const proxy of coopProxies.values()) {
-      if (!proxy.targetPos) continue;
+      if (!proxy.track?.sample(shownAt, netPlace)) continue;
       const prevX = proxy.mesh.position.x;
       const prevZ = proxy.mesh.position.z;
       const prevYaw = proxy.mesh.rotation.y;
-      proxy.mesh.position.lerp(proxy.targetPos, lerp);
-      proxy.mesh.rotation.y = proxy.targetYaw || 0;
+      // One that has hold of somebody hangs on to the body this player sees (updateHeld); only ease it back.
+      if (proxy.victimOf && proxy.strike && HOLDS[proxy.strike.name]) proxy.mesh.position.lerp(netPlaceV.set(netPlace.x, netPlace.y, netPlace.z), lerp);
+      else proxy.mesh.position.set(netPlace.x, netPlace.y, netPlace.z);
+      proxy.mesh.rotation.y = netPlace.yaw;
       warnGuest(proxy);
       proxy.attackPulse = Math.max(0, (proxy.attackPulse || 0) - dt * 2.35);
       proxy.lungeBoost = Math.max(0, (proxy.lungeBoost || 0) - dt * 2.7);
       if (proxy.isAttacking && proxy.attackPulse <= 0) proxy.isAttacking = false;
-      if (proxy.strike) proxy.strike.time += worldDt;
+      if (proxy.strike) proxy.strike.time += step;
 
       if (proxy.netMegaBlast) {
         netTmpA.set(proxy.netMegaBlast.ox, proxy.netMegaBlast.oy, proxy.netMegaBlast.oz);
@@ -26731,15 +26809,19 @@ async function spawnEnemies(wave, options: any = {}) {
       proxy.visualSpeed = dampValue(proxy.visualSpeed || 0, Math.hypot(proxy.mesh.position.x - prevX, proxy.mesh.position.z - prevZ) / Math.max(0.001, dt), 7.5, dt);
       proxy.visualTurn = dampValue(proxy.visualTurn || 0, turned / Math.max(0.001, dt), 7.5, dt);
       proxy.hitFlash = Math.max(0, (proxy.hitFlash || 0) - dt * 5.2);
-      stepStability(proxy.stability, bodyKind(proxy.typeName), worldDt);
+      stepStability(proxy.stability, bodyKind(proxy.typeName), step);
       proxy.goalX = yaw.position.x;
       proxy.goalZ = yaw.position.z;
       proxy.locoState = null;
+      // As on the host: a body nobody sees is posed 15 times a second.
+      proxy.lateX = (proxy.lateX || 0) + proxy.mesh.position.x - prevX; proxy.lateZ = (proxy.lateZ || 0) + proxy.mesh.position.z - prevZ;
+      proxy.late = (proxy.late || 0) + step;
+      if (proxy.late < 1 / 15 && outOfSight(proxy)) continue;
+      const movedX = proxy.lateX, movedZ = proxy.lateZ, worldDt = proxy.late;
+      proxy.late = proxy.lateX = proxy.lateZ = 0;
       proxy.mesh.userData.mixer?.update?.(worldDt);
       const ghost = proxy.mesh.userData.clonedGhost;
       if (ghost?.mixer) {
-        const movedX = proxy.mesh.position.x - prevX;
-        const movedZ = proxy.mesh.position.z - prevZ;
         if (proxy.alive !== false) {
           // Same acting as on the host. Only the height is the host's: that is where its hops are.
           const height = proxy.mesh.position.y, near = Math.hypot(proxy.goalX - proxy.mesh.position.x, proxy.goalZ - proxy.mesh.position.z);
@@ -27955,10 +28037,6 @@ async function spawnEnemies(wave, options: any = {}) {
             _aiMs = performance.now() - _aiT0;
             if (isCoopHost()) {
               broadcastEnemies(now);
-              if (now - lastHostSessionBroadcast > HOST_SESSION_BROADCAST_INTERVAL) {
-                lastHostSessionBroadcast = now;
-                sendHostSessionState();
-              }
             }
           }
           const _pf2 = performance.now();

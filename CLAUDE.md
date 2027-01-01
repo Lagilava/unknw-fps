@@ -1752,14 +1752,20 @@ Before a build:
 1. `MAX_PACK_LEVEL` constant controls max level
 2. `applyGunUpgradeStats(gunType, announce)` applies stat multipliers per level
 
-**Networking (multiplayer):**
-- PeerJS WebRTC in `modules/netcode.js`
-- Lobby code: `net.host()` / `net.join(code)`
+**Networking (co-op and PvP):** PeerJS WebRTC, everybody linked to the host (a star), up to 8 players.
+- `modules/netcode.ts` is the links: `host` / `join`, two channels per link. Events go over the reliable one, one pack per frame. Places (`sendState`, `sendWorld`, 20 a second)
+  go over the fast one, which may lose things and never waits; without it they fall back to the first. `modules/net_codec.ts` is their binary form: a new field in
+  an enemy's snapshot goes in there, with `NET_VERSION` raised, and a full wave must stay under 1,100 bytes. `modules/net_smoothing.ts` plays places back on the sender's clock.
+- The host hands out numbers and wraps what it passes on (`__r`), so the receiver knows who sent it. Only the types in `RELAYED` are passed on: a new guest event goes there.
+- A guest's enemies come out of `enemyPools` and go back (`takeProxy`): never build or dispose one in a fight. Teammates wear the plain cut of the clothes (`userData.plain`) and are posed less
+  often when far or unseen. No lights, shaders or shapes may be made when somebody joins.
+- The host leaves: the next in line takes over (`promoteToHost`); a line that breaks is called again for 7 s first. Somebody away meanwhile joins whoever took over (`followInstead`).
+  A computer that stood still must not take the others for gone (the heartbeat).
 - **Two homes need a relay** (reported: co-op worked locally, never between countries). Its login is the repository secret `RELAY`, put in by the deploy
   (`docs/multiplayer-relay.md`); without it only direct links work. `prepareRelay()` comes before `host` / `join`. `?relay=only` tests it from one computer.
 - Let go of a `Peer` with `dropPeer()`: its own "close" used to hide why a join failed and to end the game for the guest taking over as host.
-- State sync: `broadcastVisualFx()`, `broadcastPlayerState()` helpers in game.js
-- Coop ghost players rendered via `thirdPersonGhosts` map
+- Test: `npm run test:network` is a made-up internet with 8 players, lag, lost packets, dropouts, floods and frozen computers (seconds). The type check does not read
+  `three_fps_game.ts` closely: a name used twice only shows when it runs. Lag over the free relay is distance, not code.
 
 ## Quick Fixes
 

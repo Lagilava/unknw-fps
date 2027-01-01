@@ -23,6 +23,7 @@
     "optimize:animations": "node src/scripts/build-player-animation-bank.mjs",
     "test:startup": "playwright test --config playwright.startup.config.cjs",
     "test:network-limits": "node --test src/tests/network/limits.test.cjs",
+    "test:network": "node --test src/tests/network/limits.test.cjs src/tests/network/harsh.test.cjs",
     "test:source-modules": "node --test src/tests/startup/source-modules.test.cjs",
     "test:bench": "node --test src/tests/workbench.test.cjs",
     "test:things": "node --test src/tests/map-objects.test.cjs",

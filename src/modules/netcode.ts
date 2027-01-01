@@ -4,6 +4,13 @@
 // guest connects directly to it. The host relays guest traffic to the other
 // guests, so from the game's perspective every client receives every other
 // client's messages. The host is authoritative for shared world state (enemies).
+// What the host passes on says which player it came from (their `slot`, from the
+// roster), and only the kinds in RELAYED are passed on, so no guest can pose as
+// the host or as somebody else.
+//
+// Two channels per link. Events (hits, rewards, chat-like things) go over the
+// reliable one, everything of one frame in one message. Places (players, enemies)
+// go over the "fast" one: unordered, never sent again, because by then they are old.
 //
 // Transport: PeerJS over the public cloud broker by default. For internet play
 // via Cloudflare tunnel, pass ?peerhost=<tunnel-host>&peerport=443&peersecure=1
@@ -12,6 +19,7 @@
 //   and run: node server.js (or npx peerjs --port 9000)
 
 import { Peer } from "peerjs";
+import { NET_VERSION } from "./net_codec";
 
 // Namespace ids on the shared public broker so we don't collide with other apps.
 const ROOM_PREFIX = "rbfps-";
@@ -20,8 +28,20 @@ const ROOM_PREFIX = "rbfps-";
 const MAX_GUESTS        = 7;      // Host + 7 guests = 8 players max.
 const MAX_MSG_BYTES     = 32768;  // 32 KB per message.
 const messageEncoder = new TextEncoder();
-const RATE_LIMIT_WINDOW = 1000;   // ms
-const RATE_LIMIT_MAX    = 200;    // messages per window per peer (for 50 Hz snapshots).
+// Messages a second from one player, and how many may come at once: after a lost packet a second or two of them arrive
+// together. Too many are thrown away; only somebody who will not stop is disconnected. The host speaks for everybody.
+const RATE_GUEST = 300, RATE_HOST = 2400, RATE_BURST = 3, FLOOD = 4000;
+const BATCH_MAX         = 40;     // Events in one message: PeerJS refuses text over 16 KB.
+const SLOW_LINK_BYTES   = 96_000; // This much still waiting to go out: leave the sparks and bullet holes out.
+const FAST_LINK_BYTES   = 24_000; // And here the newest places wait for nobody: skip a turn.
+const FAST_ID           = 77;     // The fast channel's number, agreed beforehand, so opening it costs nothing.
+
+// What the host passes on from one guest to the others, and what may be left out on a slow link.
+const RELAYED  = new Set(["state", "hello", "shot", "vfx", "packfx", "pdamage", "frag", "bye"]);
+const COSMETIC = new Set(["shot", "vfx", "packfx", "fx"]);
+
+// The first byte of a fast message.
+const FAST_STATE = 1, FAST_PLAYERS = 2, FAST_WORLD = 3;
 
 // Error types that mean the peer is permanently broken — no point retrying.
 const FATAL_PEER_ERRORS = new Set([
@@ -36,8 +56,10 @@ const FATAL_PEER_ERRORS = new Set([
 ]);
 
 const JOIN_TIMEOUT_MS    = 25_000; // Guest waits this long for connection to open.
-const HEARTBEAT_MS       = 4_000;  // Ping interval.
-const STALE_MS           = 14_000; // Drop peer if no message for this long.
+const HEARTBEAT_MS       = 1_000;  // Ping interval.
+const STALE_MS           = 12_000; // Drop a guest if no message for this long.
+const HOST_STALE_MS      = 5_000;  // A guest gives up on a silent host sooner: everybody is standing still.
+const REDIAL_MS          = 7_000;  // Then tries the same host again this long, in case only the line broke.
 const RECONNECT_BASE_MS  = 1_000;  // Initial reconnect delay.
 const RECONNECT_MAX_MS   = 30_000; // Cap exponential backoff at 30 s.
 
@@ -46,8 +68,7 @@ const RECONNECT_MAX_MS   = 30_000; // Cap exponential backoff at 30 s.
 // claims a new well-known id derived from the room code, and the remaining
 // guests reconnect to it. Succession order = join order (host first), which
 // every peer learns from the host's periodic __roster broadcast.
-const MIGRATION_ROUND_MS   = 6_000; // Per-candidate window to take over before falling through to the next.
-const MIGRATION_RETRY_MS   = 1_400; // Follower re-dials the new host this often within a round.
+const MIGRATION_ROUND_MS   = 9_000; // Per-candidate window to take over before falling through to the next.
 const ROSTER_BROADCAST_MS  = 3_000; // Host re-broadcasts the succession order this often.
 
 // ── STUN (free, no auth) ─────────────────────────────────────────────────────
@@ -163,7 +184,15 @@ export function createNetwork() {
   const listeners   = Object.create(null);
   const connections = new Map(); // peerId -> DataConnection
   const lastSeen    = new Map(); // peerId -> performance.now() timestamp
-  const msgCounts   = new Map(); // peerId -> { count, windowStart }
+  const msgCounts   = new Map(); // peerId -> { left, at, flood }
+  const outbox      = new Map(); // DataConnection -> events waiting for the end of this frame
+  const fast        = new Map(); // DataConnection -> its fast channel
+  const roundTrips  = new Map(); // peerId -> milliseconds there and back
+  const slots       = new Map(); // peerId -> number. 0 is the host; the host hands them out.
+  const states      = new Map(); // host: slot -> newest place of that guest, { data, sent }
+  let nextSlot      = 1;
+  let lastFlush     = 0;
+  const traffic     = { out: 0, in: 0, sent: 0, got: 0, skipped: 0, dropped: 0 };
   let peer          = null;
   let isHost        = false;
   let selfId        = null;
@@ -178,7 +207,6 @@ export function createNetwork() {
   let succession     = [];    // Ordered peer ids [hostId, guest1, guest2, …] = takeover priority.
   let rosterTimer    = null;  // Host: periodic __roster broadcaster.
   let migrating      = false; // Guest: a migration round is in progress.
-  let migrationTimer = null;  // Guest: round/retry timer.
   let migrationRound = 0;     // Guest: which successor index is currently trying.
 
   // ── Event bus ──────────────────────────────────────────────────────────────
@@ -227,10 +255,117 @@ export function createNetwork() {
   }
 
   // ── Low-level send ─────────────────────────────────────────────────────────
+  function waiting(conn) { return conn?.dataChannel?.bufferedAmount || 0; }
+
+  // Events of one frame leave together, in order, as soon as the running code is done.
   function sendRaw(conn, msg) {
     if (!conn?.open) return false;
-    try { conn.send(msg); return true; }
-    catch (_) { return false; }
+    if (COSMETIC.has(msg.t === "__r" ? msg.m?.t : msg.t) && waiting(conn) > SLOW_LINK_BYTES) { traffic.skipped++; return false; }
+    const box = outbox.get(conn);
+    if (box) { box.push(msg); return true; }
+    outbox.set(conn, [msg]);
+    queueMicrotask(() => flush(conn));
+    return true;
+  }
+
+  function flush(conn) {
+    const box = outbox.get(conn);
+    outbox.delete(conn);
+    if (!box || !conn.open) return;
+    for (let i = 0; i < box.length; i += BATCH_MAX) {
+      const part = box.slice(i, i + BATCH_MAX);
+      try { conn.send(part.length === 1 ? part[0] : { t: "__b", l: part }); traffic.sent++; } catch (_) { return; }
+    }
+  }
+
+  // ── The fast channel ───────────────────────────────────────────────────────
+  function openFast(conn) {
+    const pc = conn.peerConnection;
+    if (!pc?.createDataChannel || fast.has(conn)) return;
+    try {
+      const channel = pc.createDataChannel("fast", { negotiated: true, id: FAST_ID, ordered: false, maxRetransmits: 0 });
+      channel.binaryType = "arraybuffer";
+      channel.onmessage = e => { if (e.data instanceof ArrayBuffer) handleFast(conn, new Uint8Array(e.data)); };
+      fast.set(conn, channel);
+    } catch (err) { console.warn("[netcode] no fast channel:", err); }
+  }
+
+  function sendFast(conn, data) {
+    const channel = fast.get(conn);
+    if (channel?.readyState === "open") {
+      if (channel.bufferedAmount > FAST_LINK_BYTES) { traffic.skipped++; return; }
+      try { channel.send(data); traffic.sent++; traffic.out += data.byteLength; } catch (_) { /* the next one will do */ }
+    } else if (conn.open && waiting(conn) < FAST_LINK_BYTES) {
+      // Not open yet, or this browser would not: the slow way, as text.
+      sendRaw(conn, { t: "__f", d: btoa(String.fromCharCode(...data)) });
+    }
+  }
+
+  function handleFast(conn, data) {
+    if (connections.get(conn.peer) !== conn || data.length < 2 || data.length > MAX_MSG_BYTES || !checkRateLimit(conn.peer)) return;
+    touch(conn.peer);
+    traffic.got++; traffic.in += data.byteLength;
+    const kind = data[0];
+    if (isHost) {
+      if (kind !== FAST_STATE || data.length > 250) return;
+      const slot = slots.get(conn.peer);
+      if (!slot) return;
+      const place = data.slice(1);
+      states.set(slot, { data: place, sent: false });
+      emit("state", place, conn.peer);
+      // Paused, or in a background tab: nobody draws here, but the others still want to see each other.
+      if (performance.now() - lastFlush > 120) sendPlayers(null);
+      return;
+    }
+    if (conn.peer !== currentHostId()) return;
+    if (kind === FAST_WORLD) emit("world", data.subarray(1), conn.peer);
+    else if (kind === FAST_PLAYERS) {
+      for (let p = 1; p + 2 <= data.length;) {
+        const from = playerAt(data[p]), size = data[p + 1];
+        p += 2;
+        if (p + size > data.length) return;
+        if (from && from !== selfId) emit("state", data.subarray(p, p + size), from);
+        p += size;
+      }
+    }
+  }
+
+  function playerAt(slot) {
+    for (const [id, s] of slots) if (s === slot) return id;
+    return null;
+  }
+
+  // Host: everybody's newest place to everybody else, in one message each.
+  function sendPlayers(own) {
+    lastFlush = performance.now();
+    const fresh = [];
+    if (own) fresh.push([0, own]);
+    for (const [slot, place] of states) if (!place.sent) { place.sent = true; fresh.push([slot, place.data]); }
+    for (const [id, conn] of connections) {
+      const mine = slots.get(id);
+      let size = 1;
+      for (const [slot, data] of fresh) if (slot !== mine) size += 2 + data.length;
+      if (size === 1) continue;
+      const out = new Uint8Array(size);
+      out[0] = FAST_PLAYERS;
+      let p = 1;
+      for (const [slot, data] of fresh) if (slot !== mine) { out[p] = slot; out[p + 1] = data.length; out.set(data, p + 2); p += 2 + data.length; }
+      sendFast(conn, out);
+    }
+  }
+
+  function sendState(data) {
+    if (isHost) { sendPlayers(data); return; }
+    const out = new Uint8Array(data.length + 1);
+    out[0] = FAST_STATE; out.set(data, 1);
+    for (const conn of connections.values()) sendFast(conn, out);
+  }
+
+  function sendWorld(data) {
+    if (!isHost) return;
+    const out = new Uint8Array(data.length + 1);
+    out[0] = FAST_WORLD; out.set(data, 1);
+    for (const conn of connections.values()) sendFast(conn, out);
   }
 
   // ── Peer tracking ──────────────────────────────────────────────────────────
@@ -238,14 +373,20 @@ export function createNetwork() {
     if (peerId) lastSeen.set(peerId, performance.now());
   }
 
-  function dropConnection(peerId) {
+  // `said`: they told us they were going, so there is no point in calling again.
+  function dropConnection(peerId, said = false) {
     if (!connections.has(peerId)) return;
     const conn = connections.get(peerId);
     const wasHostConn = !isHost && peerId === currentHostId();
+    flush(conn);
     connections.delete(peerId);
+    fast.delete(conn);
     lastSeen.delete(peerId);
     msgCounts.delete(peerId);
+    roundTrips.delete(peerId);
+    if (isHost) { states.delete(slots.get(peerId)); slots.delete(peerId); }
     try { conn?.close(); } catch (_) { /* ignore */ }
+    if (wasHostConn && roomCode && !migrating && !said) { redialHost(peerId); return; }
     emit("peerleave", peerId);
 
     if (isHost) {
@@ -257,18 +398,30 @@ export function createNetwork() {
     }
   }
 
-  // Returns true if within rate limit, false (and drops) if flooding.
-  function checkRateLimit(peerId) {
-    const now = performance.now();
+  // False means: throw this one away.
+  function checkRateLimit(peerId, count = 1) {
+    const now = performance.now(), rate = isHost ? RATE_GUEST : RATE_HOST;
     let rec = msgCounts.get(peerId);
-    if (!rec || now - rec.windowStart > RATE_LIMIT_WINDOW) {
-      rec = { count: 1, windowStart: now };
-      msgCounts.set(peerId, rec);
-      return true;
+    if (!rec) { rec = { left: rate * RATE_BURST, at: now, flood: 0 }; msgCounts.set(peerId, rec); }
+    const more = (now - rec.at) / 1000 * rate;
+    rec.at = now;
+    rec.left = Math.min(rate * RATE_BURST, rec.left + more);
+    rec.flood = Math.max(0, rec.flood - more);
+    if (rec.left >= count) { rec.left -= count; return true; }
+    traffic.dropped += count;
+    rec.flood += count;
+    if (rec.flood > FLOOD) dropConnection(peerId);
+    return false;
+  }
+
+  // Writing every message out again to measure it cost more than reading it. Flat and short ones are small by themselves.
+  function tooBig(data) {
+    let keys = 0;
+    for (const key in data) {
+      const v = data[key];
+      if (++keys > 40 || (typeof v === "string" && v.length > 256) || (v && typeof v === "object")) return estimateMsgSize(data) > MAX_MSG_BYTES;
     }
-    rec.count++;
-    if (rec.count > RATE_LIMIT_MAX) { dropConnection(peerId); return false; }
-    return true;
+    return false;
   }
 
   function estimateMsgSize(data) {
@@ -278,11 +431,15 @@ export function createNetwork() {
   // ── Heartbeat ──────────────────────────────────────────────────────────────
   function startHeartbeat() {
     if (heartbeatTimer) return;
+    let last = performance.now();
     heartbeatTimer = setInterval(() => {
       const now = performance.now();
+      // It was this computer that stood still (loading, a sleeping laptop): what the others sent meanwhile is still in the queue.
+      if (now - last > HEARTBEAT_MS + 1500) for (const id of connections.keys()) touch(id);
+      last = now;
       for (const [id, conn] of connections) {
         const seen = lastSeen.get(id) ?? now;
-        if (!conn.open || now - seen > STALE_MS) { dropConnection(id); continue; }
+        if (!conn.open || now - seen > (isHost ? STALE_MS : HOST_STALE_MS)) { dropConnection(id); continue; }
         sendRaw(conn, { t: "__ping", ts: Math.round(now) });
       }
     }, HEARTBEAT_MS);
@@ -290,33 +447,67 @@ export function createNetwork() {
 
   // ── Incoming data handler ─────────────────────────────────────────────────
   function handleIncomingData(conn, data) {
+    if (connections.get(conn.peer) !== conn) return; // an old link of somebody who came back
+    if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.t !== "string") return;
+    traffic.got++;
+    const list = data.t === "__b" ? data.l : null;
+    if (list) {
+      if (!Array.isArray(list) || list.length > BATCH_MAX) return;
+      for (const one of list) if (one?.t !== "__b") handleMessage(conn, one);
+    } else handleMessage(conn, data);
+  }
+
+  function handleMessage(conn, data) {
     // Internal control traffic shares the same budget as gameplay traffic.
     if (!checkRateLimit(conn.peer)) return;
     if (!data || typeof data !== "object" || Array.isArray(data)) return;
     if (typeof data.t !== "string" || data.t.length > 32) return;
-    if (estimateMsgSize(data) > MAX_MSG_BYTES) return;
+    if (tooBig(data)) return;
+    touch(conn.peer);
 
-    // Heartbeat bypass.
-    if (data.t === "__ping") {
-      touch(conn.peer);
-      sendRaw(conn, { t: "__pong", ts: typeof data.ts === "number" ? data.ts : 0 });
+    if (data.t === "__ping") { sendRaw(conn, { t: "__pong", ts: typeof data.ts === "number" ? data.ts : 0 }); return; }
+    if (data.t === "__pong") {
+      const took = performance.now() - data.ts;
+      if (took >= 0 && took < 60_000) { const was = roundTrips.get(conn.peer); roundTrips.set(conn.peer, was === undefined ? took : was + (took - was) * .3); }
       return;
     }
-    if (data.t === "__pong") { touch(conn.peer); return; }
+    if (data.t === "__f") {
+      try { if (typeof data.d === "string") handleFast(conn, Uint8Array.from(atob(data.d), c => c.charCodeAt(0))); } catch (_) { /* not ours */ }
+      return;
+    }
+    if (data.t === "__bye") { dropConnection(conn.peer, true); return; }
 
-    // Succession roster (host → guests). Internal: never surfaced to the game.
-    if (data.t === "__roster") {
-      touch(conn.peer);
-      if (!isHost && Array.isArray(data.order)) {
-        succession = data.order.filter(x => typeof x === "string");
-        if (Number.isFinite(data.gen)) hostGen = data.gen;
+    // Only a guest hears these, and only from its host.
+    if (data.t === "__roster" || data.t === "__r" || data.t === "__no") {
+      if (isHost || conn.peer !== currentHostId()) return;
+      if (data.t === "__roster") readRoster(data);
+      else if (data.t === "__no") {
+        emit("fatal", { type: "refused", message: String(data.why || "The host said no.").slice(0, 160) });
+        close();
+      } else {
+        const from = playerAt(data.s);
+        if (from && data.s !== 0 && from !== selfId && data.m && typeof data.m === "object" && RELAYED.has(data.m.t)) emit("data", data.m, from);
       }
       return;
     }
 
-    touch(conn.peer);
     emit("data", data, conn.peer);
-    if (isHost) relay(data, conn.peer);
+    if (isHost && connections.has(conn.peer) && RELAYED.has(data.t)) relay(data, conn.peer);
+  }
+
+  // Who is here, in the order they would take over, and their numbers.
+  function readRoster(data) {
+    if (!Array.isArray(data.order) || !Array.isArray(data.slots)) return;
+    succession = data.order.filter(x => typeof x === "string").slice(0, MAX_GUESTS + 1);
+    if (Number.isFinite(data.gen)) hostGen = data.gen;
+    const now = new Map();
+    for (const one of data.slots.slice(0, MAX_GUESTS + 1)) if (Array.isArray(one) && typeof one[0] === "string" && Number.isInteger(one[1])) now.set(one[0], one[1]);
+    const gone = [...slots.keys()].filter(id => !now.has(id)), come = [...now.keys()].filter(id => !slots.has(id));
+    slots.clear();
+    for (const [id, slot] of now) slots.set(id, slot);
+    const host = currentHostId();
+    for (const id of gone) if (id !== selfId && id !== host) emit("peerleave", id);
+    for (const id of come) if (id !== selfId && id !== host) emit("peerhere", id);
   }
 
   // Attach diagnostics to the underlying RTCPeerConnection so an ICE/NAT failure
@@ -355,7 +546,7 @@ export function createNetwork() {
 
     if (joinTimeout) {
       openTimer = setTimeout(() => {
-        if (!connections.has(conn.peer)) {
+        if (!connections.size) {
           try { conn.close(); } catch (_) { /* ignore */ }
           emit("fatal", { type: "join-timeout", message: noLinkMessage() });
           destroyPeer();
@@ -365,34 +556,56 @@ export function createNetwork() {
 
     conn.on("open", () => {
       if (openTimer) { clearTimeout(openTimer); openTimer = null; }
-      if (isHost && connections.size >= MAX_GUESTS) {
-        try { conn.close(); } catch (_) { /* ignore */ }
-        return;
+      if (isHost) {
+        const why = conn.metadata?.v !== undefined && conn.metadata.v !== NET_VERSION ? "You and the host have different versions of the game. Both reload the page, then try again."
+          : connections.size >= MAX_GUESTS && !connections.has(conn.peer) ? "That game is full." : "";
+        if (why) {
+          try { conn.send({ t: "__no", why }); } catch (_) { /* ignore */ }
+          setTimeout(() => { try { conn.close(); } catch (_) { /* ignore */ } }, 1500);
+          return;
+        }
+        if (!slots.has(conn.peer)) { while ([...slots.values()].includes(nextSlot)) nextSlot = nextSlot % 200 + 1; slots.set(conn.peer, nextSlot); nextSlot = nextSlot % 200 + 1; }
+      } else {
+        if (conn.peer !== currentHostId()) {
+          // Several ids were tried at once (see `join`): the first to answer is the host.
+          const gen = connections.size ? -1 : genOf(conn.peer);
+          if (gen < 0) { try { conn.close(); } catch (_) { /* ignore */ } return; }
+          hostGen = gen;
+        }
+        slots.set(conn.peer, 0);
       }
+      // Somebody whose line broke and who called again: the old link must not take the new one down with it.
+      const old = connections.get(conn.peer);
       connections.set(conn.peer, conn);
+      if (old && old !== conn) { fast.delete(old); try { old.close(); } catch (_) { /* ignore */ } }
+      openFast(conn);
       touch(conn.peer);
+      msgCounts.delete(conn.peer);
+      const back = redialing;
+      stopRedial();
       reconnectAttempts = 0; // successful connection resets backoff
       _isReconnecting   = false;
 
       // Migration success: a follower just (re)connected to the new host.
       if (migrating && !isHost && conn.peer === currentHostId()) {
         migrating = false;
-        if (migrationTimer)      { clearInterval(migrationTimer); migrationTimer = null; }
         if (_migrationRoundTimer) { clearTimeout(_migrationRoundTimer); _migrationRoundTimer = null; }
-        emit("hostmigrated", { hostId: conn.peer, gen: hostGen });
+        emit("hostmigrated", { hostId: conn.peer, gen: hostGen, oldId: _migrationCandidates[migrationRound] });
       }
 
       // Host just gained/lost a guest → refresh and rebroadcast the succession order.
       if (isHost) broadcastRoster();
 
-      emit("peerjoin", conn.peer);
+      if (back && !isHost) emit("reconnected");
+      else emit("peerjoin", conn.peer);
     });
 
     conn.on("data",  data  => handleIncomingData(conn, data));
-    conn.on("close", ()    => { if (openTimer) { clearTimeout(openTimer); openTimer = null; } dropConnection(conn.peer); });
+    conn.on("close", ()    => { if (openTimer) { clearTimeout(openTimer); openTimer = null; } if (connections.get(conn.peer) === conn) dropConnection(conn.peer); });
     conn.on("error", err   => {
+      if (err?.type === "message-too-big") { console.warn("[netcode] a message was too long to send"); return; }
       if (openTimer) { clearTimeout(openTimer); openTimer = null; }
-      dropConnection(conn.peer);
+      if (connections.get(conn.peer) === conn) dropConnection(conn.peer);
       emit("error", err);
     });
   }
@@ -411,8 +624,9 @@ export function createNetwork() {
     if (heartbeatTimer)  { clearInterval(heartbeatTimer);  heartbeatTimer = null; }
     if (reconnectTimer)  { clearTimeout(reconnectTimer);   reconnectTimer = null; }
     if (rosterTimer)     { clearInterval(rosterTimer);     rosterTimer = null; }
-    if (migrationTimer)  { clearInterval(migrationTimer);  migrationTimer = null; }
     if (_migrationRoundTimer) { clearTimeout(_migrationRoundTimer); _migrationRoundTimer = null; }
+    stopRedial();
+    connections.clear(); fast.clear(); outbox.clear(); slots.clear(); states.clear(); roundTrips.clear();
     dropPeer();
     peer              = null;
     isHost            = false;
@@ -438,14 +652,7 @@ export function createNetwork() {
       reconnectTimer = null;
       if (!peer) return;
       try {
-        peer.reconnect();
-        // After a successful broker reconnect, peer fires "open" again.
-        // We listen for it once to emit "reconnected".
-        peer.once("open", () => {
-          _isReconnecting   = false;
-          reconnectAttempts = 0;
-          emit("reconnected");
-        });
+        peer.reconnect(); // answers with "open" again: see onBroker
       } catch (_) {
         // If reconnect() itself throws the peer is too broken — schedule again.
         scheduleReconnect();
@@ -453,11 +660,66 @@ export function createNetwork() {
     }, delay);
   }
 
-  // Host-only: relay a guest message to all other guests.
+  // The room server answered: the first time, or again after the line to it broke. The game itself does not go
+  // through it, so losing it only matters to somebody who still wants to join.
+  function onBroker(first) {
+    let opened = false;
+    peer.on("open", id => {
+      if (opened) { _isReconnecting = false; reconnectAttempts = 0; emit("reconnected"); return; }
+      opened = true;
+      first(id);
+    });
+  }
+
+  // True if the room server's trouble may be ignored for now: people are playing.
+  function playsOn(err) {
+    if (!connections.size || !peer || peer.destroyed) return false;
+    scheduleReconnect();
+    return !!err;
+  }
+
+  // Host-only: pass a guest's event on, saying whose it is. Damage only concerns the one it hits.
   function relay(data, fromId) {
-    for (const [id, conn] of connections) {
-      if (id !== fromId && conn.open) sendRaw(conn, data);
-    }
+    const slot = slots.get(fromId), wrapped = { t: "__r", s: slot, m: data };
+    if (data.t === "pdamage") { if (connections.has(data.target) && data.target !== fromId) sendRaw(connections.get(data.target), wrapped); return; }
+    for (const [id, conn] of connections) if (id !== fromId) sendRaw(conn, wrapped);
+  }
+
+  // ── A broken line ──────────────────────────────────────────────────────────
+  // The host went silent. It may well be there still and only the line gone, so call it again before anybody takes over.
+  let redialing = false, redialEnd = null;
+  function stopRedial() {
+    redialing = false;
+    dialAgain = null;
+    if (redialEnd) { clearTimeout(redialEnd); redialEnd = null; }
+  }
+  function redialHost(hostId) {
+    if (redialing) return;
+    redialing = true;
+    emit("reconnecting", { attempt: 1, delayMs: 0 });
+    keepDialing(hostId, () => redialing);
+    redialEnd = setTimeout(() => { stopRedial(); emit("peerleave", hostId); if (roomCode && !migrating) beginMigration(); }, REDIAL_MS);
+  }
+
+  // One call at a time, and another only when that one has failed. Two that overlap can each be the one the other side
+  // hangs up. The room server holds a call for somebody who is not there yet, so calling early is fine.
+  let dialAgain = null;
+  function keepDialing(id, wanted) {
+    const dial = () => {
+      if (dialAgain !== dial || !wanted() || isHost || !peer || peer.destroyed || connections.has(id)) return;
+      if (peer.disconnected) { setTimeout(dial, 700); return; } // our own line to the room server has to come back first
+      try {
+        const conn = peer.connect(id, dialOptions());
+        conn.on("error", () => setTimeout(dial, 400));
+        setupConnection(conn);
+      } catch (_) { setTimeout(dial, 700); }
+    };
+    dialAgain = dial;
+    dial();
+  }
+
+  function dialOptions(extra = {}) {
+    return { reliable: true, serialization: "json", metadata: { role: "guest", v: NET_VERSION, ...extra } };
   }
 
   // ── Host migration ─────────────────────────────────────────────────────────
@@ -466,6 +728,10 @@ export function createNetwork() {
   // claim its id immediately without waiting for the broker to free the old one.
   function hostIdFor(code, gen) {
     return ROOM_PREFIX + code + (gen > 0 ? `_g${gen}` : "");
+  }
+  function genOf(id) {
+    for (let gen = 0; gen < 9; gen++) if (roomCode && hostIdFor(roomCode, gen) === id) return gen;
+    return -1;
   }
   function currentHostId() {
     return roomCode ? hostIdFor(roomCode, hostGen) : null;
@@ -478,7 +744,8 @@ export function createNetwork() {
   function broadcastRoster() {
     if (!isHost) return;
     rebuildSuccession();
-    const msg = { t: "__roster", gen: hostGen, order: succession };
+    slots.set(selfId, 0);
+    const msg = { t: "__roster", gen: hostGen, order: succession, slots: [...slots] };
     for (const conn of connections.values()) sendRaw(conn, msg);
   }
   function startRosterBroadcast() {
@@ -490,7 +757,8 @@ export function createNetwork() {
   function promoteToHost(gen) {
     dropPeer();
     if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
-    connections.clear(); lastSeen.clear(); msgCounts.clear();
+    connections.clear(); lastSeen.clear(); msgCounts.clear(); fast.clear(); outbox.clear(); slots.clear(); states.clear(); roundTrips.clear();
+    const oldId = selfId;
 
     isHost   = true;
     hostGen  = gen;
@@ -498,43 +766,38 @@ export function createNetwork() {
     const newId = hostIdFor(roomCode, gen);
     peer = new Peer(newId, peerOptions());
 
-    peer.on("open", id => {
+    onBroker(id => {
       selfId = id;
       rebuildSuccession();
       startHeartbeat();
       startRosterBroadcast();
-      emit("becamehost", { code: roomCode, gen });
+      emit("becamehost", { code: roomCode, gen, oldId });
       emit("ready", roomCode, true);
     });
     peer.on("connection", conn => setupConnection(conn));
     peer.on("error", err => {
-      // The new-generation id is collision-free by construction, so this should
-      // essentially never fire. If it does (a genuine broker race), degrade
-      // cleanly rather than risk an election loop — this node is candidate[0].
-      if (err?.type === "unavailable-id") {
-        emit("fatal", { type: "migration-failed", message: "Could not claim host role after migration — session ended." });
-        destroyPeer();
-        return;
-      }
+      if (playsOn(err)) return;
+      // Somebody else took over already: this player was away and its list of who is next is old. Join them.
+      if (err?.type === "unavailable-id") { followInstead(gen); return; }
       emit("error", err);
     });
     peer.on("disconnected", () => { if (peer) scheduleReconnect(); });
     peer.on("close", () => { if (!peer) return; emit("fatal", { type: "socket-closed", message: "Lost connection to signalling server." }); destroyPeer(); });
   }
 
-  // Follower: dial the new host id for the current round, retrying until the round ends.
+  function followInstead(gen) {
+    dropPeer();
+    isHost = false;
+    migrating = true;
+    peer = new Peer(peerOptions());
+    onBroker(id => { selfId = id; startHeartbeat(); followNewHost(gen); });
+    listenAsGuest(roomCode);
+    watchRound(gen);
+  }
+
+  // Follower: call the new host until it answers or the round ends.
   function followNewHost(gen) {
-    const targetId = hostIdFor(roomCode, gen);
-    const dial = () => {
-      if (!migrating || isHost || !peer || peer.destroyed) return;
-      if (connections.has(targetId)) return; // already connected
-      try {
-        const conn = peer.connect(targetId, { reliable: true, serialization: "json", metadata: { role: "guest", migrate: true } });
-        setupConnection(conn);
-      } catch (_) { /* will retry */ }
-    };
-    dial();
-    migrationTimer = setInterval(dial, MIGRATION_RETRY_MS);
+    keepDialing(hostIdFor(roomCode, gen), () => migrating && hostGen === gen);
   }
 
   // Begin (or advance) a migration round. Deterministic across all peers:
@@ -558,8 +821,6 @@ export function createNetwork() {
       migrationRound++;
     }
 
-    if (migrationTimer) { clearInterval(migrationTimer); migrationTimer = null; }
-
     const k = migrationRound;
     if (k >= _migrationCandidates.length) {
       // No surviving successor could take over — give up, surface the failure.
@@ -579,9 +840,11 @@ export function createNetwork() {
       return; // host has no round watchdog — it either claims the id or errors out.
     }
 
-    followNewHost(gen); // sets migrationTimer to the retry interval.
-
-    // Round watchdog: if this round doesn't produce a live host, advance to the next.
+    followNewHost(gen);
+    watchRound(gen);
+  }
+  // If this round doesn't produce a live host, advance to the next.
+  function watchRound(gen) {
     if (_migrationRoundTimer) clearTimeout(_migrationRoundTimer);
     _migrationRoundTimer = setTimeout(() => {
       if (!migrating || isHost) return;
@@ -597,9 +860,10 @@ export function createNetwork() {
     hostGen  = 0;
     peer     = new Peer(ROOM_PREFIX + code, peerOptions());
 
-    peer.on("open", id => { selfId = id; rebuildSuccession(); startHeartbeat(); startRosterBroadcast(); emit("ready", code, true); });
+    onBroker(id => { selfId = id; rebuildSuccession(); startHeartbeat(); startRosterBroadcast(); emit("ready", code, true); });
     peer.on("connection", conn => setupConnection(conn));
     peer.on("error", err => {
+      if (playsOn(err)) return;
       const isFatal = FATAL_PEER_ERRORS.has(err?.type) || err?.type === "unavailable-id";
       const message = err?.type === "unavailable-id"
         ? "Room code already in use — click Host Game again for a new code."
@@ -619,20 +883,27 @@ export function createNetwork() {
     roomCode = code;
     peer     = new Peer(peerOptions());
 
-    peer.on("open", id => {
+    onBroker(id => {
       selfId = id;
-      const conn = peer.connect(ROOM_PREFIX + code, {
-        reliable:      true,
-        serialization: "json",
-        metadata:      { role: "guest" },
-      });
-      setupConnection(conn, { joinTimeout: true });
+      setupConnection(peer.connect(ROOM_PREFIX + code, dialOptions()), { joinTimeout: true });
       startHeartbeat();
       emit("ready", code, false);
     });
+    listenAsGuest(code);
+  }
 
+  function listenAsGuest(code) {
+    // After a host has left, the game lives on under the code's next ids: try those too before saying there is no room.
+    let missing = 0;
+    const TRIES = 4;
     peer.on("error", err => {
       const type = err?.type;
+      if (type === "peer-unavailable" && (migrating || redialing || connections.size)) { const again = dialAgain; if (again) setTimeout(again, 200); return; } // the next host is not there yet
+      if (type === "peer-unavailable" && ++missing < TRIES) {
+        if (missing === 1) for (let gen = 1; gen < TRIES; gen++) setupConnection(peer.connect(hostIdFor(code, gen), dialOptions()));
+        return;
+      }
+      if (type !== "peer-unavailable" && playsOn(err)) return;
       const isFatal = FATAL_PEER_ERRORS.has(type);
       let message;
       if (type === "peer-unavailable") {
@@ -663,15 +934,25 @@ export function createNetwork() {
   }
 
   function close() {
-    for (const conn of connections.values()) { try { conn.close(); } catch (_) { /* ignore */ } }
-    connections.clear();
+    for (const conn of connections.values()) {
+      sendRaw(conn, { t: "__bye" });
+      flush(conn);
+      // Closing at once would throw the goodbye away.
+      setTimeout(() => { try { conn.close(); } catch (_) { /* ignore */ } }, 250);
+    }
+    const old = peer;
+    peer = null; // let it live until the goodbyes are out
     lastSeen.clear();
     msgCounts.clear();
     destroyPeer();
+    setTimeout(() => { try { old?.destroy(); } catch (_) { /* ignore */ } }, 400);
   }
 
   return {
-    host, join, send, sendTo,
+    host, join, send, sendTo, sendState, sendWorld,
+    /** Milliseconds there and back to a player we are linked to; for a guest without an id, to the host. */
+    roundTrip: (id = currentHostId()) => roundTrips.get(id),
+    stats: () => ({ ...traffic, waiting: Math.max(0, ...[...connections.values()].map(waiting)), fast: [...fast.values()].filter(c => c.readyState === "open").length }),
     kick: dropConnection,
     on,
     close,
