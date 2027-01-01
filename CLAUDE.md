@@ -50,6 +50,7 @@ Room breach fps11/
 │   │   ├── music_director.ts                   ← Reactive score: layers, stingers, cutscene cues
 │   │   ├── ambience.ts                         ← Weather, wind and things that happen by themselves
 │   │   ├── save_game.ts / save_screen.ts       ← Saved games: storage, and the sheet that lists them
+│   │   ├── replay.ts / replay_screen.ts       ← Wave replays: the recorder and player, and the strip of controls
 │   │   ├── settings.ts                         ← Persistent localStorage settings
 │   │   ├── dev_engine.ts                       ← Developer preset engine (schema, presets, resolve/apply)
 │   │   ├── dev_presets.ts                      ← Built-in preset library for the dev console
@@ -687,6 +688,26 @@ slots) writes that same checkpoint, so nobody is paid twice for half a wave.
 - **New game is always a whole new run** (asked for): clean arena, every visit, and the opening each time. Settings → "Skip the story opening"
   leaves out the story scene, never the arrival. "Go again" and "Restart" are the quick way back to wave one. Per-run state must be reset in `resetPlayer` / `resetStory`.
 - `npm run test:saves` runs the real capture and restore without a browser.
+
+### Replays
+
+Asked for: "allow players to replay their wave gameplays, but only ... the player's POV", with V looking behind them "during gameplay and replay",
+"a proper replay system". Solo only. Each wave is recorded as it is played and kept in memory for the run (six waves on a computer, two on a phone,
+within `budget`); pause → "Watch a replay" plays this week so far, `[` / `]` go to the weeks before, and the death screen has "Watch the replay".
+Never a free camera: the view is always the player's own camera as it was, and V (their look-back key) swings it round behind them.
+- `modules/replay.ts` records and plays; `modules/replay_screen.ts` is the controls (Space, arrows 5 s, `,` `.` speed, V, Esc; click the picture to pause).
+  The game's part is "Replays" just before `animate()`: the hooks, and which effects are recorded.
+- **Nothing is simulated again.** Each frame (30 a second) keeps the local pose of every node under the player, each gun and magazine, and every
+  enemy body, change-only (a still bone costs one key), plus the camera BEFORE the look-back swing (`replayEye`, taken in `updateCameraFX`) and the
+  HUD numbers. Playback moves the same objects and puts everything back afterwards; `animate()` hands the whole frame to it, so the fight stands still.
+- **Effects are recorded where they start**: `replay.wrap(object, method, kind)` for `audio.play` (not loops, menu or music), `particleFX.emit/spawn`,
+  bullet holes, arcs, strikes, `celestialFX`, armour debris; `replay.note(...)` + `replay.on(...)` for tracers and warning rings (their ends too).
+  Effects started inside a recorded one are not recorded again. A new kind of effect that is not under one of these needs its own wrap or note,
+  or it is missing from replays. Material fades and moving props are not recorded.
+- A body that was `disposeEnemy`d is marked `replayGone` and left out. A blackout can only be watched in the dark (weather cannot be swapped into one);
+  other weeks get their own weather for the replay (`arenaWeather.setWave`).
+- Settings → Gameplay → "Keep replays" turns recording off. `window.__rbReplay()` reports what is kept; `__rbReplay(wave)` plays one.
+  Test: `npm run test:replay`.
 
 ### Story beats in the world
 

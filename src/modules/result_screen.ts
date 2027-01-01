@@ -19,6 +19,8 @@ export interface RunResult {
   lastWords?: string;
   /** The wave the last save goes back to, if there is one. */
   retryWave?: number;
+  /** A replay of this week can be watched. */
+  replay?: boolean;
 }
 
 
@@ -51,6 +53,7 @@ export function renderResult(root: HTMLElement | null, run: RunResult) {
     retry.innerHTML = `<b>Try wave ${run.retryWave} again</b><small>Space, from your last save</small>`;
   }
   if (again) again.textContent = run.retryWave ? "From wave one" : "Space, from wave one";
+  root.querySelector<HTMLElement>("#stateReplayBtn")?.classList.toggle("hidden", !run.replay);
 
   const sub = root.querySelector<HTMLElement>("#state-sub");
   if (sub) sub.textContent = run.won ? "Fifty-two weeks. Nobody has ever done that before." : `Lucan Vey: “${run.lastWords || VEY.death[career.runs % VEY.death.length]}”`;
@@ -65,6 +68,13 @@ export function installResultScreen(root: HTMLElement | null) {
   retry.type = "button";
   retry.className = "state-action-btn hidden";
   root.querySelector("#stateRestartBtn")?.before(retry);
+  // Watch the week you went under, from your own eyes.
+  const replay = document.createElement("button");
+  replay.id = "stateReplayBtn";
+  replay.type = "button";
+  replay.className = "state-action-btn hidden";
+  replay.innerHTML = `<b>Watch the replay</b><small>How this week went</small>`;
+  root.querySelector("#stateQuitBtn")?.before(replay);
   const label = (id: string, title: string, hint: string) => {
     const button = root.querySelector<HTMLElement>(id);
     if (button) button.innerHTML = `<b>${title}</b><small>${hint}</small>`;
