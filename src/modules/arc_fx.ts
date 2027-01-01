@@ -135,7 +135,7 @@ export function createArcFX(THREE: any, scene: any, particles: () => ParticleFX 
 
   const live: Discharge[] = [];
   const colour = new THREE.Color(), rgb = (hex: number) => { colour.setHex(hex); return [colour.r, colour.g, colour.b] as const; };
-  let points = 0, corners = 0, clock = 0;
+  let points = 0, corners = 0, lastCorners = 0, clock = 0;
   const P = aPos.array as Float32Array, A = aAlong.array as Float32Array, T = aTrait.array as Float32Array, C = aTint.array as Float32Array, I = index.array as Uint16Array;
 
   function corner(x: number, y: number, z: number, ax: number, ay: number, az: number, wide: number, gain: number, heat: number, tint: readonly number[], soft: number, joined: boolean) {
@@ -146,10 +146,11 @@ export function createArcFX(THREE: any, scene: any, particles: () => ParticleFX 
       T[j] = s * 2 - 1; T[j + 1] = wide; T[j + 2] = gain; T[j + 3] = heat;
       C[j] = tint[0]; C[j + 1] = tint[1]; C[j + 2] = tint[2]; C[j + 3] = soft;
     }
-    if (joined) { const v = points * 2; I.set([v - 2, v - 1, v, v, v - 1, v + 1], corners); corners += 6; }
+    if (joined) { const v = points * 2; I[corners] = v - 2; I[corners + 1] = v - 1; I[corners + 2] = v; I[corners + 3] = v; I[corners + 4] = v - 1; I[corners + 5] = v + 1; corners += 6; }
     points++;
   }
 
+  const bent = new Float32Array(3 * 1025), spread = new Float32Array(3 * 1025); // scratch: one strand at a time
   /** Lays one strand down as a core, and (glow > 0) as a wide soft ribbon along its larger bends. */
   function lay(s: Strand, gain: number, heat: number, tint: readonly number[], grown: number, glow: number, age: number, drift: number, wideNow = 1) {
     // In a crowd the twigs go first, or the last bolts would not fit.
@@ -157,25 +158,33 @@ export function createArcFX(THREE: any, scene: any, particles: () => ParticleFX 
     const p = s.p, last = s.n, reach = Math.min(1, grown) * last, end = Math.min(last, Math.ceil(reach));
     if (end < 1) return;
     const cold = 1 - Math.min(1, heat * 2.2);
-    const at = (i: number, k: number) => {
-      const v = p[i * 3 + k]; if (!drift) return v;
-      // The air the channel hangs in moves, more in the middle than where it is held.
-      const f = i / last, held = Math.min(1, Math.min(f, s.level ? 1 : 1 - f) * 4);
-      return v + (Math.sin(f * 9 + s.seed * 20 + k * 2.1) + .6 * Math.sin(f * 23 + s.seed * 50 + k)) * drift * age * held;
-    };
+    // Where the points are now. The air the channel hangs in moves, more in the middle than where it is held.
+    let q = p;
+    if (drift) {
+      q = bent;
+      const s1 = s.seed * 20, s2 = s.seed * 50, far = drift * age;
+      for (let i = 0, o = 0; i <= last; i++, o += 3) {
+        const f = i / last, sway = far * Math.min(1, Math.min(f, s.level ? 1 : 1 - f) * 4);
+        q[o] = p[o] + (Math.sin(f * 9 + s1) + .6 * Math.sin(f * 23 + s2)) * sway;
+        q[o + 1] = p[o + 1] + (Math.sin(f * 9 + s1 + 2.1) + .6 * Math.sin(f * 23 + s2 + 1)) * sway;
+        q[o + 2] = p[o + 2] + (Math.sin(f * 9 + s1 + 4.2) + .6 * Math.sin(f * 23 + s2 + 2)) * sway;
+      }
+    }
     for (let i = 0; i <= end; i++) {
       const a = Math.max(0, i - 1), b = Math.min(end, i + 1), f = i / last;
       const taper = s.level ? 1 - .8 * f : 1, tip = Math.max(0, Math.min(1, reach - i + 1));
       // Cooling, it goes dark in places first and hangs there as beads.
       const bead = cold > 0 ? 1 - cold * Math.max(0, Math.min(1, (noise(s.seed * 91, i >> 2) - .25) * 2.2)) : 1;
-      corner(at(i, 0), at(i, 1), at(i, 2), at(b, 0) - at(a, 0), at(b, 1) - at(a, 1), at(b, 2) - at(a, 2),
+      const o = i * 3, A3 = a * 3, B3 = b * 3;
+      corner(q[o], q[o + 1], q[o + 2], q[B3] - q[A3], q[B3 + 1] - q[A3 + 1], q[B3 + 2] - q[A3 + 2],
         s.wide * wideNow * (.45 + .55 * taper), gain * (s.level ? taper : 1) * tip * bead, heat, tint, 0, i > 0);
     }
     if (glow <= 0) return;
     const step = Math.max(1, last >> 3); let first = true;
     for (let i = 0; i <= end; i += step) {
-      const a = Math.max(0, i - step), b = Math.min(last, i + step), m = (k: number) => i === 0 || i === last ? at(i, k) : (at(a, k) + 2 * at(i, k) + at(b, k)) / 4;
-      corner(m(0), m(1), m(2), at(b, 0) - at(a, 0), at(b, 1) - at(a, 1), at(b, 2) - at(a, 2), glow, gain * .24 * Math.min(1, reach - i + .2) * (s.level ? 1 - i / last : 1), 0, tint, 1, !first);
+      const a = Math.max(0, i - step), b = Math.min(last, i + step), o = i * 3, A3 = a * 3, B3 = b * 3, own = i === 0 || i === last ? 1 : .5, side = (1 - own) / 2;
+      corner(q[o] * own + (q[A3] + q[B3]) * side, q[o + 1] * own + (q[A3 + 1] + q[B3 + 1]) * side, q[o + 2] * own + (q[A3 + 2] + q[B3 + 2]) * side,
+        q[B3] - q[A3], q[B3 + 1] - q[A3 + 1], q[B3 + 2] - q[A3 + 2], glow, gain * .24 * Math.min(1, reach - i + .2) * (s.level ? 1 - i / last : 1), 0, tint, 1, !first);
       first = false;
     }
   }
@@ -298,7 +307,7 @@ export function createArcFX(THREE: any, scene: any, particles: () => ParticleFX 
           }
         }
         for (const s of c.s) {
-          const q: Strand = { ...s, p: new Float32Array(s.p.length) }; const up = z ? w.radius : R * .8;
+          const q: Strand = { p: spread, n: s.n, wide: s.wide, gain: s.gain, level: s.level, from: s.from, seed: s.seed }; const up = z ? w.radius : R * .8;
           for (let i = 0; i <= s.n; i++) { q.p[i * 3] = w.x + s.p[i * 3] * R; q.p[i * 3 + 2] = w.z + s.p[i * 3 + 2] * R; q.p[i * 3 + 1] = floorAt(w.z) + Math.max(.03, .04 + high + s.p[i * 3 + 1] * up); }
           lay(q, s.gain * dim * (s.level ? .5 : 1), z ? .45 : Math.max(.1, 1 - t * 1.6) * Math.min(1, .3 + s.gain), w.tint, 1, s.level ? 0 : z ? .07 : .3, 0, 0);
         }
@@ -365,6 +374,8 @@ export function createArcFX(THREE: any, scene: any, particles: () => ParticleFX 
     // The sun drowns it; at night it lights the whole street.
     light.intensity = best * (1.25 - 1.05 * uniforms.uBright.value);
     geometry.setDrawRange(0, corners);
+    if (!corners && !lastCorners) return; // nothing to send
+    lastCorners = corners;
     for (const a of [aPos, aAlong, aTrait, aTint]) { a.clearUpdateRanges(); a.addUpdateRange(0, points * 2 * a.itemSize); a.needsUpdate = true; }
     index.clearUpdateRanges(); index.addUpdateRange(0, corners); index.needsUpdate = true;
   }

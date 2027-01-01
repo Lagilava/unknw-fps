@@ -419,7 +419,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
   let street: StreetLight | null = null, previous = current;
   /** What a blackout leaves of the weather, and how many of the lamps are still lit (0..1) while its opening plays. */
   let night = { lines: 0, rain: 0, storm: 0, beams: false }, lamps = 1;
-  const lightStreet = () => street?.set(WEATHER.indexOf(previous), WEATHER.indexOf(current), progress, now.sunColor as any, now.sun, .2 + (now.night - .2) * lamps, dark);
+  const lightStreet = (whole = false) => street?.set(WEATHER.indexOf(previous), WEATHER.indexOf(current), progress, now.sunColor as any, now.sun, .2 + (now.night - .2) * lamps, dark, whole);
   const sunDir = new THREE.Vector3(), lampAir: LampAir = { floods: 0, street: 0, thick: 0, swirl: 0, drift: 0, rise: 0 };
 
   // ── Sky ──
@@ -702,10 +702,10 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
         progress = 0;
       }
       lamps = 1;
-      if (instant) { progress = 1; copy(now, to, to, 0); mixEnvironment(1); apply(); rain.settle(now.rain); }
+      if (instant) { progress = 1; copy(now, to, to, 0); mixEnvironment(1); apply(); lightStreet(true); rain.settle(now.rain); }
     },
     /** Baked light for the street (street_light.ts), once it has loaded. */
-    setStreet(light: StreetLight | null) { street = light; lightStreet(); },
+    setStreet(light: StreetLight | null) { street = light; lightStreet(true); },
     /** For the opening of a blackout: change something about the weather that is on, dim its sky, put lamps out. */
     stage(over: Partial<Record<"stars" | "haze" | "mist" | "sheets" | "wind" | "motes" | "shaft", number>>, level = 1, lampsLit = 1) {
       copy(now, to, to, 0); Object.assign(now, over); lamps = lampsLit;
@@ -770,6 +770,7 @@ export function createArenaWeather(THREE: typeof ThreeTypes, scene: ThreeTypes.S
         flooded += Math.max(-dt * .12, Math.min(dt * .25, flooding - flooded));
         atmo.state.value.x = Math.max(now.wet, .95 * flooded);
       }
+      street?.work();
       updateLightning(dt);
       const gust = now.wind * (.75 + .25 * Math.sin(time * .43) + .2 * Math.sin(time * 1.13 + 1.7));
       if (!dark) {

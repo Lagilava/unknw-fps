@@ -186,10 +186,22 @@ export function spawnCasing(x: number, y: number, z: number, vx: number, vy: num
   }
 }
 
+/** Behind the loading screen: a few casings fall out of sight until they are gone. The first step of the world took 50 ms in
+ *  the middle of the first fight, while the browser made its machine code. */
+export function rehearseDebris(): void {
+  for (let i = 0; i < 6; i++) spawnCasing(i * .1, 1.2, 0, .5, 1, .3);
+  for (let i = 0; i < 200 && updateDebris(1 / 60); i++) forEachDebris(() => {});
+}
+
 /** Step the world (drives debris) and expire finished debris. Cheap when idle
- *  (static + sleeping bodies). Call once per frame. */
-export function updateDebris(dt: number): void {
-  if (!world) return;
+ *  (static + sleeping bodies). Call once per frame. False when nothing has changed since the last call. */
+let resting = false;
+export function updateDebris(dt: number): boolean {
+  if (!world) return false;
+  // The walls never move and new ones step the world themselves, so without debris there is nothing to work out.
+  const any = debrisPool.some((d) => d.life > 0);
+  if (!any && resting) return false;
+  resting = !any;
   world.timestep = Math.min(dt, 1 / 30);
   world.step();
   for (const d of debrisPool) {
@@ -201,6 +213,7 @@ export function updateDebris(dt: number): void {
       d.body.sleep();
     }
   }
+  return true;
 }
 
 /** Visit each pool slot with its live transform (or null if inactive) so the

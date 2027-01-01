@@ -74,6 +74,15 @@ export function createMusicDirector(host: Host) {
     }
     return pending;
   }
+  /** One file after another with air between them: each is up to 25 MB once decoded, and four landing in one frame stop the game. */
+  async function inTurn(names: string[], still: () => boolean) {
+    for (const file of names) {
+      if (ready.has(file)) continue;
+      await load(file);
+      if (!still()) return;
+      await new Promise(go => setTimeout(go, 120));
+    }
+  }
   /** Weak devices do without the top layer (and hold their music at half the sample rate). */
   const stemsOf = (name: MusicScene, wave: number) => stemsFor(name, wave).filter(s => !(host.isLite() && s.file.endsWith("_peak")));
 
@@ -113,7 +122,7 @@ export function createMusicDirector(host: Host) {
     scene = next;
     // Another chapter: the old one plays on until the new one is here and a phrase ends.
     if (!newChapter) stopScene(ctx.currentTime, .5, true);
-    if (stems.length) Promise.all(stems.map(s => load(s.file))).then(() => {
+    if (stems.length) inTurn(stems.map(s => s.file), () => wanted === key).then(() => {
       if (wanted !== key) return;
       const soon = ctx.currentTime + .1;
       const phrase = playing.length ? playing[0].source.buffer!.duration / PHRASES : 0;
