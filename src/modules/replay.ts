@@ -20,8 +20,10 @@ export const REPLAY_TAIL = 3.5;
 export const VIEW = {
   x: 0, y: 1, z: 2, yaw: 3, pitch: 4, cx: 5, cy: 6, cz: 7, qx: 8, qy: 9, qz: 10, qw: 11, fov: 12,
   back: 13, side: 14, ads: 15, sight: 16, gun: 17, hp: 18, maxHp: 19, mag: 20, ammo: 21, score: 22, kills: 23,
+  // The shared flash light (gun flash, fire) where it stood in the world, and the exposure the frame was drawn with.
+  flash: 24, flashX: 25, flashY: 26, flashZ: 27, flashColor: 28, flashReach: 29, exposure: 30,
 } as const;
-export const VIEW_SIZE = 24;
+export const VIEW_SIZE = 31;
 
 const NO_FRAMES = new Uint32Array(0), NO_VALS = new Float32Array(0);
 let onlyFrame = NO_FRAMES; // shared by everything first seen in the same frame, never written to again
@@ -405,8 +407,8 @@ export function createReplay(THREE: any, hooks: ReplayHooks) {
     for (let k = 0; k < 4; k++) { const v = r.view[a + VIEW.qx + k] + (sign * r.view[b + VIEW.qx + k] - r.view[a + VIEW.qx + k]) * t; out[VIEW.qx + k] = v; len += v * v; }
     len = Math.sqrt(len) || 1;
     for (let k = 0; k < 4; k++) out[VIEW.qx + k] /= len;
-    // Numbers that are not in between: the gun in hand.
-    out[VIEW.gun] = r.view[(t < .5 ? a : b) + VIEW.gun];
+    // Numbers that are not in between: the gun in hand, and the flash light's colour and place.
+    for (const k of [VIEW.gun, VIEW.flashX, VIEW.flashY, VIEW.flashZ, VIEW.flashColor, VIEW.flashReach]) out[k] = r.view[(t < .5 ? a : b) + k];
   }
 
   function save(o: Obj) {
