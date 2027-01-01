@@ -5,7 +5,8 @@
 // --gpu low = the built-in chip of a laptop with two. --cpu 6 = a processor six times slower. --phone = touch build and
 // screen of a phone. --profile names the functions behind late frames (costs a little itself). --free = no waiting for
 // the screen, which shows how much time is to spare. --hollow = nothing is drawn and every frame counts as 1/60 s, so the
-// processor's part can be compared on a machine without a graphics chip. CHROMIUM picks the browser (default: installed Chrome on Windows).
+// processor's part can be compared on a machine without a graphics chip. --trace = also what the browser itself did in
+// long stops (cleaning up memory, decoding sound, the graphics driver). CHROMIUM picks the browser (default: installed Chrome on Windows).
 const { chromium } = require("playwright"), fs = require("node:fs"), path = require("node:path"), { spawn } = require("node:child_process");
 const args = process.argv.slice(2), has = n => args.includes(n), option = (n, or) => { const i = args.indexOf(n); return i < 0 ? or : args[i + 1]; };
 const root = path.join(__dirname, "../.."), windows = process.platform === "win32", PORT = Number(option("--port", 8019));
@@ -42,6 +43,24 @@ function watch() { // in the page
 
 const at = (list, p) => list.length ? list[Math.min(list.length - 1, Math.floor(list.length * p))] : 0;
 const r = v => +v.toFixed(1);
+
+/** Everything over 25 ms that the browser's own threads did, outermost first, on the scene's clock. */
+const traceFile = path.join(require("node:os").tmpdir(), `rb-trace-${process.pid}.json`);
+function browserStops(name) { // read in pieces: the file is longer than one string may be
+  const events = [], threads = {}, file = fs.readFileSync(traceFile);
+  for (let at = 0, mark = Buffer.from('{"args":'), next; (at = file.indexOf(mark, at)) >= 0; at = next) {
+    next = file.indexOf(mark, at + 1); if (next < 0) next = file.length;
+    const text = file.toString("utf8", at, Math.min(next, at + 4000));
+    if (!text.includes('"thread_name"') && !text.includes('"rb-from"') && !/"dur":\d{5,}/.test(text)) continue;
+    try { events.push(JSON.parse(text.slice(0, text.lastIndexOf("}") + 1).replace(/\]\s*,\s*"metadata".*$/s, ""))); } catch { /* a nested one */ }
+  }
+  for (const e of events) if (e.name === "thread_name") threads[`${e.pid}:${e.tid}`] = e.args.name;
+  const from = events.find(e => e.name === "rb-from")?.ts || 0;
+  console.log(`   stops in ${name}: start ms | thread | what | ms | of that working | details`);
+  for (const e of events.filter(e => e.ph === "X" && e.dur > 25000 && e.ts >= from && /RendererMain|GpuMain|VizCompositor|^Compositor$/.test(threads[`${e.pid}:${e.tid}`] || "")).sort((a, b) => b.dur - a.dur).slice(0, 60).sort((a, b) => a.ts - b.ts))
+    console.log("   ", Math.round((e.ts - from) / 1000), "|", threads[`${e.pid}:${e.tid}`], "|", e.name, "|", r(e.dur / 1000), "|", r((e.tdur || 0) / 1000), "|", JSON.stringify(e.args).slice(0, 140));
+  fs.unlinkSync(traceFile);
+}
 
 (async () => {
   const server = spawn(process.execPath, ["src/tests/static-server.cjs"], { cwd: root, env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1" }, stdio: "ignore" });
@@ -106,9 +125,11 @@ const r = v => +v.toFixed(1);
       });
       if (has("--profile")) await cdp.send("Profiler.start");
       const clock = await page.evaluate(() => { const from = performance.now(); let n = 0; (function markerForClock() { while (performance.now() - from < 30) n += Math.sqrt(n); })(); window.__frames.rows = []; window.__frames.on = true; return n < 0 ? 0 : from; });
+      if (has("--trace")) { await browser.startTracing(page, { path: traceFile, categories: ["toplevel", "v8", "devtools.timeline", "blink.user_timing", "gpu", "gpu.angle", "webaudio", "disabled-by-default-v8.gc"] }); await page.evaluate(() => performance.mark("rb-from")); }
       if (act === "next") { await page.waitForTimeout(1500); await page.evaluate(() => window.__rbTest.completeWave()); }
       await page.waitForTimeout(seconds * 1000 * (act === "next" ? 1.6 : 1));
       const rows = await page.evaluate(() => { window.__frames.on = false; clearInterval(window.__trigger); return window.__frames.rows; });
+      if (has("--trace")) { await browser.stopTracing(); browserStops(name); }
       const profile = has("--profile") ? (await cdp.send("Profiler.stop")).profile : null;
       const stats = await page.evaluate(() => ({ ...window.__rbTest.getFrameStats(), ...window.__rbTest.getRuntimeCounts(), wave: window.__rbTest.getWave(), parts: window.__rbProfile?.(), shadows: window.__rbShadows?.stats?.mode }));
       rows.shift();
