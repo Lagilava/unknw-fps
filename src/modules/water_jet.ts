@@ -1,16 +1,17 @@
 // The water out of a hydrant or a standpipe. Made the way the flamethrower's stream is (flame_jet.ts): every piece is really thrown, leaves
-// the pipe at the speed the pressure gives it, and plays a simulated liquid being torn apart (bake-water-flipbook.py) while it flies.
-// So the column is solid and ropy low down, ragged at the top, and comes back as strings and drops. `power` is the pressure, 0 to 1:
+// the pipe at the speed the pressure gives it, and plays a simulated jet pinching off into drops (bake-water-flipbook.py) while it flies.
+// So the column is a bundle of glassy threads low down, loose drops at the top, and comes back as streaks. It was solid and white once,
+// and players said milk: keep it clear, sharp and cool, with the wall behind it showing through. `power` is the pressure, 0 to 1:
 // the same code is the dribble while the valve is being turned and the full main.
 
 const GRAVITY = 10.5;
 export const WATER_PRESETS: Record<string, any> = {
   // The column itself, and what it sheds all round.
-  waterRope: { layer: "alpha", shape: 17, life: [2, 2.35], size: [.62, 1.9], sizePow: .8, clip: [0, .96], color: [0xe6edf0, 0xdbe5e9], alpha: 1, gravity: GRAVITY, drag: .1, stretch: 1.5, gain: .5, occlusion: 1, cutKeep: .1, cutLife: .12 },
-  waterShed: { layer: "alpha", shape: 17, life: [1.5, 2], size: [.42, 1.4], sizePow: .7, clip: [.14, 1], color: [0xe2eaee, 0xd6e1e6], alpha: .9, gravity: GRAVITY, drag: .25, stretch: 1.25, gain: .5, occlusion: 1, cutKeep: .1, cutLife: .12 },
-  waterLand: { layer: "alpha", shape: 18, life: [.3, .5], size: [.34, .54], clip: [0, .95], color: [0xe2eaee, 0xd6e1e6], alpha: .6, gravity: 0, drag: 0, gain: .5, occlusion: 1 },
+  waterRope: { layer: "alpha", shape: 17, life: [2, 2.35], size: [.62, 1.9], sizePow: .8, clip: [0, .96], color: [0xe6edf0, 0xdbe5e9], alpha: 1, gravity: GRAVITY, drag: .1, stretch: 1.5, gain: 1.2, occlusion: 1, cutKeep: .1, cutLife: .12 },
+  waterShed: { layer: "alpha", shape: 17, life: [1.5, 2], size: [.42, 1.4], sizePow: .7, clip: [.14, 1], color: [0xe2eaee, 0xd6e1e6], alpha: .9, gravity: GRAVITY, drag: .25, stretch: 1.25, gain: 1.2, occlusion: 1, cutKeep: .1, cutLife: .12 },
+  waterLand: { layer: "alpha", shape: 18, life: [.3, .5], size: [.3, .46], clip: [0, .95], color: [0xe2eaee, 0xd6e1e6], alpha: .6, gravity: 0, drag: 0, gain: 1.2, occlusion: 1 },
   // What hangs about it. Thin: it is there to soften the column's edge against the air, never to be the water.
-  waterMist: { layer: "alpha", shape: 14, life: [.9, 1.7], size: [.8, 2.6], clip: [.1, .9], color: [0xeef4f6, 0xdfe8ea], alpha: .3, gravity: 1.6, drag: 1.3, attack: .2, occlusion: 1 },
+  waterMist: { layer: "alpha", shape: 14, life: [.9, 1.7], size: [.8, 2.6], clip: [.1, .9], color: [0xc3d2da, 0xb4c6d0], alpha: .07, gravity: 1.6, drag: 1.3, attack: .2, occlusion: 1 },
 };
 
 interface Hands { particles: any; weather(): any; wake(): any }
@@ -33,7 +34,7 @@ export function createWaterJet({ particles, weather, wake }: Hands) {
       const gulp = cough > 0 ? 1 - cough * (.35 + .65 * Math.max(0, Math.sin(t * 17 + id) * Math.sin(t * 7.3 + id * 2))) : 1;
       const p = power * gulp, pulse = 1 + .05 * Math.sin(t * 23 + id) + .04 * Math.sin(t * 9.1);
       const speed = (1.3 + 9.6 * p ** .8) * pulse, size = .42 + .58 * Math.sqrt(p), high = top - floor, near = far < 22 ? 1 : far < 45 ? .6 : .35, big = size * (near < 1 ? 1.2 : 1);
-      for (let i = due(`rope${id}`, (34 + 44 * p) * near, dt); i > 0; i--) {
+      for (let i = due(`rope${id}`, (36 + 56 * p) * near, dt); i > 0; i--) {
         const a = rand(0, 6.283), out = (.14 + .42 * p) * Math.random() ** .7, v = speed * rand(.86, 1.03);
         particles.spawn("waterRope", x, top, z, Math.sin(a) * out, v, Math.cos(a) * out, rand(0, dt), lands(high, v), big * rand(.85, 1.1));
       }

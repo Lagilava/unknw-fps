@@ -500,9 +500,10 @@ Earned the hard way on the flamethrower:
     the start and a steady plume after it, and a line in the feed (`showChain`, `exhaust`). Dark red and dead letters until then.
   - **A valve takes two seconds** (asked for; `HYDRANT.turn`): hold E (`turnValve`; on a phone one press), and the water spits, climbs and then bursts out. Let go and it closes again. A shot one
     (`crack`) opens by itself as slowly. `flow(thing)` is the pressure, 0 to 1.
-  - **The water is simulated** (asked for, "the same way it was done for the flamethrower fire"). `src/scripts/bake-water-flipbook.py` (numba, about 5 min) is two liquid simulations baked to
-    `assets/textures/fx/water-flipbook.webp`, `modules/water_shading.ts` lights them, `modules/water_jet.ts` throws them: every piece leaves the pipe at a real speed and falls again.
-    Sharp, solid pieces looked like popcorn: fast water is drawn out along its way and only many layers together are white.
+  - **The water is simulated and CLEAR** (asked for, "the same way it was done for the flamethrower fire"; then beta players said the first version "looks like milk" and worse: it was one thick
+    white liquid). `src/scripts/bake-water-flipbook.py` (numba, seconds) is a jet beading up into drops, baked to `assets/textures/fx/water-flipbook.webp`, `modules/water_shading.ts` lights it,
+    `modules/water_jet.ts` throws it: every piece leaves the pipe at a real speed and falls again. Drawn after real fountain footage: thousands of thin sharp streaks and drops, each half dark and
+    half bright like a lens, with the wall showing between them. Never lumps, strings, soft edges, white mist or a cream tint. Check it against a sunny street AND a dark wall.
   - **Water and electricity work together** (asked for). A hydrant or site standpipe soaks whoever it reaches for `SOAK.seconds` (`enemy.soaked`, on hosts and guests alike);
     `shockChain` hits soaked bodies first, 3.5 times as hard, and jumps on from wet to wet. A drop over the head (`mark`, one instanced draw) says who is soaked: drips alone
     could not be seen. Every generator needs water within its reach, and the test checks it. `own` in `PLACES`: the model is ours and does not already stand on the map.
