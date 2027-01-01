@@ -1069,7 +1069,7 @@ export function createStormWarden(THREE: any, mergeGeometries: any, options: any
     //    timings; no AI/ability logic changed here) ───────────────────────────
     channelBlend = damp(channelBlend, (enemyRef?.megaBlastTimer || 0) > 0 ? 1 : 0, 7, dt);
     const empT = enemyRef?.empWindUp || 0;
-    const empCharge = empT > 0 ? clamp01(1 - empT / 0.6) : 0; // parts contract as EMP charges
+    const empCharge = empT > 0 ? clamp01(1 - empT / 1.3) : 0; // parts contract as EMP charges
     if (prevEmpT > 0 && empT <= 0) empFlash = 1;              // release pop on detonation
     prevEmpT = empT;
     empFlash = damp(empFlash, 0, 8, dt);

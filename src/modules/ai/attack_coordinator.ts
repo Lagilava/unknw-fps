@@ -9,8 +9,8 @@ export interface AttackReservation { enemy: object; targetId: string; attackType
 const LIMITS: Record<AttackType, { most: (n: number) => number; gap: number; hold: number }> = {
   heavy: { most: n => n >= 9 ? 2 : 1, gap: .7, hold: 1.4 },
   area: { most: () => 1, gap: 2, hold: 9 },
-  emp: { most: () => 1, gap: .9, hold: 1 },
-  teleport: { most: () => 1, gap: 1.1, hold: .9 },
+  emp: { most: () => 1, gap: .9, hold: 1.5 },
+  teleport: { most: () => 1, gap: 1.1, hold: 5 },
   burst: { most: n => n >= 9 ? 3 : 2, gap: .12, hold: 1.5 },
   melee: { most: n => n >= 8 ? 3 : 2, gap: .14, hold: .9 },
 };
@@ -38,6 +38,7 @@ export function createAttackCoordinator() {
       last.set(targetId + attackType, now); granted++;
       return true;
     },
+    lands(targetId: string, attackType: AttackType, at: number) { last.set(targetId + attackType, at); },
     holds: (enemy: object, attackType: AttackType) => held.some(r => r.enemy === enemy && r.attackType === attackType),
     release(enemy: object, attackType?: AttackType) { for (let i = held.length - 1; i >= 0; i--) if (held[i].enemy === enemy && (!attackType || held[i].attackType === attackType)) held.splice(i, 1); },
     count: (attackType: AttackType) => held.filter(r => r.attackType === attackType).length,

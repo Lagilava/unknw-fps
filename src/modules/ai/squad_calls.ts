@@ -149,7 +149,7 @@ export function dodge(book: CallBook, e: Fighter, target: Point, off: number, no
     if (e.handsFull || e.lightningWindUp > 0 || e.barrageActive || e.megaBlastTimer > 0 || (e.lightningStreamTimer ?? 9) < .3 || (e.barrageCooldown ?? 9) < .3) return false;
     p = part("guard", now, CALLS.guard);
   } else {
-    if (mind.order.hide || e.lightningWindUp > 0 || e.blinkHold > 0) return false;
+    if (mind.order.hide || e.lightningWindUp > 0 || e.blinkHold > 0 || e.hunt) return false;
     const act = mind.kind === "seraph" ? "slip" : characterOf(e).dodges; if (!act) return false;
     const prefer = off || (world.random() < .5 ? 1 : -1), jump = (a: "slip" | "step" | "dive") => { const way = roomFor(e, target, CALLS.room[a], prefer, world); return way === null ? null : part(a, now, CALLS[a], way); };
     p = jump(act) || (act === "dive" ? jump("step") : null);

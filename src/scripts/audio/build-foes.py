@@ -358,6 +358,17 @@ def cherub():
   turn('cherub',7.0,(level(lp(bend(buzz(4.,111,0,0),wander,8.2),1800),-20),0),(level(bend(pitch(m(202003,1.0,7.0,.1,.1),-18.2),[(t,-s) for t,s in wander],8.2),-20),-5))
 
 @g
+def hunt():
+  """The Seraph's teleport. `stare`: it is simply there, one cold note held dead still, and then a single click. `stalk`: it is gone, and
+  its beat comes round behind you, quicker and nearer, over a breath of steel drawn in, and stops just before it does."""
+  for i in range(2):
+    out(f'seraph_stare_{i+1}',place(1.1,(blade(i+1,-5,.3),-9,0),(bowed(.5,(0,(7,9)[i]),(.5,(7,9)[i]),k=i,atk=.02,grit=9,rel=.06),-3,.02),(click(i,-4),0,.54)),-15,window=.2)
+    L=.8; stop=.68; it=[]; t=.02; gap=(.15,.17)[i]
+    while t<stop-.02: it.append((click(len(it),-9+len(it)*.5,.012),-10+10*t/stop,t)); t+=gap; gap=max(.03,gap*.84)
+    swell=fade(reverse(blade(i,-9,1.1))[-int(stop*SR):],.25,.004)
+    out(f'seraph_stalk_{i+1}',place(L,*it,(swell,-4,0),(bowed(stop,(0,-9),(stop,-4+2*i),k=i,atk=.5,grit=10,rel=.006),-7,0)),-13,'hit',window=.15)
+
+@g
 def fallen():
   """The Warden's link is cut. The Seraph: one string snaps, the note slides off its pitch, and its beat comes apart."""
   out('seraph_lost_1',place(2.3,(blade(1,3,.22),-1,0),(click(1,2),0,0),(bowed(1.3,(0,12),(.1,4),(.35,5),(1.3,-9),k=1,grit=12,rel=.45),-1,.05),

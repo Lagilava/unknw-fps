@@ -168,7 +168,7 @@ const MOVES = {
     cutOff: [7.4, (e, t) => { e.aggroed = true; e.megaBlastTimer = t < .5 ? 1 : 0; e.shock = t > .5 && t < 6 ? 'cut' : null; }],
     cast: [2, cast(.4, .5)],
     channel: [5, (e, t) => { e.megaBlastTimer = t > .4 && t < 3.6 ? 3.6 - t : 0; }],
-    emp: [2.2, (e, t) => { e.empWindUp = t > .4 && t < 1 ? 1 - t : 0; }],
+    emp: [2.2, (e, t) => { e.empWindUp = t > .4 && t < 1.7 ? 1.7 - t : 0; }],
   },
 };
 const movesOf = kind => kind === 'zombie' ? MOVES.zombie : { ...MOVES.drone, ...MOVES[kind], ...BLENDER };
