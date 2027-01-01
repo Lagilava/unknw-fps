@@ -9717,24 +9717,38 @@ function createLightningEffect() {
   // Reported: the player ran through enemies, zombies most of all. Nothing kept them apart but a zombie stepping back at
   // 4 m/s (a sprint is 7.6), and drones and the crew not even that. Now both sides keep a gap: the player's move is pushed
   // out of every body (solveBodies), and an enemy's own step may not go deeper into the player (tryMoveEnemy).
-  // The gap is the torso, not the measured radius (that spans arms and is for walls). A zombie with hold of you is part
-  // of you; a seraph mid-blink is not there; during a blow the gap shrinks, the blow was measured against the skin.
+  // The gap is what two torsos and a raised gun need, seen in the game: under .8 m they were inside each other. During a
+  // blow it is the room that blow was measured to need (`roomAt`), a hold comes closer, and a roll squeezes past.
+  // A zombie with hold of you is part of you; a seraph mid-blink is not there.
+  const BODY_GAP = { zombie: .95, other: .8, roll: .6, hold: .45, opens: 2.5 };
   function bodyGap(enemy) {
-    const gap = player.radius + Math.min(.42, getEnemyCollisionRadius(enemy) * .6);
-    return enemy.strike ? Math.min(gap, .45) : gap;
+    const anim = enemy.mesh.userData.zombieAnim, s = enemy.strike, gap = moves.rolling ? BODY_GAP.roll : anim ? BODY_GAP.zombie : BODY_GAP.other;
+    if (!s) return gap;
+    if (HOLDS[s.name]) return BODY_GAP.hold;
+    const room = anim?.roomOf?.(s.name); if (!room) return gap;
+    const at = enemy.mesh.position, way = around({ x: yaw.position.x, z: yaw.position.z, turn: yaw.rotation.y }, at.x, at.z).way;
+    return Math.max(BODY_GAP.hold, Math.min(gap, roomAt(room, s.time, way)));
+  }
+  /** Once a frame: a gap shrinks at once but opens at a walking pace, so nobody is thrown back when a blow or a hold ends. */
+  function settleGaps(dt) {
+    for (const enemy of enemies) {
+      if (!enemy.mesh) continue;
+      const want = solidToPlayer(enemy) ? bodyGap(enemy) : .2;
+      enemy.gap = Math.min(want, (enemy.gap ?? want) + BODY_GAP.opens * dt);
+    }
   }
   function solidToPlayer(enemy) {
     if (!enemy?.alive || !enemy.mesh || enemy.mesh.visible === false || enemy === player.heldBy) return false;
     if ((enemy.phaseOut || 0) > .5 || (enemy.strike?.held && holding(enemy.strike))) return false;
     if (game.state !== "playing" || player.pvpDead || cutscene.active) return false;
-    return player.jumpOffset < (enemy.mesh.userData.collisionMaxY ?? PLAYER_H) - .25;          // a jump over a crawler clears it
+    return player.jumpOffset < (enemy.mesh.userData.collisionMaxY ?? PLAYER_H) - .25;          // up on a crate, above their shoulders
   }
 
   function tryMoveEnemy(enemy, dx, dz) {
     const len = Math.hypot(dx, dz);
     if (len < 0.0001) return false;
     const p = enemy.mesh.position, startX = p.x, startZ = p.z;
-    const solid = !enemy.isProxy && solidToPlayer(enemy), gap = solid ? bodyGap(enemy) : 0;
+    const solid = !enemy.isProxy && solidToPlayer(enemy), gap = solid ? enemy.gap ?? bodyGap(enemy) : 0;
     const intoPlayer = (x, z) => {
       if (!solid) return false;
       const ax = x - yaw.position.x, az = z - yaw.position.z, d2 = ax * ax + az * az;
@@ -9751,7 +9765,7 @@ function createLightningEffect() {
   function solveBodies(free) {
     for (const enemy of enemies) {
       if (!solidToPlayer(enemy)) continue;
-      const e = enemy.mesh.position, gap = bodyGap(enemy);
+      const e = enemy.mesh.position, gap = enemy.gap ?? bodyGap(enemy);
       const dx = yaw.position.x - e.x, dz = yaw.position.z - e.z, d2 = dx * dx + dz * dz;
       if (d2 >= gap * gap) continue;
       const d = Math.sqrt(d2), nx = d > .001 ? dx / d : Math.sin(yaw.rotation.y), nz = d > .001 ? dz / d : Math.cos(yaw.rotation.y);
@@ -22341,7 +22355,8 @@ async function spawnEnemies(wave, options: any = {}) {
       ? physicsBlocksAt(x, z, r, player.jumpOffset + PLAYER_H * 0.5)
       : wallAtWorldRadius(x, z, r);
     let blockedX = false, blockedZ = false;
-    syncExteriorColliders(window.__extMapFootprints);                          // cars, trees and props that loaded late
+    syncExteriorColliders(window.__extMapFootprints);                          // what was put up after the map was built
+    settleGaps(dt);
     const free = (x: number, z: number) => !wallBlock(x, z) && !propBlocksAt(x, z, r, bodyMinY, bodyMaxY);
     for (let i = 0; i < steps; i++) {
       const nx = yaw.position.x + stepX;

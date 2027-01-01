@@ -16,7 +16,7 @@ const read = file => fs.readFileSync(path.join(SRC, file), "utf8");
 const REAL = `updateEnemies updateEnemyBrain updateZombieCombatState updateClonedGhostCombatState
   updateWardenCombatState updateSeraphCombatState updateCherubCombatState getSiegeSmartThinkDelay
   setSiegeSmartTarget runSiegeSmartUnstuckScan refreshSiegeSmartPlan refreshClonedGhostSmartPlan
-  tryMoveEnemy bodyGap solidToPlayer solveBodies enemyPathBlocked enemyBlockedAt getEnemyCollisionRadius propBlocksAt
+  tryMoveEnemy bodyGap settleGaps solidToPlayer solveBodies enemyPathBlocked enemyBlockedAt getEnemyCollisionRadius propBlocksAt
   resolveClonedGhostPlayerControls hasLineOfSightWorld getDroneTactics
   crowdGap separateBody resolveCrowdContacts considerLeader updateCrowdSpacing
   choosePassingLane updateSquadFormations pickSquadOrbitDir prepareEnemyForSpawn getDroneAnimProfile
@@ -25,7 +25,7 @@ const REAL = `updateEnemies updateEnemyBrain updateZombieCombatState updateClone
   getSquadAI enemySees solidHeightAt getSolidProps takeStation recoverEnemy playShock beginShock playAct beginAct moveDodge giveCharacter dropEnemyAbilities enemyAction
   updateZombieStrike landEnemyBlow heldAlready slipsAway letGo bodyOf frameOf canHold
   updateEnemySounds updateBlowVoice updateDroneSounds newEnemySound silenceEnemy playBodyCue enemyVoiceKind sfxEnemyVoice sfxHit playFoe crewSay`.split(/\s+/);
-const REAL_CONSTS = `SIEGE_SMART_THINK_MIN SIEGE_SMART_THINK_MAX SIEGE_SMART_UNSTUCK_SCAN_INTERVAL
+const REAL_CONSTS = `BODY_GAP SIEGE_SMART_THINK_MIN SIEGE_SMART_THINK_MAX SIEGE_SMART_UNSTUCK_SCAN_INTERVAL
   ANGEL_MAX_DRIFT_MUL formationClock neighbourGrid spareCells ENEMY_TYPES
   CLONED_GHOST_TYPE_NAME PLAYER_FOOT_CLEARANCE enemyNav enemyNavColliders squadAI solidProps steeredVelocity ENEMY_WALK_RADIUS_MAX
   HOVER_VOLUME CHARGE_SECONDS LINE_RANK ON_THE_FRAME BADLY_HURT HEAVY_GUNS enemySounds enemySoundTimer nextIdleAt nextScreamAt HUM_RANGE STEP_RANGE`.split(/\s+/);
@@ -185,7 +185,7 @@ async function createSim({ seed = 1, audio = { play() {} } } = {}) {
       live.push(e);
       return e;
     },
-    step(dt = 1 / 60) { clock += dt; scope.game.frame++; game.updateEnemies(dt); },
+    step(dt = 1 / 60) { clock += dt; scope.game.frame++; game.settleGaps(dt); game.updateEnemies(dt); },
   };
 }
 

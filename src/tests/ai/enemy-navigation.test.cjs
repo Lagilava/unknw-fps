@@ -67,13 +67,13 @@ test("bodies are solid: the player cannot run through an enemy, and no enemy wal
   let nearest = Infinity;
   for (let i = 0; i < 10 / DT; i++) {
     sim.step(DT);
-    for (const e of sim.live) if (!e.strike) nearest = Math.min(nearest, Math.hypot(e.mesh.position.x - 2, e.mesh.position.z + 10) - sim.game.bodyGap(e));
+    for (const e of sim.live) if (!e.strike) nearest = Math.min(nearest, Math.hypot(e.mesh.position.x - 2, e.mesh.position.z + 10) - (e.gap ?? sim.game.bodyGap(e)));
   }
   assert.ok(nearest > -.02, `a body came ${(-nearest).toFixed(2)} m into the player`);
 
   // A sprint straight at each kind, in the movement's own 16 cm sub-steps: it is pushed round, never through.
   for (const e of sim.live) {
-    e.strike = null;
+    e.strike = null; e.gap = undefined;
     const { x, z } = e.mesh.position;
     Object.assign(sim.player, { x, z: z - 3 });
     let worst = Infinity;

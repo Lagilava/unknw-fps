@@ -102,6 +102,7 @@ export function createStoryBeats(THREE: any, scene: any, addCollider?: (x: numbe
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, beat.at[1], 0.1), wood);
       post.position.set(0, -beat.at[1] / 2, 0);
       holder.add(post);
+      scene.userData.propColliders?.push({ minX: beat.at[0] - w / 2, maxX: beat.at[0] + w / 2, minZ: beat.at[2] - .1, maxZ: beat.at[2] + .1, minY: 0, maxY: beat.at[1] + h / 2 });
     }
     group.add(holder); holders.set(beat, holder);
   }
